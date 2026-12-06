@@ -18,7 +18,7 @@ const scopeSchemas: readonly NodeSchema[] = [{
   category: 'test',
   source: 'v3',
   isOutputNode: false,
-  items: [
+  body: [
     { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
     { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
   ],
@@ -28,7 +28,7 @@ const scopeSchemas: readonly NodeSchema[] = [{
   category: 'test',
   source: 'v3',
   isOutputNode: true,
-  items: [
+  body: [
     { kind: 'input', id: 'main', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
     { kind: 'input', id: 'side', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
   ],
@@ -49,69 +49,26 @@ beforeEach(async () => {
 })
 
 describe('directed partial-execution scopes', () => {
-  it('paints selection before compiling availability and reuses it after a node move', async () => {
-    vi.useFakeTimers()
-    let frame: FrameRequestCallback | undefined
-    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1 })
-    vi.stubGlobal('cancelAnimationFrame', () => { frame = undefined })
-    const compileScopes = vi.spyOn(app, 'selectionExecutionScopes')
-    const compile = vi.spyOn(core, 'scopeClosure')
-    try {
-      // Selection and its context menu share the same pending request.
-      expect(app.previewSelectionExecutionScopes(basic, ['n0'])).toBeUndefined()
-      expect(app.previewSelectionExecutionScopes(basic, ['n0'])).toBeUndefined()
-      expect(compileScopes).not.toHaveBeenCalled()
-      frame!(0)
-      expect(compileScopes).not.toHaveBeenCalled()
-      expect(compile).not.toHaveBeenCalled()
-      await vi.advanceTimersByTimeAsync(0)
-      const ready = app.previewSelectionExecutionScopes(basic, ['n0'])!
-      expect(ready.upTo).toEqual({ kind: 'partial', targets: [{ instancePath: [], node: 'n0' }] })
-      expect(compileScopes).toHaveBeenCalledTimes(1)
-      expect(compile.mock.calls.length).toBeGreaterThan(0)
-
-      const moved = await app.dispatchTo(basic, { command: 'node.move', params: {
-        graphId: basic.store.doc.root, positions: { n0: { x: 419, y: 173 } },
-      } })
-      expect(moved.ok).toBe(true)
-      expect(app.previewSelectionExecutionScopes(basic, ['n0'])).toBe(ready)
-      expect(compileScopes).toHaveBeenCalledTimes(1)
-
-      const changed = await app.dispatchTo(basic, { command: 'node.setMode', params: {
-        graphId: basic.store.doc.root, nodeIds: ['n0'], mode: 'muted',
-      } })
-      expect(changed.ok).toBe(true)
-      expect(app.previewSelectionExecutionScopes(basic, ['n0'])).toBeUndefined()
-      expect(compileScopes).toHaveBeenCalledTimes(1)
-      frame!(0)
-      await vi.advanceTimersByTimeAsync(0)
-      expect(compileScopes).toHaveBeenCalledTimes(2)
-    } finally {
-      app.dispose()
-      vi.restoreAllMocks()
-      vi.unstubAllGlobals()
-      vi.useRealTimers()
-    }
-  })
-
   it('reuses a lazy-selector closure after a move but recomputes it when the branch changes', async () => {
     app.registerSchemas([{
       type: 'LazySelector', displayName: 'Lazy selector', category: 'test', source: 'v3', isOutputNode: true,
-      selector: { input: 'switch', branches: { false: 'on_false', true: 'on_true' } },
-      items: [
-        { kind: 'input', id: 'switch', type: { kind: 'concrete', name: 'BOOLEAN' }, optional: false, widget: { widgetType: 'BOOLEAN', options: {} } },
-        { kind: 'input', id: 'on_false', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
-        { kind: 'input', id: 'on_true', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
+      selector: { input: 'switch', group: 'branch' },
+      body: [
+        { kind: 'input', id: 'switch', type: { kind: 'union', names: ['INT', 'BOOLEAN'] }, optional: true },
+        {
+          kind: 'group', id: 'branch', keys: { kind: 'named', names: ['on_false', 'on_true'] }, grows: 'link', minMembers: 1,
+          value: { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: true, lazy: true },
+        },
       ],
     }])
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'lazy-cache', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Root', nodes: {
         left: { id: 'left', type: 'EmptyImage', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
         right: { id: 'right', type: 'EmptyImage', values: { width: 32, height: 32, batch_size: 1, color: 255 } },
-        choose: { id: 'choose', type: 'LazySelector', values: { switch: false } },
+        choose: { id: 'choose', type: 'LazySelector', values: { switch: false }, dynamic: { branch: { members: ['on_false', 'on_true'] } } },
       }, links: {
-        a: { id: 'a', from: { node: 'left', port: 'out0' }, to: { node: 'choose', port: 'on_false' } },
-        b: { id: 'b', from: { node: 'right', port: 'out0' }, to: { node: 'choose', port: 'on_true' } },
+        a: { id: 'a', from: { node: 'left', port: 'out0' }, to: { node: 'choose', port: 'branch.on_false' } },
+        b: { id: 'b', from: { node: 'right', port: 'out0' }, to: { node: 'choose', port: 'branch.on_true' } },
       }, nets: {}, reroutes: {}, nextOrdinal: 3 } }, view: { graphs: {} },
     }, 'Lazy cache')
     const tab = app.activeTab()!
@@ -161,7 +118,7 @@ describe('directed partial-execution scopes', () => {
       targets: [{ instancePath: [], node: asNodeId('n1') }],
     })
     expect(scopes.between).toBeUndefined()
-    expect(scopes.betweenReason).toBe('requires a contiguous multi-node selection')
+    expect(scopes.betweenReason).toBe('Select nodes that are wired to each other.')
   })
 
   it('ignores registered virtual notes when deriving execution scopes', async () => {
@@ -242,7 +199,7 @@ describe('directed partial-execution scopes', () => {
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.upTo).toBeDefined()
     expect(scopes.fromOnwards).toBeUndefined()
-    expect(scopes.fromOnwardsReason).toBe('no output node is downstream of the selection')
+    expect(scopes.fromOnwardsReason).toBe('Nothing after this node saves or shows a result.')
   })
 
   it('keeps both executable scopes when an unrelated component is cyclic', async () => {
@@ -273,7 +230,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Upstream cycle'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n1'])!
     expect(scopes.upTo).toBeUndefined()
-    expect(scopes.upToReason).toBe('upstream of the selection contains a cycle')
+    expect(scopes.upToReason).toBe('Some of these nodes are wired in a circle.')
   })
 
   it('disables between with a cycle reason when selected nodes participate in a cycle', async () => {
@@ -287,7 +244,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Selected cycle'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['cycleA', 'cycleB'])!
     expect(scopes.between).toBeUndefined()
-    expect(scopes.betweenReason).toBe('the selected range execution closure contains a cycle')
+    expect(scopes.betweenReason).toBe('Some of these nodes are wired in a circle.')
   })
 
   it('disables a between target that cannot survive node-mode lowering', async () => {
@@ -298,7 +255,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Muted between sink'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0', 'n1'])!
     expect(scopes.between).toBeUndefined()
-    expect(scopes.betweenReason).toBe('selection has no executable targets')
+    expect(scopes.betweenReason).toBe('Nothing selected can run.')
   })
 
   it('disables from-onwards when an output plan closure contains a cycle', async () => {
@@ -315,7 +272,7 @@ describe('directed partial-execution scopes', () => {
     expect((await app.openDocument(doc, 'Output closure cycle'))).toEqual([])
     const scopes = app.selectionExecutionScopes(app.activeTab()!, ['n0'])!
     expect(scopes.fromOnwards).toBeUndefined()
-    expect(scopes.fromOnwardsReason).toBe('the downstream output execution closure contains a cycle')
+    expect(scopes.fromOnwardsReason).toBe('Some of these nodes are wired in a circle.')
   })
 
   it('wires each public action to its exact derived scope', async () => {

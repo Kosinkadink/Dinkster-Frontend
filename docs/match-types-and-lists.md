@@ -27,7 +27,7 @@ Dinkster distinguishes fixed types, match types, and `Any` directly on canvas:
 | --- | --- |
 | Circle | Definite scalar value |
 | Diamond | Definite list value |
-| Square with an inscribed circle | Unresolved match input that accepts either a scalar or a whole list |
+| Diamond behind a smaller circle | Input that accepts either a scalar or a whole list: an unresolved match input, or any input declared with `accepts_list` whatever its matched type, including a subgraph input whose inner inputs all accept a list (on the subgraph node and in its Inputs panel) |
 | Multi-color wedges | Every accepted member of a finite union or constrained match type |
 | Solid dark ring | Standard border for fixed and match-type ports |
 | Dashed dark ring | `Any`; the port accepts independently and never determines another port |
@@ -55,8 +55,10 @@ incompatible connected constraints are reported instead of being coerced.
 
 ## List operations
 
-- **Create List** collects each supplied item as one element. A list item stays
-  nested: creating a list from `list<T>` values produces `list<list<T>>`.
+- **Create List** joins scalars and lists of one matched type into a flat
+  `list<T>`. Mixed kinds are refused, including after ComfyUI import.
+- **Create Nested List** collects each supplied item as one element. A list
+  supplied as an item stays nested.
 - **Append to List** takes `list<T>` plus an ordered variadic family of `T`
   items and appends every supplied item as one element. List-valued items stay
   nested.
@@ -78,6 +80,9 @@ selects a position with a stored integer index; negative indices count from
 the end. Connected indices, nonintegers and out-of-range positions are errors.
 A tuple crossing a region or loop remains one value, not an execution list.
 
-Workflow import retains native CreateList and GetItemFromList identities for
-both homogeneous and heterogeneous collections. Their `list<*>` envelopes
-preserve each child's concrete type; they are not positional tuples.
+Workflow import retains native CreateList and GetItemFromList identities;
+it does not turn a mixed ComfyUI CreateList into a tuple or wildcard list.
+The official `video_wan_animate2.json` template carries an IMAGE and an INT
+frame offset together through CreateList, so it cannot compile unchanged.
+This is an [intentional compatibility difference](https://github.com/Kosinkadink/comfy-vibe-station/issues/1896#issuecomment-7417356118),
+not a claim that the engine cannot transport independently typed list children.

@@ -4,10 +4,11 @@
  * Solves MatchType variables over one graph definition's ELABORATED
  * topology. Strictly advisory and strictly downstream: results color pins
  * and noodles, badge conflicts, and refine drop-target highlighting - they
- * are NEVER written back into the document or schema, and NEVER feed
- * elaboration (the anti-oscillation DAG: document -> elaboration -> solving
- * -> rendering). Conflicting links are marked, not auto-disconnected: a
- * stale document must stay loadable and fixable.
+ * are never written back into the document or authored schema, and never
+ * feed the same graph's elaboration (document -> elaboration -> solving
+ * -> rendering). Boundary derivation may project a child definition's solved
+ * outputs into its parent's schema. Conflicting links are marked, not
+ * auto-disconnected: a stale document must stay loadable and fixable.
  *
  * Semantics (matching backend V3 validation):
  * - '*' (wildcard) imposes NO constraint. It is not a type variable; it
@@ -52,25 +53,36 @@
  */
 
 import { diag, type Diagnostic } from '../diagnostics.js'
-import type { GraphDef, LinkData, NodeData } from '../format/document.js'
-import { asPortId, isPortEndpoint, type LinkId, type NodeId, type PortRef } from '../ids.js'
+import { messageName, messageParts, messagePlainText, names, type MessageName, type MessageParts } from '../message-names.js'
+import { boundaryItems, type GraphDef, type LinkData, type NodeData } from '../format/document.js'
+import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
+import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
-import { assetCoercible, atomNamesOf, coercionTargetsOf, typesCompatible } from './type-relations.js'
+import { Formula, FormulaRefused, UNKNOWN, type FormulaValue } from '../mirror/formula.js'
+import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
 import type { SchemaResolver } from './derive-boundary.js'
+import { typeHasProblemWords, typeProblemWords, typeListOwners, type TypeDisplayNames } from './type-presentation.js'
 import {
   buildGraphConnectivity,
   elabInputsOf,
-  elabKeyOf,
   elabOutputsOf,
   elaborateInterface,
   type Connectivity,
   type ElaborateOptions,
+  type ElaboratedInput,
+  type ElaboratedOutput,
+  type FormulaContext,
 } from './elaborate.js'
-import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, parseAssetTypeId, parseListTypeId, parseStreamTypeId, typeExprFromTypeId, type NodeSchema, type TypeExpr } from './model.js'
+import { effectiveWidgetDefault } from './widget-defaults.js'
+import { canonicalTypeIdOf, cardinalityOf, effectiveAbsentPolicy, inputsOf, outputsOf, parseAssetTypeId, parseListTypeId, parseStreamTypeId, scopeRowsOf, typeExprFromTypeId, type InputSpec, type NodeSchema, type NodeSelectorSpec, type TypeExpr } from './model.js'
+import { fileTapOutput } from './type-relations.js'
+
+export { typeProblemWords } from './type-presentation.js'
 
 /** Every variable occurring in `t`, including inside list/asset elements. */
 function* nestedVariablesOf(t: TypeExpr): Generator<TypeExpr & { kind: 'variable' }> {
   if (t.kind === 'variable') yield t
+  else if (t.kind === 'record' && t.templateId !== undefined) yield { kind: 'variable', templateId: t.templateId }
   else if (t.kind === 'tuple') for (const element of t.elements) yield* nestedVariablesOf(element)
   else if (t.kind === 'tuple_element' && t.element !== undefined) yield* nestedVariablesOf(t.element)
   else if (t.kind === 'list' || t.kind === 'asset' || t.kind === 'stream') yield* nestedVariablesOf(t.element)
@@ -110,6 +122,23 @@ export type EdgeVerdict = 'ok' | 'mismatch' | 'unknown'
 /** Key for a named-net sink's verdict: the net id plus sink ordinal. */
 export const netSinkKey = (netId: string, sinkIndex: number): string => `${netId}[${sinkIndex}]`
 
+/** A workflow fact or an estimate; repeated runs never make an estimate exact. */
+export type ListCountFact =
+  | { readonly kind: 'known'; readonly count: number }
+  | { readonly kind: 'estimate'; readonly count: number; readonly sources: readonly ('asset' | 'last-run')[] }
+
+/** Conflicting estimates stay unknown; workflow facts take precedence. */
+export function combineListCountFacts(facts: readonly (ListCountFact | undefined)[]): ListCountFact | undefined {
+  if (facts.length === 0 || facts.some((fact) => fact === undefined)) return undefined
+  const present = facts as readonly ListCountFact[]
+  const known = present.filter((fact) => fact.kind === 'known')
+  const candidates = known.length > 0 ? known : present
+  const first = candidates[0]!
+  if (!candidates.every((fact) => fact.count === first.count)) return undefined
+  return known.length > 0 ? first : { kind: 'estimate', count: first.count,
+    sources: [...new Set(present.flatMap((fact) => fact.kind === 'estimate' ? fact.sources : []))] }
+}
+
 export interface SolveResult {
   /** Resolution of variable `templateId` as it occurs on node `node`. */
   resolutionOf(node: NodeId, templateId: string): VarResolution
@@ -118,7 +147,25 @@ export interface SolveResult {
    * (resolved -> concrete, ambiguous -> union, otherwise the declared
    * expression). Undefined when the node/port is not elaborated.
    */
-  portTypeOf(node: NodeId, side: 'input' | 'output', elabKey: string): TypeExpr | undefined
+  portTypeOf(node: NodeId, side: 'input' | 'output', port: string, namespaceVariables?: boolean): TypeExpr | undefined
+  /** Outer shape delivered by wires, before any consumer-side list adaptation. */
+  incomingCardinalityOf(node: NodeId, port: string): 'list' | 'scalar' | 'unknown'
+  /** A retained wire does not drive an input set up for another declared kind. */
+  inputIsInactive(node: NodeId, port: string): boolean
+  /** Exact contribution to a joined list: one scalar or a list's length; absent means unknown. */
+  itemCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
+  /** Exact list length, separate from type; undefined means unknown or not a list. */
+  listCountOf(node: NodeId, side: 'input' | 'output', port: string): number | undefined
+  /** List length and provenance; estimates never become exact item counts. */
+  listCountFactOf(node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined
+  /** Selected files read by this count, including facts that are not available yet. */
+  listCountFilesOf(node: NodeId, side: 'input' | 'output', port: string): readonly string[]
+  /** Current estimates read by this count, even when they disagree. */
+  listCountEstimateReadOf(node: NodeId, side: 'input' | 'output', port: string): boolean
+  /** Type delivered by a projected input after this graph's constraints. */
+  projectedInputTypeOf(index: number): TypeExpr | undefined
+  /** Domain shared by the undriven branches of a boundary input. */
+  fanTypeOf(item: string, namespaceVariables: boolean): TypeExpr | undefined
   /** Verdicts for consumer-delivering links (structural feeds absent). */
   readonly linkVerdicts: ReadonlyMap<LinkId, EdgeVerdict>
   /** Verdicts per named-net sink, keyed by netSinkKey(). */
@@ -153,6 +200,8 @@ interface VarRecord {
   sources: EdgeSource[]
   /** Authoritative stored slot choices constraining this class. */
   slotBindings: SlotBindingSource[]
+  /** Record-bearing producer declarations cannot be rebuilt from runtime IDs. */
+  recordTypes: Map<string, TypeExpr>
 }
 
 const varKeyOf = (node: NodeId, templateId: string): string => `${node.length}:${node}${templateId}`
@@ -172,6 +221,7 @@ class VarStore {
         constrained: false,
         sources: [],
         slotBindings: [],
+        recordTypes: new Map(),
       })
       return
     }
@@ -197,11 +247,13 @@ class VarStore {
     return rec
   }
 
-  constrain(key: VarKey, atoms: readonly string[], source: EdgeSource): void {
+  constrain(key: VarKey, atoms: readonly string[], source?: EdgeSource, producer?: TypeExpr): void {
     const root = this.find(key)
     root.domain = intersect(root.domain, atoms)
     root.constrained = true
-    root.sources.push(source)
+    if (source !== undefined) root.sources.push(source)
+    const id = producer === undefined ? undefined : canonicalTypeIdOf(producer)
+    if (id !== undefined && containsRecord(producer!) && atoms.includes(id)) root.recordTypes.set(id, producer!)
   }
 
   bind(key: VarKey, atom: string, source: SlotBindingSource): void {
@@ -225,6 +277,7 @@ class VarStore {
     winner.constrained = winner.constrained || loser.constrained
     winner.sources.push(...loser.sources, source)
     winner.slotBindings.push(...loser.slotBindings)
+    for (const [name, type] of loser.recordTypes) winner.recordTypes.set(name, type)
   }
 
   roots(): IterableIterator<VarRecord> {
@@ -268,10 +321,25 @@ export interface SolveOptions extends ElaborateOptions {
   readonly resolveNode?: (node: NodeData) => NodeSchema | undefined
   /** Optional occurrence-aware connectivity used by scene projections. */
   readonly connectivityOf?: (nodeId: NodeId) => Connectivity
+  /** Resolve a list output whose producer lives inside a concrete subgraph occurrence. */
+  readonly outputListCountOf?: (node: NodeId, port: string) => number | undefined
+  /** Held metadata for a list output, never a workflow fact. */
+  readonly outputListCountEstimateOf?: (node: NodeId, port: string) => Extract<ListCountFact, { kind: 'estimate' }> | undefined
+  readonly outputListCountFilesOf?: (node: NodeId, port: string) => readonly string[]
+  readonly outputListCountEstimateReadOf?: (node: NodeId, port: string) => boolean
+  /** Leave a matched slot's choice to its caller, retaining all other constraints. */
+  readonly unboundSlot?: (node: NodeId, port: string) => boolean
+  /** A solved wall pin constrains its inner match variables without supplying a value. */
+  readonly boundaryTypes?: readonly { readonly node: NodeId; readonly port: string; readonly side: 'input' | 'output'; readonly type: TypeExpr }[]
   /** Producer types projected through a parent occurrence input. */
   readonly projectedInputs?: readonly {
     readonly type: TypeExpr
     readonly to: PortRef
+    /** Exact count from this occurrence's producer; absent means unknown. */
+    readonly itemCount?: number
+    readonly itemCountEstimate?: Extract<ListCountFact, { kind: 'estimate' }>
+    readonly countFiles?: readonly string[]
+    readonly countEstimateRead?: boolean
     readonly label?: string
     /** Shared identity for multiple edges from one projected producer node. */
     readonly variableSource?: symbol
@@ -293,32 +361,70 @@ export function solveGraphTypes(
   resolve: SchemaResolver,
   options: SolveOptions = {},
 ): SolveResult {
+  const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
+  const sameNameRefusal = (expected: TypeExpr, actual: TypeExpr): string | undefined => {
+    const expectedIds = atomNamesOf(expected)
+    const actualIds = atomNamesOf(actual)
+    if (!expectedIds?.length || !actualIds?.length || words(expected, 'name') !== words(actual, 'name')) return undefined
+    const owners = typeListOwners([...expectedIds, ...actualIds], resolve.typeDisplayNames)
+    if (owners.size === 0) return undefined
+    const describe = (ids: readonly string[]) => ids.map((id) => `${words(typeExprFromTypeId(id))}${owners.has(id) ? ` from ${owners.get(id)}` : ''}`).join(' or ')
+    return `Expected ${describe(expectedIds)}; got ${describe(actualIds)}.`
+  }
+  const typeDescription = (...types: readonly TypeExpr[]): string =>
+    [...new Set(types.flatMap((type) => atomNamesOf(type) ?? []))].join(', ')
   const diagnostics: Diagnostic[] = []
   const linkVerdicts = new Map<LinkId, EdgeVerdict>()
   const netSinkVerdicts = new Map<string, EdgeVerdict>()
   const vars = new VarStore()
+  const typeAcceptance = resolve.typeAcceptance?.()
 
-  // -- 1. Elaborate every resolvable node once; index port types by elabKey.
+  // -- 1. Elaborate every resolvable node once; index port types by flattened id.
   // Absence metadata rides along: which outputs may deliberately emit no
   // value, and which inputs declare on_absent='fail' - the edge walk below
   // warns where they meet (legal, but worth surfacing: solve.maybeAbsent).
   const connectivityOf = options.connectivityOf ?? buildGraphConnectivity(def)
   const portTypes = new Map<NodeId, PortTypes>()
+  const declaredPortTypes = new Map<NodeId, PortTypes>()
+  const unselectedChoices = new Set<VarKey>()
   const specializedSlots: {
     node: NodeId
     ref: PortRef
     selectedType: TypeExpr
+    variants: readonly { readonly key: string; readonly type: TypeExpr }[]
   }[] = []
+  const inactiveInputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
   const wholeListInputs = new Map<NodeId, Set<string>>()
+  const inputLabels = new Map<NodeId, Map<string, string>>()
+  const fileRows = new Map<NodeId, Map<string, InputSpec>>()
+  const outputLabels = new Map<NodeId, Map<string, string>>()
+  const dormantInputs = new Map<NodeId, (port: string) => boolean>()
+  const schemas = new Map<NodeId, NodeSchema>()
+  const countInputs = new Map<NodeId, ReadonlyMap<string, ElaboratedInput>>()
+  const countOutputs = new Map<NodeId, ReadonlyMap<string, ElaboratedOutput>>()
+  const countPaths = new Map<NodeId, NonNullable<ReturnType<typeof elaborateInterface>['countPathConditions']>>()
+  const nodeTitles = new Map<NodeId, string>()
+  const knownOutputs = new Map<NodeId, Set<string>>()
+  const selectors = new Map<NodeId, NodeSelectorSpec>()
   for (const node of Object.values(def.nodes) as NodeData[]) {
     options.onWork?.('node')
     const schema = options.resolveNode === undefined
       ? resolve(node.type)
       : options.resolveNode(node)
     if (!schema) continue // structural validators own "unresolvable type"
+    schemas.set(node.id, schema)
+    nodeTitles.set(node.id, node.title ?? schema.displayName)
     const e = elaborateInterface(schema, node, connectivityOf(node.id), options)
+    if (e.countPathConditions !== undefined) countPaths.set(node.id, e.countPathConditions)
+    countInputs.set(node.id, new Map([...elabInputsOf(e)].filter(item => item.apiName !== undefined && item.kept === undefined).map(item => [item.address.port, item])))
+    countOutputs.set(node.id, new Map([...elabOutputsOf(e)].filter(item => item.wireable !== false && item.kept === undefined).map(item => [item.address.port, item])))
+    dormantInputs.set(node.id, (port) => {
+      if (elabInputsOf(e).some((item) => item.address.port === port && item.apiName !== undefined)) return false
+      const census = elaborateInterface(schema, node, connectivityOf(node.id), { ...options, includeDormant: true, inputPort: port, inputContext: e })
+      return elabInputsOf(census).some((item) => item.address.port === port && item.inactiveOption === true)
+    })
     const inputs = new Map<string, TypeExpr>()
     const outputs = new Map<string, TypeExpr>()
     const slotBindings: {
@@ -326,32 +432,46 @@ export function solveGraphTypes(
       readonly type: TypeExpr
       readonly source: SlotBindingSource
     }[] = []
+    const labels = new Map<string, string>()
+    inputLabels.set(node.id, labels)
+    if (schema.selector !== undefined) selectors.set(node.id, schema.selector)
     for (const item of elabInputsOf(e)) {
       options.onWork?.('port')
-      const key = elabKeyOf(item.address)
+      const key = item.address.port
       inputs.set(key, item.spec.type)
+      if (item.spec.fileReader !== undefined) {
+        let rows = fileRows.get(node.id)
+        if (!rows) fileRows.set(node.id, (rows = new Map()))
+        rows.set(key, item.spec)
+      }
+      labels.set(key, item.spec.displayName ?? item.spec.id)
       if (item.spec.acceptsList) {
         let set = wholeListInputs.get(node.id)
         if (!set) wholeListInputs.set(node.id, (set = new Set()))
         set.add(key)
       }
-      if (item.origin.kind === 'slot' && item.origin.selected !== undefined) {
-        const selected = item.origin.selected
-        const variant = item.origin.variants?.find(
+      const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
+      if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
+          item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
+        unselectedChoices.add(varKeyOf(node.id, item.origin.typeTemplateId))
+        inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
+      } else if (selectedSlot?.selected !== undefined) {
+        const selected = selectedSlot.selected
+        const variant = selectedSlot.variants?.find(
           (candidate) => candidate.key === selected,
         )
         if (variant) {
           const ref = {
             node: node.id,
             port: asPortId(item.address.port),
-            ...(item.address.members ? { members: item.address.members } : {}),
           }
           specializedSlots.push({
             node: node.id,
             ref,
             selectedType: variant.type,
+            variants: selectedSlot.variants!,
           })
-          if (item.origin.typeTemplateId !== undefined) {
+          if (item.origin.kind === 'slot' && item.origin.typeTemplateId !== undefined) {
             slotBindings.push({
               templateId: item.origin.typeTemplateId,
               type: variant.type,
@@ -368,8 +488,16 @@ export function solveGraphTypes(
     }
     for (const item of elabOutputsOf(e)) {
       options.onWork?.('port')
-      const key = elabKeyOf(item.address)
+      const key = item.address.port
       outputs.set(key, item.spec.type)
+      let labels = outputLabels.get(node.id)
+      if (!labels) outputLabels.set(node.id, (labels = new Map()))
+      labels.set(key, item.spec.displayName ?? item.spec.id)
+      if (item.spec.knownValue !== undefined) {
+        let set = knownOutputs.get(node.id)
+        if (!set) knownOutputs.set(node.id, (set = new Set()))
+        set.add(key)
+      }
       if (item.spec.optional) {
         let set = optionalOutputs.get(node.id)
         if (!set) optionalOutputs.set(node.id, (set = new Set()))
@@ -394,6 +522,7 @@ export function solveGraphTypes(
       const typeId = canonicalTypeIdOf(binding.type)
       if (typeId !== undefined) vars.bind(key, typeId, binding.source)
     }
+    declaredPortTypes.set(node.id, { inputs: new Map(inputs), outputs: new Map(outputs) })
     if (slotBindings.length > 0) {
       const bindings = new Map(slotBindings.map(({ templateId, type }) => [templateId, type]))
       for (const [key, type] of inputs) inputs.set(key, substituteTypeBindings(type, bindings))
@@ -402,32 +531,107 @@ export function solveGraphTypes(
     portTypes.set(node.id, { inputs, outputs })
   }
 
+  const rowLabel = (ref: PortRef, side: 'input' | 'output'): string | undefined => {
+    const label = (side === 'input' ? inputLabels : outputLabels).get(ref.node)?.get(ref.port)
+    if (label !== undefined) return label
+    const schema = schemas.get(ref.node)
+    const spec = schema === undefined ? undefined : (side === 'input' ? inputsOf(schema) : outputsOf(schema)).find((row) => row.id === ref.port)
+    return spec?.displayName
+  }
+  /** A row as its chip, typed by its pin; a row the node no longer draws keeps its stored name. */
+  const rowName = (ref: PortRef, side: 'input' | 'output', label = rowLabel(ref, side)): MessageName | string => {
+    if (label === undefined) return `a connected ${side}`
+    const type = portTypes.get(ref.node)?.[side === 'input' ? 'inputs' : 'outputs'].get(ref.port)
+    return messageName(side, label, type === undefined ? undefined : canonicalTypeIdOf(type))
+  }
+  const capitalized = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1)
+  const nodeName = (node: NodeId): MessageName | string => {
+    const title = nodeTitles.get(node)
+    return title === undefined ? 'the connected node' : messageName('node', title)
+  }
+  const sourceName = (ref: PortRef, side: 'input' | 'output' = 'output'): MessageParts =>
+    (side === 'output' ? outputLabels : inputLabels).get(ref.node)?.size === 1
+      ? messageParts(nodeName(ref.node))
+      : names`${rowName(ref, side)} of ${nodeName(ref.node)}`
+  /**
+   * "Input needs X, but producer sends Y", or without the types when either
+   * has no words but its canonical id: the rows' pin colors still differ.
+   */
+  const needsButSends = (
+    to: PortRef, producer: MessageParts, toType: TypeExpr, fromType: TypeExpr,
+    toForm?: 'value' | 'one', fromForm?: 'value' | 'one',
+  ): MessageParts => typeHasProblemWords(toType, resolve.typeDisplayNames) && typeHasProblemWords(fromType, resolve.typeDisplayNames)
+    ? names`${rowName(to, 'input')} needs ${words(toType, toForm)}, but ${producer} sends ${words(fromType, fromForm)}.`
+    : names`${rowName(to, 'input')} cannot take ${producer}.`
+  const problem = (
+    severity: Diagnostic['severity'], code: string, ref: PortRef, side: 'input' | 'output',
+    nodeMessage: string | MessageParts, rest: Pick<Diagnostic, 'accessibleDescription' | 'anchor' | 'data'> = {},
+  ): Diagnostic => {
+    const parts = messageParts(nodeMessage)
+    const title = nodeTitles.get(ref.node)
+    const full = messageParts(title === undefined ? 'Node' : messageName('node', title), ': ', parts)
+    return diag(severity, 'schema', code, messagePlainText(full), {
+      ...rest,
+      messageParts: full,
+      anchor: { ...rest.anchor, port: ref },
+      refs: [{ graphId: def.id, nodeId: ref.node, portId: ref.port, direction: side }],
+      data: { ...rest.data, nodeMessage: messagePlainText(parts), nodeMessageParts: parts },
+    })
+  }
+
   const typeAt = (ref: PortRef, side: 'input' | 'output'): TypeExpr | undefined => {
     const entry = portTypes.get(ref.node)
     if (!entry) return undefined
-    const key = elabKeyOf({ port: ref.port, ...(ref.members !== undefined ? { members: ref.members } : {}) })
+    const key = ref.port
     return (side === 'input' ? entry.inputs : entry.outputs).get(key)
   }
 
-  const substitute = (type: TypeExpr, node: NodeId): TypeExpr => {
-    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node)) }
+  const outward: { key: VarKey; atoms: readonly string[]; type: TypeExpr }[] = []
+  const constrainBoundary = (node: NodeId, inner: TypeExpr | undefined, outer: TypeExpr): void => {
+    if (inner?.kind === 'variable') {
+      const key = varKeyOf(node, inner.templateId)
+      const atoms = atomNamesOf(outer)
+      if (atoms !== undefined && vars.resolutionOf(key).kind !== 'resolved') outward.push({ key, atoms, type: outer })
+    } else if ((inner?.kind === 'list' || inner?.kind === 'asset' || inner?.kind === 'stream') && inner.kind === outer.kind) {
+      constrainBoundary(node, inner.element, outer.element)
+    } else if (inner?.kind === 'tuple' && outer.kind === 'tuple' && inner.elements.length === outer.elements.length) {
+      inner.elements.forEach((element, i) => constrainBoundary(node, element, outer.elements[i]!))
+    }
+  }
+  const substitute = (type: TypeExpr, node: NodeId, variableKeys?: ReadonlyMap<string, VarKey>, namespaceVariables = false): TypeExpr => {
+    if (namespaceVariables && type.kind === 'record' && type.templateId !== undefined) return { ...type, templateId: `${node}:${type.templateId}` }
+    if (type.kind === 'tuple') return { ...type, elements: type.elements.map((element) => substitute(element, node, variableKeys, namespaceVariables)) }
     if (type.kind === 'tuple_element' && type.element !== undefined) {
-      const element = substitute(type.element, node)
+      const element = substitute(type.element, node, variableKeys, namespaceVariables)
       if (element.kind === 'tuple' && typeof type.index === 'number') {
         return element.elements[type.index < 0 ? element.elements.length + type.index : type.index] ?? { ...type, element }
       }
       return { ...type, element }
     }
-    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node) }
+    if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') return { ...type, element: substitute(type.element, node, variableKeys, namespaceVariables) }
     if (type.kind !== 'variable') return type
-    const resolution = vars.resolutionOf(varKeyOf(node, type.templateId))
-    if (resolution.kind === 'resolved') return resolution.name === '*' ? { kind: 'wildcard' } : typeExprFromTypeId(resolution.name)
+    const key = variableKeys === undefined ? varKeyOf(node, type.templateId) : variableKeys.get(type.templateId)
+    if (key === undefined) return type
+    const resolution = vars.resolutionOf(key)
+    if (resolution.kind === 'resolved') return vars.find(key).recordTypes.get(resolution.name) ?? (resolution.name === '*' ? { kind: 'wildcard' } : typeExprFromTypeId(resolution.name))
+    if (namespaceVariables) {
+      const { owner, domain, recordTypes } = vars.find(key)
+      const templateId = owner.kind === 'node' ? `${owner.node}:${owner.templateId}` : `${owner.to.node}:${owner.to.port}`
+      return { ...type, templateId, ...(domain?.size ? { allowedTypes: [...domain].map((name) => recordTypes.get(name) ?? typeExprFromTypeId(name)) } : {}) }
+    }
     if (resolution.kind === 'ambiguous') return { kind: 'union', names: resolution.names }
+    if ((variableKeys !== undefined || unselectedChoices.has(key)) && resolution.kind === 'unconstrained') {
+      const root = vars.find(key)
+      if (root.domain !== undefined) {
+        return { ...type, allowedTypes: [...root.domain].map((name) => root.recordTypes.get(name) ?? typeExprFromTypeId(name)) }
+      }
+    }
     return type
   }
   const dependentEdges: { fromType: TypeExpr; toType: TypeExpr; from: PortRef; to: PortRef; source: EdgeSource; signature?: string }[] = []
   const hasTuple = (type: TypeExpr): boolean => type.kind === 'tuple' || type.kind === 'tuple_element' ||
     ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && hasTuple(type.element))
+  const hasVariable = (type: TypeExpr): boolean => [...nestedVariablesOf(type)].length > 0
 
   // -- 2. Process type-carrying edges.
   //
@@ -447,18 +651,48 @@ export function solveGraphTypes(
     }
   }
 
-  const admittedInputType = (
+  // Types fed INTO a variable input, kept per node apart from the class
+  // domain. The engine binds each node from its own inputs and refuses the
+  // run when they disagree; a class conflict that comes only from an
+  // allowlist, a stored slot choice or a downstream input stays a warning.
+  interface Feed {
+    readonly key: VarKey
+    readonly to: PortRef
+    readonly source: EdgeSource
+    /** The atoms a concrete producer brings, or the variable a generic producer passes on. */
+    readonly atoms?: readonly string[]
+    readonly from?: VarKey
+  }
+  const feeds: Feed[] = []
+  type TypeEdge = { from: PortRef; to: PortRef; fromType: TypeExpr; toType: TypeExpr; fromSide: 'input' | 'output'; source: EdgeSource }
+  const typeEdges = new Map<string, TypeEdge[]>()
+  const rememberEdge = (edge: TypeEdge): void => {
+    const key = sourceKey(edge.source)
+    let edges = typeEdges.get(key)
+    if (!edges) typeEdges.set(key, (edges = []))
+    edges.push(edge)
+  }
+  /** Links whose consumer sees several possible producers (selector candidates). */
+  const branchingLinks = new Set<LinkId>()
+
+  const admittedTypeAt = (
     from: TypeExpr | undefined,
     to: PortRef,
     type: TypeExpr | undefined,
   ): TypeExpr | undefined =>
-    type !== undefined &&
-    type.kind !== 'list' &&
-    from !== undefined &&
-    cardinalityOf(from) === 'list' &&
-    wholeListInputs.get(to.node)?.has(elabKeyOf(to))
-      ? { kind: 'list', element: type }
+    type !== undefined && from !== undefined
+      ? admittedInputType(type, wholeListInputs.get(to.node)?.has(to.port) === true, cardinalityOf(from))
       : type
+
+  const retainInactiveInput = (fromType: TypeExpr | undefined, to: PortRef): boolean => {
+    const slot = specializedSlots.find((slot) => slot.node === to.node && slot.ref.port === to.port)
+    if (dormantInputs.get(to.node)?.(to.port) || slot !== undefined && fromType !== undefined &&
+        !typesCompatible(fromType, slot.selectedType) && slot.variants.some((variant) => typesCompatible(fromType, variant.type))) {
+      inactiveInputs.add(JSON.stringify([to.node, to.port]))
+      return true
+    }
+    return false
+  }
 
   const constrain = (
     from: PortRef,
@@ -466,9 +700,15 @@ export function solveGraphTypes(
     source: EdgeSource,
     fromSide: 'input' | 'output' = 'output',
   ): void => {
-    const fromType = typeAt(from, fromSide)
-    const toType = admittedInputType(fromType, to, typeAt(to, 'input'))
-    if (fromType !== undefined && toType !== undefined && hasTuple(fromType))
+    const fileRow = fromSide === 'input' ? fileRows.get(from.node)?.get(from.port) : undefined
+    const fromType = fileRow === undefined ? typeAt(from, fromSide)
+      : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)
+    const toType = admittedTypeAt(fromType, to, typeAt(to, 'input'))
+    if (retainInactiveInput(fromType, to)) {
+      setVerdict(source, 'ok')
+      return
+    }
+    if (fromType !== undefined && toType !== undefined && (hasTuple(fromType) || hasVariable(fromType)))
       dependentEdges.push({ fromType, toType, from, to, source })
     if (fromType === undefined || toType === undefined) {
       setVerdict(source, 'unknown')
@@ -477,7 +717,7 @@ export function solveGraphTypes(
         // The node elaborated but this port does not currently exist
         // (inactive branch, removed member, renamed schema port).
         diagnostics.push(
-          diag('info', 'schema', 'solve.portMissing', `${missing.node}.${elabKeyOf(missing)}: connected port is unavailable`, {
+          problem(fromType !== undefined && !dormantInputs.get(missing.node)?.(missing.port) ? 'error' : 'warning', 'solve.portMissing', missing, fromType === undefined ? fromSide : 'input', names`It no longer has ${rowName(missing, fromType === undefined ? fromSide : 'input', missing.port)}. A wire is still connected to it.`, {
             anchor: source.kind === 'link' ? { link: source.id, port: missing } : { port: missing },
           }),
         )
@@ -489,16 +729,21 @@ export function solveGraphTypes(
     // fail-policy input is LEGAL - the type verdict is untouched - but worth
     // surfacing before the run fails at runtime. Keyed to the traced REAL
     // producer, so the warning survives reroute chains.
-    const fromKey = elabKeyOf({ port: from.port, ...(from.members !== undefined ? { members: from.members } : {}) })
-    const toKey = elabKeyOf({ port: to.port, ...(to.members !== undefined ? { members: to.members } : {}) })
+    const fromKey = from.port
+    const toKey = to.port
     if (fromSide === 'output' && optionalOutputs.get(from.node)?.has(fromKey) && failInputs.get(to.node)?.has(toKey)) {
       diagnostics.push(
-        diag('warning', 'schema', 'solve.maybeAbsent', `${to.node}.${to.port}: required value comes from optional output ${from.node}.${from.port}`, {
+        problem('warning', 'solve.maybeAbsent', to, 'input', names`${rowName(to, 'input')} needs a value, but ${sourceName(from, fromSide)} may send nothing.`, {
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
         }),
       )
     }
 
+    rememberEdge({ from, to, fromType, toType, fromSide, source })
+    // Runtime types flow from inputs to outputs. A destination accepting a
+    // counterpart must not rename the producer's generic output upstream.
+    if (hasVariable(fromType) && (typeAcceptance !== undefined || wholeListInputs.get(to.node)?.has(to.port) ||
+      toType.kind === 'list' && toType.element.kind === 'wildcard')) return
     unify(fromType, toType, from, to, source)
   }
 
@@ -534,15 +779,67 @@ export function solveGraphTypes(
     fromVariableKeys?: ReadonlyMap<string, VarKey>,
   ): void => {
     options.onWork?.('constraint')
+    const origin = typeEdges.get(sourceKey(source))?.find((edge) => edge.from.node === from.node && edge.from.port === from.port)
+    const producer = source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(from, origin?.fromSide)
+    const recordProblem = recordConnectionProblem(fromType, toType)
+    const recordMessage = recordProblem === undefined ? undefined
+      : recordProblem.fields.length === 0 && (fromType.kind === 'record' || toType.kind === 'record')
+        ? `Expected ${words(recordProblem.expected)}; got ${words(recordProblem.actual!)}.`
+      : names`${rowName(to, 'input')} needs ${words(recordProblem.expected)}${recordProblem.fields.length === 0 ? ''
+        : ` in its field ${recordProblem.fields.map((field) => field.displayName || capitalized(field.name.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' '))).join(' in field ')}`}, but ${producer} sends ${recordProblem.actual === undefined ? 'nothing' : words(recordProblem.actual)}.`
+    // Consult the whole runtime type before peeling any constructor. An
+    // atom counterpart does not imply list/asset/tuple equivalence.
+    const accepted = allowCoercion && typeAcceptance !== undefined
+      ? catalogTypesCompatible(fromType, toType, typeAcceptance) : undefined
+    if (accepted !== undefined) {
+      setVerdict(source, accepted ? 'ok' : 'mismatch')
+      const cf = cardinalityOf(fromType)
+      const ct = cardinalityOf(toType)
+      const code = cf === 'list' && ct === 'scalar' ? 'solve.listIntoScalar'
+        : cf === 'scalar' && ct === 'list' ? 'solve.scalarIntoList' : 'solve.linkMismatch'
+      if (!accepted) diagnostics.push(
+        problem('error', code, to, 'input', (recordProblem?.fields.length ? recordMessage : undefined) ?? sameNameRefusal(origin?.toType ?? toType, fromType) ?? needsButSends(to, producer, origin?.toType ?? toType, fromType), {
+          accessibleDescription: typeDescription(origin?.toType ?? toType, fromType),
+          anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+          data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input') ?? 'a connected input'), senderName: messagePlainText(producer) },
+        }),
+      )
+      if (accepted && (containsRecord(fromType) || containsRecord(toType))) {
+        // Keep record fields and producer bindings, not just their atom names.
+        unify(fromType, toType, from, to, source, false, fromVariableKeys)
+      } else if (accepted && hasVariable(toType)) {
+        const admitted = (atomNamesOf(fromType) ?? []).flatMap((atom) => catalogAdmittedTypeIds(atom, toType, typeAcceptance!))
+        if (admitted.length > 0) unify(admitted.length === 1 ? typeExprFromTypeId(admitted[0]!) : { kind: 'union', names: admitted }, toType, from, to, source, false, fromVariableKeys)
+      }
+      return
+    }
     if (fromType.kind === 'wildcard' || toType.kind === 'wildcard') {
       setVerdict(source, 'ok') // no constraint, no capture
       return
     }
 
+    if (fromType.kind !== 'variable' && toType.kind !== 'variable' && cardinalityOf(fromType) === cardinalityOf(toType)) {
+      if (recordProblem !== undefined && !(allowCoercion && assetCoercible(fromType, toType))) {
+        setVerdict(source, 'mismatch')
+        diagnostics.push(problem('warning', 'solve.recordMismatch', to, 'input', recordMessage!, {
+          anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+        }))
+        return
+      }
+      if (fromType.kind === 'record' && toType.kind === 'record') {
+        if (toType.templateId !== undefined) {
+          // The constraint checks a subset, but Change passes the whole producer record on.
+          vars.constrain(varKeyOf(to.node, toType.templateId), [fromType.name], source, fromType)
+        }
+        setVerdict(source, 'ok')
+        return
+      }
+    }
+
     if (fromType.kind === 'tuple' && toType.kind === 'tuple') {
       if (fromType.elements.length !== toType.elements.length) {
         setVerdict(source, 'mismatch')
-        diagnostics.push(diag('warning', 'schema', 'solve.tupleArity', 'Tuple positions must have the same length.', { anchor: { port: to } }))
+        diagnostics.push(problem('warning', 'solve.tupleArity', to, 'input', names`${rowName(to, 'input')} needs a group of ${toType.elements.length} values, but ${producer} sends a group of ${fromType.elements.length}.`, { anchor: { ...(source.kind === 'link' ? { link: source.id } : {}) } }))
       } else {
         fromType.elements.forEach((element, index) => unify(element, toType.elements[index]!, from, to, source, allowCoercion, fromVariableKeys))
       }
@@ -579,13 +876,12 @@ export function solveGraphTypes(
         }
       }
       setVerdict(source, 'mismatch')
-      const [code, msg] =
-        cf === 'list'
-          ? ['solve.listIntoScalar', `expects one value but is driven by a list; apply the node per element with a Map region, reduce the list, or pick one element explicitly`]
-          : ['solve.scalarIntoList', `expects a list but is driven by one value; collect values into a list explicitly`]
+      const code = cf === 'list' ? 'solve.listIntoScalar' : 'solve.scalarIntoList'
       diagnostics.push(
-        diag('error', 'schema', code, `[${def.id}] ${sourceLabel(source)}: input '${to.port}' on node '${to.node}' ${msg}`, {
+        problem('error', code, to, 'input', needsButSends(to, producer, toType, fromType, ct === 'list' ? 'value' : 'one', cf === 'list' ? 'value' : 'one'), {
+          accessibleDescription: typeDescription(toType, fromType),
           anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+          data: { sourceNode: from.node, sourcePort: from.port, inputName: capitalized(rowLabel(to, 'input') ?? 'a connected input'), senderName: messagePlainText(producer) },
         }),
       )
       return
@@ -596,9 +892,17 @@ export function solveGraphTypes(
       : undefined
     const toVar = toType.kind === 'variable' ? varKeyOf(to.node, toType.templateId) : undefined
 
+    // A structural consumer does not rename a generic producer's record.
+    // Recheck its complete producer declaration once input bindings resolve.
+    if (fromVar !== undefined && containsRecord(toType)) {
+      setVerdict(source, 'ok')
+      return
+    }
+
     if (fromVar !== undefined && toVar !== undefined) {
       if (source.kind === 'projectedInput' && fromVariableKeys !== undefined) vars.merge(toVar, fromVar, source)
       else vars.merge(fromVar, toVar, source)
+      feeds.push({ key: toVar, to, source, from: fromVar })
       setVerdict(source, 'ok') // downgraded to 'mismatch' if the class conflicts
       return
     }
@@ -625,7 +929,11 @@ export function solveGraphTypes(
           if (coerced.some((n) => declared.includes(n))) atoms = coerced
         }
       }
-      vars.constrain(varKey, atoms, source)
+      vars.constrain(varKey, atoms, source, toVar === undefined ? undefined : fromType)
+      // A type outside the variable's allowlist is an ordinary mismatch: a
+      // registered type equivalence may still admit it on the server.
+      const allowed = toVar === undefined ? undefined : atomNamesOf(toType)
+      if (toVar !== undefined && (allowed === undefined || atoms.some((n) => allowed.includes(n)))) feeds.push({ key: toVar, to, source, atoms })
       setVerdict(source, 'ok') // downgraded on conflict
       return
     }
@@ -639,7 +947,9 @@ export function solveGraphTypes(
     if (fromType.kind === toType.kind && (fromType.kind === 'list' || fromType.kind === 'asset' || fromType.kind === 'stream')) {
       const a = atomNamesOf(fromType)
       const b = atomNamesOf(toType)
-      if (a === undefined || b === undefined) {
+      if (a === undefined || b === undefined || containsRecord(fromType) || containsRecord(toType) ||
+        toType.kind === 'list' && toType.element.kind === 'wildcard' ||
+        typeAcceptance !== undefined && (hasVariable(fromType) || hasVariable(toType))) {
         // Shared-constructor peel is free: the coercion budget is inherited
         // (that is the elementwise lift when a list element then decodes).
         // A closed heterogeneous list binds its runtime element marker, not
@@ -660,7 +970,7 @@ export function solveGraphTypes(
       const structuredIsFrom = fromType.kind === 'list' || fromType.kind === 'asset' || fromType.kind === 'stream'
       const structured = (structuredIsFrom ? fromType : toType) as TypeExpr & { kind: 'list' | 'asset' | 'stream' }
       const other = structuredIsFrom ? toType : fromType
-      if (atomNamesOf(structured) === undefined) {
+      if (atomNamesOf(structured) === undefined || typeAcceptance !== undefined && hasVariable(structured)) {
         const parse = structured.kind === 'list' ? parseListTypeId : structured.kind === 'asset' ? parseAssetTypeId : parseStreamTypeId
         const elems = (atomNamesOf(other) ?? []).map(parse).filter((n): n is string => n !== undefined)
         if (elems.length === 0) {
@@ -676,8 +986,10 @@ export function solveGraphTypes(
           // Mixed-cardinality union with no matching members left: mismatch.
           setVerdict(source, 'mismatch')
           diagnostics.push(
-            diag('warning', 'schema', 'solve.linkMismatch', `${to.node}.${to.port}: no ${structured.kind}-typed candidate matches this input`, {
+            problem('warning', 'solve.linkMismatch', to, 'input', needsButSends(to, producer, origin?.toType ?? toType, origin?.fromType ?? fromType), {
+              accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
               anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+              data: { sourceNode: from.node, sourcePort: from.port },
             }),
           )
           return
@@ -700,22 +1012,28 @@ export function solveGraphTypes(
     }
     setVerdict(source, 'mismatch')
     diagnostics.push(
-      diag('warning', 'schema', 'solve.linkMismatch', `${to.node}.${to.port}: ${a.join(',')} cannot feed ${b.join(',')}`, {
+      problem('warning', 'solve.linkMismatch', to, 'input', sameNameRefusal(origin?.toType ?? toType, origin?.fromType ?? fromType) ?? needsButSends(to, producer, origin?.toType ?? toType, origin?.fromType ?? fromType), {
+        accessibleDescription: typeDescription(origin?.toType ?? toType, origin?.fromType ?? fromType),
         anchor: source.kind === 'link' ? { link: source.id, port: to } : { port: to },
+        data: { sourceNode: from.node, sourcePort: from.port },
       }),
     )
   }
 
-  const rerouteIndex = buildRerouteIndex(def)
+  const rawIndex = buildRerouteIndex(def)
+  const rerouteIndex = { ...rawIndex, inputDriverOf: new Map(rawIndex.inputDriverOf), netSourceOf: new Map(rawIndex.netSourceOf) }
+  // A media file tap selects a reader output even when the row has a driver.
+  for (const [node, rows] of fileRows) for (const port of rows.keys()) {
+    const key = portRefKey({ node, port: asPortId(port) })
+    rerouteIndex.inputDriverOf.delete(key)
+    rerouteIndex.netSourceOf.delete(key)
+  }
   for (const link of Object.values(def.links) as LinkData[]) {
-    if (!isPortEndpoint(link.to)) continue // structural feed into a reroute/selector
-    // A consumer fed by a selector OUTPUT constrains against EVERY candidate
-    // branch's producer - policy can change at any moment, so editing-time
-    // compatibility must hold for all of them (a selector is a type-agnostic
-    // passthrough, never a type variable). Non-selector chains yield exactly
-    // one trace, preserving prior behavior. Value sources carry values, not
-    // types; undriven/cyclic branches constrain nothing.
-    for (const trace of traceEndpointAll(def, link.from, rerouteIndex)) {
+    if (!isPortEndpoint(link.to)) continue // structural feed into a reroute
+    // Undriven and cyclic chains constrain nothing.
+    const traces = [...traceEndpointAll(def, link.from, rerouteIndex)]
+    if (traces.length > 1) branchingLinks.add(link.id)
+    for (const trace of traces) {
       if (trace.kind === 'output') {
         constrain(trace.ref, link.to, { kind: 'link', id: link.id })
       } else if (trace.kind === 'tapValue') {
@@ -733,9 +1051,26 @@ export function solveGraphTypes(
       constrain(net.source, sink, { kind: 'net', id: net.id, sinkIndex: i })
     })
   }
+  // Undriven sinks of a shared input accept the same future value. Sinks
+  // with an effective driver already participate through that real edge.
+  const projections = [...(options.projectedInputs ?? [])]
+  const fans = new Map<string, number>()
+  for (const item of boundaryItems(def.boundary, 'inputs')) {
+    if (item.binds.kind !== 'port' || !item.alsoBinds?.length) continue
+    const variableSource = Symbol(item.id)
+    for (const binding of [item.binds, ...item.alsoBinds]) {
+      if (binding.kind !== 'port' || connectivityOf(binding.node).isInputConnected(binding.port)) continue
+      const to = { node: binding.node, port: asPortId(binding.port) }
+      if (typeAt(to, 'input') === undefined) continue
+      fans.set(item.id, projections.length)
+      projections.push({ to, type: { kind: 'variable', templateId: item.id }, variableSource })
+    }
+  }
   const projectedVariablesBySource = new Map<symbol, Map<string, VarKey>>()
-  for (const [index, projected] of (options.projectedInputs ?? []).entries()) {
-    const toType = admittedInputType(
+  const projectedVariablesByIndex = new Map<number, Map<string, VarKey>>()
+  for (const [index, projected] of projections.entries()) {
+    if (retainInactiveInput(projected.type, projected.to)) continue
+    const toType = admittedTypeAt(
       projected.type,
       projected.to,
       typeAt(projected.to, 'input'),
@@ -743,7 +1078,7 @@ export function solveGraphTypes(
     if (toType === undefined) {
       if (portTypes.has(projected.to.node)) {
         diagnostics.push(
-          diag('info', 'schema', 'solve.portMissing', `${projected.to.node}.${elabKeyOf(projected.to)}: connected port is unavailable`, {
+          problem(dormantInputs.get(projected.to.node)?.(projected.to.port) ? 'warning' : 'error', 'solve.portMissing', projected.to, 'input', names`It no longer has ${rowName(projected.to, 'input', projected.to.port)}. A wire is still connected to it.`, {
             anchor: { port: projected.to },
           }),
         )
@@ -758,6 +1093,7 @@ export function solveGraphTypes(
       projectedVariableKeys = projectedVariablesBySource.get(projected.variableSource) ?? new Map()
       projectedVariablesBySource.set(projected.variableSource, projectedVariableKeys)
     }
+    projectedVariablesByIndex.set(index, projectedVariableKeys)
     for (const variable of nestedVariablesOf(projected.type)) {
       let key = projectedVariableKeys.get(variable.templateId)
       if (key === undefined) {
@@ -766,52 +1102,229 @@ export function solveGraphTypes(
       }
       vars.ensure(key, variable, { kind: 'projected', to: projected.to, templateId: variable.templateId })
     }
-    unify(projected.type, toType, externalRef, projected.to, {
+    const source: EdgeSource = {
       kind: 'projectedInput',
       index,
       to: projected.to,
       ...(projected.label === undefined ? {} : { label: projected.label }),
-    }, true, projectedVariableKeys)
+    }
+    rememberEdge({ from: externalRef, to: projected.to, fromType: projected.type, toType, fromSide: 'input', source })
+    unify(projected.type, toType, externalRef, projected.to, source, true, projectedVariableKeys)
   }
 
-  // Tuple construction and projection depend on upstream bindings, not edge order.
-  // Each pass propagates at least one closed product along the dependency chain.
+  // Products and generic outputs depend on upstream bindings, not edge order.
+  // Each pass propagates at least one closed type along the dependency chain.
   for (let pass = 0; pass <= dependentEdges.length; pass++) {
     let changed = false
     for (const edge of dependentEdges) {
-      const resolved = substitute(edge.fromType, edge.from.node)
-      if (atomNamesOf(resolved) === undefined) continue
+      let resolved = substitute(edge.fromType, edge.from.node)
+      const atoms = atomNamesOf(resolved)
+      if (atoms === undefined) continue
+      if (typeAcceptance !== undefined && hasVariable(resolved)) {
+        resolved = atoms.length === 1 ? typeExprFromTypeId(atoms[0]!) : { kind: 'union', names: atoms }
+      }
       const signature = JSON.stringify(resolved)
       if (edge.signature === signature) continue
       edge.signature = signature
       changed = true
-      unify(resolved, edge.toType, edge.from, edge.to, edge.source)
+      unify(resolved, admittedTypeAt(resolved, edge.to, edge.toType)!, edge.from, edge.to, edge.source)
     }
     if (!changed) break
   }
+  // Unfed generic sources can still infer a display type from their consumers.
+  for (const edge of dependentEdges) {
+    if (typeAcceptance !== undefined && edge.fromType.kind === 'variable') {
+      const key = varKeyOf(edge.from.node, edge.fromType.templateId)
+      const domain = atomNamesOf(substitute(edge.fromType, edge.from.node))
+      if (domain !== undefined && vars.resolutionOf(key).kind === 'unconstrained') {
+        const sink = substitute(edge.toType, edge.to.node)
+        const allowed = domain.filter((name) => catalogTypesCompatible(typeExprFromTypeId(name), sink, typeAcceptance) !== false)
+        if (allowed.length < domain.length) outward.push({ key, atoms: allowed, type: edge.fromType })
+      }
+    }
+    if (typeAcceptance !== undefined && edge.signature === undefined && hasVariable(edge.fromType))
+      unify(edge.fromType, edge.toType, edge.from, edge.to, edge.source)
+  }
+  // Keep a known producer's type even if its consumer decodes it (for
+  // example asset<IMAGE> into IMAGE). Only unresolved variables need the
+  // outward constraint. Snapshot them before applying any consumer so two
+  // consumers constrain the same variable independently of edge order.
+  for (const pin of options.boundaryTypes ?? []) {
+    constrainBoundary(pin.node, typeAt({ node: pin.node, port: asPortId(pin.port) }, pin.side), pin.type)
+  }
+  for (const { key, atoms, type } of outward) vars.constrain(key, atoms, undefined, type)
   for (const [node, ports] of portTypes) {
     for (const [port, type] of ports.outputs) {
       const resolved = substitute(type, node)
       if (resolved.kind !== 'tuple_element' || resolved.element === undefined || atomNamesOf(resolved.element) === undefined) continue
-      diagnostics.push(diag('error', 'schema', 'solve.tupleProjection', `Tuple output '${port}' requires a tuple source and an in-range literal index.`, { anchor: { port: { node, port: asPortId(port) } } }))
+      const ref = { node, port: asPortId(port) }
+      const message = resolved.element.kind === 'tuple' && typeof resolved.index === 'number'
+        ? `Position ${resolved.index} was chosen, but the group has ${resolved.element.elements.length} values.`
+        : names`${rowName(ref, 'output')} needs a group and a fixed position in it.`
+      diagnostics.push(problem('error', 'solve.tupleProjection', ref, 'output', message))
     }
   }
 
-  // -- 3. Conflicted classes: mark every contributing edge, one diagnostic each.
+  // -- 3. Nodes whose own inputs bring types no one type matches: errors,
+  // because the engine refuses the run. A Switch counts only when its pick is
+  // a run-time value; a stored or known pick is lowered away before
+  // validation, and the branches it leaves out never reach the engine.
+  const runtimePick = (node: NodeId): boolean => {
+    const selector = selectors.get(node)!
+    const producers = [
+      ...(Object.values(def.links) as LinkData[])
+        .filter((link) => isPortEndpoint(link.to) && link.to.node === node && link.to.port === selector.input)
+        .map((link) => [...traceEndpointAll(def, link.from, rerouteIndex)]),
+      ...Object.values(def.nets)
+        .filter((net) => net.sinks.some((sink) => sink.node === node && sink.port === selector.input))
+        .map((net) => [...traceEndpointAll(def, net.source, rerouteIndex)]),
+    ]
+    return producers.length === 1 && producers[0]!.length === 1 &&
+      producers[0]![0]!.kind === 'output' && !knownOutputs.get(producers[0]![0]!.ref.node)?.has(producers[0]![0]!.ref.port)
+  }
+  const unbranched = feeds.filter((feed) => !(feed.source.kind === 'link' && branchingLinks.has(feed.source.id)))
+  const storedPickBranch = (feed: Feed): boolean =>
+    selectors.has(feed.to.node) && feed.to.port.startsWith(`${selectors.get(feed.to.node)!.group}.`) && !runtimePick(feed.to.node)
+  const broughtBy = (feed: Feed, fed: ReadonlyMap<VarKey, ReadonlySet<string>>): ReadonlySet<string> | undefined => {
+    if (feed.atoms !== undefined) return new Set(feed.atoms)
+    const passed = fed.get(feed.from!)
+    // A generic producer that cannot bind passes no type on.
+    return passed !== undefined && passed.size > 0 ? passed : undefined
+  }
+  /** The types each variable is fed through `counted`, narrowed until stable. */
+  const fedTypes = (counted: readonly Feed[]): ReadonlyMap<VarKey, ReadonlySet<string>> => {
+    let fed = new Map<VarKey, ReadonlySet<string>>()
+    for (let pass = 0; pass <= counted.length; pass++) {
+      const next = new Map<VarKey, ReadonlySet<string>>()
+      for (const feed of counted) {
+        const atoms = broughtBy(feed, fed)
+        if (atoms === undefined) continue
+        const prior = next.get(feed.key)
+        next.set(feed.key, prior === undefined ? atoms : new Set([...atoms].filter((atom) => prior.has(atom))))
+      }
+      const stable = next.size === fed.size && [...next].every(([key, atoms]) => {
+        const prior = fed.get(key)
+        return prior !== undefined && prior.size === atoms.size && [...atoms].every((atom) => prior.has(atom))
+      })
+      fed = next
+      if (stable) break
+    }
+    return fed
+  }
+  /** Each conflicted variable once, named the way a person reads it. */
+  const conflicts = (counted: readonly Feed[]) => {
+    const fed = fedTypes(counted)
+    return [...fed].filter(([, atoms]) => atoms.size === 0).map(([key]) => {
+      const into = counted.filter((feed) => feed.key === key)
+      const node = into[0]!.to.node
+      const brought = new Map<string, ReadonlySet<string>>()
+      for (const feed of into) {
+        const atoms = broughtBy(feed, fed)
+        if (atoms === undefined) continue
+        const prior = brought.get(feed.to.port)
+        brought.set(feed.to.port, prior === undefined ? atoms : new Set([...atoms].filter((atom) => prior.has(atom))))
+      }
+      const order = [...(portTypes.get(node)?.inputs.keys() ?? [])]
+      const labels = inputLabels.get(node)
+      const distinct = [...new Set([...brought.values()].flatMap((types) => [...types]))]
+      const sameNameMessage = distinct.length === 2
+        ? sameNameRefusal(typeExprFromTypeId(distinct[0]!), typeExprFromTypeId(distinct[1]!)) : undefined
+      const owners = typeListOwners(distinct, resolve.typeDisplayNames)
+      const ports = [...brought].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+      const rows = ports.map(([port]) => rowName({ node, port: asPortId(port) }, 'input', labels?.get(port) ?? port))
+      const message = sameNameMessage ?? (distinct.every((type) => typeHasProblemWords(typeExprFromTypeId(type), resolve.typeDisplayNames))
+        ? names`The inputs must be the same type, but ${messageParts(...ports.flatMap(([, types], index) => [
+          ...(index === 0 ? [] : [' and ']), rows[index]!,
+          ` is ${[...types].map((type) => `${words(typeExprFromTypeId(type))}${owners.has(type) ? ` from ${owners.get(type)}` : ''}`).join(' or ')}`]))}.`
+        : names`${messageParts(...rows.flatMap((row, index) => index === 0 ? [row] : [index === rows.length - 1 ? ' and ' : ', ', row]))} must be the same type.`)
+      return { key, node, into, accessibleDescription: distinct.join(', '), message }
+    })
+  }
+  const refused = new Set<VarRecord>()
+  const onNode = (conflict: ReturnType<typeof conflicts>[number]) => {
+    const last = conflict.into.at(-1)!
+    return {
+      accessibleDescription: conflict.accessibleDescription,
+      anchor: { port: last.to, ...(last.source.kind === 'link' ? { link: last.source.id } : {}) },
+      data: { node: conflict.node, edges: conflict.into.map((feed) => sourceLabel(feed.source)) },
+    }
+  }
+  for (const conflict of conflicts(unbranched.filter((feed) => !storedPickBranch(feed)))) {
+    refused.add(vars.find(conflict.key))
+    diagnostics.push(problem('error', 'solve.varConflict', conflict.into.at(-1)!.to, 'input', conflict.message, onNode(conflict)))
+  }
+  // A Switch with a stored or known pick runs only the picked branch, so
+  // branches of different types are a warning on the Switch, worded as the
+  // error is.
+  const warned = new Set<VarRecord>()
+  for (const conflict of conflicts(unbranched)) {
+    const root = vars.find(conflict.key)
+    if (refused.has(root) || warned.has(root) || !conflict.into.some(storedPickBranch)) continue
+    warned.add(root)
+    diagnostics.push(problem('warning', 'solve.varConflict', conflict.into.at(-1)!.to, 'input', conflict.message, onNode(conflict)))
+  }
+
+  // -- 4. Other conflicted classes: mark every contributing edge, one warning each.
   for (const root of vars.roots()) {
     if (root.domain === undefined || root.domain.size > 0) continue
     for (const source of root.sources) setVerdict(source, 'mismatch')
+    if (refused.has(root) || warned.has(root)) continue
     const firstLink = root.sources.find((s): s is Extract<EdgeSource, { kind: 'link' }> => s.kind === 'link')
     const firstProjected = root.sources.find((s): s is Extract<EdgeSource, { kind: 'projectedInput' }> => s.kind === 'projectedInput')
     const firstSlotBinding = root.slotBindings[0]
-    const subject = root.owner.kind === 'node'
-      ? `${root.owner.node}.${root.owner.templateId}`
-      : `${root.owner.to.node}.${root.owner.to.port}`
-    const message = firstSlotBinding !== undefined
-      ? `${subject}: connected types conflict with selected variant '${firstSlotBinding.variant}'`
-      : `${subject}: connected types have no common match`
+    const sources = new Set(root.sources.map(sourceKey))
+    const edges = [...sources].flatMap((source) => typeEdges.get(source) ?? [])
+    const ownerNode = root.owner.kind === 'node' ? root.owner.node : root.owner.to.node
+    const incoming = edges.find((edge) => edge.to.node === ownerNode)
+    const outgoing = edges.find((edge) => edge.from.node === ownerNode && edge.to.node !== ownerNode)
+    const ref = firstSlotBinding?.ref ?? incoming?.to ?? outgoing?.from ?? firstProjected?.to
+    const ownerPorts = declaredPortTypes.get(ownerNode)
+    const declared = ownerPorts === undefined ? undefined : [...ownerPorts.inputs].find(([, type]) =>
+      [...nestedVariablesOf(type)].some((variable) => vars.find(varKeyOf(ownerNode, variable.templateId)) === root))
+    const target = ref ?? { node: ownerNode, port: asPortId(declared?.[0] ?? '') }
+    const side = incoming !== undefined || firstSlotBinding !== undefined || outgoing === undefined ? 'input' : 'output'
+    let message: string | MessageParts
+    const hasWords = (...types: readonly TypeExpr[]): boolean => types.every((type) => typeHasProblemWords(type, resolve.typeDisplayNames))
+    const fan = firstProjected && firstProjected.index >= (options.projectedInputs?.length ?? 0) ? projections[firstProjected.index]?.variableSource : undefined
+    if (fan !== undefined && edges.length === 2 && edges.every(({ source }) => source.kind === 'projectedInput' && projections[source.index]?.variableSource === fan) &&
+        !typesCompatible(edges[0]!.toType, edges[1]!.toType)) {
+      const sinks = edges.map(({ to, toType }) => {
+        const named = toType.kind === 'union' && toType.names.find((name) => name.toLowerCase() === rowLabel(to, 'input')?.toLowerCase())
+        return words(named ? typeExprFromTypeId(named) : toType)
+      })
+      message = `This input feeds both ${sinks[0]} and ${sinks[1]}; no single type fits both.`
+    } else if (firstSlotBinding !== undefined) {
+      const selected = specializedSlots.find((slot) => slot.ref.node === target.node && slot.ref.port === target.port)!.selectedType
+      const origin = incoming === undefined ? undefined : incoming.source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(incoming.from, incoming.fromSide)
+      const needing = declared === undefined ? rowName(target, 'input') : rowName({ node: ownerNode, port: asPortId(declared[0]) }, 'input')
+      message = (incoming === undefined ? declared === undefined ? undefined : sameNameRefusal(declared[1], selected) : sameNameRefusal(selected, incoming.fromType)) ?? (
+        incoming === undefined
+          ? hasWords(selected, declared?.[1] ?? { kind: 'wildcard' })
+            ? names`${rowName(target, 'input')} is set to ${words(selected, 'name')}, but ${needing} needs ${words(declared?.[1] ?? { kind: 'wildcard' }, 'name')}.`
+            : names`${rowName(target, 'input')} is set to a type ${needing} cannot take.`
+          : hasWords(selected, incoming.fromType)
+            ? names`${rowName(target, 'input')} is set to ${words(selected, 'name')}, but ${origin!} sends ${words(incoming.fromType)}.`
+            : names`${rowName(target, 'input')} is set to a type ${origin!} does not send.`)
+    } else if (incoming !== undefined && outgoing !== undefined) {
+      message = sameNameRefusal(outgoing.toType, incoming.fromType) ?? (hasWords(incoming.fromType, outgoing.toType)
+        ? names`${rowName(incoming.to, 'input')} receives ${words(incoming.fromType)}, but its output feeds ${rowName(outgoing.to, 'input')} of ${nodeName(outgoing.to.node)}, which needs ${words(outgoing.toType)}.`
+        : names`${rowName(incoming.to, 'input')} receives a type that ${rowName(outgoing.to, 'input')} of ${nodeName(outgoing.to.node)} cannot take.`)
+    } else if (incoming !== undefined) {
+      const origin = incoming.source.kind === 'projectedInput' ? messageParts('the outer input') : sourceName(incoming.from, incoming.fromSide)
+      message = sameNameRefusal(incoming.toType, incoming.fromType) ?? needsButSends(target, origin, incoming.toType, incoming.fromType)
+    } else {
+      const needs = edges.map((edge) => hasWords(edge.toType)
+        ? names`${rowName(edge.to, 'input')} of ${nodeName(edge.to.node)} needs ${words(edge.toType)}`
+        : names`${rowName(edge.to, 'input')} of ${nodeName(edge.to.node)}`)
+      message = hasWords(...edges.map((edge) => edge.toType))
+        ? names`${rowName(target, side)} must match the connected inputs, but ${messageParts(...needs.flatMap((need, index) => index === 0 ? [need] : [' and ', need]))}.`
+        : names`${rowName(target, side)} must match ${messageParts(...needs.flatMap((need, index) => index === 0 ? [need] : [' and ', need]))}.`
+    }
     diagnostics.push(
-      diag('warning', 'schema', 'solve.varConflict', message, {
+      problem('warning', 'solve.varConflict', target, side, message, {
+        accessibleDescription: typeDescription(...edges.flatMap((edge) => [edge.toType, edge.fromType]),
+          ...(declared === undefined ? [] : [declared[1]]),
+          ...root.slotBindings.flatMap(({ ref }) => specializedSlots.filter((slot) => slot.ref.node === ref.node && slot.ref.port === ref.port).map((slot) => slot.selectedType))),
         ...(firstLink ? { anchor: { link: firstLink.id } } : firstProjected ? { anchor: { port: firstProjected.to } } : firstSlotBinding ? { anchor: { port: firstSlotBinding.ref } } : {}),
         data: {
           edges: root.sources.map(sourceLabel),
@@ -823,13 +1336,13 @@ export function solveGraphTypes(
     )
   }
 
-  // -- 4. Result surface.
+  // -- 5. Result surface.
   // Specialization is a persisted choice, so solving only advises when a
   // later topology/type change makes that choice stale. Reuse the exact
   // topology tracing policy used by edge checks, including all selector
   // candidates, and abstain for generic or wildcard producers.
   const isKnown = (type: TypeExpr): boolean =>
-    type.kind === 'concrete' || type.kind === 'union' || ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && isKnown(type.element))
+    type.kind === 'concrete' || type.kind === 'record' || type.kind === 'union' || ((type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') && isKnown(type.element))
   const reroutes = buildRerouteIndex(def)
   const checkProducer = (slot: typeof specializedSlots[number], from: Parameters<typeof traceEndpointAll>[1]): void => {
     for (const trace of traceEndpointAll(def, from, reroutes)) {
@@ -838,31 +1351,385 @@ export function solveGraphTypes(
       if (declared === undefined) continue
       const solved = substitute(declared, trace.ref.node)
       if (!isKnown(solved) || typesCompatible(solved, slot.selectedType)) continue
-      diagnostics.push(diag('warning', 'schema', 'solve.slot.staleSpecialization', `${slot.node}.${slot.ref.port}: slot variant is incompatible with ${trace.ref.node}.${trace.ref.port}`, {
+      if (inactiveInputs.has(JSON.stringify([slot.node, slot.ref.port]))) continue
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error' &&
+          diagnostic.anchor?.port?.node === slot.ref.node && diagnostic.anchor.port.port === slot.ref.port &&
+          diagnostic.data?.['sourceNode'] === trace.ref.node && diagnostic.data['sourcePort'] === trace.ref.port)) continue
+      diagnostics.push(problem('warning', 'solve.slot.staleSpecialization', slot.ref, 'input', sameNameRefusal(slot.selectedType, solved) ?? (typeHasProblemWords(slot.selectedType, resolve.typeDisplayNames) && typeHasProblemWords(solved, resolve.typeDisplayNames)
+        ? names`${rowName(slot.ref, 'input')} is set to ${words(slot.selectedType, 'name')}, but ${sourceName(trace.ref)} sends ${words(solved)}.`
+        : names`${rowName(slot.ref, 'input')} is set to a type ${sourceName(trace.ref)} does not send.`), {
+        accessibleDescription: typeDescription(slot.selectedType, solved),
         anchor: { port: slot.ref },
+        data: { sourceNode: trace.ref.node, sourcePort: trace.ref.port },
       }))
     }
   }
   for (const slot of specializedSlots) {
-    const slotKey = elabKeyOf(slot.ref)
+    const slotKey = slot.ref.port
     for (const link of Object.values(def.links) as LinkData[]) {
-      if (isPortEndpoint(link.to) && link.to.node === slot.node && elabKeyOf(link.to) === slotKey) checkProducer(slot, link.from)
+      if (isPortEndpoint(link.to) && link.to.node === slot.node && link.to.port === slotKey) checkProducer(slot, link.from)
     }
     for (const net of Object.values(def.nets)) {
-      if (net.sinks.some((sink) => sink.node === slot.node && elabKeyOf(sink) === slotKey)) checkProducer(slot, net.source)
+      if (net.sinks.some((sink) => sink.node === slot.node && sink.port === slotKey)) checkProducer(slot, net.source)
+    }
+  }
+
+  const portTypeOf: SolveResult['portTypeOf'] = (node, side, port, namespaceVariables) => {
+    const entry = portTypes.get(node)
+    const declared = entry ? (side === 'input' ? entry.inputs : entry.outputs).get(port) : undefined
+    return declared === undefined ? undefined : substitute(declared, node, undefined, namespaceVariables)
+  }
+  const incomingCardinalityOf = (node: NodeId, port: string, seen = new Set<string>()): 'list' | 'scalar' | 'unknown' => {
+    const key = JSON.stringify([node, port])
+    if (seen.has(key)) return 'unknown'
+    const next = new Set([...seen, key])
+    const projected = (options.projectedInputs ?? []).flatMap((input, index) => {
+      if (input.to.node !== node || input.to.port !== port) return []
+      return [cardinalityOf(substitute(input.type, node, projectedVariablesByIndex.get(index)))]
+    })
+    const arrivals = [...projected, ...traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes).flatMap((trace) => {
+      if (projected.length > 0 && (trace.kind === 'undriven' || trace.kind === 'tapValue' && trace.node === node && trace.input === port)) return []
+      if (trace.kind === 'output') return [cardinalityOf(portTypeOf(trace.ref.node, 'output', trace.ref.port) ?? { kind: 'wildcard' })]
+      if (trace.kind === 'tapValue') return [connectivityOf(trace.node).isInputConnected(trace.input)
+        ? incomingCardinalityOf(trace.node, trace.input, next)
+        : cardinalityOf(portTypeOf(trace.node, 'input', trace.input) ?? { kind: 'wildcard' })]
+      return ['unknown' as const]
+    })]
+    return arrivals.length > 0 && arrivals.every((shape) => shape === 'list') ? 'list'
+      : arrivals.length > 0 && arrivals.every((shape) => shape === 'scalar') ? 'scalar' : 'unknown'
+  }
+  const isListPort = (node: NodeId, side: 'input' | 'output', port: string, seen = new Set<string>()): boolean => {
+    const cardinality = cardinalityOf(portTypeOf(node, side, port) ?? { kind: 'wildcard' })
+    if (cardinality !== 'unknown') return cardinality === 'list'
+    if (side !== 'input') return false
+    const key = JSON.stringify([node, port])
+    if (seen.has(key)) return false
+    const next = new Set([...seen, key])
+    const projected = (options.projectedInputs ?? []).filter((input) => input.to.node === node && input.to.port === port)
+    const traces = traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)
+    const arrivals = [
+      ...projected.map((input) => cardinalityOf(input.type) === 'list'),
+      ...traces.flatMap((trace): boolean[] => projected.length > 0 && (trace.kind === 'undriven' ||
+        trace.kind === 'tapValue' && trace.node === node && trace.input === port) ? []
+        : [trace.kind === 'output' ? isListPort(trace.ref.node, 'output', trace.ref.port, next)
+          : trace.kind === 'tapValue' ? isListPort(trace.node, 'input', trace.input, next) : false]),
+    ]
+    return arrivals.length > 0 && arrivals.every(Boolean)
+  }
+  const knownCount = (count: number): ListCountFact => ({ kind: 'known', count })
+  let activeCountFiles: Set<string> | undefined
+  const formulaFact = (node: NodeId, text: string, context: FormulaContext): { readonly value: FormulaValue; readonly asset: boolean } | undefined => {
+    let asset = false
+    let unresolved = false
+    const reading = new Set<string>()
+    const checked = new Set<string>()
+    const evaluate = (text: string, context: FormulaContext): ReturnType<Formula['evaluate']> => {
+      const facts = new Map<string, FormulaValue>()
+      return Formula.parse(text, context.scope).inspectReads({
+        ...context.values,
+        facts,
+        onRead: (name, fact) => {
+          const path = context.paths.get(name)
+          const paths = path === undefined ? [] : [path]
+          if (path !== undefined && context.scope.names.get(name)?.endsWith('[]') && !context.fixed?.has(name)) {
+            const dot = path.lastIndexOf('.')
+            for (const key of context.values.groupKeys?.get(name.slice(0, name.lastIndexOf('.'))) ?? []) {
+              paths.push(`${path.slice(0, dot)}.${key}${path.slice(dot)}`)
+            }
+          }
+          for (const path of paths) {
+            const parts = path.split('.')
+            for (let depth = 1; depth <= parts.length; depth++) {
+              if (!membershipKnown(node, countPaths.get(node)?.[parts.slice(0, depth).join('.')])) unresolved = true
+            }
+          }
+          if (fact === undefined || fact === 'linked' || fact === 'linked_type') return
+          if (fact === 'linked_list') {
+            const cardinality = path === undefined || context.fixed?.has(name) || context.unknown?.has(name)
+              ? 'unknown' : incomingCardinalityOf(node, path)
+            if (cardinality !== 'unknown') facts.set(`linked_list(${name})`, cardinality === 'list')
+            return
+          }
+          if (fact === 'selected_variant') {
+            unresolved = true
+            return
+          }
+          if (fact === 'list_count') {
+            const count = path === undefined || context.fixed?.has(name) || context.unknown?.has(name) ||
+              !isListPort(node, 'input', path)
+              ? undefined : countOf(node, 'input', path)
+            if (count?.kind === 'known') facts.set(`list_count(${name})`, BigInt(count.count))
+            else unresolved = true
+            return
+          }
+          asset = true
+          if (fact !== 'filename' && fact !== 'kind') {
+            const digest = context.fileFactDigests?.get(name)
+            if (digest !== undefined) activeCountFiles?.add(digest)
+          }
+          const key = `${fact}(${name})`
+          const value = context.values.facts?.get(key)
+          if (value === undefined) unresolved = true
+          else facts.set(key, value)
+        },
+        read: (name, availability) => {
+          const path = context.paths.get(name)
+          const input = path === undefined ? undefined : countInputs.get(node)?.get(path)
+          const inputs = context.fixed?.has(name) ? [] : input !== undefined ? [input] : context.scope.names.get(name)?.endsWith('[]')
+            ? [...countInputs.get(node)?.values() ?? []].filter((candidate) => candidate.ancestry?.some((ancestor) =>
+              path?.startsWith(`${ancestor.construct}.`) &&
+              candidate.address.port === `${ancestor.construct}.${ancestor.member}${path.slice(ancestor.construct.length)}`)) : []
+          let pending = false
+          for (const input of inputs) {
+            if (input.automatic === undefined || checked.has(input.address.port)) continue
+            // Defaults and held lookup answers cannot establish a workflow count.
+            const automatic = input.spec.automatic
+            const address = input.address.port
+            if (reading.has(address) ||
+                automatic === undefined || !('formula' in automatic) || input.automaticContext === undefined) {
+              unresolved = true
+              pending = true
+              continue
+            }
+            reading.add(address)
+            const result = evaluate(automatic.formula, input.automaticContext)
+            reading.delete(address)
+            if (input.automatic.state !== 'worked-out' || result.kind !== 'value') {
+              unresolved = true
+              pending = true
+              continue
+            }
+            checked.add(address)
+          }
+          if (pending) return UNKNOWN
+          const value = context.values.read === undefined ? context.values.values?.get(name) : context.values.read(name, availability)
+          if (value === undefined || value === UNKNOWN) unresolved = true
+          return value
+        },
+      })
+    }
+    try {
+      const result = evaluate(text, context)
+      return unresolved || result.kind !== 'value' ? undefined : { value: result.value, asset }
+    } catch (error) {
+      if (error instanceof FormulaRefused) return undefined
+      throw error
+    }
+  }
+  const formulaCount = (node: NodeId, text: string, context: FormulaContext): ListCountFact | undefined => {
+    const result = formulaFact(node, text, context)
+    if (result === undefined || (typeof result.value !== 'bigint' && typeof result.value !== 'number')) return undefined
+    const count = Number(result.value)
+    if (!Number.isSafeInteger(count) || count < 0) return undefined
+    return result.asset ? { kind: 'estimate', count, sources: ['asset'] } : knownCount(count)
+  }
+  const checkingConditions = new Set<NonNullable<ElaboratedOutput['countConditions']>[number]>()
+  const membershipKnown = (node: NodeId, conditions: ElaboratedOutput['countConditions']): boolean =>
+    (conditions ?? []).every((condition) => {
+      if (checkingConditions.has(condition)) return false
+      checkingConditions.add(condition)
+      try {
+        const result = formulaFact(node, condition.formula, condition.context)
+        return result?.asset === false && (condition.value === undefined || result.value === condition.value)
+      } finally { checkingConditions.delete(condition) }
+    })
+  const counts = new Map<string, ListCountFact | undefined>()
+  const countFiles = new Map<string, Set<string>>()
+  const countEstimateReads = new Map<string, { read: boolean }>()
+  let activeCountEstimateRead: { read: boolean } | undefined
+  const projectedCounts = new Map<string, (ListCountFact | undefined)[]>()
+  for (const input of options.projectedInputs ?? []) {
+    const key = JSON.stringify([input.to.node, input.to.port])
+    const arrivals = projectedCounts.get(key) ?? []
+    arrivals.push(input.itemCount === undefined ? input.itemCountEstimate : knownCount(input.itemCount))
+    projectedCounts.set(key, arrivals)
+  }
+  const reading = new Set<string>()
+  let cycleVersion = 0
+  const countOf = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
+    const key = JSON.stringify([node, side, port])
+    if (reading.has(key)) {
+      cycleVersion += 1
+      return undefined
+    }
+    const parentFiles = activeCountFiles
+    const parentEstimateRead = activeCountEstimateRead
+    let fact = counts.get(key)
+    if (!counts.has(key)) {
+      reading.add(key)
+      activeCountFiles = new Set()
+      countFiles.set(key, activeCountFiles)
+      activeCountEstimateRead = { read: false }
+      countEstimateReads.set(key, activeCountEstimateRead)
+      const started = cycleVersion
+      try {
+        fact = readCount(node, side, port)
+        // A back edge can hide files found later by an ancestor. Revisit
+        // that traversal instead of caching its incomplete dependencies.
+        if (started === cycleVersion) counts.set(key, fact)
+      } finally {
+        activeCountFiles = parentFiles
+        activeCountEstimateRead = parentEstimateRead
+        reading.delete(key)
+      }
+    }
+    for (const digest of countFiles.get(key) ?? []) parentFiles?.add(digest)
+    if (countEstimateReads.get(key)?.read && parentEstimateRead !== undefined) parentEstimateRead.read = true
+    return fact
+  }
+  const readCount = (node: NodeId, side: 'input' | 'output', port: string): ListCountFact | undefined => {
+    const data = def.nodes[node]
+    if (data === undefined || (data.mode !== undefined && data.mode !== 'active')) return undefined
+    if (side === 'input') {
+      if (inactiveInputs.has(JSON.stringify([node, port]))) return undefined
+      const input = countInputs.get(node)?.get(port)
+      if (input === undefined || !membershipKnown(node, input.countConditions)) return undefined
+      const projected = projectedCounts.get(JSON.stringify([node, port])) ?? []
+      for (const input of options.projectedInputs ?? []) {
+        if (input.to.node === node && input.to.port === port) {
+          for (const digest of input.countFiles ?? []) activeCountFiles?.add(digest)
+          if ((input.countEstimateRead || input.itemCountEstimate !== undefined) && activeCountEstimateRead !== undefined)
+            activeCountEstimateRead.read = true
+        }
+      }
+      const traces = traceEndpointAll(def, { node, tap: asPortId(port) }, reroutes)
+      const results = [...projected, ...traces.flatMap((trace): (ListCountFact | undefined)[] => {
+        if (trace.kind === 'output') return [countOf(trace.ref.node, 'output', trace.ref.port)]
+        if (trace.kind === 'undriven' && projected.length > 0) return []
+        if (trace.kind !== 'tapValue') return [undefined]
+        if (trace.node !== node || trace.input !== port) return [countOf(trace.node, 'input', trace.input)]
+        // An arriving occurrence value replaces the inner widget's value,
+        // even when its producer's count is not known.
+        if (projected.length > 0 || connectivityOf(node).isInputConnected(port)) return []
+        const value = Object.hasOwn(data.values, port) ? data.values[port] : input.derivedValue ??
+          (input.spec.widget === undefined ? input.spec.ext?.['default'] : effectiveWidgetDefault(input.spec.widget))
+        if (value === undefined || value === null) return [undefined]
+        if (cardinalityOf(portTypeOf(node, side, port) ?? input.spec.type) === 'list' || input.spec.acceptsList && Array.isArray(value)) return [Array.isArray(value) ? knownCount(value.length) : undefined]
+        return [knownCount(1)]
+      })]
+      return combineListCountFacts(results)
+    }
+    const item = countOutputs.get(node)?.get(port)
+    const output = item?.spec
+    if (output === undefined || output.optional) return undefined
+    const type = portTypeOf(node, side, port)
+    if (type === undefined) return undefined
+    const cardinality = cardinalityOf(type)
+    if (cardinality === 'scalar') return membershipKnown(node, item?.countConditions) ? knownCount(1) : undefined
+    if (cardinality !== 'list') return undefined
+    for (const digest of options.outputListCountFilesOf?.(node, port) ?? []) activeCountFiles?.add(digest)
+    if (options.outputListCountEstimateReadOf?.(node, port) && activeCountEstimateRead !== undefined)
+      activeCountEstimateRead.read = true
+    const heldEstimate = () => {
+      const held = options.outputListCountEstimateOf?.(node, port)
+      if (held !== undefined && activeCountEstimateRead !== undefined) activeCountEstimateRead.read = true
+      return held
+    }
+    if (!membershipKnown(node, item?.countConditions)) return heldEstimate()
+    // A forwarded formula's captured defaults are not this occurrence's inputs.
+    if (subgraphDefIdOf(data.type) !== undefined && options.outputListCountOf !== undefined) {
+      const exact = options.outputListCountOf(node, port)
+      return exact === undefined ? heldEstimate() : knownCount(exact)
+    }
+    const source = output.listCount
+    if (typeof source === 'number') return knownCount(source)
+    if (source === undefined) {
+      const exact = options.outputListCountOf?.(node, port)
+      return exact === undefined ? heldEstimate() : knownCount(exact)
+    }
+    if ('formula' in source) {
+      const formula = item?.countContext === undefined ? undefined : formulaCount(node, source.formula, item.countContext)
+      const held = heldEstimate()
+      return formula === undefined ? held : held === undefined ? formula : combineListCountFacts([formula, held])
+    }
+    if (source.group === undefined) return countOf(node, 'input', source.input)
+    if (!membershipKnown(node, countPaths.get(node)?.[source.group])) return heldEstimate()
+    const group = [...scopeRowsOf(schemas.get(node)!.body)].find((row) => row.kind === 'group' && row.id === source.group)
+    if (group?.kind !== 'group') return undefined
+    let total = 0
+    const sources = new Set<'asset' | 'last-run'>()
+    let estimated = false
+    let unknown = false
+    const members = new Set<string>()
+    for (const [path, input] of countInputs.get(node) ?? []) {
+      const member = input.ancestry?.find((ancestor) => ancestor.construct === source.group)
+      if (member === undefined) continue
+      const expected = `${source.group}.${member.member}${group.value === undefined ? `.${source.input}` : ''}`
+      if (path !== expected) continue
+      members.add(member.member)
+      const traces = traceEndpointAll(def, { node, tap: asPortId(path) }, reroutes)
+      if (input.spec.optional && traces.length === 1 && traces[0]?.kind === 'tapValue' &&
+          traces[0].node === node && traces[0].input === path && !Object.hasOwn(data.values, path) &&
+          !connectivityOf(node).isInputConnected(path) &&
+          !projectedCounts.has(JSON.stringify([node, path])) &&
+          input.derivedValue === undefined && input.spec.widget === undefined && input.spec.ext?.['default'] === undefined) continue
+      const count = countOf(node, 'input', path)
+      if (count === undefined) { unknown = true; continue }
+      total += count.count
+      if (count.kind === 'estimate') {
+        estimated = true
+        for (const source of count.sources) sources.add(source)
+      }
+      if (!Number.isSafeInteger(total)) unknown = true
+    }
+    return unknown || members.size < group.minMembers ? undefined : estimated
+      ? { kind: 'estimate', count: total, sources: [...sources] } : knownCount(total)
+  }
+  const exactCountOf = (node: NodeId, side: 'input' | 'output', port: string): number | undefined => {
+    const fact = countOf(node, side, port)
+    return fact?.kind === 'known' ? fact.count : undefined
+  }
+
+  for (const node of Object.values(def.nodes)) {
+    const region = node.region
+    if (region?.kind !== 'repeat' || (region.binding ?? 'zip') !== 'zip' ||
+        node.mode !== undefined && node.mode !== 'active') continue
+    let first: { port: string; count: number } | undefined
+    for (const port of region.elementPorts ?? []) {
+      const count = isListPort(node.id, 'input', port) ? exactCountOf(node.id, 'input', port) : undefined
+      if (count === undefined) continue
+      if (first === undefined) first = { port, count }
+      else if (count !== first.count) {
+        diagnostics.push(problem('error', 'solve.region.unequalCounts', { node: node.id, port: asPortId(port) }, 'input',
+          names`Side by side needs equal list lengths: ${rowName({ node: node.id, port: asPortId(first.port) }, 'input')} has ${first.count} items, but ${rowName({ node: node.id, port: asPortId(port) }, 'input')} has ${count}.`))
+        break
+      }
     }
   }
 
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
-    portTypeOf: (node, side, elabKey) => {
-      const entry = portTypes.get(node)
-      const declared = entry ? (side === 'input' ? entry.inputs : entry.outputs).get(elabKey) : undefined
-      return declared === undefined ? undefined : substitute(declared, node)
+    portTypeOf,
+    incomingCardinalityOf,
+    inputIsInactive: (node, port) => inactiveInputs.has(JSON.stringify([node, port])),
+    itemCountOf: exactCountOf,
+    listCountOf: (node, side, port) => isListPort(node, side, port) ? exactCountOf(node, side, port) : undefined,
+    listCountFactOf: (node, side, port) => isListPort(node, side, port) ? countOf(node, side, port) : undefined,
+    listCountFilesOf: (node, side, port) => {
+      if (!isListPort(node, side, port)) return []
+      countOf(node, side, port)
+      return [...countFiles.get(JSON.stringify([node, side, port])) ?? []]
+    },
+    listCountEstimateReadOf: (node, side, port) => {
+      if (!isListPort(node, side, port)) return false
+      countOf(node, side, port)
+      return countEstimateReads.get(JSON.stringify([node, side, port]))?.read ?? false
+    },
+    fanTypeOf: (item, namespaceVariables) => {
+      const index = fans.get(item)
+      if (index === undefined) return undefined
+      const projected = projections[index]!
+      return substitute(projected.type, projected.to.node, projectedVariablesByIndex.get(index), namespaceVariables)
+    },
+    projectedInputTypeOf: (index) => {
+      const projected = options.projectedInputs?.[index]
+      const variableKeys = projectedVariablesByIndex.get(index)
+      return projected === undefined || variableKeys === undefined ? undefined : substitute(projected.type, projected.to.node, variableKeys)
     },
     linkVerdicts,
     netSinkVerdicts,
-    diagnostics,
+    // Dependent structured edges can be checked again after tuple substitution.
+    diagnostics: [...new Map(diagnostics.map((diagnostic) => [JSON.stringify(diagnostic), diagnostic])).values()],
   }
 }
 
@@ -872,3 +1739,7 @@ const sourceLabel = (s: EdgeSource): string =>
     : s.kind === 'net'
       ? `net '${s.id}' sink ${s.sinkIndex}`
       : s.label ?? `projected input ${s.index}`
+
+const sourceKey = (source: EdgeSource): string => JSON.stringify(source.kind === 'link'
+  ? [source.kind, source.id]
+  : source.kind === 'net' ? [source.kind, source.id, source.sinkIndex] : [source.kind, source.index])

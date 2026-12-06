@@ -63,6 +63,53 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500)
 
 describe('open-tab persistence', () => {
+  it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
+    vi.stubGlobal('window', new EventTarget())
+    const first = createEditableApp()
+    first.settings.set('features.board.enabled', true)
+    const board = first.boards.open(core.emptyBoard(), 'Keep notes', first.backends.get()[0]!.baseUrl)
+    first.pages.open(`board:${board.id}`)
+    expect(board.session.dispatch({ command: 'board.item.add', params: { items: [
+      { id: 'note', kind: 'note', text: 'Keep this note', rect: { x: 17, y: 29, width: 180, height: 90 } },
+    ] } }).ok).toBe(true)
+    const workflow = first.tabs.get()[0]!
+    expect((await first.dispatchTo(workflow, { command: 'node.setTitle', params: {
+      graphId: workflow.store.doc.root, nodeId: 'n0', title: 'Latest workflow edit',
+    } })).ok).toBe(true)
+    const expectedBoard = structuredClone(board.session.doc)
+    const expectedWorkflow = structuredClone(workflow.store.doc)
+    if (state === 'saved') {
+      const connection = first.backends.get()[0]!.connection
+      vi.spyOn(connection, 'uploadAsset').mockResolvedValue(`blake3:${'d'.repeat(64)}`)
+      vi.spyOn(connection, 'createLibraryRecord').mockImplementation(async (input) => ({
+        ...input, labels: input.labels ?? [], id: input.name, created: 1, modified: 2, revision: 1,
+      }))
+      for (const tab of first.tabs.get()) {
+        expect(await first.saveWorkflow(tab.id)).toBe(true)
+        expect(first.isTabDirty(tab.id)).toBe(false)
+      }
+    }
+    first.boards.setViewport(board.id, { x: -135, y: 247, scale: 1.24 })
+    const order = first.pages.tabs().map((tab) => tab.id)
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    // No debounce advance: pagehide must capture the final edit too.
+    window.dispatchEvent(new Event('pagehide'))
+    const restored = createEditableApp()
+    await restored.openLastProjectWorkflow()
+    expect(restored.boards.entries.get().map((entry) => entry.session.doc)).toEqual([expectedBoard])
+    expect(restored.boards.isDirty(board.id)).toBe(true)
+    expect(restored.boards.viewport(board.id)).toEqual({ x: -135, y: 247, scale: 1.24 })
+    expect(restored.pages.tabs().map((tab) => tab.id)).toEqual(order)
+    expect(restored.activeTabId.get()).toBe(`page:board:${board.id}`)
+    expect(restored.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
+    restored.pages.close(`page:board:${board.id}`)
+    restored.dispose()
+    const closed = createEditableApp()
+    expect(closed.boards.entries.get()).toEqual([])
+    expect(closed.tabs.get().find((tab) => tab.id === workflow.id)?.store.doc).toEqual(expectedWorkflow)
+  })
 
 
 
@@ -114,8 +161,8 @@ describe('open-tab persistence', () => {
 
   it('keeps a new edited tab dirty through close cancellation and discards it without persistence', async () => {
     const app = createEditableApp()
-    const tab = app.createWorkflow()
-    expect(app.isTabDirty(tab.id)).toBe(true)
+    const tab = await app.createWorkflow()
+    expect(app.isTabDirty(tab.id)).toBe(false)
     const outcome = await app.dispatchTo(tab, {
       command: 'node.add',
       params: { graphId: tab.store.doc.root, type: 'TestNode', position: { x: 10, y: 20 } },
@@ -141,15 +188,15 @@ describe('open-tab persistence', () => {
     expect(prepareWorkflowApp(new AppState()).tabs.get().some((candidate) => candidate.id === tab.id)).toBe(false)
   })
 
-  it('creates and activates a dirty empty workflow tab', () => {
+  it('creates and activates a clean empty workflow tab', async () => {
     const app = prepareWorkflowApp(new AppState())
     const before = app.tabs.get().length
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     expect(app.tabs.get()).toHaveLength(before + 1)
     expect(app.activeTabId.get()).toBe(tab.id)
     expect(tab.title).toBe('Untitled')
     expect(Object.keys(tab.store.doc.graphs[tab.store.doc.root]!.nodes)).toEqual([])
-    expect(app.isTabDirty(tab.id)).toBe(true)
+    expect(app.isTabDirty(tab.id)).toBe(false)
   })
 
   it('round-trips unsaved document mutations and tab set across a restart', async () => {
@@ -181,6 +228,19 @@ describe('open-tab persistence', () => {
 
     const second = prepareWorkflowApp(new AppState())
     expect(second.activeTabId.get()).toBe(secondTabId)
+  })
+
+  it('persists only real workflows while a session-only page is active', () => {
+    const first = createEditableApp()
+    first.pages.register({ id: 'example', title: 'Example', icon: () => undefined, component: () => null })
+    first.pages.open('example', { selectedImage: 'image-12' })
+    flush()
+    const stored = JSON.parse(g.localStorage!.getItem(TABS_KEY)!)
+    expect(stored.active).toBe(seedBasic.lineage)
+    expect(stored.tabs.map((tab: { doc: { lineage: string } }) => tab.doc.lineage)).toEqual([seedBasic.lineage, seedSubgraph.lineage])
+    const second = createEditableApp()
+    expect(second.pages.tabs().map((tab) => tab.id)).toEqual([seedBasic.lineage, seedSubgraph.lineage])
+    expect(second.activeTab()?.id).toBe(seedBasic.lineage)
   })
 
   it('round-trips browser-local graph and app view positions without changing the document', () => {

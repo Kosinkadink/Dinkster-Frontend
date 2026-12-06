@@ -47,6 +47,12 @@ export const pasteClipboardIntoTab = async (p: {
   readonly readText: () => Promise<string | undefined>
   /** Graph the gesture happened in, captured BEFORE the read. */
   readonly graphId: string
+  /** Concrete destination, captured before reading; absent for a definition-only view. */
+  readonly instancePath?: readonly string[]
+  /** Visible graph owning navigation when the destination is an inline body. */
+  readonly navigationGraphId?: string
+  readonly navigationInstancePath?: readonly string[]
+  readonly currentNavigationInstancePath?: () => readonly string[] | undefined
   /** Paste anchor in that graph's world coordinates. */
   readonly anchor: { readonly x: number; readonly y: number } | undefined
   /** Recreate valid v2 links feeding the copied targets. Ordinary paste is false. */
@@ -76,12 +82,14 @@ export const pasteClipboardIntoTab = async (p: {
   /** Owner-routed dispatch (dispatchTo the invoking tab); true on ok. */
   readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
   /** Called with the fresh ids after an ok commit. */
-  readonly onPasted: (nodeIds: readonly string[], rerouteIds: readonly string[]) => void
+  readonly onPasted: (nodeIds: readonly string[], rerouteIds: readonly string[], groupIds: readonly string[]) => void
 }): Promise<ClipboardPasteOutcome> => {
   const text = await p.readText()
   // Ownership BEFORE payload checks (the AP6 discipline).
   if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId) return 'stale-graph'
+  if (!p.graphStillOwned() || p.currentGraphId() !== (p.navigationGraphId ?? p.graphId) ||
+      (p.currentNavigationInstancePath !== undefined &&
+        JSON.stringify(p.currentNavigationInstancePath()) !== JSON.stringify(p.navigationInstancePath))) return 'stale-graph'
   if (p.frozen()) return 'frozen'
   if (text === undefined) return 'no-text'
   let parsed: unknown
@@ -96,9 +104,10 @@ export const pasteClipboardIntoTab = async (p: {
   const plan = planClipboardPaste(
     p.doc(), p.graphId, parsed, p.anchor, p.actor, p.connectInputs === true,
     p.acceptExternal === undefined ? undefined : (stub) => p.acceptExternal!(parsed as DinksterClipboardEnvelope, stub),
+    p.instancePath,
   )
   if (!plan) return 'no-plan'
   if (!await p.dispatch(plan.invocation)) return 'rejected'
-  p.onPasted(plan.nodeIds, plan.rerouteIds)
+  p.onPasted(plan.nodeIds, plan.rerouteIds, plan.groupIds)
   return 'pasted'
 }

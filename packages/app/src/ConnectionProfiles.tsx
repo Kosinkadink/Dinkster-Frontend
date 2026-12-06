@@ -1,4 +1,6 @@
 import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import X from 'lucide-solid/icons/x'
+import Save from 'lucide-solid/icons/save'
 import type { MessageParams } from '@dinkster/core'
 import {
   CONNECTION_PROFILES_KEY, createConnectionProfile, listConnectionProfiles,
@@ -11,6 +13,7 @@ import { ProductButton } from '@dinkster/ui'
 import { ProductTextInput } from './ProductControls.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { scopedStorageKey } from './projects.js'
+import Trash2 from 'lucide-solid/icons/trash-2'
 
 /** Profile identities stay intact because desktop credentials are keyed by profile id. */
 export function createConnectionProfiles() {
@@ -113,35 +116,37 @@ export function ConnectionCredentialControls(props: {
   readonly connections: ReturnType<typeof createConnectionProfiles>
   readonly url: string
   readonly name: string
+  readonly onClose: () => void
+  readonly onSaved: () => void
 }) {
   const message = useAppMessage()
-  const [editing, setEditing] = createSignal<string>()
   const [token, setToken] = createSignal('')
   const profiles = () => props.connections.matching(props.url)
-  const save = async (profileId?: string) => {
+  // Keep the profile identity captured when editing began: a removal in
+  // another window must not turn a replacement into a new credential.
+  const profileId = profiles()[0]?.id
+  const save = async () => {
     if (await props.connections.saveToken(props.url, props.name, token().trim(), profileId)) {
       setToken('')
-      setEditing(undefined)
+      props.onClose()
+      props.onSaved()
     }
   }
-  const editButton = (profile?: ConnectionProfile) => <ProductButton data-testid="profile-token-edit" disabled={props.connections.busy()}
-    onClick={() => { setToken(''); setEditing(editing() === (profile?.id ?? '') ? undefined : profile?.id ?? '') }}>
-    {message(profile && props.connections.hasCredential(profile.id) ? 'connectionProfiles.action.replaceToken' : 'connectionProfiles.action.setToken')}
-  </ProductButton>
   return <>
     <For each={profiles()}>{(profile) => <div data-profile={profile.id}>
       <Show when={props.connections.hasCredential(profile.id)}><span class="backend-badge" data-testid="profile-credential-badge">{message('connectionProfiles.badge.tokenInKeychain')}</span></Show>
       <Show when={props.connections.custody()}><ProductActionFooter>
-        {editButton(profile)}
-        <Show when={props.connections.hasCredential(profile.id)}><ProductButton intent="remove" data-testid="profile-token-clear" disabled={props.connections.busy()} onClick={() => { void props.connections.clearToken(profile) }}>{message('connectionProfiles.action.clearToken')}</ProductButton></Show>
+        <Show when={props.connections.hasCredential(profile.id)}><ProductButton density="panel" icon={Trash2} intent="remove" data-testid="profile-token-clear" disabled={props.connections.busy()} onClick={() => { void props.connections.clearToken(profile) }}>{message('connectionProfiles.action.clearToken')}</ProductButton></Show>
       </ProductActionFooter></Show>
     </div>}</For>
-    <Show when={profiles().length === 0 && props.connections.custody()}>{editButton()}</Show>
-    <Show when={editing() !== undefined}><form class="connection-profile-token-editor" onSubmit={(event) => { event.preventDefault(); void save(editing() || undefined) }}>
+    <form class="connection-profile-token-editor" onSubmit={(event) => { event.preventDefault(); void save() }}>
       <label>{message('connectionProfiles.label.accessTokenFor', { name: props.name })}
         <ProductTextInput data-testid="profile-token-editor-input" type="password" autocomplete="off" value={token()} onInput={(event) => setToken(event.currentTarget.value)} />
       </label>
-      <ProductButton data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
-    </form></Show>
+      <div class="dinkster-actions" data-layout="when-dirty">
+        <ProductButton icon={X} disabled={props.connections.busy()} onClick={props.onClose}>{message('common.cancel')}</ProductButton>
+        <ProductButton icon={Save} data-testid="profile-token-save" type="submit" fill="solid" disabled={!token().trim() || props.connections.busy()}>{message('connectionProfiles.action.saveToken')}</ProductButton>
+      </div>
+    </form>
   </>
 }

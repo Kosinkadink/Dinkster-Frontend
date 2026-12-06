@@ -10,9 +10,11 @@ type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
   readonly duration?: number
   readonly fps?: number
+  /** The original video's size, before any preview rendition scaled it. */
+  readonly width?: number
+  readonly height?: number
   readonly frameCount?: number
   readonly frameCountKind?: string
-  readonly notice?: string
   readonly index: number
   readonly count: number
   readonly canSelectFrame: boolean
@@ -28,8 +30,26 @@ export const videoInspectionOf = (preview: NodePreview): VideoInspection | undef
 const positive = (value: unknown): number | undefined =>
   typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
 
+/** A saved file's engine facts, as an inspection that steps the video element at the file's frame rate. */
+export function fileVideoInspection(
+  facts: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>> | undefined,
+): VideoInspection | undefined {
+  const fps = facts?.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
+  if (fps === undefined) return undefined
+  return {
+    fps,
+    ...(facts?.duration === undefined ? {} : { duration: facts.duration }),
+    ...(facts?.width === undefined || facts.height === undefined ? {} : { width: facts.width, height: facts.height }),
+    ...(facts?.frames === undefined ? {} : { frameCount: facts.frames, frameCountKind: 'exact' }),
+    index: 0, count: 1, canSelectFrame: false,
+    request: async () => ({ available: false, status: 406, reason: 'unadvertised-rendition', error: 'A saved file has no frame pictures' }),
+    select: async () => { throw new Error('A saved file is one video') },
+  }
+}
+
 export function videoTiming(meta: Readonly<Record<string, unknown>> | undefined): {
   readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly frameCountKind?: string
+  readonly width?: number; readonly height?: number
 } {
   const effective = meta?.effective
   if (typeof effective !== 'object' || effective === null || Array.isArray(effective)) return {}
@@ -41,7 +61,9 @@ export function videoTiming(meta: Readonly<Record<string, unknown>> | undefined)
   }
   const duration = rational(fields.duration), fps = rational(fields.fps)
   const count = positive(fields.frame_count)
+  const width = positive(fields.width), height = positive(fields.height)
   return {
+    ...(width === undefined || height === undefined || !Number.isSafeInteger(width) || !Number.isSafeInteger(height) ? {} : { width, height }),
     ...(duration === undefined ? {} : { duration }),
     ...(fps === undefined ? {} : { fps }),
     ...(count === undefined || !Number.isSafeInteger(count) ? {} : { frameCount: count }),
@@ -81,7 +103,6 @@ export async function videoInspectionFor(
       ? Math.min(defaultCount, limit) : undefined
     return {
       ...videoTiming(result.video?.descriptor.meta),
-      ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       index, count,
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),

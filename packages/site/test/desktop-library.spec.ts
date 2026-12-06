@@ -1,17 +1,36 @@
 import { expect, test } from '../../e2e/visual.js'
+import { chooseOption } from '../../e2e/choices.js'
 
 test('browse projects and separately paged workflows and files without network access', async ({
   page,
   baseURL,
 }) => {
+  const now = new Date('2026-12-01T12:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
+    let releaseProjects: () => void
+    const projects = new Promise<void>((resolve) => {
+      releaseProjects = resolve
+    })
+    let retryWorkflow = false
+    let rejectWorkflow: () => void
+    const workflowPage = new Promise<void>((_resolve, reject) => {
+      rejectWorkflow = () => reject(new Error('Private workflow page details'))
+    })
     Object.assign(window, {
+      releaseProjects: () => releaseProjects(),
+      rejectWorkflowPage: () => rejectWorkflow(),
+      recoverWorkflowPage: () => {
+        retryWorkflow = true
+      },
       dinksterLibrary: {
         installations: async () => [{ id: 'studio', name: 'Local studio' }],
         projects: async (installation: string, cursor: string | null) => {
           if (installation !== 'studio') throw new Error('Wrong installation')
           if (cursor !== null && cursor !== 'next-project')
             throw new Error('Wrong project cursor')
+          await projects
           return cursor === null
             ? {
                 items: [{ id: 'grain', name: 'Film grain tests' }],
@@ -29,6 +48,7 @@ test('browse projects and separately paged workflows and files without network a
           if (project !== 'grain') throw new Error('Wrong project')
           if (cursor !== null && cursor !== 'next-workflow')
             throw new Error('Wrong workflow cursor')
+          if (cursor === 'next-workflow' && !retryWorkflow) await workflowPage
           return cursor === null
             ? {
                 items: [
@@ -83,6 +103,9 @@ test('browse projects and separately paged workflows and files without network a
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
   await page.goto('/desktop-library.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Installations',
+  )
   await expect(
     page.getByRole('list', { name: 'Local installations' }),
   ).toContainText('Local studio')
@@ -94,6 +117,35 @@ test('browse projects and separately paged workflows and files without network a
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Local studio',
   )
+  const projectList = page.getByRole('list', { name: 'Projects', exact: true })
+  await expect(projectList).toHaveCount(0)
+  await expect(page.getByText('No projects yet', { exact: true })).toHaveCount(
+    0,
+  )
+  const projectLoading = page
+    .getByRole('status')
+    .filter({ hasText: 'Loading projects' })
+  await expect(projectLoading).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(projectLoading).toBeVisible()
+  await page.evaluate(() => {
+    const frames: string[] = []
+    Object.assign(window, { projectFrames: frames })
+    const record = () => {
+      const list = document.querySelector('[aria-label="Projects"]')
+      if (list) frames.push(list.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+    ;(window as unknown as { releaseProjects(): void }).releaseProjects()
+  })
+  await page.clock.runFor(332)
+  await expect(projectList).toContainText('Film grain tests')
+  const projectFrames = await page.evaluate(
+    () => (window as unknown as { projectFrames: string[] }).projectFrames,
+  )
+  expect(projectFrames.length).toBeGreaterThan(0)
+  expect([...new Set(projectFrames)]).toEqual([await projectList.textContent()])
   await page
     .getByRole('button', { name: 'Show more projects', exact: true })
     .click()
@@ -124,10 +176,68 @@ test('browse projects and separately paged workflows and files without network a
   await expect(
     page.getByRole('list', { name: 'Files', exact: true }),
   ).toContainText('Portrait.png')
+  await page
+    .getByRole('list', { name: 'Saved workflows' })
+    .getByRole('listitem')
+    .evaluate((row) => Object.assign(window, { retainedWorkflowRow: row }))
+  const firstWorkflow = page
+    .getByRole('list', { name: 'Saved workflows' })
+    .getByRole('listitem')
+    .first()
+  const firstWorkflowBounds = await firstWorkflow.boundingBox()
   await page.getByRole('button', { name: 'Show more saved workflows' }).click()
+  await page.clock.runFor(1000)
+  await expect(
+    page.getByRole('list', { name: 'Saved workflows' }),
+  ).toContainText('Portrait workflow')
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading saved workflows' }),
+  ).toHaveCount(0)
+  await page.evaluate(() =>
+    (window as unknown as { rejectWorkflowPage(): void }).rejectWorkflowPage(),
+  )
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load more workflows Try again',
+  )
+  expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
+  const workflowListBounds = await page
+    .getByRole('list', { name: 'Saved workflows' })
+    .boundingBox()
+  expect(
+    (await page.getByRole('alert').boundingBox())!.y,
+  ).toBeGreaterThanOrEqual(workflowListBounds!.y + workflowListBounds!.height)
+  await expect(
+    page.getByRole('button', { name: 'Show more saved workflows' }),
+  ).toHaveCount(0)
+  await expect(page.getByText('Private workflow page details')).toHaveCount(0)
+  await expect(
+    page.getByRole('list', { name: 'Saved workflows' }),
+  ).toContainText('Portrait workflow')
+  await page.evaluate(() =>
+    (
+      window as unknown as { recoverWorkflowPage(): void }
+    ).recoverWorkflowPage(),
+  )
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(
     page.getByRole('list', { name: 'Saved workflows' }),
   ).toContainText('Landscape workflow')
+  await expect(
+    page.getByRole('list', { name: 'Saved workflows' }).getByRole('listitem'),
+  ).toHaveCount(2)
+  expect(await firstWorkflow.boundingBox()).toEqual(firstWorkflowBounds)
+  expect(
+    await page
+      .getByRole('list', { name: 'Saved workflows' })
+      .getByRole('listitem')
+      .first()
+      .evaluate(
+        (row) =>
+          row ===
+          (window as unknown as { retainedWorkflowRow: Element })
+            .retainedWorkflowRow,
+      ),
+  ).toBe(true)
   await expect(
     page.getByRole('list', { name: 'Files', exact: true }),
   ).not.toContainText('Soundscape.flac')
@@ -159,10 +269,10 @@ test('browse projects and separately paged workflows and files without network a
     .getByRole('button')
     .click()
   await expect(
-    page.getByText('No saved workflows in this project.', { exact: true }),
+    page.getByRole('status').filter({ hasText: /^No workflows yet$/ }),
   ).toBeVisible()
   await expect(
-    page.getByText('No recorded files in this project.', { exact: true }),
+    page.getByRole('status').filter({ hasText: /^No files yet$/ }),
   ).toBeVisible()
   await expect(page.getByText('Portrait.png', { exact: true })).toHaveCount(0)
   await page.screenshot({
@@ -177,9 +287,22 @@ test('browse projects and separately paged workflows and files without network a
 test('software history keeps snapshot identity, compatibility notices and empty/error states separate', async ({
   page,
 }) => {
+  const now = new Date('2026-12-01T08:45:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
     let mode = 'ready'
+    let release: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let releaseWorkflows: () => void
+    const workflows = new Promise<void>((resolve) => {
+      releaseWorkflows = resolve
+    })
     Object.assign(window, {
+      releaseHistory: () => release(),
+      releaseWorkflows: () => releaseWorkflows(),
       setHistoryMode: (value: string) => {
         mode = value
       },
@@ -189,11 +312,15 @@ test('software history keeps snapshot identity, compatibility notices and empty/
           items: [{ id: 'grain', name: 'Film grain tests' }],
           cursor: null,
         }),
-        workflows: async () => ({ items: [], cursor: null }),
+        workflows: async () => {
+          await workflows
+          return { items: [], cursor: null }
+        },
         assets: async () => ({ items: [], cursor: null }),
         history: async (installation: string, project: string) => {
           if (installation !== 'studio' || project !== 'grain')
             throw new Error('Wrong selection')
+          await gate
           if (mode === 'error')
             throw new Error('private recovery path must not be displayed')
           return {
@@ -241,7 +368,63 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     name: 'Environment software history',
     exact: true,
   })
+  const workflowsRegion = page.getByRole('region', {
+    name: 'Saved workflows',
+    exact: true,
+  })
+  const filesRegion = page.getByRole('region', {
+    name: 'Files',
+    exact: true,
+  })
+  await expect(history).toBeVisible()
+  await expect(workflowsRegion).toHaveCount(0)
+  await expect(filesRegion).toHaveCount(0)
+  await expect(
+    history.getByRole('status').filter({ hasText: 'Loading software history' }),
+  ).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(
+    history.getByRole('status').filter({ hasText: 'Loading software history' }),
+  ).toBeVisible()
+  await page.evaluate(() => {
+    const frames: string[] = []
+    Object.assign(window, { historyFrames: frames })
+    const record = () => {
+      const region = [...document.querySelectorAll('section')].find(
+        (section) =>
+          section.querySelector('h2')?.textContent ===
+          'Environment software history',
+      )
+      const answer = region?.querySelector('.dinkster-page-load-answer')
+      if (answer) frames.push(answer.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+    ;(window as unknown as { releaseHistory(): void }).releaseHistory()
+  })
+  await page.clock.runFor(300)
   await expect(history).toContainText('Resolved studio: active snapshot 3.')
+  await expect(workflowsRegion).toBeVisible()
+  await expect(
+    workflowsRegion
+      .getByRole('status')
+      .filter({ hasText: 'Loading saved workflows' }),
+  ).toBeVisible()
+  await expect(filesRegion).toHaveCount(0)
+  const historyBoundsBeforeWorkflows = await history.boundingBox()
+  await page.evaluate(() =>
+    (window as unknown as { releaseWorkflows(): void }).releaseWorkflows(),
+  )
+  await page.clock.runFor(300)
+  await expect(
+    workflowsRegion
+      .getByRole('status')
+      .filter({ hasText: /^No workflows yet$/ }),
+  ).toBeVisible()
+  await expect(
+    filesRegion.getByRole('status').filter({ hasText: /^No files yet$/ }),
+  ).toBeVisible()
+  expect(await history.boundingBox()).toEqual(historyBoundsBeforeWorkflows)
   await expect(history).toContainText(
     'Snapshot 12 cannot open the migrated library without library-helper/1.',
   )
@@ -261,6 +444,13 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   await expect(entries.nth(1)).toContainText(
     'Recorded with software substitutions.',
   )
+  const frames = await page.evaluate(
+    () => (window as unknown as { historyFrames: string[] }).historyFrames,
+  )
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toEqual([
+    await history.locator('.dinkster-page-load-answer').textContent(),
+  ])
   await expect(history.getByRole('button')).toHaveCount(0)
   await page.screenshot({
     path: 'test-results/captures/software-history-wide.png',
@@ -284,7 +474,7 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   )
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(
-    history.getByText('No recorded software snapshots.', { exact: true }),
+    history.getByRole('status').filter({ hasText: /^No snapshots yet$/ }),
   ).toBeVisible()
   await expect(history.getByRole('listitem')).toHaveCount(0)
   await page.screenshot({
@@ -299,11 +489,11 @@ test('software history keeps snapshot identity, compatibility notices and empty/
   )
   await page.getByRole('button', { name: 'View assets', exact: true }).click()
   await expect(page.getByRole('alert')).toContainText(
-    'Software history could not be read.',
+    'Could not load software history',
   )
-  await expect(
-    page.getByText('No recorded software snapshots.', { exact: true }),
-  ).toHaveCount(0)
+  await expect(page.getByText('No snapshots yet', { exact: true })).toHaveCount(
+    0,
+  )
   await expect(
     page.getByText('private recovery path must not be displayed', {
       exact: true,
@@ -313,6 +503,14 @@ test('software history keeps snapshot identity, compatibility notices and empty/
     path: 'test-results/captures/software-history-error.png',
     fullPage: true,
   })
+  await page.evaluate(() =>
+    (
+      window as unknown as { setHistoryMode(mode: string): void }
+    ).setHistoryMode('ready'),
+  )
+  await history.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(history.getByRole('listitem')).toHaveCount(2)
+  await expect(history.getByRole('alert')).toHaveCount(0)
 })
 
 for (const scope of ['every-project', 'only-project']) {
@@ -477,7 +675,10 @@ for (const scope of ['every-project', 'only-project']) {
     })
     await expect(review).toBeDisabled()
     await expect(apply).toHaveCount(0)
-    await scopeChoice.selectOption(scope)
+    await chooseOption(
+      scopeChoice,
+      scope === 'every-project' ? 'Every project on it' : 'Only this project',
+    )
     await review.click()
     await expect(review).toHaveAttribute('aria-busy', 'true')
     await expect(scopeChoice).toBeDisabled()
@@ -495,7 +696,10 @@ for (const scope of ['every-project', 'only-project']) {
     await expect(
       dialog.getByRole('list', { name: 'Software substitutions' }),
     ).toHaveText('No software substitutions')
-    await dialog.getByLabel('Software alternative').selectOption('1')
+    await chooseOption(
+      dialog.getByLabel('Software alternative'),
+      'Alternative 2: engine 0.2.2',
+    )
     await expect(
       dialog.getByRole('list', { name: 'Software substitutions' }),
     ).toContainText(
@@ -535,7 +739,7 @@ for (const scope of ['every-project', 'only-project']) {
     })
     await expect(
       dialog.getByRole('button', { name: 'Close', exact: true }),
-    ).toBeDisabled()
+    ).toHaveCount(0)
     await page.keyboard.press('Escape')
     await expect(dialog).toBeVisible()
     await finishRestore(false)
@@ -573,11 +777,15 @@ for (const scope of ['every-project', 'only-project']) {
     await review.click()
     await finishReview('ready')
     // Changing scope must invalidate the approval, not merely change the label.
-    await scopeChoice.selectOption(
-      scope === 'every-project' ? 'only-project' : 'every-project',
+    await chooseOption(
+      scopeChoice,
+      scope === 'every-project' ? 'Only this project' : 'Every project on it',
     )
     await expect(apply).toHaveCount(0)
-    await scopeChoice.selectOption(scope)
+    await chooseOption(
+      scopeChoice,
+      scope === 'every-project' ? 'Every project on it' : 'Only this project',
+    )
     await page.clock.install()
     await review.click()
     await finishReview('ready')
@@ -592,9 +800,11 @@ for (const scope of ['every-project', 'only-project']) {
     await apply.click()
     await finishRestore(true)
     await expect(dialog).toHaveCount(0)
-    await expect(page.getByRole('status')).toContainText(
-      'Software restored and project opened.',
-    )
+    await expect(
+      page
+        .getByRole('status')
+        .filter({ hasText: 'Software restored and project opened.' }),
+    ).toContainText('Software restored and project opened.')
     await expect(
       page.getByRole('region', {
         name: 'Environment software history',
@@ -618,7 +828,10 @@ for (const scope of ['every-project', 'only-project']) {
     await page
       .getByRole('button', { name: 'Review restore', exact: true })
       .click()
-    await scopeChoice.selectOption(scope)
+    await chooseOption(
+      scopeChoice,
+      scope === 'every-project' ? 'Every project on it' : 'Only this project',
+    )
     await review.click()
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByRole('button', { name: 'Projects', exact: true }).click()
@@ -679,25 +892,102 @@ test('leaving software history ignores its late rejection', async ({
   ).toHaveCount(0)
 })
 
-test('an unreadable library is one plain notice, not an empty library or a storage prompt', async ({
+test('an unreadable library offers a plain load failure, not an empty library or a storage prompt', async ({
   page,
 }) => {
+  const now = new Date('2026-11-30T12:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
   await page.addInitScript(() => {
+    let unreadable = true
+    let release: () => void
+    let failed = true
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
     Object.assign(window, {
+      releaseInstallations: () => release(),
+      recoverInstallations: () => {
+        failed = false
+      },
+      recoverLibrary: () => {
+        unreadable = false
+      },
       dinksterLibrary: {
-        installations: async () => [{ id: 'studio', name: 'Local studio' }],
+        installations: async () => {
+          await gate
+          if (failed) throw new Error('private installation details')
+          return [{ id: 'studio', name: 'Local studio' }]
+        },
         projects: async () => {
-          throw new Error('records.sqlite format 9000')
+          if (unreadable) throw new Error('records.sqlite format 9000')
+          return { items: [], cursor: null }
         },
       },
     })
   })
   await page.goto('/desktop-library.html')
-  await page.getByRole('button', { name: 'View projects', exact: true }).click()
-  await expect(page.getByRole('note')).toHaveText(
-    'By the way, these projects and files cannot be shown with the installed tools.',
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText(
+    'Installations',
   )
-  await expect(page.getByText('No projects yet.', { exact: true })).toHaveCount(
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading installations' }),
+  ).toHaveCount(0)
+  await page.clock.runFor(200)
+  await expect(
+    page.getByRole('status').filter({ hasText: 'Loading installations' }),
+  ).toBeVisible()
+  await expect(
+    page.getByText('No installations yet', { exact: true }),
+  ).toHaveCount(0)
+  await expect(
+    page.getByRole('button', { name: 'View projects', exact: true }),
+  ).toHaveCount(0)
+  await page.evaluate(() =>
+    (
+      window as unknown as { releaseInstallations(): void }
+    ).releaseInstallations(),
+  )
+  await page.clock.runFor(300)
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load installations Try again',
+  )
+  await expect(page.getByText(/private installation details/)).toHaveCount(0)
+  await expect(
+    page.getByText('No installations yet', { exact: true }),
+  ).toHaveCount(0)
+  await page.evaluate(() => {
+    const frames: string[] = []
+    Object.assign(window, { installationFrames: frames })
+    const record = () => {
+      const answer = document.querySelector(
+        '[aria-label="Local installations"]',
+      )
+      if (answer) frames.push(answer.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+    ;(
+      window as unknown as { recoverInstallations(): void }
+    ).recoverInstallations()
+  })
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.clock.runFor(32)
+  await expect(
+    page.getByRole('list', { name: 'Local installations' }),
+  ).toBeVisible()
+  const frames = await page.evaluate(
+    () =>
+      (window as unknown as { installationFrames: string[] })
+        .installationFrames,
+  )
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toEqual(['Local studioView projects'])
+  await page.getByRole('button', { name: 'View projects', exact: true }).click()
+  await expect(page.getByRole('alert')).toHaveText(
+    'Could not load projects Try again',
+  )
+  await expect(page.getByText('No projects yet', { exact: true })).toHaveCount(
     0,
   )
   await expect(page.getByText(/records.sqlite|format 9000/)).toHaveCount(0)
@@ -706,6 +996,14 @@ test('an unreadable library is one plain notice, not an empty library or a stora
     path: 'test-results/captures/desktop-library-unreadable.png',
     fullPage: true,
   })
+  await page.evaluate(() =>
+    (window as unknown as { recoverLibrary(): void }).recoverLibrary(),
+  )
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(
+    page.getByRole('status').filter({ hasText: /^No projects yet$/ }),
+  ).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
 test('leaving a slow project list immediately ignores its late failure', async ({
@@ -727,8 +1025,8 @@ test('leaving a slow project list immediately ignores its late failure', async (
   await page.goto('/desktop-library.html')
   await page.getByRole('button', { name: 'View projects', exact: true }).click()
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading projects' }),
-  ).toHaveText('Loading projects')
+    page.getByRole('status').filter({ hasText: 'Loading projects...' }),
+  ).toHaveText('Loading projects...')
   await page.screenshot({
     path: 'test-results/captures/desktop-library-loading.png',
     fullPage: true,
@@ -844,7 +1142,9 @@ test('open the selected project once, retain failures and allow a successful ret
   )
   await finish(true)
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(page.getByRole('status')).toHaveText('Project opened.')
+  await expect(
+    page.getByRole('status').filter({ hasText: /^Project opened\.$/ }),
+  ).toHaveText('Project opened.')
   await expect
     .poll(() =>
       page.evaluate(

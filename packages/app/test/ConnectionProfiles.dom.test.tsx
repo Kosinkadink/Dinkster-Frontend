@@ -2,7 +2,8 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale } from '@dinkster/core'
+import type { ConnectionStatus } from '@dinkster/client'
+import { registerCatalog, setLocale, type Signal } from '@dinkster/core'
 import { BackendsPanel } from '../src/BackendsPanel.js'
 import { createConnectionProfile, listConnectionProfiles } from '../src/connection-profiles.js'
 import { AppState } from '../src/app-state.js'
@@ -16,14 +17,18 @@ const profileRow = (root: Element) => root.querySelector('[data-connection="http
 const startRemoval = (root: Element) => {
   const row = profileRow(root)
   row.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
-  row.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
+  ;[...row.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Remove backend')!.click()
+}
+const editToken = (root: Element, url = 'https://host:8443') => {
+  const row = root.querySelector(`[data-connection="${url}"]`)!
+  row.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!.click()
+  ;[...row.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((item) => item.textContent === 'Change access token')!.click()
 }
 
 function fakeBridge(overrides: Partial<DinksterDesktopBridge> = {}): DinksterDesktopBridge {
   return {
     locale: vi.fn(async () => 'en-US'),
-    status: vi.fn(),
-    retry: vi.fn(),
+    info: vi.fn(),
     chooseDirectory: vi.fn(),
     fileCapabilities: vi.fn(async () => ({ nativeFolderChoice: false, reveal: false })),
     windowContext: vi.fn(async () => ({ id: 'primary' as const, kind: 'primary' as const })),
@@ -37,8 +42,6 @@ function fakeBridge(overrides: Partial<DinksterDesktopBridge> = {}): DinksterDes
     retireConnectionProfile: vi.fn(async () => undefined),
     connectionCredentials: vi.fn(async () => ({ custody: true, profiles: [] })),
     takeDeepLinks: vi.fn(async () => []),
-    onStatus: vi.fn(() => () => undefined),
-    onLog: vi.fn(() => () => undefined),
     onWindowLayout: vi.fn(() => () => undefined),
     onDeepLinkPending: vi.fn(() => () => undefined),
     ...overrides,
@@ -82,12 +85,19 @@ describe('Backend saved connections', () => {
       connectionCredentials: vi.fn(async () => ({ custody: true, profiles: [profile.id] })),
       setConnectionCredential: vi.fn(async () => { throw new Error('keychain locked') }),
     })
-    const { root } = mount(bridge)
+    const { root, app } = mount(bridge)
+    const backend = app.addBackend('https://host:8443', 'Studio source', false, 'dinkster')!
+    ;(backend.connection.status as Signal<ConnectionStatus>).set('connected')
+    backend.schemaState.set({ status: 'error', reason: 'access', message: 'Access refused' })
     await flush()
-    ;(root.querySelector('[data-testid="profile-token-edit"]') as HTMLButtonElement).click()
+    const row = root.querySelector(`[data-connection="${backend.id}"]`)!
+    row.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
+    const notice = row.querySelector('[role="alert"]')!
+    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Try again'])
+    notice.querySelector<HTMLButtonElement>('button')!.click()
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
-    expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Backend connections')
+    expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Backends')
     expect(root.querySelector('[role="alert"]')?.textContent).toBe('The token was not cleared: keychain locked')
 
     setLocale('de-DE')
@@ -155,9 +165,10 @@ describe('Backend saved connections', () => {
     })
     const { root } = mount(bridge)
     await flush()
+    editToken(root, 'https://other.test')
     startRemoval(root)
     expect(listConnectionProfiles()).toEqual([profile, other])
-    ;(root.querySelector('[data-fill="solid"]') as HTMLButtonElement).click()
+    ;(profileRow(root).querySelector('[data-fill="solid"]') as HTMLButtonElement).click()
     await flush()
     const clear = root.querySelector<HTMLButtonElement>('[data-connection="https://other.test"] [data-testid="profile-token-clear"]')!
     expect(clear.disabled).toBe(true)
@@ -181,6 +192,7 @@ describe('Backend saved connections', () => {
     })
     const { root } = mount(bridge)
     await flush()
+    editToken(root)
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
     expect(root.querySelector('[role="alert"]')?.textContent).toContain('keychain locked')
@@ -233,6 +245,7 @@ describe('Backend saved connections', () => {
     expect(listConnectionProfiles().map(({ name, url }) => ({ name, url }))).toEqual([{ name: 'Studio', url: 'https://host:8443' }])
     expect(root.querySelectorAll('[data-testid="backend-row"]')).toHaveLength(2)
     expect(profileRow(root).getAttribute('data-status')).toBe('disconnected')
+    editToken(root)
     expect(profileRow(root).querySelector('[data-testid="profile-credential-badge"]')?.textContent).toBe('Token in OS keychain')
     const saved = localStorage.getItem(scopedStorageKey('dinkster.connectionProfiles'))!
     expect(saved).toContain('Studio')
@@ -277,7 +290,7 @@ describe('Backend saved connections', () => {
       await flush()
 
       // Window B saves a replacement token for the same profile meanwhile.
-      ;(windowB.root.querySelector('[data-testid="profile-token-edit"]') as HTMLButtonElement).click()
+      editToken(windowB.root)
       const editor = windowB.root.querySelector('[data-testid="profile-token-editor-input"]') as HTMLInputElement
       editor.value = 'replacement-secret'
       editor.dispatchEvent(new Event('input', { bubbles: true }))

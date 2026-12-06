@@ -2,6 +2,7 @@ import {
   COLLAB_PROTOCOL_VERSION,
   connectSharedSession,
   jsonSameValue,
+  uuidv4,
   type CollabConnection,
   type CollabConnectionEvent,
   type CommandDefinition,
@@ -116,7 +117,7 @@ export class SharedWorkerCollabConnection implements CollabConnection {
     if (patch.length === 0) return true
     const op = {
       protocolVersion: COLLAB_PROTOCOL_VERSION,
-      opId: `${this.actorId}#adopt#${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+      opId: `${this.actorId}#adopt#${uuidv4()}`,
       actorId: this.actorId,
       baseRevision: snapshot.revision,
       patch,
@@ -138,7 +139,7 @@ export class SharedWorkerCollabConnection implements CollabConnection {
       if (patch.length === 0) return
       const op = {
         protocolVersion: COLLAB_PROTOCOL_VERSION,
-        opId: `${this.actorId}#replace#${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`}`,
+        opId: `${this.actorId}#replace#${uuidv4()}`,
         actorId: this.actorId,
         baseRevision: snapshot.revision,
         patch,

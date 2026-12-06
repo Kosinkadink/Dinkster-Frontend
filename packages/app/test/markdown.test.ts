@@ -68,16 +68,4 @@ Use **strong**, *emphasis*, \`code\`, [site](https://example.com), and ![diagram
     expect(parseMarkdown('```dinkster-media\nasset = "../demo.mp4"\n```')[0]?.kind).toBe('code')
   })
 
-  it('decodes template examples and leaves unsupported examples as code', () => {
-    expect(parseMarkdown('```dinkster-example\ntemplate = "map-and-gather"\ncaption = "Open the example"\n```')).toEqual([
-      {
-        kind: 'template',
-        template: 'map-and-gather',
-        caption: 'Open the example',
-        source: 'template = "map-and-gather"\ncaption = "Open the example"',
-      },
-    ])
-    expect(parseMarkdown('```dinkster-example\nblueprint = "starter"\n```')[0]).toMatchObject({ kind: 'code', language: 'dinkster-example' })
-    expect(parseMarkdown('```dinkster-example\ntemplate = "bad/id"\n```')[0]).toMatchObject({ kind: 'code', language: 'dinkster-example' })
-  })
 })

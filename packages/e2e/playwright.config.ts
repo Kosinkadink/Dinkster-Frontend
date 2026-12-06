@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test'
 
+const appCommand = process.env['DINKSTER_UI_BUILT'] === '1' ? 'exec vite' : 'dev'
 const devPort = Number(process.env['DINKSTER_E2E_PORT'] ?? '5199')
 if (!Number.isSafeInteger(devPort) || devPort < 1024 || devPort > 65535)
   throw new Error('DINKSTER_E2E_PORT must be a valid non-privileged port')
@@ -44,13 +45,12 @@ const BACKEND_SERIAL_SPECS = [
   'reconnect.spec.ts',
   'reroutes.spec.ts',
   'seed-controller.spec.ts',
-  'selectors.spec.ts',
   'smoke.spec.ts',
-  'value-source.spec.ts',
   // Native (:8765) writers: library records, uploads, runs; run-history
   // clears the whole local scope.
   'workflow-library.spec.ts',
   'asset-widget.spec.ts',
+  'board-media.spec.ts',
   'run-history.spec.ts',
   'peek-preview.spec.ts',
   'dev-blueprint-live.spec.ts',
@@ -63,19 +63,17 @@ const BACKEND_SERIAL_SPECS = [
   'gallery-live.spec.ts',
   'starter-templates-live.spec.ts',
   'collab-noodle-presence.spec.ts',
-  'dynamic-combo-native-live.spec.ts',
   'string-split-output-lifecycle.spec.ts',
+  'text-preview-live.spec.ts',
   'curve-editor.spec.ts',
   'trellis2-official-workflow-live.spec.ts',
   'audio-recording-live.spec.ts',
   'recording-3d-editors-live.spec.ts',
   'painter-live.spec.ts',
-  'bounding-box-live.spec.ts',
   'image-compare-live.spec.ts',
   'camera-angle-live.spec.ts',
-  'resolution-live.spec.ts',
   'save-target-live.spec.ts',
-  'video-edit.spec.ts',
+  'video-frame-stepping-live.spec.ts',
   'glsl-shader.spec.ts',
   'executable-examples-live.spec.ts',
   'dev-node-features-live.spec.ts',
@@ -85,9 +83,10 @@ const BACKEND_SERIAL_SPECS = [
   'output-mount-live.spec.ts',
   'browser-mount-live.spec.ts',
   'local-assets-live.spec.ts',
+  'crop-input-live.spec.ts',
 ]
 
-const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts']
+const NATIVE_STARTUP_SPECS = ['startup-discovery.spec.ts', 'project-last-workflow.spec.ts']
 
 export default defineConfig({
   testDir: './tests',
@@ -110,6 +109,7 @@ export default defineConfig({
         ...NATIVE_STARTUP_SPECS,
         'extension-contract-pack.spec.ts',
         'product-surface-visuals.spec.ts',
+        'plain-http-startup.spec.ts',
       ].map((f) => `tests/${f}`),
     },
     {
@@ -137,7 +137,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `pnpm --filter @dinkster/app dev --mode test --host 127.0.0.1 --port ${devPort} --strictPort`,
+      command: `pnpm --filter @dinkster/app ${appCommand} --mode test --host 127.0.0.1 --port ${devPort} --strictPort`,
       url: `http://127.0.0.1:${devPort}`,
       reuseExistingServer: false,
       env: {
@@ -147,7 +147,7 @@ export default defineConfig({
       cwd: '../..',
     },
     {
-      command: `pnpm --filter @dinkster/app dev --mode test --host 127.0.0.1 --port ${nativeFrontendPort} --strictPort`,
+      command: `pnpm --filter @dinkster/app ${appCommand} --mode test --host 127.0.0.1 --port ${nativeFrontendPort} --strictPort`,
       url: `http://127.0.0.1:${nativeFrontendPort}`,
       reuseExistingServer: false,
       env: {

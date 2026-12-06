@@ -1,39 +1,56 @@
-import { createEffect, createMemo, createSignal as createSolidSignal, For, onCleanup, Show, type Component } from 'solid-js'
-import { assetMultiSelect, type CollectionEntry, type JsonObject } from '@dinkster/core'
-import type { AssetGuessCandidate } from '@dinkster/client'
-import { Check, RotateCw, Upload, X } from 'lucide-solid'
-import { assetCollectionSource, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
-import { assetSourcesStatus, committableAssetRef, formatSize, mediaAcceptsFile, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
-import { mountAssetSources } from '../asset-browser/mountAssetSource.js'
-import { localAssetSource } from '../asset-browser/localAssetSource.js'
-import { localMountScanAdapter } from '../asset-browser/local-mount-logical-model.js'
-import { ingestLogicalModels } from '../asset-browser/logical-model-merge.js'
-import { allAssetsCollectionSource, mountPresentationClass } from '../asset-browser/cross-mount-collection-source.js'
-import type { LogicalModel } from '../asset-browser/logical-model.js'
-import { logicalModelAssetRefOf, logicalModelCollectionSource, logicalModelEntrySelectable, logicalModelEntryVisible, logicalModelPickDetailOf, type LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
-import { AssetEntryFallback } from '../asset-browser/presentation.js'
-import { isModel3dMime, model3dMimeFor } from '../model3d-mime.js'
-import { Model3dPosterImage } from '../Model3dPosterImage.js'
+import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
+import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
+import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
+import { failureMessage, pageLoadFailure } from '../request-failure.js'
+import { FileImportError } from '../desktop-bridge.js'
+import Check from 'lucide-solid/icons/check'
+import Eraser from 'lucide-solid/icons/eraser'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import Folder from 'lucide-solid/icons/folder'
+import LayoutGrid from 'lucide-solid/icons/layout-grid'
+import Mic from 'lucide-solid/icons/mic'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import Upload from 'lucide-solid/icons/upload'
+import X from 'lucide-solid/icons/x'
+import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
+import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
+import { importAssetFile } from '../asset-browser/import-file.js'
+import { mountAssetSource } from '../asset-browser/mountAssetSource.js'
+import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
+import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
+import type { LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
+import { assetAgeLabel } from '../asset-browser/presentation.js'
+import { ASSET_FAMILY_ICONS, AssetCard, AssetRow } from '../asset-browser/asset-tiles.js'
+import { AssetOptionsMenu, AssetViewSwitch, assetPlaceLabel, type AssetSort } from '../asset-browser/control-bar.js'
+import { createModelInventory } from '../asset-browser/model-inventory.js'
 import { PreviewDownload } from '../PreviewDownload.js'
+import { VideoPreview } from '../VideoPreview.js'
+import { fileVideoInspection, type VideoNodePreview } from '../video-preview.js'
 import { AudioRecorder } from '../AudioRecorder.js'
+import { AudioTransport } from '../AudioTransport.js'
 import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
-import { ProductButton } from '../ProductControls.js'
+import { ProductButton, ProductFileInput } from '../ProductControls.js'
 import { ProductEmptyState } from '../ProductSurfaces.js'
-import { AssetSelectionDetails, LogicalModelVariantFacts } from '../asset-browser/rail.js'
-import type { AssetBrowserItem, AssetSourceAdapter } from '../asset-browser/types.js'
+import type { AssetBrowserItem } from '../asset-browser/types.js'
 import { CollectionPanel, type CollectionPanelState } from '../CollectionPanel.js'
+import type { CollectionViewMode } from '../collections.js'
 import { Icon } from '../Icon.js'
 import { assetGuessCandidateToRef } from '../dialog-requests.js'
-import { SearchState } from '../SearchSurface.js'
+import { SearchInput, SearchState } from '../SearchSurface.js'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import { AssetSelectionEditor } from './AssetSelectionEditor.js'
-import { UploadDestination } from '../UploadDestination.js'
+import { ImagePlacePicker } from './ImagePlacePicker.js'
 import { activeProjectId } from '../projects.js'
-import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
-import { AssetFileLocation } from '../AssetFileLocation.js'
-import { resolveDroppedAsset } from '../desktop-bridge.js'
-import { useAppMessage } from '../locale.js'
+import { ModalSurface } from '../ModalSurface.js'
+import { useAppMessage, useModelKindLabel } from '../locale.js'
 import { tabDocumentUnchanged } from '../widget-editor-anchor.js'
+import { AssetQuickList, assetQuickListAllowed, assetSelectionHoldsFile, type AssetQuickListProps } from './AssetQuickList.js'
+import type { Backend } from '../app-state.js'
+import type { WidgetEditorState } from '../WidgetEditorController.js'
+import { rowPlacement, visibleCanvas } from './row-placement.js'
+import { ChooserPlaces, PickedFile, PickedList, PickedModel, typeWord, type ChooserPlace } from './asset-chooser.js'
 
 interface AssetRef extends JsonObject {
   readonly digest: string
@@ -44,47 +61,47 @@ interface AssetRef extends JsonObject {
 }
 
 interface AssetPreview {
-  readonly kind: 'image' | 'video' | 'model3d'
+  readonly kind: 'image' | 'video' | 'audio'
   readonly src: string
   readonly name: string
   readonly mime?: string
+  /** The engine's exact facts for a picked video, which let the player step frames. */
+  readonly facts?: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>
 }
 
 function AssetVideoPreview(props: {
   readonly preview: AssetPreview
-  readonly onError: (error?: unknown) => void
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
 }) {
-  let video!: HTMLVideoElement
-  onCleanup(() => { video.pause(); video.removeAttribute('src'); video.load() })
-  return <video ref={video} class="asset-preview" data-testid="asset-video-preview" src={props.preview.src}
-    controls playsinline preload="metadata"
-    onError={() => props.onError()}
-    onLoadedMetadata={() => {
-      if (video.videoWidth > 0 && video.videoHeight > 0) props.onDimensions({ width: video.videoWidth, height: video.videoHeight })
-    }}>
-    <PreviewDownload class="" download={props.preview} label="Download video" />
-  </video>
+  const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
+  const media = (): VideoNodePreview => {
+    const videoInspection = fileVideoInspection(props.preview.facts)
+    return {
+      kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}),
+      ...(videoInspection === undefined ? {} : { videoInspection }),
+    }
+  }
+  return <div class="asset-video-preview" data-testid="asset-video-preview">
+    <VideoPreview media={media()}
+      preferences={preferences()} onPreferences={setPreferences}
+      onDimensions={(dimensions) => {
+        if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
+      }} />
+  </div>
 }
 
-const GENERIC_UPLOAD_MAX_BYTES = 16 * 1024 * 1024
-const IMAGE_UPLOAD_MAX_BYTES = 256 * 1024 * 1024
-const MEDIA_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024
-const LATENT_UPLOAD_MAX_BYTES = 1024 * 1024 * 1024
+type AssetPickerNoun = 'model' | 'latent' | 'image' | 'video' | 'audio' | 'file'
 
-interface AssetPickerVocabulary {
-  readonly singular: string
-  readonly plural: string
-  readonly titlePlural: string
-  readonly modalType: string
-  readonly uploadSingular: string
-  readonly uploadPlural: string
-}
+const assetPickerNoun = (kind: string | undefined): AssetPickerNoun =>
+  kind?.startsWith('model/') === true ? 'model'
+    : kind === 'data/latent' ? 'latent'
+      : kind === 'media/image' ? 'image'
+        : kind === 'media/video' ? 'video'
+          : kind === 'media/audio' ? 'audio' : 'file'
 
-const withArticle = (noun: string): string => (/^[aeiou]/i.test(noun) ? `an ${noun}` : `a ${noun}`)
-const GENERIC_ASSET_VOCABULARY: AssetPickerVocabulary = { singular: 'asset', plural: 'assets', titlePlural: 'Assets', modalType: 'asset', uploadSingular: 'file', uploadPlural: 'files' }
-const LATENT_ASSET_VOCABULARY: AssetPickerVocabulary = { singular: 'latent', plural: 'latents', titlePlural: 'Latents', modalType: 'latent asset', uploadSingular: 'latent', uploadPlural: 'latents' }
-const MODEL_ASSET_VOCABULARY: AssetPickerVocabulary = { singular: 'model', plural: 'models', titlePlural: 'Models', modalType: 'asset', uploadSingular: 'model file', uploadPlural: 'model files' }
+/** A field that takes several files: a list of assets, or one type the engine merges from several. */
+const assetPickerMulti = (ed: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes'>): boolean =>
+  ed.spec?.widgetType === 'ASSET' && ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
 
 const isAssetRef = (value: unknown): value is AssetRef => {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
@@ -99,70 +116,74 @@ export function unresolvedAssetBasename(requested: string): string {
 
 export { mediaAcceptsFile } from '../asset-browser/helpers.js'
 
-function assetPickerState(state: CollectionPanelState, vocabulary: AssetPickerVocabulary) {
-  if (state.kind === 'loading') return <SearchState kind="loading" title={`Loading ${vocabulary.plural}`} detail={`Searching ${state.sourceLabel}.`} />
-  if (state.kind === 'error') return <SearchState kind="error" title={`${vocabulary.titlePlural} unavailable`} detail={state.message ?? `Unable to load ${state.sourceLabel}.`} />
-  if (state.kind === 'no-compatible') return <SearchState kind="empty" title={`No available ${vocabulary.plural}`} detail="Choose another source or adjust the picker requirements." />
-  if (state.kind === 'no-match') return <SearchState kind="empty" title={`No matching ${vocabulary.plural}`} detail="Try another search or remove an active filter." />
-  return <SearchState kind="empty" title={`No ${vocabulary.plural} yet`} detail={`No matching ${vocabulary.plural} are available in ${state.sourceLabel}.`} />
+function assetPickerState(state: CollectionPanelState, noun: AssetPickerNoun) {
+  const message = useAppMessage()
+  if (state.kind === 'loading') return <ProductLoading label={message('assets.quickList.loading')} />
+  return <ProductEmptyState title={message(`assets.picker.${state.query ? 'noMatch' : 'empty'}.${noun}`)} />
 }
 
-function mediaUploadName(name: string): string {
-  const basename = unresolvedAssetBasename(name).trim().replace(/[\u0000-\u001f\u007f]/g, '')
-  const bounded = Array.from(basename).slice(0, 255).join('')
-  return bounded === '' || bounded === '.' || bounded === '..' ? 'upload' : bounded
-}
-
-interface AssetImplementationProps extends WidgetEditorImplementationProps {
+export interface AssetFilePickerProps {
+  readonly state: Pick<WidgetEditorState, 'spec' | 'declaredType' | 'mergeableTypes' | 'sourceFilename' | 'initial' | 'missingAssetDigest' | 'stagedFile'>
+  readonly backend: () => Backend
+  readonly uploadLimits?: Readonly<Record<string, number>> | null
+  /** The model downloads of this backend and project, so a version that is not downloaded is listed. */
+  readonly downloadJobs?: () => ReadonlySignal<readonly ModelDownloadJob[]> | undefined
+  /** The host still owns the selection on the same backend. */
+  readonly current: () => boolean
+  /** An automatic import may commit only while its original target is unchanged. */
+  readonly unchanged: () => boolean
+  readonly close: () => void
+  readonly commitValue: (value: Json) => Promise<boolean>
   setDismissBlocked: (blocked: () => boolean) => void
   setRequestClose: (handler: (close: () => void) => void) => void
+  commitImportedFile?: boolean | undefined
+  readonly visible?: boolean
+  /** Opens recording a sound, as when Record on a node opened the chooser. */
+  readonly record?: boolean
 }
 
-const AssetEditorImplementation: Component<AssetImplementationProps> = (implementationProps) => {
-  const props = implementationProps.editor
+/** What the open place of the middle column is, as the picker reads it. */
+interface BrowseControls {
+  readonly selectedId: () => string
+  readonly select: (id: string, folder?: string) => void
+  readonly folder: () => string
+  readonly folders: () => readonly CollectionEntry[]
+  readonly navigate: (path: string) => void
+  readonly mode: () => CollectionViewMode
+  readonly setMode: (mode: CollectionViewMode) => void
+}
+
+export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const message = useAppMessage()
-  const ed = props.ed
-  const close = implementationProps.close
-  const commitEditorValue = implementationProps.commitValue
+  const ed = props.state
+  const close = props.close
+  const commitEditorValue = props.commitValue
   let live = true
   onCleanup(() => { live = false })
-  // The tab owns backend affinity, so asset bytes use that tab's native
-  // connection uses the editing tab's native client. Never fall back to the
-  // default backend: identical digests are not proof that two
-  // configured servers share a vault.
   const [assetPreview, setAssetPreview] = createSolidSignal<AssetPreview | undefined>(undefined)
   const [assetPreviewFailed, setAssetPreviewFailed] = createSolidSignal(false)
-  /** Natural pixel size of the previewed media, measured on load; feeds the
-   * caption under the preview. */
+  const [assetPreviewReason, setAssetPreviewReason] = createSolidSignal<string>()
+  /** Natural pixel size of the previewed picture, measured on load. */
   const [assetPreviewDims, setAssetPreviewDims] = createSolidSignal<{ readonly width: number; readonly height: number } | undefined>(undefined)
-  /** The browsed item behind the staged selection, when the pick came from
-   * the collection browser: feeds the Details disclosure. Uploads and
-   * reopened stored values have only an AssetRef, so this stays unset. */
-  const [assetSelectedItem, setAssetSelectedItem] = createSolidSignal<AssetBrowserItem | undefined>(undefined)
-  /** The model variant behind the staged selection, when the pick came
-   * from the logical model picker: feeds the Details disclosure. */
+  /** The browsed items behind the staged selection, by digest and path, so the right column knows their place and age. */
+  const [pickedItems, setPickedItems] = createSolidSignal<ReadonlyMap<string, AssetBrowserItem>>(new Map())
+  /** The model version behind the staged selection, when the pick came from the model rows. */
   const [assetSelectedModel, setAssetSelectedModel] = createSolidSignal<LogicalModelPickDetail | undefined>(undefined)
   const [assetError, setAssetError] = createSolidSignal<string | undefined>(undefined)
   const [assetUploading, setAssetUploading] = createSolidSignal(false)
-  const uploadBackend = props.app.backendForTab(ed.tab)
+  const [recording, setRecording] = createSolidSignal(props.record === true)
+  const [refreshTick, setRefreshTick] = createSolidSignal(0)
+  const uploadBackend = props.backend()
   const project = activeProjectId()
-  const openedTab = ed.tab
-  const openedStore = openedTab.store
-  const openedDocument = openedStore.doc
-  const openedRevision = openedStore.revision
-  const openedRegistry = props.app.registryForTab(openedTab)
   let connectionChanged = false
-  const unsubscribeConnection = uploadBackend.connection.status.subscribe(() => { connectionChanged = true })
+  const [connected, setConnected] = createSolidSignal(uploadBackend.connection.status.get() === 'connected')
+  const unsubscribeConnection = uploadBackend.connection.status.subscribe((status) => {
+    connectionChanged = true
+    setConnected(status === 'connected')
+  })
   onCleanup(unsubscribeConnection)
   const pickerContextCurrent = (): boolean =>
-    live && !connectionChanged && openedTab.store === openedStore &&
-    openedStore.doc === openedDocument && openedStore.revision === openedRevision &&
-    (ed.tab === openedTab || props.app.liveTabContinuing(openedStore) === ed.tab) &&
-    tabDocumentUnchanged(openedTab, openedRevision, ed.tab) &&
-    props.app.tabs.get().includes(ed.tab) && props.app.backendForTab(ed.tab) === uploadBackend &&
-    props.app.registryForTab(ed.tab) === openedRegistry && activeProjectId() === project
-  const [destination, setDestination] = createSolidSignal(readUploadDestination(String(uploadBackend.id), project))
-  const [uploadedLocation, setUploadedLocation] = createSolidSignal('')
+    live && !connectionChanged && props.unchanged() && activeProjectId() === project
   let assetUploadInput: HTMLInputElement | undefined
   let assetUploadTrigger: HTMLButtonElement | undefined
   const restoreAssetUploadFocus = (): void => {
@@ -179,13 +200,16 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   // too, or a stalled POST would outlive its editor indefinitely (the live
   // guard only suppresses the commit, not the network operation).
   onCleanup(() => assetUploadAbort?.abort())
-  // undefined = discovery not settled; [] = settled with nothing browsable.
-  const [assetSources, setAssetSources] = createSolidSignal<readonly AssetSourceAdapter[] | undefined>(undefined)
+  const [recursive, setRecursive] = createSolidSignal(true)
+  const [sort, setSort] = createSolidSignal<AssetSort>('newest')
+  const [browse, setBrowse] = createSolidSignal<BrowseControls>()
   const [assetSourcesError, setAssetSourcesError] = createSolidSignal<string | undefined>(undefined)
-  const [mountDiscoveryError, setMountDiscoveryError] = createSolidSignal<string | undefined>(undefined)
-  const [logicalModels, setLogicalModels] = createSolidSignal<readonly LogicalModel[] | undefined>(undefined)
-  const [logicalModelsError, setLogicalModelsError] = createSolidSignal<string | undefined>(undefined)
-  const [logicalModelsLoading, setLogicalModelsLoading] = createSolidSignal(false)
+  const [modelQuery, setModelQuery] = createSolidSignal('')
+  const [modelSort, setModelSort] = createSolidSignal<AssetSort>('name')
+  const modelResultsId = createUniqueId()
+  const [modelFolder, setModelFolder] = createSolidSignal('')
+  const [modelSubfolder, setModelSubfolder] = createSolidSignal('')
+  const [inspectedModel, setInspectedModel] = createSolidSignal<{ modelId: string; versionId: string }>()
   const unresolvedAsset = ed.spec?.selection !== true && typeof ed.initial === 'string' ? ed.initial : undefined
   const [assetMatchCandidates, setAssetMatchCandidates] = createSolidSignal<readonly AssetGuessCandidate[]>([])
   const [assetMatchPending, setAssetMatchPending] = createSolidSignal(false)
@@ -202,10 +226,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     return typeof kind === 'string' && kind !== '' ? kind : undefined
   }
   const assetBrowseKind = (): string | undefined => assetKind() ?? mediaKindForAccept(assetAccept())
-  const assetVocabulary = (): AssetPickerVocabulary =>
-    assetBrowseKind()?.startsWith('model/') === true
-      ? MODEL_ASSET_VOCABULARY
-      : assetBrowseKind() === 'data/latent' ? LATENT_ASSET_VOCABULARY : GENERIC_ASSET_VOCABULARY
+  const noun = (): AssetPickerNoun => assetPickerNoun(assetBrowseKind())
   // Multi-select (typed-assets pin (5)): the declared outer type gates it -
   // list<asset<T>> / list<ASSET> pick N descriptors committed as ONE
   // array value, and a scalar concrete T with a registered batch-merge
@@ -213,30 +234,16 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   // decodes-each-then-merges into ONE batched T. Every other declaration
   // stays single-select: a pick stages one descriptor and the footer Apply
   // commits it. asset<list<T>> stays single-select (decoder multi-ness).
-  const assetMulti = ed.spec?.widgetType === 'ASSET' &&
-    ed.declaredType !== undefined && assetMultiSelect(ed.declaredType, ed.mergeableTypes)
-  const sourceUpload = ed.spec?.widgetType === 'ASSET' && ed.spec.allowUpload === true &&
+  const assetMulti = assetPickerMulti(ed)
+  const assetSpec = ed.spec?.widgetType === 'ASSET' ? ed.spec : undefined
+  const sourceUpload = assetSpec?.allowUpload === true &&
     ed.sourceFilename !== undefined
   const uploadKind = ed.sourceFilename?.kind ?? assetBrowseKind()
-  const classifiedMediaKind = ed.spec?.widgetType === 'ASSET' &&
+  const classifiedMediaKind = assetSpec !== undefined &&
     (uploadKind === 'media/image' || uploadKind === 'media/audio' || uploadKind === 'media/video')
     ? uploadKind
     : undefined
-  const classifiedLatent = ed.spec?.widgetType === 'ASSET' && uploadKind === 'data/latent'
-  const assetUploadMaxBytes = classifiedMediaKind === 'media/image'
-    ? IMAGE_UPLOAD_MAX_BYTES
-    : classifiedMediaKind !== undefined
-      ? MEDIA_UPLOAD_MAX_BYTES
-      : classifiedLatent ? LATENT_UPLOAD_MAX_BYTES : GENERIC_UPLOAD_MAX_BYTES
-  // Display copy exists only for kinds with a deliberate, user-facing limit.
-  // Model kinds fall into the generic enforcement bucket, whose 16 MiB bound
-  // is not an authoritative model limit, so they render no limit copy
-  // (enforcement still applies through assetUploadMaxBytes).
-  const assetUploadLimitLabel = classifiedMediaKind === 'media/image'
-    ? '256 MiB per file'
-    : classifiedMediaKind !== undefined || classifiedLatent
-      ? '1 GiB per file'
-      : uploadKind?.startsWith('model/') === true ? undefined : '16 MiB per file'
+  const policy = assetUploadPolicy(uploadKind, props.uploadLimits)
   // The SCALAR MERGE arm specifically (multi-select whose declaration is
   // NOT list-outer): an empty selection cannot commit `[]` there - the
   // declared type is scalar T, and a bare empty array would compile as raw
@@ -248,14 +255,22 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   const [assetSelection, setAssetSelection] = createSolidSignal<readonly AssetRef[]>(
     isAssetRefArray(ed.initial) ? ed.initial : isAssetRef(ed.initial) ? [ed.initial] : [],
   )
+  const hasInitialValue = ed.initial !== null && ed.initial !== undefined &&
+    (!Array.isArray(ed.initial) || ed.initial.length > 0) && ed.initial !== ''
+  const refKey = (ref: Pick<AssetRef, 'digest' | 'virtualPath'>): string => JSON.stringify([ref.digest, ref.virtualPath])
   const stageAssetSelection = async (
     change: (current: readonly AssetRef[]) => readonly AssetRef[],
     published: () => void = () => {},
   ): Promise<boolean> => {
-    if (!live || props.app.backendForTab(ed.tab) !== uploadBackend || activeProjectId() !== project) return false
+    if (!live || !props.current() || activeProjectId() !== project) return false
+    const preview = assetPreview()
+    if (preview?.kind === 'audio') setAssetPreview({ ...preview })
     setAssetSelection(change(assetSelection()))
     setAssetError(undefined)
     published()
+    if (assetSelection().length === 0) {
+      setAssetSelectedModel(undefined); setInspectedModel(undefined); clearAssetPreview()
+    }
     return true
   }
   const sameAssetRef = (a: AssetRef, b: AssetRef): boolean =>
@@ -268,12 +283,19 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
         : [...current, ref],
       published,
     )
-  const removeAssetSelection = (ref: AssetRef, index: number): void => {
-    if (!sourceUpload) {
-      void toggleAssetSelection(ref)
-      return
-    }
-    void stageAssetSelection((current) => [...current.slice(0, index), ...current.slice(index + 1)])
+  const removeAssetSelection = (index: number): void => {
+    void stageAssetSelection((current) => [...current.slice(0, index), ...current.slice(index + 1)], () => {
+      const first = assetSelection()[0]
+      if (assetSelection().length === 1 && first !== undefined) void publishAssetRefPreview(first)
+    })
+  }
+  const moveAssetSelection = (from: number, to: number): void => {
+    void stageAssetSelection((current) => {
+      const next = [...current]
+      const [moved] = next.splice(from, 1)
+      next.splice(to, 0, moved!)
+      return next
+    })
   }
   /** Generic picks deduplicate; source lists preserve upload order and duplicates. */
   const addAssetSelection = (ref: AssetRef): Promise<boolean> =>
@@ -287,6 +309,7 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = ownedUrl
     setAssetPreviewFailed(false)
+    setAssetPreviewReason(undefined)
     setAssetPreviewDims(undefined)
     setAssetPreview(preview)
   }
@@ -298,33 +321,33 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     if (ownedAssetUrl !== undefined) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = undefined
     setAssetPreviewFailed(false)
+    setAssetPreviewReason(undefined)
     setAssetPreviewDims(undefined)
     setAssetPreview(undefined)
   }
   const publishLocalAssetPreview = (file: File): void => {
-    const model3dMime = model3dMimeFor(file.name, file.type)
     const kind = file.type.startsWith('image/')
       ? 'image'
       : file.type.startsWith('video/')
         ? 'video'
-        : model3dMime !== undefined ? 'model3d' : undefined
+        : file.type.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined) return
     assetPreviewRequest += 1
     assetPreviewAbort?.abort()
     const url = URL.createObjectURL(file)
-    replaceAssetPreview({ kind, src: url, name: file.name, ...(model3dMime === undefined ? {} : { mime: model3dMime }) }, url)
+    replaceAssetPreview({ kind, src: url, name: file.name }, url)
   }
   const publishAssetRefPreview = async (ref: AssetRef): Promise<void> => {
     const kind = ref.mediaType.startsWith('image/')
       ? 'image'
       : ref.mediaType.startsWith('video/')
         ? 'video'
-        : isModel3dMime(ref.mediaType) ? 'model3d' : undefined
+        : ref.mediaType.startsWith('audio/') ? 'audio' : undefined
     if (kind === undefined) {
       clearAssetPreview()
       return
     }
-    const backend = props.app.backendForTab(ed.tab)
+    const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       clearAssetPreview()
       setAssetError('Asset previews require a native Dinkster backend')
@@ -332,18 +355,28 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     }
     const request = ++assetPreviewRequest
     assetPreviewAbort?.abort()
+    if (assetPreview()?.kind === 'audio') setAssetPreview(undefined)
     const abort = new AbortController()
     assetPreviewAbort = abort
     try {
-      const bytes = await backend.connection.fetchAssetBytes(ref.digest, abort.signal)
-      if (!live || request !== assetPreviewRequest || abort.signal.aborted || bytes === undefined ||
-        props.app.backendForTab(ed.tab) !== backend || activeProjectId() !== project) return
-      const url = URL.createObjectURL(new Blob([bytes], { type: ref.mediaType }))
+      const [blob] = await Promise.all([
+        backend.connection.fetchAssetBlob(ref.digest, abort.signal),
+        kind === 'video' ? backend.fileFacts.ensure(ref.digest) : undefined,
+      ])
+      if (!live || request !== assetPreviewRequest || abort.signal.aborted ||
+        props.backend() !== backend || activeProjectId() !== project) return
+      if (blob === undefined) throw new Error(message('audioPreview.unavailable'))
+      const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
+      const facts = kind === 'video' ? backend.fileFacts.read(ref.digest) : undefined
       replaceAssetPreview({ kind, src: url, name: ref.name,
-        ...(kind === 'model3d' ? { mime: ref.mediaType } : {}),
+        ...(facts === undefined ? {} : { facts }),
       }, url)
     } catch (error) {
-      if (live && request === assetPreviewRequest) setAssetError(error instanceof Error ? error.message : String(error))
+      if (live && request === assetPreviewRequest) {
+        clearAssetPreview()
+        setAssetPreviewFailed(true)
+        if (kind === 'audio') setAssetPreviewReason(failureMessage(error, error instanceof Error ? error.message : message('assets.picker.previewFailed')))
+      }
     }
   }
   onCleanup(() => {
@@ -352,60 +385,74 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
   })
 
   const usesLogicalModelSource = (): boolean => assetBrowseKind()?.startsWith('model/') === true
-  let logicalModelLoad = 0
-  let logicalModelAbort: AbortController | undefined
-  onCleanup(() => logicalModelAbort?.abort())
-  const loadLogicalModels = async (sources: readonly AssetSourceAdapter[]): Promise<void> => {
-    const kind = assetBrowseKind()
-    if (!usesLogicalModelSource() || kind === undefined) return
-    const load = ++logicalModelLoad
-    logicalModelAbort?.abort()
-    const abort = new AbortController()
-    logicalModelAbort = abort
-    setLogicalModelsLoading(true)
-    setLogicalModelsError(undefined)
-    try {
-      const sourceErrors: string[] = []
-      const localAdapter = await localMountScanAdapter(sources, kind, assetAccept(), {
-        signal: abort.signal,
-        onSourceError: (message) => sourceErrors.push(message),
-      })
-      const result = ingestLogicalModels([localAdapter])
-      if (!live || load !== logicalModelLoad) return
-      setLogicalModels(result.models)
-      const errors = [...sourceErrors, ...result.diagnostics.map((entry) => entry.message)]
-      if (errors.length > 0) setLogicalModelsError(errors.join('; '))
-    } catch (error) {
-      if (live && load === logicalModelLoad) setLogicalModelsError(error instanceof Error ? error.message : String(error))
-    } finally {
-      if (live && load === logicalModelLoad) setLogicalModelsLoading(false)
-    }
-  }
+  const models = usesLogicalModelSource() && uploadBackend.protocol === 'dinkster' ? createModelInventory({
+    connection: () => props.backend().connection,
+    folder: modelFolder,
+    kind: assetBrowseKind,
+    ...(props.downloadJobs === undefined ? {} : { downloadJobs: props.downloadJobs }),
+  }) : undefined
 
-  if (ed.spec?.widgetType === 'ASSET') {
-    const backend = props.app.backendForTab(ed.tab)
-    const asset = isAssetRef(ed.initial) ? ed.initial : isAssetRefArray(ed.initial) ? ed.initial[0] : undefined
-    if (asset !== undefined && backend.protocol === 'dinkster') {
-      void stageAssetSelection((current) => current, () => {
-        if (asset.digest !== ed.missingAssetDigest) void publishAssetRefPreview(asset)
-      })
+  const discovery = createAssetSourceDiscovery(() => props.backend().connection, assetBrowseKind,
+    () => connected() && assetSpec !== undefined && props.backend().protocol === 'dinkster' && !usesLogicalModelSource())
+  const assetSources = discovery.sources
+  const mounts = discovery.mounts
+  const mountDiscoveryLoading = discovery.page.pending
+  const mountDiscoveryError = createMemo(() => {
+    const failure = discovery.page.error()
+    return failure === undefined ? undefined : pageLoadFailure(failure, message('assets.picker.loadFailed'))
+  })
+  const loadAssetSources = () => discovery.load()
+  let discoveryWaiters: (() => void)[] = []
+  let thrownDiscoveryError: unknown
+  createEffect(() => {
+    const settled = assetSources() !== undefined || mountDiscoveryError() !== undefined || !mountDiscoveryLoading()
+    if (settled) {
+      const waiters = discoveryWaiters
+      discoveryWaiters = []
+      for (const wake of waiters) wake()
     }
-    if (backend.protocol !== 'dinkster') {
-      setAssetSourcesError('Asset browsing requires a native Dinkster backend')
-    } else {
-      const local = localAssetSource(backend.connection)
-      setAssetSources([local])
-      void mountAssetSources(backend.connection, assetBrowseKind()).then((sources) => {
-        if (!live) return
-        const combined = [local, ...sources]
-        setAssetSources(combined)
-        void loadLogicalModels(combined)
-      }).catch((reason: unknown) => {
-        if (!live) return
-        setMountDiscoveryError(reason instanceof Error ? reason.message : String(reason))
-        void loadLogicalModels([local])
-      })
+  })
+  const waitForDiscovery = (signal?: AbortSignal): Promise<void> => new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) { reject(signal.reason); return }
+    const wake = () => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
     }
+    const onAbort = () => {
+      discoveryWaiters = discoveryWaiters.filter((entry) => entry !== wake)
+      reject(signal!.reason)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    discoveryWaiters.push(wake)
+  })
+  onCleanup(() => {
+    const waiters = discoveryWaiters
+    discoveryWaiters = []
+    for (const wake of waiters) wake()
+  })
+
+  createEffect(() => {
+    const online = connected()
+    untrack(() => {
+      clearAssetPreview()
+      if (!online || ed.spec?.widgetType !== 'ASSET') return
+      const backend = props.backend()
+      if (backend.protocol !== 'dinkster') {
+        setAssetSourcesError('Asset browsing requires a native Dinkster backend')
+        return
+      }
+      const asset = assetSelection()[0]
+      if (asset !== undefined && assetSelection().length === 1 && asset.digest !== ed.missingAssetDigest) void publishAssetRefPreview(asset)
+    })
+  })
+
+  /** An upload goes to the open place and folder; with All open, to the import folder. */
+  const uploadDestination = (): AssetUploadDestination => {
+    const controls = browse()
+    const id = controls?.selectedId() ?? 'all-mounts'
+    if (!id.startsWith('mount:')) return {}
+    const folder = controls?.folder() ?? ''
+    return { mount: id.slice('mount:'.length), ...(folder ? { folder } : {}) }
   }
 
   /**
@@ -415,89 +462,72 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
    * The CALLER owns the assetUploading flag so a multi-file batch stays
    * busy end to end instead of flickering between files.
    */
-  const pickAsset = async (file: File): Promise<boolean> => {
+  const pickAsset = async (file: File, signal: AbortSignal): Promise<boolean> => {
     if (ed.spec?.widgetType !== 'ASSET') return false
-    const accept = Array.isArray(ed.spec.options['accept'])
-      ? ed.spec.options['accept'].filter((value): value is string => typeof value === 'string')
-      : []
-    // Browsers do not reliably assign a MIME type to .latent or .safetensors;
-    // the classified upload route validates their bytes authoritatively.
-    // 3D files (.glb, .ply) get their type inferred from the name so accept
-    // validation and the committed ref carry a previewable media type.
-    const effectiveType = model3dMimeFor(file.name, file.type) ?? file.type
-    const backend = props.app.backendForTab(ed.tab)
+    const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       setAssetError('Asset uploads require a native Dinkster backend')
       return false
     }
-    if (backend !== uploadBackend) return false
+    if (!props.current()) return false
     setAssetError(undefined)
     publishLocalAssetPreview(file)
-    const current = (): boolean => live && !assetUploadAbort?.signal.aborted &&
-      props.app.backendForTab(ed.tab) === backend && activeProjectId() === project
+    const current = (): boolean => live && !signal.aborted &&
+      props.backend() === backend && activeProjectId() === project
     try {
-      const existing = await resolveDroppedAsset(backend.baseUrl, file, current)
-      if (!current()) return false
-      if (existing && accept.length > 0 && !mediaAcceptsFile(accept, existing.mediaType, existing.name)) {
-        setAssetError('The existing file is not compatible with this input. Nothing was uploaded.')
-        return false
-      }
-      if (!existing && accept.length > 0 && !mediaAcceptsFile(accept, effectiveType, file.name) && !(classifiedLatent && file.type === '')) {
-        setAssetError(`Unsupported file type: ${effectiveType || 'unknown'}`)
-        return false
-      }
-      if (!existing && file.size > assetUploadMaxBytes) {
-        setAssetError(`File exceeds the ${assetUploadLimitLabel?.replace(' per file', '') ?? formatSize(assetUploadMaxBytes)} upload limit`)
-        return false
-      }
-      const choice = destination()
-      const uploadDestination = {
-        ...(choice.mount ? { mount: choice.mount } : {}),
-        ...(choice.folder ? { folder: choice.folder } : {}),
-      }
-      const ref = existing ?? (classifiedMediaKind !== undefined
-        ? await backend.connection.uploadMediaAsset(file, {
-            scope: 'local',
-            kind: classifiedMediaKind,
-            name: mediaUploadName(file.name),
-            ...uploadDestination,
-            ...(assetUploadAbort !== undefined ? { signal: assetUploadAbort.signal } : {}),
-          })
-        : classifiedLatent
-          ? await backend.connection.uploadLatentAsset(file, {
-              scope: 'local',
-              name: mediaUploadName(file.name),
-              ...(assetUploadAbort !== undefined ? { signal: assetUploadAbort.signal } : {}),
-            })
-        : await backend.connection.uploadNamedAsset(file, {
-            scope: 'local', name: mediaUploadName(file.name), ...uploadDestination,
-            ...(assetUploadAbort !== undefined ? { signal: assetUploadAbort.signal } : {}),
-          }))
-      if (!current()) return false
-      if (!classifiedLatent || existing) {
-        setUploadedLocation(`${existing ? 'Using existing file; no copy made. ' : ''}${backend.label}: ${ref.virtualPath}`)
-        if (!existing) {
-          try { saveUploadDestination(String(backend.id), project, choice) } catch { /* A successful import remains usable when preference storage is full. */ }
-        }
-      }
+      const result = await importAssetFile(file, {
+        baseUrl: backend.baseUrl, connection: backend.connection, accept: assetAccept(), kind: uploadKind,
+        policy, destination: uploadDestination(), current, signal,
+      })
+      if (result === undefined) return false
+      const { asset: ref } = result
       // Uploads stage into the selection like browsed picks; the footer
-      // Apply button commits. The local file preview is already showing.
+      // Use button commits. The local file preview is already showing.
       if (assetMulti) {
         if (!await addAssetSelection(ref)) return false
-        void publishAssetRefPreview(ref)
       } else {
         if (!await stageAssetSelection(() => [ref])) return false
       }
-      setAssetSelectedItem(undefined)
       setAssetSelectedModel(undefined)
+      setRefreshTick((tick) => tick + 1)
       return true
     } catch (error) {
       if (current()) {
-        setAssetError(error instanceof Error ? error.message : String(error))
+        setAssetError(error instanceof FileImportError ? error.message : failureMessage(error))
       }
       return false
     }
   }
+
+  /**
+   * Upload chosen files in order. Sequential on purpose: parallel uploads
+   * would race the shared error slot. The batch stops at the first failed or
+   * refused file (its error must stay visible) and when the editor closes
+   * mid-flight.
+   */
+  const uploadFiles = (files: readonly File[]): void => {
+    void (async () => {
+      const abort = new AbortController()
+      assetUploadAbort = abort
+      setAssetUploading(true)
+      try {
+        for (const file of assetMulti ? files : files.slice(0, 1)) {
+          if (!live || abort.signal.aborted || !(await pickAsset(file, abort.signal))) break
+          if (props.commitImportedFile && !assetMulti && pickerContextCurrent()) {
+            await commitEditorValue(assetSelection()[0]!)
+          }
+        }
+      } finally {
+        if (assetUploadAbort === abort) assetUploadAbort = undefined
+        if (live) {
+          setAssetUploading(false)
+          restoreAssetUploadFocus()
+        }
+      }
+    })()
+  }
+  // A button's PasteImage opens the picker with the clipboard image already uploading.
+  if (ed.stagedFile !== undefined) queueMicrotask(() => uploadFiles([ed.stagedFile!]))
 
   const pickBrowsedAsset = (item: AssetBrowserItem): void => {
     // Refuse picks while an upload batch is pending: the staged selection
@@ -507,31 +537,31 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     // from committableAssetRef, so pickable and committable cannot drift.
     const ref = committableAssetRef(item)
     if (ed.spec?.widgetType !== 'ASSET' || ref === undefined) return
-    setAssetSelectedItem(item)
+    setPickedItems((items) => new Map(items).set(refKey(ref), item))
     setAssetSelectedModel(undefined)
     pickAssetRef(ref)
   }
 
-  /** Stage a pick into the selection panel; the footer Apply button
-   * commits. Multi-select toggles membership; single-select replaces. */
+  /** Stage a pick; choosing it again clears it. */
   const pickAssetRef = (ref: AssetRef): void => {
     if (assetUploading()) return
     if (assetMulti) {
       void toggleAssetSelection(ref, () => {
-        if (assetSelection().some((selected) => sameAssetRef(selected, ref))) void publishAssetRefPreview(ref)
+        const first = assetSelection()[0]
+        if (assetSelection().length === 1 && first !== undefined) void publishAssetRefPreview(first)
       })
       return
     }
-    void stageAssetSelection(() => [ref], () => { void publishAssetRefPreview(ref) })
+    void stageAssetSelection((current) => current.some((selected) => sameAssetRef(selected, ref)) ? [] : [ref], () => {
+      if (assetSelection().length > 0) void publishAssetRefPreview(ref)
+    })
   }
 
   const pickLogicalModelRef = (ref: AssetRef, detail: LogicalModelPickDetail): void => {
     if (assetUploading()) return
-    setAssetSelectedItem(undefined)
     if (!assetMulti) {
-      void stageAssetSelection(() => [ref], () => {
+      void stageAssetSelection((current) => current.some((selected) => selected.digest === ref.digest) ? [] : [ref], () => {
         setAssetSelectedModel(detail)
-        void publishAssetRefPreview(ref)
       })
       return
     }
@@ -543,24 +573,9 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     )
   }
 
-  const pickLogicalModelEntry = (detail: LogicalModelPickDetail): void => {
-    const ref = detail.variant.localRef
-    if (ref !== undefined) {
-      pickLogicalModelRef(ref, detail)
-      return
-    }
-    if (assetUploading()) return
-    setAssetSelectedItem(undefined)
-    setAssetSelectedModel(detail)
-    if (!assetMulti) {
-      void stageAssetSelection(() => [])
-      clearAssetPreview()
-    }
-  }
-
   const retryAssetMatch = async (): Promise<void> => {
     if (unresolvedAsset === undefined) return
-    const backend = props.app.backendForTab(ed.tab)
+    const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       setAssetMatchError('Retry matching requires a native Dinkster backend')
       return
@@ -575,42 +590,15 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
         match.candidates.filter((candidate) => assetGuessCandidateToRef(candidate) !== undefined),
       ))
     } catch (error) {
-      if (live) setAssetMatchError(error instanceof Error ? error.message : String(error))
+      if (live) setAssetMatchError(failureMessage(error))
     } finally {
       if (live) setAssetMatchPending(false)
     }
   }
 
-  /** Details render only while their pick is still in the selection: a
-   * removed chip or replaced pick must not leave stale facts behind. */
-  const selectionDetailItem = (): AssetBrowserItem | undefined => {
-    const item = assetSelectedItem()
-    if (item?.digest === undefined) return undefined
-    return assetSelection().some((ref) => ref.digest === item.digest) ? item : undefined
-  }
-  const selectionDetailModel = (): LogicalModelPickDetail | undefined => {
-    const detail = assetSelectedModel()
-    if (detail !== undefined && detail.variant.localRef === undefined) return detail
-    const digest = detail?.variant.localRef?.digest
-    const selection = assetSelection()
-    if (digest !== undefined && selection.some((ref) => ref.digest === digest)) return detail
-    const selectedDigests = new Set(selection.map((ref) => ref.digest))
-    for (const model of logicalModels() ?? []) {
-      const variant = model.variants.find((candidate) =>
-        candidate.localRef !== undefined && selectedDigests.has(candidate.localRef.digest))
-      if (variant !== undefined) return { modelName: model.displayName, aliases: model.aliases, variant }
-    }
-    return undefined
-  }
-  const selectedUncommittableModel = (): LogicalModelPickDetail | undefined => {
-    const detail = assetSelectedModel()
-    return detail?.variant.localRef === undefined ? detail : undefined
-  }
-
   const pickMatchedAsset = (candidate: AssetGuessCandidate): void => {
     const ref = assetGuessCandidateToRef(candidate)
     if (ref === undefined) return
-    setAssetSelectedItem(undefined)
     setAssetSelectedModel(undefined)
     pickAssetRef({ ...ref })
   }
@@ -620,496 +608,655 @@ const AssetEditorImplementation: Component<AssetImplementationProps> = (implemen
     close()
   }
 
-  // The asset picker is the common collection surface in pick mode: mount
+  const assetUrl = (digest: string): string => props.backend().connection.assetUrl(digest)
+  const placeLabel = (id: string): string => id === 'all-mounts' ? message('assets.place.all') : assetPlaceLabel(id.replace(/^mount:/, ''), message)
+  // The picker is the common collection surface in pick mode: mount
   // adapters wrap into CollectionSources (asset items ride as opaque entry
   // refs), and the widget's MIME accept + semantic kind become the pick
-  // predicate. Details render in the editor's own selection rail.
-  const assetUrlOf = (): ((digest: string) => string) | undefined => {
-    const backend = props.app.backendForTab(ed.tab)
-    return backend.protocol === 'dinkster' ? (digest) => backend.connection.assetUrl(digest) : undefined
-  }
-  const assetPanelSources = createMemo(() => {
+  // predicate. Each source asks for folder rows, which the places column draws.
+  const assetPanelSources = createMemo((): readonly CollectionSource[] => {
     const adapters = assetSources() ?? []
-    const assetUrl = assetUrlOf()
-
+    if (usesLogicalModelSource() || adapters.length === 0) return []
+    const connection = props.backend().connection
     const fixedKind = assetBrowseKind()
-    if (usesLogicalModelSource()) {
-      return logicalModels() === undefined ? [] : [logicalModelCollectionSource(() => logicalModels() ?? [])]
-    }
-    if (fixedKind?.startsWith('media/') === true) {
-      const imported = adapters.filter((adapter) => mountPresentationClass({ id: adapter.id.replace(/^mount:/, ''), kind: fixedKind }) === 'input')
-      const generated = adapters.filter((adapter) => mountPresentationClass({ id: adapter.id.replace(/^mount:/, ''), kind: fixedKind }) === 'output')
-      return [
-        allAssetsCollectionSource(adapters, [], assetUrl, { fixedKind, failWhenAllSourcesFail: true }),
-        ...(imported.length > 0 ? [allAssetsCollectionSource(imported, [], assetUrl, { id: 'imported-assets', label: 'Imported', fixedKind, failWhenAllSourcesFail: true })] : []),
-        ...(generated.length > 0 ? [allAssetsCollectionSource(generated, [], assetUrl, { id: 'generated-assets', label: 'Generated', fixedKind, failWhenAllSourcesFail: true })] : []),
-      ]
-    }
-    return [
-      ...adapters.map((adapter) =>
-      assetCollectionSource(adapter, {
-        ...(assetUrl !== undefined ? { assetUrl } : {}),
-        ...(fixedKind !== undefined ? { fixedKind } : {}),
-      }
-      )),
-    ]
+    const ids = adapters.map((adapter) => adapter.id.slice('mount:'.length))
+    return [mountAssetSource(connection, ids), ...ids.map((id) => mountAssetSource(connection, id, { folders: true }))].map((adapter) => ({
+      ...assetCollectionSource(adapter, { assetUrl, ...(fixedKind !== undefined ? { fixedKind } : {}) }),
+      label: placeLabel(adapter.id),
+      filters: [],
+    }))
   })
-  const pickAssetEntry = (entry: CollectionEntry): void => {
-    if (usesLogicalModelSource()) {
-      const detail = logicalModelPickDetailOf(entry)
-      if (detail !== undefined) pickLogicalModelEntry(detail)
-      return
-    }
-    const item = assetItemOf(entry)
-    if (item) pickBrowsedAsset(item)
-  }
-  // Reopening the editor shows the CURRENT asset(s) selected (rail
-  // populated): digest is content identity; a stored virtualPath
-  // additionally pins the exact row when the same bytes appear at several
-  // paths. Uploaded assets store virtualPath '' and match by digest alone.
-  // Multi-select matches against the LIVE selection so browse-side rows
-  // reflect toggles made during this open.
+  const filesPanelSources = createMemo((): readonly CollectionSource[] => {
+    const ready = assetPanelSources()
+    if (ready.length > 0) return ready
+    return [{
+      id: 'all-mounts',
+      label: message('assets.place.all'),
+      filters: [],
+      page: async (request) => {
+        if (assetSourcesError() !== undefined) throw new Error(assetSourcesError()!)
+        const currentError = mountDiscoveryError()
+        if (currentError !== undefined) {
+          if (thrownDiscoveryError === currentError) {
+            await loadAssetSources()
+            const retriedError = mountDiscoveryError()
+            if (retriedError !== undefined) {
+              thrownDiscoveryError = retriedError
+              throw retriedError
+            }
+          } else {
+            thrownDiscoveryError = currentError
+            throw currentError
+          }
+        }
+        if (assetSources() === undefined) {
+          await waitForDiscovery(request.signal)
+          if (assetSourcesError() !== undefined) throw new Error(assetSourcesError()!)
+          const nextError = mountDiscoveryError()
+          if (nextError !== undefined) {
+            thrownDiscoveryError = nextError
+            throw nextError
+          }
+        }
+        return { items: [] }
+      },
+    }]
+  })
+  // Reopening the editor shows the CURRENT asset(s) selected: digest is
+  // content identity; a stored virtualPath additionally pins the exact row
+  // when the same bytes appear at several paths. Uploaded assets store
+  // virtualPath '' and match by digest alone. Multi-select matches against
+  // the LIVE selection so browse-side cards reflect toggles made during this open.
   const matchesRef = (entry: CollectionEntry, current: AssetRef): boolean => {
     const item = assetItemOf(entry)
     return item?.digest === current.digest && (current.virtualPath === '' || item?.virtualPath === current.virtualPath)
   }
-  const matchesCurrentAsset = (entry: CollectionEntry): boolean => {
-    if (usesLogicalModelSource()) {
-      const ref = logicalModelAssetRefOf(entry)
-      if (ref !== undefined && assetSelection().some((selected) => selected.digest === ref.digest)) return true
-      const detail = logicalModelPickDetailOf(entry)
-      const selected = selectedUncommittableModel()
-      return !assetMulti && detail !== undefined && selected !== undefined &&
-        detail.variant.logicalId === selected.variant.logicalId &&
-        detail.variant.variantId === selected.variant.variantId &&
-        detail.variant.digest === selected.variant.digest
-    }
-    return assetSelection().some((ref) => matchesRef(entry, ref))
+  const pickedIndex = (entry: CollectionEntry): number => assetSelection().findIndex((ref) => matchesRef(entry, ref))
+  const matchesCurrentAsset = (entry: CollectionEntry): boolean => pickedIndex(entry) >= 0
+  const pickAssetEntry = (entry: CollectionEntry): void => {
+    const item = assetItemOf(entry)
+    if (item) pickBrowsedAsset(item)
   }
 
+  /** A picked file as an entry, from the browsed item when there is one, else from the stored ref and the field's kind. */
+  const pickedEntry = (ref: AssetRef): CollectionEntry => {
+    const item = pickedItems().get(refKey(ref))
+    const mount = /^mounts\/([^/]+)\//u.exec(ref.virtualPath)?.[1]
+    const kind = assetBrowseKind()
+    return assetEntryOf(item ?? {
+      id: ref.digest, name: ref.name, mediaType: ref.mediaType, size: ref.size, digest: ref.digest, virtualPath: ref.virtualPath,
+      ...(kind === undefined ? {} : { kind }),
+      source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: mount },
+    }, assetUrl)
+  }
+  /** Where a picked file is, in words: "Imports" or "Inputs / faces". */
+  const pickedPlace = (ref: AssetRef): string | undefined => {
+    const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
+    if (parts === null) return undefined
+    return [assetPlaceLabel(parts[1]!, message), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
+  }
+  /** Where a picked model is, using the readable model folder name once known (never the raw mount ID). */
+  const pickedModelPlace = (ref: AssetRef): string | undefined => {
+    const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
+    if (parts === null) return undefined
+    const location = models?.locations().find((loc) => loc.mounts.includes(parts[1]!))
+    if (location === undefined) return undefined
+    return [assetPlaceLabel(location.id, message), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
+  }
+  /** The picked file's path on the engine's machine. */
+  const pickedPath = (ref: AssetRef): string | undefined => {
+    const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
+    const root = parts === null ? undefined : mounts().find((mount) => mount.id === parts[1])?.path
+    if (parts === null || root === undefined) return ref.virtualPath || undefined
+    const separator = root.includes('\\') && !root.includes('/') ? '\\' : '/'
+    return `${root.replace(/[\\/]$/u, '')}${separator}${parts[2]!.split('/').join(separator)}`
+  }
 
-  implementationProps.setDismissBlocked(assetUploading)
-  implementationProps.setRequestClose((finish) => { assetUploadAbort?.abort(); finish() })
-  return (
-    <>
-          {/* Escape and outside dismissal refuse while an upload batch runs;
-              explicit Cancel remains the recovery path and aborts the owned
-              upload before closing. The host's window-capture dismissal runs
-              before this body sees the event, so the refusal is advertised
-              through data-dismiss-blocked. */}
-          <div class="widget-editor asset-editor widget-modal-editor" data-testid="asset-editor" data-dismiss-blocked={assetUploading() ? 'uploading' : undefined}>
-            <div class="asset-editor-scroll">
-            <div class="asset-editor-context" data-testid="asset-schema-metadata" aria-label="Asset requirements">
-              <strong>{assetMulti ? `Multiple ${assetVocabulary().plural}` : `Single ${assetVocabulary().singular}`}</strong>
-              <Show when={assetBrowseKind()}>{(kind) => <span>{kind()}</span>}</Show>
-              <Show when={assetAccept().length > 0}>
-                <span>{assetAccept().join(', ')}</span>
-              </Show>
-              <Show when={assetUploadLimitLabel}>{(label) => <span>{label()}</span>}</Show>
-            </div>
-            <Show when={unresolvedAsset !== undefined}>
-              <section class="asset-unresolved-import" data-testid="asset-unresolved-import" aria-label="Missing model resolution">
-                <header class="asset-section-heading">
-                  <div>
-                    <span class="asset-section-eyebrow">Unresolved import</span>
-                    <h3>Choose a local replacement</h3>
-                  </div>
-                  <button
-                    type="button"
-                    data-testid="asset-retry-match"
-                    disabled={assetMatchPending() || assetUploading()}
-                    onClick={() => { void retryAssetMatch() }}
-                  >
-                    <Icon icon={RotateCw} /> {assetMatchPending() ? 'Matching...' : 'Retry matching'}
-                  </button>
-                </header>
-                <p>The imported reference is not available. Select an exact local asset below.</p>
-                <dl class="widget-modal-metadata">
-                  <dt>Requested</dt><dd>{unresolvedAsset}</dd>
-                  <dt>File name</dt><dd>{unresolvedAssetBasename(unresolvedAsset!)}</dd>
-                  <dt>Expected kind</dt><dd>{assetKind() ?? 'unspecified'}</dd>
-                  <dt>Accepted types</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : 'unspecified'}</dd>
-                </dl>
-                <Show when={assetMatchError()}>{(message) => (
-                  <ProductNotice tone="error" testId="asset-match-error">{message()}</ProductNotice>
-                )}</Show>
-                <Show when={!assetMatchPending() && assetMatchCandidates().length === 0 && assetMatchError() === undefined}>
-                  <SearchState kind="empty" title="No exact local matches" detail="Retry matching or search the assets below." />
-                </Show>
-                <div class="asset-match-candidates">
-                  <For each={assetMatchCandidates()}>
-                    {(candidate) => (
-                      <button type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
-                        <span class="asset-match-candidate-copy">
-                          <strong>{candidate.name}</strong>
-                          <span>{candidate.virtualPath}</span>
-                        </span>
-                        <span class="asset-match-candidate-size">{candidate.size} bytes</span>
-                        <code title={candidate.digest}>{candidate.digest}</code>
-                      </button>
-                    )}
-                  </For>
-                </div>
-                <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
-              </section>
+  // Models: the rows of every model of the field's type, from every model folder.
+  const modelTypeLabel = useModelKindLabel('singular')
+  const modelTypesLabel = useModelKindLabel()
+  const versionPath = (model: LogicalModel, variant: LogicalModelVariant): string | undefined =>
+    models?.localRef(model, variant)?.virtualPath.replace(/^mounts\/[^/]+\//u, '')
+  const modelsOfType = createMemo((): readonly LogicalModel[] => {
+    const kind = assetBrowseKind()
+    if (models === undefined || kind === undefined) return []
+    return models.visible(kind, modelQuery())
+  })
+  /** The folders inside the open model folder that hold models of this type. */
+  const modelSubfolders = createMemo((): readonly string[] => modelFolder() === '' ? [] : [...new Set(modelsOfType().flatMap((model) =>
+    model.variants.flatMap((variant) => {
+      const file = versionPath(model, variant)
+      return file?.includes('/') ? [file.split('/')[0]!] : []
+    })))].sort((left, right) => left.localeCompare(right)))
+  const shownModels = createMemo((): readonly LogicalModel[] => {
+    const subfolder = modelSubfolder()
+    const shown = subfolder === '' ? modelsOfType() : modelsOfType().flatMap((model) => {
+      const variants = model.variants.filter((variant) => versionPath(model, variant)?.startsWith(`${subfolder}/`) === true)
+      return variants.length > 0 ? [{ ...model, variants }] : []
+    })
+    if (modelSort() === 'name' || models === undefined) return shown
+    const keyed = shown.map((model) => ({ model, newest: models.newestAt(model), file: models.firstFile(model) }))
+    keyed.sort(modelSort() === 'newest' ? (left, right) => right.newest - left.newest : (left, right) => left.file.localeCompare(right.file))
+    return keyed.map((entry) => entry.model)
+  })
+  const modelRows = createMemo((): readonly ProductModel[] => models?.rows(shownModels(), () => '', { age: assetAgeLabel }) ?? [])
+  const modelDetail = (modelId: string, versionId: string): LogicalModelPickDetail | undefined => {
+    const found = models?.resolve(shownModels(), modelId, versionId) ?? models?.resolve(modelsOfType(), modelId, versionId)
+    if (found === undefined) return undefined
+    const localRef = models?.localRef(found.model, found.variant)
+    return { modelName: found.model.displayName, aliases: found.model.aliases, variant: { ...found.variant, ...(localRef === undefined ? {} : { localRef }) } }
+  }
+  const modelKeyOf = (model: LogicalModel): string => JSON.stringify([model.kind, model.logicalId])
+  const versionKeyOf = (variant: LogicalModelVariant): string => JSON.stringify([variant.variantId, variant.digest ?? null])
+  const selectedModelKeys = createMemo(() => {
+    const selectedDigests = new Set(assetSelection().map((ref) => ref.digest))
+    if (selectedDigests.size === 0) return []
+    return modelsOfType().flatMap((model) => model.variants
+      .filter((variant) => {
+        const digest = models?.localRef(model, variant)?.digest
+        return digest !== undefined && selectedDigests.has(digest)
+      })
+      .map((variant) => ({ modelId: modelKeyOf(model), versionId: versionKeyOf(variant) })))
+  })
+  /** The version the right column shows: the one last pressed, else the picked one. */
+  const shownModelKeys = (): { modelId: string; versionId: string } | undefined => inspectedModel() ?? selectedModelKeys()[0]
+  const shownModel = createMemo(() => {
+    const keys = shownModelKeys()
+    if (keys === undefined || models === undefined) return undefined
+    const found = models.resolve(modelsOfType(), keys.modelId, keys.versionId)
+    const row = models.rows(found === undefined ? [] : [found.model], () => '')[0]
+    const version = row?.versions.find((candidate) => candidate.id === keys.versionId)
+    if (found === undefined || row === undefined || version === undefined) return undefined
+    const file = versionPath(found.model, found.variant)
+    const location = models.providersFor(found.variant)[0]?.id
+    return {
+      name: found.model.displayName,
+      type: modelTypeLabel(found.model.kind),
+      version: [row.versions.length > 1 ? version.name : undefined, version.size].filter(Boolean).join(', '),
+      place: location === undefined ? undefined : [assetPlaceLabel(location, message), ...(file?.split('/').slice(0, -1) ?? [])].join(' / '),
+      facts: version.facts ?? [],
+    }
+  })
+  const modelPlaces = (): readonly ChooserPlace[] => [
+    { id: '', label: message('assets.place.all'), icon: LayoutGrid },
+    ...(models?.locations() ?? []).map((location) => ({ id: location.id, label: assetPlaceLabel(location.id, message), icon: Folder })),
+  ]
+
+  props.setDismissBlocked(assetUploading)
+  props.setRequestClose((finish) => { assetUploadAbort?.abort(); finish() })
+
+  const recordable = (): boolean => classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true
+  /** With nothing picked, a stored value can still be cleared. */
+  const canClear = (): boolean => assetSelection().length === 0 && hasInitialValue
+  const useLabel = (): string => {
+    const count = assetSelection().length
+    if (usesLogicalModelSource()) return message('assets.chooser.useModel', { type: typeWord(modelTypeLabel(assetBrowseKind() ?? 'model/other')) })
+    return assetMulti && count > 1 ? message(`assets.chooser.useMany.${noun()}`, { count }) : message(`assets.chooser.use.${noun()}`)
+  }
+  const commit = (): void => {
+    if (!pickerContextCurrent()) { setAssetError(message('widgetEditor.commitRefused')); return }
+    const selection = assetSelection()
+    if (!assetMulti) { void commitEditorValue(selection[0] ?? null); return }
+    const committed = usesLogicalModelSource()
+      ? selection.filter((ref, index) => selection.findIndex((candidate) => candidate.digest === ref.digest) === index)
+      : selection
+    void commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
+  }
+  const saveRecording = async (file: File): Promise<boolean> => {
+    const abort = new AbortController()
+    assetUploadAbort = abort
+    setAssetUploading(true)
+    try { return await pickAsset(file, abort.signal) }
+    finally {
+      if (assetUploadAbort === abort) assetUploadAbort = undefined
+      if (live) setAssetUploading(false)
+    }
+  }
+
+  const PickedColumn = () => <><aside class="asset-chooser-picked" data-testid="asset-selection-summary" aria-label={message('assets.selection.title')}
+    data-has-selection={assetSelection().length > 0}>
+    <Show when={!recording()} fallback={<AudioRecorder disabled={assetUploading()} onSave={saveRecording} onDone={() => setRecording(false)} />}>
+      <Show when={!usesLogicalModelSource()} fallback={
+        <Show when={shownModel()} fallback={
+          <Show when={assetSelection()[0]} keyed fallback={
+            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+              {(preview) => <div class="asset-chooser-picked-file">
+                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <h3 class="asset-chooser-name">{preview().name}</h3>
+              </div>}
             </Show>
-            <Show when={assetError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-            <div class="asset-editor-body">
-            <section class="asset-browser-section" aria-label={assetVocabulary().titlePlural}>
-              <header class="asset-section-heading">
-                <div>
-                  <span class="asset-section-eyebrow">Browse</span>
-                  <h3>{assetVocabulary().titlePlural}</h3>
-                </div>
-                <Show when={usesLogicalModelSource()}>
-                  <button type="button" data-testid="logical-model-refresh" disabled={logicalModelsLoading()} onClick={() => { void loadLogicalModels(assetSources() ?? []) }}>
-                    <Icon icon={RotateCw} /> Refresh
-                  </button>
-                </Show>
-              </header>
-              <Show when={assetSourcesError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-              <Show when={mountDiscoveryError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-              <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'loading'}>
-                <SearchState kind="loading" title={`Loading ${assetVocabulary().singular} sources`} detail="Discovering readable mounts on this backend." />
-              </Show>
-              <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty'}>
-                <SearchState
-                  kind="empty"
-                  title={`No browsable ${assetVocabulary().singular} sources`}
-                  detail={usesLogicalModelSource() ? 'No mounted models are available.' : `You can still upload ${withArticle(assetVocabulary().singular)} below.`}
-                />
-              </Show>
-              <Show when={assetSourcesStatus(assetSources(), assetSourcesError()) === 'ready'}>
-                <Show when={usesLogicalModelSource()}>
-                  <Show when={logicalModelsError()}>{(message) => <ProductNotice tone="error" class="asset-error">{message()}</ProductNotice>}</Show>
-                </Show>
-                <Show when={!usesLogicalModelSource() || logicalModels() !== undefined} fallback={
-                  <Show when={logicalModelsLoading()}>
-                    <SearchState kind="loading" title="Loading models" detail="Grouping variants from available sources." />
-                  </Show>
-                }>
-                  <CollectionPanel
-                    variant="select"
-                    sources={assetPanelSources()}
-                    pick={{
-                      pickable: usesLogicalModelSource()
-                        ? logicalModelEntrySelectable
-                        : assetEntryPickable(assetAccept(), assetBrowseKind()),
-                      onPick: pickAssetEntry,
-                      ...(usesLogicalModelSource() ? { visible: logicalModelEntryVisible } : {}),
-                      selected: matchesCurrentAsset,
-                      multi: assetMulti,
-                    }}
-                    initialSelection={matchesCurrentAsset}
-                    modeKey={usesLogicalModelSource() ? `${VIEW_PREFERENCE_KEY}.models` : VIEW_PREFERENCE_KEY}
-                    defaultMode={usesLogicalModelSource()
-                      ? 'list'
-                      : assetBrowseKind()?.startsWith('media/') === true ? 'grid' : 'list'}
-                    searchPriority="primary"
-                    searchLabel={`Search ${assetVocabulary().plural}`}
-                    searchPlaceholder={`Search ${assetVocabulary().plural}`}
-                    renderState={(state) => assetPickerState(state, assetVocabulary())}
-                    entryFallback={(entry) => <AssetEntryFallback entry={entry} />}
-                  />
-                </Show>
-              </Show>
-            </section>
-            <section class="asset-selection-summary" data-testid="asset-selection-summary" aria-label="Selection">
-              <header class="asset-section-heading">
-                <div>
-                  <span class="asset-section-eyebrow">Selection</span>
-                  <h3>{assetMulti
-                    ? `${assetSelection().length} selected`
-                    : assetSelection()[0]?.name ?? selectedUncommittableModel()?.modelName ?? 'Nothing selected'}</h3>
-                </div>
-                <Show when={!assetMulti ? assetSelection()[0]?.size ?? selectedUncommittableModel()?.variant.size : undefined}>
-                  {(size) => <span>{formatSize(size())}</span>}
-                </Show>
-              </header>
-              <Show when={!assetMulti && assetSelection().length === 0 && selectedUncommittableModel() === undefined}>
-                <ProductEmptyState testId="asset-selection-empty" title={usesLogicalModelSource()
-                    ? `Click ${withArticle(assetVocabulary().singular)} in the list to select it.`
-                    : `Click ${withArticle(assetVocabulary().singular)} in the list to select it, or upload ${withArticle(assetVocabulary().uploadSingular)}.`} />
-              </Show>
-              <Show when={assetPreview()}>
-                {(preview) => (
-                  <Show when={preview().kind !== 'model3d'} fallback={
-                    <Model3dPosterImage src={preview().src} name={preview().name} mime={preview().mime} />
-                  }>
-                  <Show when={preview().kind === 'video'} fallback={
-                    <Show when={!assetPreviewFailed()} fallback={
-                      <div class="asset-preview asset-preview-fallback" data-testid="asset-image-fallback" role="status">
-                        <span>Image preview unavailable.</span>
-                        <PreviewDownload class="" download={preview()} label="Open or download image" />
-                      </div>
-                    }>
-                      <img
-                        class="asset-preview"
-                        src={preview().src}
-                        alt="Asset preview"
-                        onError={() => setAssetPreviewFailed(true)}
-                        onLoad={(event) => {
-                          const { naturalWidth, naturalHeight } = event.currentTarget
-                          if (naturalWidth > 0 && naturalHeight > 0) setAssetPreviewDims({ width: naturalWidth, height: naturalHeight })
-                        }}
-                      />
-                    </Show>
-                  }>
-                    <Show when={!assetPreviewFailed()} fallback={
-                      <div class="asset-preview asset-preview-fallback" data-testid="asset-video-fallback" role="status">
-                        <span>Video preview unavailable.</span>
-                        <PreviewDownload class="" download={preview()} label="Download video" />
-                      </div>
-                    }>
-                      <AssetVideoPreview
-                        preview={preview()}
-                        onError={(error) => {
-                          if (error !== undefined) setAssetError(error instanceof Error ? error.message : String(error))
-                          setAssetPreviewFailed(true)
-                        }}
-                        onDimensions={setAssetPreviewDims}
-                      />
-                    </Show>
-                  </Show>
-                  </Show>
-                )}
-              </Show>
-              <Show when={!assetPreviewFailed() ? assetPreviewDims() : undefined}>
-                {(dims) => (
-                  <div class="asset-preview-caption" data-testid="asset-preview-caption">{dims().width} x {dims().height}</div>
-                )}
-              </Show>
-              <Show when={assetMulti}>
-                <div class="asset-multi-selection" data-testid="asset-multi-selection">
-                  <Show when={assetSelection().length === 0}>
-                    <ProductEmptyState title={usesLogicalModelSource()
-                        ? `No ${assetVocabulary().plural} selected. Click items in the list.`
-                        : `No ${assetVocabulary().plural} selected. Click items in the list or upload ${assetVocabulary().uploadPlural}.`} />
-                  </Show>
-                  <For each={assetSelection()}>
-                    {(ref, index) => (
-                      <span class="asset-chip" data-testid="asset-chip">
-                        <span>{ref.name}</span>
-                        <button
-                          type="button"
-                          class="asset-chip-remove"
-                          aria-label={`Remove ${ref.name}`}
-                          onClick={() => removeAssetSelection(ref, index())}
-                        >
-                          <Icon icon={X} />
-                        </button>
-                      </span>
-                    )}
-                  </For>
-                </div>
-              </Show>
-              <Show when={selectionDetailItem()} keyed>
-                {(item) => <AssetSelectionDetails item={item} dimensions={assetPreviewDims()} adapters={assetSources() ?? []} backendId={String(props.app.backendForTab(ed.tab).id)} />}
-              </Show>
-              <Show when={selectionDetailModel()} keyed>
-                {(detail) => <LogicalModelVariantFacts detail={detail} />}
-              </Show>
-              <Show when={assetSelection().length > 0 || selectedUncommittableModel() !== undefined}>
-                {/* Remove only stages an empty selection: nothing commits
-                    before the footer commit, Cancel restores the stored
-                    value. */}
-                <button
-                  type="button"
-                  class="asset-selection-remove"
-                  data-testid="asset-selection-remove"
-                  disabled={assetUploading()}
-                  onClick={() => { void stageAssetSelection(() => [], () => { setAssetSelectedItem(undefined); setAssetSelectedModel(undefined); clearAssetPreview() }) }}
-                >
-                  <Icon icon={X} /> Remove
-                </button>
-              </Show>
-            </section>
-            </div>
-            <Show when={uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined} keyed>
-              {(backend) => <For each={assetSelection()}>{(ref) => <AssetFileLocation connection={backend.connection}
-                backendUrl={backend.baseUrl} digest={ref.digest} project={project}
-                isCurrent={() => live && props.app.backendForTab(ed.tab) === backend && activeProjectId() === project} />}</For>}
+          }>
+            {(ref) => {
+              const path = pickedPath(ref)
+              return <PickedModel name={ref.name} type={modelTypeLabel(assetBrowseKind() ?? 'model/other')}
+                version={ref.size !== undefined ? formatByteSize(ref.size) : ''}
+                place={pickedModelPlace(ref)}
+                reservePlace
+                facts={path ? [{ label: message('assets.models.fileLabel'), value: <span class="asset-model-file" dir="ltr">{path}</span> }] : []} />
+            }}
+          </Show>
+        }>
+          {(shown) => <PickedModel name={shown().name} type={shown().type} version={shown().version} place={shown().place} facts={shown().facts} />}
+        </Show>
+      }>
+        <Show when={assetSelection().length < 2} fallback={
+          <PickedList entries={assetSelection().map(pickedEntry)} assetUrl={assetUrl} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
+        }>
+          <Show when={assetSelection()[0]} keyed fallback={
+            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+              {(preview) => <div class="asset-chooser-picked-file">
+                <div class="asset-chooser-picture"><PickedPicture /></div>
+                <h3 class="asset-chooser-name">{preview().name}</h3>
+              </div>}
             </Show>
-            <Show when={classifiedMediaKind === 'media/audio' && ed.spec?.allowUpload === true}>
-              <AudioRecorder disabled={assetUploading()} onSave={async (file) => {
-                const abort = new AbortController()
-                assetUploadAbort = abort
-                setAssetUploading(true)
-                try { return await pickAsset(file) }
-                finally {
-                  if (assetUploadAbort === abort) assetUploadAbort = undefined
-                  if (live) {
-                    setAssetUploading(false)
-                    setDestination(readUploadDestination(String(uploadBackend.id), project))
-                  }
-                }
+          }>
+            {(ref) => <PickedFile entry={pickedEntry(ref)} assetUrl={assetUrl} measured={assetPreviewDims()} place={pickedPlace(ref)} path={pickedPath(ref)}
+              {...(assetPreview() !== undefined || assetPreviewFailed() ? { picture: <PickedPicture /> } : {})} />}
+          </Show>
+        </Show>
+      </Show>
+    </Show>
+  </aside><ProductScrollbar /></>
+
+  const PickedPicture = () => <>
+    <Show when={assetPreviewFailed() && !assetPreview()}>
+      <ProductPanelMessage tone="error" message={assetPreviewReason() ?? message('assets.picker.previewFailed')} />
+    </Show>
+    <Show when={assetPreview()}>
+      {(preview) => (
+        <Show when={preview().kind === 'audio' ? preview() : undefined} keyed fallback={
+        <Show when={preview().kind === 'video'} fallback={
+          <Show when={!assetPreviewFailed()} fallback={
+            <div class="asset-preview asset-preview-fallback" data-testid="asset-image-fallback" role="status">
+              <span>{message('assets.preview.unavailable')}</span>
+              <PreviewDownload class="" download={preview()} label={message('assets.chooser.openImage')} />
+            </div>
+          }>
+            <img class="asset-preview" src={preview().src} alt={message('assets.preview.alt', { name: preview().name })}
+              onError={() => setAssetPreviewFailed(true)}
+              onLoad={(event) => {
+                const { naturalWidth, naturalHeight } = event.currentTarget
+                if (naturalWidth > 0 && naturalHeight > 0) setAssetPreviewDims({ width: naturalWidth, height: naturalHeight })
               }} />
-            </Show>
-            <Show when={!classifiedLatent && !usesLogicalModelSource() && uploadBackend.protocol === 'dinkster' ? uploadBackend : undefined} keyed>
-              {(backend) => <UploadDestination connection={backend.connection} machine={backend.label} value={destination()}
-                disabled={assetUploading()} onChange={setDestination} />}
-            </Show>
-            <Show when={uploadedLocation()}><ProductNotice tone="status">{uploadedLocation()}</ProductNotice></Show>
-            </div>
-            <ProductActionFooter
-              status={<span role="status">{assetUploading() ? `Uploading ${assetVocabulary().uploadPlural}...` : assetUploadLimitLabel !== undefined ? `Uploads up to ${assetUploadLimitLabel}` : ''}</span>}
-            >
-              <button
-                ref={(element) => { assetUploadTrigger = element }}
-                type="button"
-                class="asset-upload-trigger"
-                data-testid="asset-upload-trigger"
-                aria-label={`Upload ${assetVocabulary().uploadSingular}`}
-                disabled={assetUploading() || usesLogicalModelSource()}
-                onClick={() => assetUploadInput?.click()}
-              >
-                <Icon icon={Upload} /> {assetUploading() ? 'Uploading...' : assetMulti ? `Upload ${assetVocabulary().uploadPlural}...` : `Upload ${assetVocabulary().uploadSingular}...`}
-              </button>
-              <input
-                ref={(element) => { assetUploadInput = element }}
-                type="file"
-                hidden
-                multiple={assetMulti}
-                accept={Array.isArray(ed.spec?.options['accept']) ? (ed.spec!.options['accept'] as string[]).join(',') : ''}
-                disabled={assetUploading() || usesLogicalModelSource()}
-                onCancel={() => {
-                  setDestination(readUploadDestination(String(uploadBackend.id), project))
-                  restoreAssetUploadFocus()
-                }}
-                onChange={(event) => {
-                  const files = Array.from(event.currentTarget.files ?? [])
-                  event.currentTarget.value = ''
-                  // Sequential on purpose: parallel uploads would race the
-                  // shared error slot. The batch stops at the first failed
-                  // or refused file (its error must stay visible) and when
-                  // the editor closes mid-flight.
-                  void (async () => {
-                    const abort = new AbortController()
-                    assetUploadAbort = abort
-                    setAssetUploading(true)
-                    try {
-                      for (const file of assetMulti ? files : files.slice(0, 1)) {
-                        if (!live || abort.signal.aborted || !(await pickAsset(file))) break
-                      }
-                    } finally {
-                      if (assetUploadAbort === abort) assetUploadAbort = undefined
-                      if (live) {
-                        setAssetUploading(false)
-                        setDestination(readUploadDestination(String(uploadBackend.id), project))
-                        restoreAssetUploadFocus()
-                      }
-                    }
-                  })()
-                }}
-              />
-              {/* Cancel stays enabled DURING an upload as the lock's escape
-                  hatch: it aborts the pending batch, then closes (staging
-                  discarded, stored value untouched). */}
-              <button type="button" onClick={abortAssetUploadAndClose}>Cancel</button>
-              <button
-                type="button"
-                class="primary"
-                data-testid="asset-apply"
-                disabled={assetUploading() || (!assetMulti && selectedUncommittableModel() !== undefined)}
-                onClick={() => {
-                  if (!pickerContextCurrent()) {
-                    setAssetError(message('widgetEditor.commitRefused'))
-                    return
-                  }
-                  const selection = assetSelection()
-                  if (!assetMulti) {
-                    commitEditorValue(selection[0] ?? null)
-                    return
-                  }
-                  const committed = usesLogicalModelSource()
-                    ? selection.filter((ref, index) => selection.findIndex((candidate) => candidate.digest === ref.digest) === index)
-                    : selection
-                  commitEditorValue(assetScalarMerge && committed.length === 0 ? null : [...committed])
-                }}
-              >
-                <Icon icon={Check} /> {assetMulti
-                  ? `Use ${assetSelection().length} ${assetSelection().length === 1 ? assetVocabulary().singular : assetVocabulary().plural}`
-                  : `Use ${assetVocabulary().singular}`}
-              </button>
-            </ProductActionFooter>
-          </div>
+          </Show>
+        }>
+          <AssetVideoPreview preview={preview()} onDimensions={setAssetPreviewDims} />
+        </Show>
+        }>
+          {(audio) => <Show when={props.visible !== false}><AudioTransport media={{ kind: 'audio', src: audio.src }} decodeWaveform /></Show>}
+        </Show>
+      )}
+    </Show>
+  </>
 
-    </>
+  const FilesColumn = () => <section class="asset-chooser-files" aria-label={message(`assets.chooser.files.${noun()}`)}>
+    <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
+      <CollectionPanel
+        variant="select"
+        errorMessage={message('assets.picker.loadFailed')}
+        sources={filesPanelSources()}
+        pageSize={60}
+        pagination="scroll"
+        virtualize
+        recursive={recursive()}
+        sort={sort()}
+        hostFolders
+        hideCount
+        keepControlsOnError
+        immediateLoading
+        refreshTick={refreshTick}
+        navigation={(controls) => { setBrowse(controls); return <></> }}
+        toolbarActions={(sourceId) => <>
+          <AssetOptionsMenu sort={sort()} onSort={setSort} subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} />
+          <Show when={browse()}>{(controls) => <AssetViewSwitch mode={controls().mode()} onMode={controls().setMode} />}</Show>
+        </>}
+        entryContent={(entry, _selected, scope) => {
+          const index = () => pickedIndex(entry())
+          const picked = () => index() < 0 ? undefined : assetMulti ? index() + 1 : true as const
+          return <Show when={scope.mode() === 'grid'} fallback={<AssetRow entry={entry()} assetUrl={assetUrl} picked={picked()} />}>
+            <AssetCard entry={entry()} assetUrl={assetUrl} picked={picked()} />
+          </Show>
+        }}
+        pick={{
+          pickable: assetEntryPickable(assetAccept(), assetBrowseKind()),
+          onPick: pickAssetEntry,
+          selected: matchesCurrentAsset,
+          multi: assetMulti,
+        }}
+        initialSelection={matchesCurrentAsset}
+        modeKey={VIEW_PREFERENCE_KEY}
+        defaultMode={assetBrowseKind() === 'media/audio' || assetBrowseKind() === 'document/text' ? 'list' : assetBrowseKind()?.startsWith('media/') === true ? 'grid' : 'list'}
+        searchPriority="primary"
+        searchLabel={message(`assets.chooser.search.${noun()}`)}
+        searchPlaceholder={message(`assets.chooser.search.${noun()}`)}
+        renderState={(state) => {
+          if (state.kind === 'empty' && assetSourcesStatus(assetSources(), assetSourcesError()) === 'empty') {
+            return <ProductEmptyState title={message('assets.picker.noFolders')} />
+          }
+          if (mountDiscoveryError() && (state.kind === 'empty' || state.kind === 'no-match')) return <></>
+          return assetPickerState(state, noun())
+        }}
+      />
+    </Show>
+  </section>
+
+  const ModelsColumn = () => <section class="asset-chooser-files asset-models" aria-label={message('assets.models.title')}>
+    <Show when={connected()} fallback={<ProductEmptyState title={message('choiceList.backendOffline')} />}>
+    <div class="collection-toolbar">
+      <span class="collection-search-field">
+        <SearchInput value={modelQuery()} placeholder={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
+          ariaLabel={message('assets.chooser.searchModels', { types: typeWord(modelTypesLabel(assetBrowseKind() ?? 'model/other')) })}
+          controls={modelResultsId} describedBy="" busy={models?.loading() ?? false} variant="toolbar" testId="asset-models-search"
+          onClear={() => setModelQuery('')} onInput={(event) => setModelQuery(event.currentTarget.value)} onKeyDown={() => {}} />
+      </span>
+      <AssetOptionsMenu sort={modelSort()} onSort={setModelSort} more={[
+        { label: message('assets.models.refresh'), icon: RotateCw, disabled: models?.loading() ?? true, onSelect: () => { void models?.load() } },
+      ]} />
+    </div>
+    <div class="collection-content asset-model-rows" id={modelResultsId}>
+      <Show when={!(models?.loading() ?? true)} fallback={<Show when={models?.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
+        <Show when={modelRows().length > 0} fallback={
+          <Show when={models?.loadFailed() ?? models?.partialError()} keyed fallback={<Show when={!models?.reading()}>
+            <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
+          </Show>}>
+            {(failure) => <ProductPanelMessage tone="error" message={failure.message}
+              action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}
+          </Show>
+        }>
+          <ProductModelList label={message('assets.models.title')} models={modelRows()} icon={ASSET_FAMILY_ICONS.model} factsLine
+            selected={selectedModelKeys()} inlineDetails={false} checkSelected
+            onSelect={(modelId, versionId) => setInspectedModel({ modelId, versionId })}
+            onChoose={(modelId, versionId) => {
+              const detail = modelDetail(modelId, versionId)
+              if (detail?.variant.localRef !== undefined) pickLogicalModelRef(detail.variant.localRef, detail)
+            }} />
+        </Show>
+      </Show>
+      <Show when={models?.reading()}>{(progress) => <div class="asset-scan-progress" role="status">
+        <span>{message('library.models.reading')}</span>
+        <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
+      </div>}</Show>
+      <Show when={modelRows().length > 0 ? (models?.loadFailed() ?? models?.partialError()) : undefined} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+        action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
+    </div>
+    <ProductScrollbar />
+    </Show>
+  </section>
+
+  return (
+    <div class="widget-editor asset-editor widget-modal-editor asset-chooser" data-testid="asset-editor"
+      data-dismiss-blocked={assetUploading() ? 'uploading' : undefined}>
+      {/* Escape and outside dismissal refuse while an upload batch runs;
+          explicit Cancel remains the recovery path and aborts the owned
+          upload before closing. The host's window-capture dismissal runs
+          before this body sees the event, so the refusal is advertised
+          through data-dismiss-blocked. */}
+      <Show when={connected() && unresolvedAsset !== undefined}>
+        <section class="asset-unresolved-import" data-testid="asset-unresolved-import" aria-label="Missing model resolution">
+          <header class="asset-section-heading">
+            <div>
+              <span class="asset-section-eyebrow">Unresolved import</span>
+              <h3>Choose a local replacement</h3>
+            </div>
+            <ProductButton size="compact"
+              type="button"
+              data-testid="asset-retry-match"
+              disabled={assetMatchPending() || assetUploading()}
+              onClick={() => { void retryAssetMatch() }}
+            >
+              <Icon icon={RotateCw} /> {assetMatchPending() ? 'Matching...' : 'Retry matching'}
+            </ProductButton>
+          </header>
+          <p>The imported reference is not available. Select an exact local asset below.</p>
+          <dl class="widget-modal-metadata">
+            <dt>Requested</dt><dd>{unresolvedAsset}</dd>
+            <dt>File name</dt><dd>{unresolvedAssetBasename(unresolvedAsset!)}</dd>
+            <dt>Expected kind</dt><dd>{assetKind() ?? 'unspecified'}</dd>
+            <dt>Accepted types</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : 'unspecified'}</dd>
+          </dl>
+          <Show when={assetMatchError()}>{(text) => (
+            <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>
+          )}</Show>
+          <Show when={!assetMatchPending() && assetMatchCandidates().length === 0 && assetMatchError() === undefined}>
+            <SearchState kind="empty" title="No exact local matches" detail="Retry matching or search the assets below." />
+          </Show>
+          <div class="asset-match-candidates">
+            <For each={assetMatchCandidates()}>
+              {(candidate) => (
+                <ProductButton size="compact" type="button" data-testid="asset-match-candidate" disabled={assetUploading()} onClick={() => pickMatchedAsset(candidate)}>
+                  <span class="asset-match-candidate-copy">
+                    <strong>{candidate.name}</strong>
+                    <span>{candidate.virtualPath}</span>
+                  </span>
+                  <span class="asset-match-candidate-size">{formatByteSize(candidate.size!)}</span>
+                  <code data-tooltip-label={candidate.digest} data-tooltip-visible-label>{candidate.digest}</code>
+                </ProductButton>
+              )}
+            </For>
+          </div>
+          <ProductNotice tone="info" testId="asset-not-on-disk">{message('assets.logicalModel.notOnDisk')}</ProductNotice>
+        </section>
+      </Show>
+      <Show when={connected() && assetError()}>{(text) => <ProductNotice tone="error" testId="asset-error">{text()}</ProductNotice>}</Show>
+      <div class="asset-chooser-columns" data-connected={connected()}>
+        <Show when={connected()}>
+          <Show when={!usesLogicalModelSource()} fallback={
+            <ChooserPlaces label={message('assets.place.label')} places={modelPlaces()} selectedId={modelFolder()} folder={modelSubfolder()}
+              folders={modelSubfolder() === '' ? modelSubfolders().map((name) => ({ id: name, label: name })) : []}
+              onSelect={(id) => { setModelFolder(id); setModelSubfolder(''); setInspectedModel(undefined) }}
+              onFolder={setModelSubfolder} onOpenFolder={setModelSubfolder} />
+          }>
+            <ChooserPlaces label={message('assets.place.label')}
+              places={assetSources() !== undefined ? assetPanelSources().map((source) => ({ id: source.id, label: source.label, icon: source.id === 'all-mounts' ? LayoutGrid : Folder })) : []}
+              selectedId={browse()?.selectedId() ?? ''} folder={browse()?.folder() ?? ''}
+              folders={browse() && browse()!.selectedId() !== 'all-mounts'
+                ? browse()!.folders().filter((entry) => entry.folder?.count !== 0).map((entry) => ({ id: entry.id, label: entry.title, tooltip: entry.folder?.path }))
+                : []}
+              status={<>
+                <Show when={mountDiscoveryLoading() && assetSources() === undefined}>
+                  <span class="asset-chooser-places-note" role="status">{message('assets.place.loadingPlaces')}</span>
+                </Show>
+                <Show when={!mountDiscoveryLoading() && mountDiscoveryError() !== undefined && assetSources() === undefined}>
+                  <ProductInlineProblem message={message('assets.place.findFailed')} />
+                </Show>
+                <Show when={discovery.probing()}>
+                  <span class="asset-chooser-places-note" role="status">{message('assets.place.checkingMore')}</span>
+                </Show>
+                <Show when={discovery.probeFailures().length > 0}>
+                  <ProductInlineProblem
+                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
+                    onRetry={() => discovery.retryProbes()}
+                    retryDisabled={discovery.probing()} />
+                </Show>
+              </>}
+              onSelect={(id) => { const controls = browse(); if (!controls) return; if (id === controls.selectedId()) controls.navigate(''); else { setRecursive(true); controls.select(id) } }}
+              onFolder={(path) => browse()?.navigate(path)}
+              onOpenFolder={(id) => { const controls = browse(); if (!controls) return; const entry = controls.folders().find((candidate) => candidate.id === id); if (entry) controls.navigate(entry.folder?.path ?? '') }} />
+          </Show>
+        </Show>
+        <Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>
+        <Show when={connected()}><PickedColumn /></Show>
+      </div>
+      <ProductActionFooter status={<Show when={connected() && !usesLogicalModelSource() && !recording()}>
+        <div class="asset-chooser-bring">
+          <ProductButton type="button" data-testid="asset-upload-trigger" icon={Upload} ref={(element) => { assetUploadTrigger = element }}
+            disabled={assetUploading()} onClick={() => assetUploadInput?.click()}>
+            {message(assetUploading() ? 'assets.chooser.uploading' : 'assets.chooser.upload')}
+          </ProductButton>
+          <Show when={recordable()}>
+            <ProductButton type="button" data-testid="asset-record" icon={Mic} disabled={assetUploading()} onClick={() => setRecording(true)}>{message('inNodeAudio.record')}</ProductButton>
+          </Show>
+        </div>
+      </Show>}>
+        <ProductFileInput ref={(element) => { assetUploadInput = element }} multiple={assetMulti}
+          accept={assetAccept().join(',')}
+          disabled={assetUploading() || !connected() || usesLogicalModelSource()}
+          onCancel={restoreAssetUploadFocus}
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? [])
+            event.currentTarget.value = ''
+            uploadFiles(files)
+          }} />
+        <Show when={!recording() && canClear()}>
+          <ProductButton icon={Eraser} variant="danger" type="button" data-testid="asset-clear" disabled={assetUploading()} onClick={commit}>
+            {message('assets.chooser.clear')}
+          </ProductButton>
+        </Show>
+        <ProductButton icon={X} type="button" data-testid="asset-cancel" onClick={() => { if (recording()) { assetUploadAbort?.abort(); setRecording(false) } else abortAssetUploadAndClose() }}>{message('common.cancel')}</ProductButton>
+        <Show when={!recording() && assetSelection().length > 0}>
+          <ProductButton icon={Check} variant="accent" type="button" data-testid="asset-apply" disabled={assetUploading()} onClick={commit}>
+            {useLabel()}
+          </ProductButton>
+        </Show>
+      </ProductActionFooter>
+    </div>
   )
 }
 
-export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
+export interface AssetPickerProps extends Omit<AssetFilePickerProps,
+  'state' | 'setDismissBlocked' | 'setRequestClose' | 'commitImportedFile'> {
+  readonly title?: string
+  readonly state: AssetFilePickerProps['state'] & Pick<WidgetEditorState, 'label'>
+  readonly quickList?: Omit<AssetQuickListProps,
+    'state' | 'backend' | 'close' | 'commitValue' | 'commitPending' | 'commitError' | 'browse' | 'add'>
+  readonly commitPending: () => boolean
+  readonly commitError: () => string | undefined
+  readonly sourceAuthority?: () => unknown
+  readonly onFileImport?: (file: File) => void
+  readonly onBackdropPointerDown?: (event: PointerEvent) => void
+}
+
+/** The shared quick list, Browse all modal, and system-file handoff. */
+export const AssetPicker: Component<AssetPickerProps> = (props) => {
+  const ed = props.state
+  const [picker, setPicker] = createSolidSignal(props.quickList === undefined || ed.stagedFile !== undefined ||
+    !assetQuickListAllowed(ed.spec, ed.declaredType, ed.mergeableTypes))
+  const [file, setFile] = createSolidSignal<File>()
+  const [record, setRecord] = createSolidSignal(false)
   const accept = (): readonly string[] => {
-    const value = props.ed.spec?.options['accept']
+    const value = ed.spec?.options['accept']
     return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
   }
-  const kind = () => typeof props.ed.spec?.kind === 'string' && props.ed.spec.kind !== '' ? props.ed.spec.kind : mediaKindForAccept(accept())
-  const vocabulary = () => kind()?.startsWith('model/') === true ? MODEL_ASSET_VOCABULARY : kind() === 'data/latent' ? LATENT_ASSET_VOCABULARY : GENERIC_ASSET_VOCABULARY
+  const kind = () => typeof ed.spec?.kind === 'string' && ed.spec.kind !== '' ? ed.spec.kind : mediaKindForAccept(accept())
   const [dismissBlocked, setDismissBlocked] = createSolidSignal(false)
-  const fileSelectionAllowed = () => kind() === 'model/vae' && props.ed.declaredType?.kind === 'union' &&
-    props.ed.declaredType.names.includes('ASSET')
-  const initialFiles = props.ed.spec?.selection !== true || (fileSelectionAllowed() && isAssetRef(props.ed.initial))
+  const fileSelectionAllowed = () => assetSelectionHoldsFile(kind(), ed.declaredType)
+  const initialFiles = ed.spec?.selection !== true || (fileSelectionAllowed() && isAssetRef(ed.initial))
   const [browseFiles, setBrowseFiles] = createSolidSignal(initialFiles)
   const [filesVisited, setFilesVisited] = createSolidSignal(initialFiles)
   const [sourceVisited, setSourceVisited] = createSolidSignal(!initialFiles)
-  const [backendTick, setBackendTick] = createSolidSignal(0)
-  if (props.ed.spec?.selection === true) {
-    setBackendTick(props.app.backendsTick.get())
-    const unsubscribe = props.app.backendsTick.subscribe(setBackendTick)
-    onCleanup(unsubscribe)
-  }
-  const sourceBackend = createMemo(() => {
-    backendTick()
-    return props.app.backendForTab(props.ed.tab)
-  })
-  const sourceAuthority = () => {
-    backendTick()
-    return sourceBackend().scopedClient.remoteChoiceAuthority()
-  }
   let requestClose: (close: () => void) => void = (close) => close()
-  const Implementation: Component<WidgetEditorImplementationProps> = (implementationProps) => {
-    const bindDismissBlocked = (blocked: () => boolean): void => {
-      createEffect(() => setDismissBlocked(blocked()))
-    }
-    return (
-      <>
+  const bindDismissBlocked = (blocked: () => boolean): void => {
+    createEffect(() => setDismissBlocked(blocked()))
+  }
+  const message = useAppMessage()
+  const typeLabel = useModelKindLabel('singular')
+  const title = () => {
+    if (props.title !== undefined) return props.title
+    const fieldKind = kind()
+    if (fieldKind?.startsWith('model/') === true) return message('assets.chooser.chooseModel', { type: typeWord(typeLabel(fieldKind)) })
+    return message(`assets.chooser.choose.${assetPickerNoun(fieldKind)}${assetPickerMulti(ed) ? 'Many' : ''}`)
+  }
+  return <Show when={picker()} fallback={
+    <AssetQuickList {...props.quickList!} state={ed} backend={props.backend()}
+      close={props.close} commitValue={props.commitValue} commitPending={props.commitPending} commitError={props.commitError}
+      browse={(recording) => { setRecord(recording === true); setPicker(true) }} add={(chosen) => {
+        if (props.onFileImport !== undefined) {
+          props.onFileImport(chosen)
+          props.close()
+        } else {
+          setFile(chosen)
+          setPicker(true)
+        }
+      }} />
+  }>
+    <ModalSurface title={title()} ariaLabel={title()} modalId="widget-asset" testId="widget-modal-surface"
+      closeLabel={message('assets.chooser.close', { title: title() })} dismissBlocked={dismissBlocked()}
+      onRequestClose={() => requestClose(props.close)}
+      {...(props.onBackdropPointerDown === undefined ? {} : { onBackdropPointerDown: props.onBackdropPointerDown })}>
+      <Show when={props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
+      <div class="widget-commit-content" inert={props.commitPending()} aria-busy={props.commitPending()}>
       <Show when={filesVisited()}><div class="asset-editor-mode" hidden={!browseFiles()}>
-        <Show when={props.ed.spec?.selection === true}>
-          <ProductButton onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
+        <Show when={ed.spec?.selection === true}>
+          <ProductButton icon={ArrowLeft} onClick={() => { setSourceVisited(true); setBrowseFiles(false) }}>Back to source options</ProductButton>
         </Show>
-        <AssetEditorImplementation
-          {...implementationProps}
+        <AssetFilePicker {...props} state={file() === undefined ? ed : { ...ed, stagedFile: file()! }}
+          visible={browseFiles()}
+          record={record()}
+          commitImportedFile={file() !== undefined}
           setDismissBlocked={bindDismissBlocked}
           setRequestClose={(handler) => { requestClose = handler }}
         />
       </div></Show>
       <Show when={sourceVisited()}><div class="asset-editor-mode" hidden={browseFiles()}>
-        <Show when={sourceBackend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster backend.</ProductNotice>}>
+        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster backend.</ProductNotice>}>
           {(connection) =>
           <AssetSelectionEditor
             connection={connection()}
-            kind={kind()!} initial={props.ed.initial}
-            authority={sourceAuthority} project={activeProjectId()}
-            commit={implementationProps.commitValue} close={implementationProps.close}
+            kind={kind()!} initial={ed.initial}
+            authority={props.sourceAuthority} project={activeProjectId()}
+            commit={props.commitValue} close={props.close}
             browseFiles={fileSelectionAllowed() ? () => { setFilesVisited(true); setBrowseFiles(true) } : undefined}
           />
           }
         </Show>
       </div></Show>
-      </>
-    )
+      </div>
+    </ModalSurface>
+  </Show>
+}
+
+export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
+  const message = useAppMessage()
+  const Implementation: Component<WidgetEditorImplementationProps> = (implementation) => {
+    const ed = props.ed
+    const backend = props.app.backendForTab(ed.tab)
+    const openedTab = ed.tab
+    const store = openedTab.store
+    const document = store.doc
+    const revision = store.revision
+    const registry = props.app.registryForTab(openedTab)
+    const current = (): boolean => props.app.backendForTab(ed.tab) === backend
+    const unchanged = (): boolean => openedTab.store === store && store.doc === document && store.revision === revision &&
+      (ed.tab === openedTab || props.app.liveTabContinuing(store) === ed.tab) &&
+      tabDocumentUnchanged(openedTab, revision, ed.tab) && props.app.tabs.get().includes(ed.tab) &&
+      current() && props.app.registryForTab(ed.tab) === registry
+    const [backendTick, setBackendTick] = createSolidSignal(0)
+    if (ed.spec?.selection === true) {
+      setBackendTick(props.app.backendsTick.get())
+      const unsubscribe = props.app.backendsTick.subscribe(setBackendTick)
+      onCleanup(unsubscribe)
+    }
+    const sourceBackend = () => {
+      backendTick()
+      return props.app.backendForTab(ed.tab)
+    }
+    const downloadJobs = props.app.modelDownloadJobsFor(backend)
+    const bounds = visibleCanvas(props.boundary)
+    const inRow = ed.inRow
+    const quickList = inRow === undefined ? undefined : {
+      current: unchanged,
+      placement: () => rowPlacement({ rect: ed.rect, ...inRow }, props.viewport(), bounds(), { width: 0, height: 0 }),
+      bounds, look: inRow.look,
+      ...(inRow.handOff === undefined ? {} : { handOff: inRow.handOff }),
+      ...(props.bindClickAway === undefined ? {} : { bindClickAway: props.bindClickAway }),
+      focusRow: () => { if (ed.target.kind === 'input') props.focusRow?.(ed.target) },
+      moveRow: (direction: 1 | -1) => { if (ed.target.kind === 'input') props.moveRow?.(ed.target, direction) },
+    }
+    if (ed.spec?.place === true) {
+      return <ModalSurface title={message('assets.place.title')} modalId="widget-asset" onRequestClose={implementation.close}>
+        <ImagePlacePicker connection={backend.connection} current={unchanged} initial={ed.initial}
+          close={implementation.close} commit={(value) => { void implementation.commitValue(value) }} />
+      </ModalSurface>
+    }
+    return <AssetPicker state={ed} backend={sourceBackend} current={current} unchanged={unchanged}
+      {...(registry?.uploadLimits === undefined ? {} : { uploadLimits: registry.uploadLimits })}
+      {...(quickList === undefined ? {} : { quickList })}
+      sourceAuthority={() => { backendTick(); return sourceBackend().scopedClient.remoteChoiceAuthority() }}
+      downloadJobs={() => downloadJobs}
+      {...(props.onAssetFileImport === undefined ? {} : { onFileImport: props.onAssetFileImport })}
+      {...(props.onAssetBackdropPointerDown === undefined ? {} : { onBackdropPointerDown: props.onAssetBackdropPointerDown })}
+      close={implementation.close} commitValue={implementation.commitValue}
+      commitPending={implementation.commitPending} commitError={implementation.commitError} />
   }
-  return (
-    <WidgetEditorController
-      {...props}
-      implementation={Implementation}
-      modal={{
-        type: 'ASSET',
-        displayType: kind() === 'data/latent' && props.ed.label.toLowerCase().includes('latent') ? 'asset' : vocabulary().modalType,
-        dismissBlocked,
-        onRequestClose: (close) => requestClose(close),
-        help: <>{props.ed.spec?.selection === true ? `Choose a source option for ${props.ed.label}.` : kind()?.startsWith('model/') === true ? `Browse models for ${props.ed.label}.` : `Browse or upload ${withArticle(vocabulary().singular)}${kind() === 'data/latent' ? '.' : ` for ${props.ed.label}.`}`} {' '}Cancel or close leaves the stored value unchanged.</>,
-      }}
-    />
-  )
+  return <WidgetEditorController {...props} implementation={Implementation} />
 }

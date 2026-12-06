@@ -1,5 +1,7 @@
-import { expect, nativeAppViewTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeAppViewTest as test, subgraphMarkPoint, waitForWorkspaceReady, type Page, chooseRunScope } from './fixtures.js'
 import type { Route } from '@playwright/test'
+
+test.use({ timezoneId: 'UTC' })
 
 test.beforeEach(async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-01-01T00:00:00Z'))
@@ -36,11 +38,58 @@ const boot = async (page: Page): Promise<void> => {
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
 }
 
-for (const theme of ['dark', 'light'] as const) {
+test('side-panel content fades from its own edge and settles under reduced motion', async ({ page }) => {
+  await boot(page)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
+  for (const side of ['left', 'right'] as const) {
+    const toggle = (open: boolean) => page.evaluate(({ side, open }) => {
+      window.__dinksterTest!.app.dock.setOpen(side, open)
+    }, { side, open })
+    const content = page.getByTestId(`dock-zone-${side}`)
+    const sample = () => content.evaluate((element) => {
+      const style = getComputedStyle(element)
+      return { opacity: Number(style.opacity), offset: new DOMMatrix(style.transform).m41 }
+    })
+    await toggle(false)
+    await page.clock.runFor(240)
+    await toggle(true)
+    await page.clock.runFor(32)
+    const entering = await sample()
+    expect(entering.opacity).toBeGreaterThan(0)
+    expect(entering.opacity).toBeLessThan(1)
+    if (side === 'left') {
+      expect(entering.offset).toBeGreaterThan(-12)
+      expect(entering.offset).toBeLessThan(0)
+    } else {
+      expect(entering.offset).toBeGreaterThan(0)
+      expect(entering.offset).toBeLessThan(12)
+    }
+    await toggle(false)
+    expect(await sample()).toEqual(entering)
+    await page.clock.runFor(16)
+    expect((await sample()).opacity).toBeLessThan(entering.opacity)
+    await toggle(true)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(sample).toEqual({ opacity: 1, offset: 0 })
+    await toggle(false)
+    await expect(content).toHaveCount(0)
+    await toggle(true)
+    expect(await sample()).toEqual({ opacity: 1, offset: 0 })
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+  }
+})
+
+for (const theme of ['dark'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
     }, theme)
+    await page.route('/memory/status*', (route) => route.fulfill({ json: {
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+      memoryGovernor: null, leases: null,
+    } }))
     await boot(page)
     await closeGallery(page)
     await page.getByTestId('bottom-panel-toggle').click()
@@ -54,32 +103,116 @@ for (const theme of ['dark', 'light'] as const) {
       const id = await inactive.getAttribute('data-tab-id')
       await inactive.click()
       await expect(panel.locator(`[data-tab-id="${id}"]`)).toHaveAttribute('aria-selected', 'true')
+      await page.keyboard.press('Tab')
+      await page.keyboard.press('Shift+Tab')
+      const focused = panel.locator(`[data-tab-id="${id}"]`)
+      await expect(focused).toBeFocused()
+      expect(await focused.evaluate((element) => element.matches(':focus-visible'))).toBe(true)
+      const clipped = await focused.evaluate((element) => {
+        const bounds = element.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        const extent = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset)
+        const failures: string[] = []
+        for (let ancestor = element.parentElement; ancestor !== null; ancestor = ancestor.parentElement) {
+          const clip = getComputedStyle(ancestor)
+          const box = ancestor.getBoundingClientRect()
+          const left = box.left + ancestor.clientLeft
+          const top = box.top + ancestor.clientTop
+          if (/hidden|clip|auto|scroll/.test(clip.overflowX) &&
+              (bounds.left - extent < left || bounds.right + extent > left + ancestor.clientWidth)) failures.push(`${ancestor.className}: horizontal`)
+          if (/hidden|clip|auto|scroll/.test(clip.overflowY) &&
+              (bounds.top - extent < top || bounds.bottom + extent > top + ancestor.clientHeight)) failures.push(`${ancestor.className}: vertical`)
+        }
+        return failures
+      })
+      expect(clipped).toEqual([])
       await panel.locator(`[data-tab-id="${id}"]`).blur()
       await page.mouse.move(600, 400)
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
+      if (zone === 'bottom') await page.evaluate(() => {
+        const app = window.__dinksterTest!.app as unknown as {
+          clearLogs(): void
+          recordHostLog(severity: 'info', source: string, message: string): void
+        }
+        app.clearLogs()
+        app.recordHostLog('info', 'Local', 'connecting')
+        app.recordHostLog('info', 'Local', 'connected')
+      })
       await expect(panel).toHaveScreenshot(`panel-tabs-${zone}-${theme}.png`, { animations: 'disabled' })
     }
   })
 }
 
 const closeGallery = async (page: Page): Promise<void> => {
-  const close = page.locator('.template-gallery-close')
+  const close = page.getByRole('button', { name: 'Close Templates', exact: true })
   if ((await close.count()) > 0 && (await close.first().isVisible()))
     await close.first().click()
-  else
-    await page.evaluate(() =>
-      (window.__dinksterTest!.app as unknown as {
-        readonly templateGalleryOpen: { set(value: boolean): void }
-      }).templateGalleryOpen.set(false),
-    )
-  await expect(page.getByTestId('template-gallery')).toBeHidden()
+  await expect(page.getByTestId('templates-page')).toBeHidden()
 }
 
-for (const theme of ['dark', 'light'] as const) {
-  test(`brand assets and persisted ${theme} theme`, async ({ page }) => {
-    await page.addInitScript((selected) => {
-      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
-    }, theme)
+test('minimap bar stays fixed across zoom digit counts and fits the maximum zoom', async ({ page }, testInfo) => {
+  await boot(page)
+  await closeGallery(page)
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('minimap')).toBeVisible()
+  const level = page.getByTestId('canvas-zoom-level')
+  const bar = page.locator('.canvas-corner-bar')
+  const measurements = []
+  for (const percent of [100, 5, 98, 400]) {
+    await level.click()
+    await page.getByTestId('canvas-zoom-menu').locator('.dinkster-canvas-closed-row-open').click()
+    await page.getByTestId('canvas-zoom-input').fill(String(percent))
+    await page.keyboard.press('Enter')
+    await expect(page.getByTestId('canvas-zoom-menu')).toBeHidden()
+    await expect(level).toHaveText(`${percent}%`)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport().scale)).toBe(percent / 100)
+    await page.mouse.move(0, 0)
+    await level.blur()
+    await page.screenshot({ path: testInfo.outputPath(`minimap-zoom-${percent}.png`) })
+    measurements.push(await bar.evaluate((element) => {
+      const bar = element.getBoundingClientRect()
+      const value = element.querySelector('.canvas-zoom-level > span')!
+      const bounds = value.getBoundingClientRect()
+      const text = document.createRange()
+      text.selectNodeContents(value)
+      const ink = text.getBoundingClientRect()
+      return { x: bar.x, width: bar.width, valueRight: bounds.right, textRight: ink.right, fits: ink.left >= bounds.left && ink.right <= bounds.right }
+    }))
+  }
+  console.log('Minimap zoom geometry:', measurements)
+  for (const measured of measurements) {
+    expect(measured.x).toBe(measurements[0]!.x)
+    expect(measured.width).toBe(measurements[0]!.width)
+    expect(measured.valueRight).toBe(measurements[0]!.valueRight)
+    expect(measured.textRight).toBeCloseTo(measured.valueRight, 0)
+    expect(measured.fits).toBe(true)
+  }
+})
+
+for (const theme of ['dark'] as const) {
+  test('a load ignores saved and URL light choices before any script', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.addInitScript(() => {
+      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'light' } }))
+    })
+    await page.route(/\.(js|css)(\?.*)?$/, (route) => route.abort())
+    await page.goto('/')
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(9, 13, 13)')
+    await page.goto('/?dinksterTheme=light')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(9, 13, 13)')
+  })
+
+  test(`brand assets stay ${theme} despite a saved light choice and light system`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'light' })
+    await page.route('/api/templates*', (route) => route.fulfill({ json: { templates: [] } }))
+    await page.route('/api/models/settings*', (route) => route.fulfill({ json: {
+      settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
+      revision: 'r1', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+    } }))
+    await page.addInitScript(() => {
+      localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'light' } }))
+    })
     let releaseSymbol!: () => void
     const symbolReady = new Promise<void>((resolve) => { releaseSymbol = resolve })
     let delayedSymbols = 0
@@ -105,11 +238,12 @@ for (const theme of ['dark', 'light'] as const) {
     expect(await page.locator('.dinkster-window-toolbar-host').boundingBox()).toEqual(headerBefore)
     expect(await trigger.boundingBox()).toEqual(triggerBefore)
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('dinkster.settings')!).values['dinkster.theme'])).toBe('light')
     await expect(trigger).toHaveAccessibleName('Dinkster')
     await expect(trigger.locator('img:visible')).toHaveAttribute('src', /dinkster-symbol-color\.svg/)
     await expect(trigger.locator('.dinkster-wordmark')).toHaveCount(0)
-    const expectedCanvas = theme === 'dark' ? 'rgb(14, 20, 20)' : 'rgb(247, 248, 250)'
-    await expect(page.locator('body')).toHaveCSS('background-color', expectedCanvas)
+    const expectedFrame = theme === 'dark' ? 'rgb(9, 13, 13)' : 'rgb(237, 239, 242)'
+    await expect(page.locator('body')).toHaveCSS('background-color', expectedFrame)
     const manifest = await (await page.request.get('/manifest.webmanifest')).json()
     expect(manifest.name).toBe('Dinkster')
     for (const icon of manifest.icons) {
@@ -117,30 +251,27 @@ for (const theme of ['dark', 'light'] as const) {
       expect(response.ok()).toBe(true)
       expect(response.headers()['content-type']).toContain('image/png')
     }
+    await waitForWorkspaceReady(page)
     await page.evaluate(() => {
       const app = window.__dinksterTest!.app as unknown as {
         readonly backends: { get(): readonly { readonly templatesEnabled: { set(value: boolean): void } }[] }
-        readonly templateGalleryOpen: { set(value: boolean): void }
+        readonly commands: { get(id: string): { run(): void } }
       }
       app.backends.get()[0]!.templatesEnabled.set(true)
-      app.templateGalleryOpen.set(true)
+      app.commands.get('workflow.openTemplateGallery').run()
     })
-    await expect(page.getByTestId('template-gallery')).toBeVisible()
+    await expect(page.getByTestId('templates-page')).toBeVisible()
     await screenshot(page, `brand-gallery-${theme}`)
     await closeGallery(page)
     await screenshot(page, `brand-shell-${theme}`)
-    await page.evaluate((selected) => {
-      window.__dinksterTest!.app.settings.set('dinkster.theme', selected === 'dark' ? 'light' : 'dark')
-    }, theme)
-    await expect(page.locator('body')).toHaveCSS('background-color', theme === 'dark' ? 'rgb(247, 248, 250)' : 'rgb(14, 20, 20)')
     await expect(trigger.locator('img:visible')).toHaveAttribute('src', /dinkster-symbol-color\.svg/)
     await page.addStyleTag({ content: '.dinkster-window-toolbar-host[data-platform="win32"] { padding-right:148px }' })
     const header = page.locator('.dinkster-window-toolbar-host')
     await header.evaluate((node) => { (node as HTMLElement).dataset['platform'] = 'win32' })
     await page.setViewportSize({ width: 390, height: 900 })
     await expect(trigger).toHaveAccessibleName('Dinkster')
-    // The D symbol alone, filling the left bar's 48px column inside the bar's 12px padding.
-    expect((await trigger.boundingBox())!.width).toBe(24)
+    // The D symbol alone, filling the left bar's 54px column inside the bar's 12px padding.
+    expect((await trigger.boundingBox())!.width).toBe(30)
     // The panel switches leave once the toolbar observes its new width.
     await expect(page.getByTestId('rail-toggle')).toHaveCount(0)
     for (const control of await header.locator('button:visible').all()) {
@@ -164,16 +295,18 @@ for (const theme of ['dark', 'light'] as const) {
     const badgeBox = (await attention.boundingBox())!
     expect(badgeBox.y).toBeLessThan(layoutBox.y)
     expect(badgeBox.x + badgeBox.width).toBeGreaterThan(layoutBox.x + layoutBox.width)
-    await layout.click()
-    const right = page.getByRole('menuitemcheckbox', { name: /^Right panel, 1 problem/ })
-    await expect(right.locator('.dinkster-attention')).toHaveText('1')
-    await page.keyboard.press('Escape')
-    await expect(layout).toBeFocused()
-    await trigger.click()
-    await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-    await page.keyboard.press('Escape')
-    await expect(trigger).toHaveAttribute('aria-expanded', 'false')
-    await expect(trigger).toBeFocused()
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await layout.click()
+      const right = page.getByRole('menuitemcheckbox', { name: /^Right panel, 1 problem/ })
+      await expect(right.locator('.dinkster-attention')).toHaveText('1')
+      await page.keyboard.press('Escape')
+      await expect(layout).toBeFocused()
+      await trigger.click()
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await page.keyboard.press('Escape')
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      await expect(trigger).toBeFocused()
+    }
   })
 
 }
@@ -214,7 +347,7 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
   if (path.endsWith('/api/nodes')) {
     await route.fulfill({ json: {
       schemaVersion: 1, epoch: 1,
-      dinkster: { version: 'visual-fixture', schemaWire: 1 },
+      dinkster: { version: 'visual-fixture', schemaWire: 2 },
       nodes: {},
     } })
   } else if (path.endsWith('/api/models/providers/huggingface')) {
@@ -231,14 +364,11 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     await route.fulfill({ json: { assets: [] } })
   } else if (path.endsWith('/api/templates')) {
     await route.fulfill({ json: { templates: [] } })
-  } else if (path.endsWith('/api/docs')) {
-    await route.fulfill({ json: { docs: [{
-      pack: 'guide-fixture', kind: 'guide', id: 'read-a-guide', defaultLocale: 'en',
-      locales: { en: { title: 'Read a guide', summary: 'Learn from a connected pack.', digest: `sha256:${'a'.repeat(64)}`, assets: {} } },
-    }] } })
   } else if (path.endsWith('/api/sessions')) {
     await route.fulfill({ json: { sessions: [] } })
-  } else if (path.endsWith('/api/history/runs')) {
+  } else if (path.endsWith('/api/library')) {
+    await route.fulfill({ json: { records: [] } })
+  } else if (path.endsWith('/api/history') || path.endsWith('/api/history/runs')) {
     await route.fulfill({ json: { records: [] } })
   } else if (path.endsWith('/api/projects/default')) {
     await route.fulfill({ json: { project: {
@@ -246,14 +376,12 @@ const emptyVisualBackend = async (route: Route): Promise<void> => {
     } } })
   } else if (path.endsWith('/api/projects/default/needs')) {
     await route.fulfill({ json: { packs: [], installed: [], extra: [], unknown: [] } })
-  } else if (path.endsWith('/api/workflows/plan')) {
-    await route.fulfill({ json: { packs: [], assets: [], errors: [] } })
   } else {
     await route.fulfill({ status: 502, body: 'visual fixture unavailable' })
   }
 }
 
-test('stored run outputs load only after selection and retain their original identity', async ({ page }, testInfo) => {
+test('stored runs load their job once in view, show outputs only when chosen, and retain their original identity', async ({ page }, testInfo) => {
   const records = ['stored-good', 'stored-failed', 'stored-wrong'].map((runId, index) => ({
     runId, jobRef: runId, scope: 'local', clientId: `other-browser-${index}`, jobId: `shared-job-${index}`,
     state: 'completed', priority: 0, submittedAt: 1767225600 - index * 10, finishedAt: 1767225605 - index * 10,
@@ -300,13 +428,13 @@ test('stored run outputs load only after selection and retain their original ide
   await boot(page)
   await closeGallery(page)
   await openRail(page, 'Runs')
-  await page.getByTestId('runs-scope').click()
-  await page.getByRole('option', { name: 'All workflows', exact: true }).click()
+  await chooseRunScope(page, 'all')
   const rows = page.getByTestId('collection-entry')
   await expect(rows).toHaveCount(3)
-  expect(jobs).toEqual([])
+  // Each row in view loads its job once so its square can show what the run made; outputs wait for a choice.
+  await expect.poll(() => [...jobs].sort()).toEqual(['stored-failed', 'stored-good', 'stored-wrong'])
   await expect(page.locator('.runs-output-thumbnails')).toHaveCount(0)
-  const good = rows.filter({ hasText: 'shared-j' }).nth(0)
+  const good = rows.nth(0)
   await good.click()
   await expect(good).toContainText('Loading retained outputs...')
   await page.mouse.move(600, 400)
@@ -317,128 +445,188 @@ test('stored run outputs load only after selection and retain their original ide
   await expect.poll(() => historyPages).toBeGreaterThan(previousPages)
   release()
   await expect(good.locator('.output-thumbnail img')).toHaveJSProperty('naturalWidth', 64)
-  expect(jobs).toEqual(['stored-good'])
+  await expect(good.locator('.run-row-thumbnail img')).toHaveJSProperty('naturalWidth', 64)
+  expect([...jobs].sort()).toEqual(['stored-failed', 'stored-good', 'stored-wrong'])
   expect(values.length).toBeGreaterThan(0)
   expect(values.every((url) => url.searchParams.get('clientId') === 'other-browser-0' && url.searchParams.get('jobId') === 'shared-job-0')).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   await page.screenshot({ path: testInfo.outputPath('stored-run-selected.png'), animations: 'disabled' })
   await rows.nth(1).click()
-  await expect(rows.nth(1)).toContainText('Could not load outputs:')
+  await expect(rows.nth(1)).toContainText('Could not load outputs.')
   await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'true')
   await rows.nth(2).click()
-  await expect(rows.nth(2)).toContainText('response run identity mismatch')
+  await expect(rows.nth(2)).toContainText('Could not load outputs.')
   await expect(rows.nth(2).locator('.output-thumbnail')).toHaveCount(0)
   await rows.nth(2).scrollIntoViewIfNeeded()
   await page.mouse.move(600, 400)
   await page.keyboard.press('Escape')
   await page.screenshot({ path: testInfo.outputPath('stored-run-error.png'), animations: 'disabled' })
   await page.route('**/api/history?*', (route) => route.fulfill({ json: { records: [] } }))
-  await page.getByTestId('runs-scope').click()
-  await page.getByRole('option', { name: 'This workflow', exact: true }).click()
-  await page.getByTestId('runs-scope').click()
-  await page.getByRole('option', { name: 'All workflows', exact: true }).click()
+  await chooseRunScope(page, 'workflow')
+  await chooseRunScope(page, 'all')
   const empty = page.getByTestId('runs-panel').getByTestId('collection-empty')
-  await expect(empty).toHaveText('No finished runs are stored')
+  await expect(empty).toHaveText('No runs yet')
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-search')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByTestId('collection-source-action')).toHaveCount(0)
+  await expect(page.getByTestId('runs-panel').getByRole('heading', { name: 'Finished', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('stored-runs-empty.png'), animations: 'disabled' })
-  await page.getByTestId('runs-panel').getByTestId('collection-search').fill('absent run')
-  await expect(empty).toHaveText('No matches.')
-  await page.getByTestId('runs-panel').getByTestId('collection-source-action').click()
-  const confirmation = page.getByTestId('runs-clear-confirmation')
-  await expect(confirmation).toHaveText('Removes every finished run on this backend, for all workflows. Saved files stay.')
-  await page.screenshot({ path: testInfo.outputPath('clear-finished-confirmation-1440.png'), animations: 'disabled' })
-  await page.setViewportSize({ width: 900, height: 900 })
-  await expect(confirmation).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('clear-finished-confirmation-900.png'), animations: 'disabled' })
 })
 
-test('App view validation and remote failures keep editable controls', async ({ page }) => {
+test('App view and in-node value failures stay below their controls without notice blocks', async ({ page }, testInfo) => {
   await boot(page)
   await closeGallery(page)
   await page.route('**/api/choices/panel-state-visual*', (route) => route.fulfill({ status: 503, body: 'visual source unavailable' }))
-  await page.evaluate(async () => {
+  const restoreDispatch = await page.evaluateHandle(async () => {
     const app = window.__dinksterTest!.app
+    const dispatch = app.dispatchTo.bind(app)
+    const editApp = app as unknown as { dispatchEditTo: typeof app.dispatchTo }
+    const dispatchEdit = editApp.dispatchEditTo.bind(app)
+    const dispatchBackground = app.dispatchEditInBackground.bind(app)
+    const refused = (invocation: Parameters<typeof app.dispatchTo>[1]) =>
+      (invocation.command === 'node.setValue' && ['staticChoice', 'notes'].includes((invocation.params as { inputId: string }).inputId)) || invocation.command === 'text.splice'
+    app.dispatchTo = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatch(tab, invocation)
+    }
+    editApp.dispatchEditTo = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchEdit(tab, invocation)
+    }
+    app.dispatchEditInBackground = (tab, invocation) => {
+      if (refused(invocation)) throw new Error('This value could not be saved.')
+      return dispatchBackground(tab, invocation)
+    }
     app.registerSchemas([{
       type: 'AppNoticeVisual', displayName: 'App feedback', category: 'test', source: 'visual', isOutputNode: true,
-      items: [
+      body: [
         { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 5 } },
         { kind: 'input', id: 'choice', type: { kind: 'concrete', name: 'COMBO' }, optional: false, widget: { widgetType: 'COMBO', options: {}, default: 'old', remote: { route: '/api/choices/panel-state-visual', maxRetries: 0 } } },
+        { kind: 'input', id: 'staticChoice', type: { kind: 'concrete', name: 'COMBO' }, optional: false, widget: { widgetType: 'COMBO', options: { options: ['wide', 'square'] }, default: 'wide' } },
+        { kind: 'input', id: 'notes', type: { kind: 'concrete', name: 'STRING' }, optional: false, widget: { widgetType: 'STRING', options: { multiline: true }, default: 'A quiet lake' } },
       ],
     }])
     await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'app-notice-visual', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: { n: { id: 'n', type: 'AppNoticeVisual', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } } } } } },
-      ext: { 'dinkster.exposed': ['count', 'choice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { n: { id: 'n', type: 'AppNoticeVisual', values: {} }, below: { id: 'below', type: 'AppNoticeVisual', values: { notes: 'Another node beneath the edited field' } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 100, y: 100 } }, below: { position: { x: 100, y: 290 } } } } } },
+      ext: { 'dinkster.exposed': ['count', 'choice', 'staticChoice'].map((inputId) => ({ graphId: 'g0', nodeId: 'n', inputId })) },
     }, 'App feedback')
+    return () => { app.dispatchTo = dispatch; editApp.dispatchEditTo = dispatchEdit; app.dispatchEditInBackground = dispatchBackground }
   })
   await page.getByTestId('views-switcher').click()
-  await page.getByRole('menuitemradio', { name: 'App view' }).click()
+  await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await page.getByTestId('app-view-number').fill('invalid')
   await page.getByTestId('app-view-number').press('Enter')
-  await expect(page.getByTestId('app-view-error')).toHaveText('Enter an exact integer from -9223372036854775808 to 18446744073709551615.')
-  await page.getByTestId('app-view-combo').click()
+  await expect(page.getByTestId('app-view-error')).toBeVisible()
+  await page.getByTestId('app-view-combo').first().click()
   await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookupGeneration.update((value) => value + 1))
+  await expect(page.getByTestId('app-view-remote-error')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('app-view-combo').nth(1).click()
+  await page.getByRole('option', { name: 'square', exact: true }).click()
+  await expect(page.getByTestId('app-view-error').last()).toHaveText('This value could not be saved.')
   await page.keyboard.press('Escape')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)
     await expect(page.getByTestId('app-view-number')).toHaveValue('invalid')
+    await page.screenshot({ path: testInfo.outputPath(`app-control-errors-${width}.png`), animations: 'disabled' })
     await screenshot(page, `app-control-errors-${width}`)
   }
+  for (const [row, selector] of [[0, 'app-view-error'], [1, 'app-view-remote-error'], [2, 'app-view-error']] as const) {
+    const controlRow = page.getByTestId('app-view-row').nth(row)
+    const error = controlRow.getByTestId(selector)
+    expect.soft(await error.getAttribute('class')).toBe('dinkster-field-error')
+    expect.soft(await controlRow.locator('.dinkster-message').count()).toBe(0)
+    await expect.soft(error.locator('svg')).toHaveCount(1)
+    const control = await controlRow.locator('input, [data-testid="app-view-combo"]').first().boundingBox()
+    const line = await error.boundingBox()
+    expect.soft(line!.y).toBeGreaterThanOrEqual(control!.y + control!.height)
+  }
+  expect.soft(await page.getByTestId('app-view-error').first().textContent()).toBe('Enter a whole number.')
   await page.getByTestId('app-view-number').fill('11')
   await page.getByTestId('app-view-number').press('Enter')
-  await expect(page.getByTestId('app-view-error')).toHaveCount(0)
+  await expect(page.getByTestId('app-view-error')).toHaveCount(1)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.count)).toBe(11)
-})
-
-test('Output descriptor invalid documents keep repair and probe feedback', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  for (const profile of [false, true]) {
-    await page.evaluate(async (profile) => {
-      const componentPath = '/src/OutputDescriptorEditor.tsx'
-      const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-      const { OutputDescriptorEditor } = await import(componentPath)
-      const { render } = await import(rendererPath)
-      const host = document.createElement('section')
-      host.style.cssText = 'position:absolute;top:64px;left:84px;right:24px;bottom:32px;max-width:520px;overflow:auto;z-index:20;background:var(--dinkster-surface-panel)'
-      document.querySelector('.canvas-pane')!.append(host)
-      const app = window.__dinksterTest!.app
-      const dispose = render(() => OutputDescriptorEditor({
-        spec: { input: 'entries', choices: [{ id: 'float', type: { kind: 'concrete', name: 'core.float' } }], minEntries: 0, maxEntries: 3, fixedIds: false,
-          ...(profile ? { probe: { input: 'asset', kind: 'model', revision: '1' } } : {}) },
-        initial: '{', asset: undefined, staleLinks: [], app, tab: app.activeTab()!, isCurrent: () => true,
-        onDisconnect: () => {}, onCommit: () => { host.dataset['committed'] = 'true' }, onClose: () => { host.dataset['closed'] = 'true' },
-      }), host)
-      ;(window as unknown as { disposeDescriptorVisual(): void }).disposeDescriptorVisual = () => { dispose(); host.remove() }
-    }, profile)
-    const editor = page.getByTestId('output-descriptor-editor')
-    await expect(editor.getByRole('status').first()).toBeVisible()
-    await expect(editor.getByTestId('output-descriptors-apply')).toBeDisabled()
-    await expect(editor.getByText(profile ? 'Probe the current asset to generate valid outputs.' : 'Use Stored JSON to repair invalid descriptors.', { exact: true })).toBeVisible()
-    if (profile) {
-      await editor.getByTestId('output-profile-probe').click()
-      await expect(editor.getByRole('alert')).toHaveText('Choose an asset before probing.')
-    }
-    for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-      await page.setViewportSize({ width, height })
-      await editor.getByTestId('output-descriptors-apply').scrollIntoViewIfNeeded()
-      await page.mouse.move(0, 0)
-      await screenshot(page, `descriptor-invalid-${profile ? 'profile' : 'editable'}-${width}`)
-    }
-    if (!profile) {
-      await editor.getByRole('button', { name: 'Stored JSON', exact: true }).click()
-      await editor.getByRole('textbox', { name: 'Descriptor document', exact: true }).fill('{"entries":[]}')
-      await expect(editor.getByRole('status')).toHaveCount(0)
-      await expect(editor.getByTestId('output-descriptors-apply')).toBeEnabled()
-      await editor.getByTestId('output-descriptors-apply').click()
-      await expect(editor.locator('..')).toHaveAttribute('data-committed', 'true')
-    } else {
-      await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect(editor.locator('..')).toHaveAttribute('data-closed', 'true')
-    }
-    await page.evaluate(() => (window as unknown as { disposeDescriptorVisual(): void }).disposeDescriptorVisual())
+  await page.getByTestId('views-switcher').click()
+  await page.getByRole('menuitemradio', { name: 'Graph', exact: true }).click()
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n'))
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'n')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'notes')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
+  })
+  await page.mouse.click(point.x, point.y)
+  const editor = page.getByTestId('widget-editor')
+  await expect(editor).toHaveAttribute('data-editor-surface', 'in-node')
+  await editor.locator('textarea').fill('A brighter lake')
+  await editor.locator('textarea').press('Control+Enter')
+  const error = editor.getByTestId('widget-commit-error')
+  await expect(error).toHaveText('Could not set notes to A brighter lake. Nothing changed. Try again.')
+  const surface = editor.locator('.app-tooltip')
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: testInfo.outputPath(`in-node-error-${width}.png`), animations: 'disabled' })
+    await expect(surface).toBeVisible()
+    await expect(editor.locator('textarea')).toBeFocused()
+    const box = (await surface.boundingBox())!
+    const field = (await editor.boundingBox())!
+    expect(box.x).toBeCloseTo(field.x, 0)
+    expect(box.width).toBeLessThanOrEqual(field.width)
+    expect(box.y - field.y - field.height).toBeCloseTo(8, 0)
+    expect(await surface.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)')
   }
+  expect.soft(await error.getAttribute('class')).toBe('dinkster-field-error')
+  expect.soft(await editor.locator('.dinkster-message').count()).toBe(0)
+  await expect.soft(error.locator('svg')).toHaveCount(1)
+  const field = await editor.locator('textarea').boundingBox()
+  const line = await error.boundingBox()
+  expect.soft(line!.y).toBeGreaterThanOrEqual(field!.y + field!.height)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.notes)).toBeUndefined()
+
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'n')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'notes')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    renderer.setViewport({ x: 0, y: canvas.height - (node.y + row.y + row.height) - 12, scale: 1 })
+  })
+  await expect.poll(async () => {
+    const field = await editor.boundingBox()
+    const box = await error.boundingBox()
+    return box!.y + box!.height <= field!.y - 8
+  }).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('in-node-error-above-900.png'), animations: 'disabled' })
+  const bounds = (await page.getByTestId('graph-canvas').boundingBox())!
+  const flipped = (await error.boundingBox())!
+  expect(flipped.y).toBeGreaterThanOrEqual(bounds.y)
+  await expect(editor.locator('textarea')).toBeFocused()
+  await editor.locator('textarea').press('Escape')
+  await expect(error).toHaveCount(0)
+  await expect(editor).toHaveCount(0)
+
+  const reopenPoint = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'n')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'notes')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 + viewport.y }
+  })
+  await page.mouse.click(reopenPoint.x, reopenPoint.y)
+  await editor.locator('textarea').fill('Accepted lake')
+  await editor.locator('textarea').press('Control+Enter')
+  await expect(error).toBeVisible()
+  await restoreDispatch.evaluate((restore) => restore())
+  await editor.locator('textarea').press('Control+Enter')
+  await expect(error).toHaveCount(0)
+  await expect(editor).toHaveCount(0)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n!.values.notes)).toBe('Accepted lake')
 })
 
 test('backend add error and Resources rows at desktop and compact widths', async ({ page }) => {
@@ -454,11 +642,12 @@ test('backend add error and Resources rows at desktop and compact widths', async
     await page.setViewportSize({ width, height })
     await openDock(page, 'backends-sidebar-toggle')
     const backends = page.getByTestId('backends-panel')
-    await expect(backends.getByRole('heading', { name: 'Backend connections', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Backends', exact: true })).toBeVisible()
+    await expect(backends).toHaveAccessibleName('Backends')
     if (!await backends.getByTestId('backend-url-input').isVisible()) await backends.getByRole('button', { name: 'Add backend', exact: true }).click()
     await backends.getByTestId('backend-url-input').fill('http://127.0.0.1:1')
     await backends.getByTestId('backend-add').click()
-    await expect(backends.getByRole('alert').filter({ hasText: /could not|failed|unreachable/i }).first()).toBeVisible()
+    await expect(backends.locator('#backend-add-error')).toHaveText('Nothing answered at this address.')
     const fonts = await backends.locator('input, button, select, textarea').evaluateAll((controls) =>
       controls.map((control) => getComputedStyle(control).fontFamily),
     )
@@ -500,7 +689,7 @@ test('Boundary is hidden at root and shows definition empty states at desktop an
         },
         sub: {
           id: 'sub', name: 'Nested workflow', nodes: {}, links: {}, nets: {}, reroutes: {},
-          boundary: { inputs: [], outputs: [] }, nextOrdinal: 1,
+          boundary: { body: [] }, nextOrdinal: 1,
         },
       },
       view: { graphs: {
@@ -510,28 +699,22 @@ test('Boundary is hidden at root and shows definition empty states at desktop an
       }, 'Boundary visual')
     })).toEqual([])
     await expect(page.getByTestId('boundary-panel')).toHaveCount(0)
-    const header = await page.evaluate(() => {
-      const renderer = window.__dinksterTest!.renderer!
-      renderer.setViewport({ x: 0, y: 0, scale: 1 })
-      const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'occurrence')!
-      const point = { x: node.x + node.layout.width / 2, y: node.y + node.layout.headerHeight / 2 }
-      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: rect.left + point.x, y: rect.top + point.y }
-    })
-    await page.mouse.dblclick(header.x, header.y)
+    await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
+    const mark = await subgraphMarkPoint(page, 'occurrence')
+    await page.mouse.dblclick(mark.x, mark.y)
     await openRail(page, 'Boundary')
     await expect(page.getByTestId('boundary-prompt')).toHaveCount(0)
-    await expect(page.getByTestId('boundary-empty')).toHaveCount(2)
-    await expect(page.getByTestId('boundary-empty').first()).toContainText('No workflow inputs are exposed.')
-    await expect(page.getByTestId('boundary-empty').last()).toContainText('No workflow outputs are exposed.')
+    await expect(page.getByTestId('boundary-empty')).toHaveCount(1)
+    await expect(page.getByTestId('boundary-empty')).toContainText('No rows yet.')
     await screenshot(page, `boundary-empty-sections-${width}`)
   }
 })
 
-test('HTTP metadata errors expose shell status and panel retries', async ({ page }) => {
+test('HTTP metadata errors expose shell status and panel retries', async ({ page }, testInfo) => {
   let recover = false
   await page.route('**/offline-visual/api/**', async (route) => {
     if (!recover) return route.fulfill({ status: 503, body: 'Metadata fixture unavailable' })
+    if (new URL(route.request().url()).pathname.endsWith('/api/library')) return route.fulfill({ json: { records: [] } })
     await emptyVisualBackend(route)
   })
   await boot(page)
@@ -548,7 +731,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     backend.connection.status.set('connected')
     await app.refreshBackendSchemas(backend)
   })
-  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'disconnected')
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
+  await expect(page.locator('.status-catalog')).toHaveText('Nodes not loaded')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).schemaState.get().status
@@ -557,9 +741,10 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await page.setViewportSize({ width, height })
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets']] as const) {
       await openDock(page, toggle)
-      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: 'Backend data unavailable' })
-      await expect(state).toContainText('GET /api/nodes failed: 503')
-      await expect(state.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
+      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load the Library' : 'Could not load assets' })
+      if (name === 'library') await expect(page.getByTestId('library-overlay')).toHaveCount(0)
+      await expect(state).not.toContainText('Engine not connected')
+      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
       await page.keyboard.press('Escape')
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
@@ -567,7 +752,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     }
     await openDock(page, 'backends-sidebar-toggle')
     const card = page.locator('[data-testid="backend-row"]').filter({ hasText: 'Offline visual' })
-    if (!await card.getByTestId('backend-schema-retry').isVisible()) await card.locator('summary').first().click()
+    if (!await card.getByTestId('backend-schema-retry').isVisible()) await card.locator('button[aria-controls]').click()
     await expect(card.getByTestId('backend-schema-retry')).toBeEnabled()
     await expect(card.getByTestId('output-mount-settings')).toHaveCount(0)
     await card.getByTestId('backend-schema-retry').scrollIntoViewIfNeeded()
@@ -578,23 +763,45 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   }
   recover = true
   await openDock(page, 'library-toggle')
-  await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Retry', exact: true }).click()
+  await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByTestId('dock-zone-left').getByRole('alert')).toHaveCount(0)
+  await expect(page.getByTestId('library-overlay')).toBeVisible()
   await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-state', 'disconnected')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).registry.get() !== undefined
   })).toBe(true)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const status = app.backendForTab(app.activeTab()!).connection.status as unknown as { set(value: string): void }
+    status.set('disconnected')
+  })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets'], ['storage-sidebar-toggle', 'storage'], ['memory-sidebar-toggle', 'resources']] as const) {
+      await openDock(page, toggle)
+      const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
+      await expect(state).toHaveText('Engine not connected Try again')
+      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      await page.mouse.move(width / 2, height / 2)
+      await page.keyboard.press('Escape')
+      await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-${name}-${width}.png`), animations: 'disabled' })
+    }
+    await openRail(page, 'Runs')
+    await chooseRunScope(page, 'all')
+    await expect(page.getByTestId('runs-panel')).toContainText('Engine not connected')
+    await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
+  }
 })
 
-test('Library Assets and Runs use shared empty and loading states', async ({ page }) => {
+test('Library Assets and Runs use shared empty and loading states', async ({ page }, testInfo) => {
   let mode: 'empty' | 'loading' | 'error' = 'empty'
-  let release: (() => void) | undefined
+  const pendingReads = new Set<() => void>()
   await page.route('**/collection-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
     if (path.endsWith('/api/library')) {
-      if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
+      if (mode === 'loading') await new Promise<void>((resolve) => { pendingReads.add(resolve) })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Library fixture unavailable' })
         : route.fulfill({ json: { records: [] } })
@@ -603,35 +810,45 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  await page.evaluate(async () => {
+  const connect = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
-      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string }
+      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
       setTabTarget(tab: string, backend: string): void
       refreshBackendSchemas(backend: unknown): Promise<void>
     }
     const backend = app.addBackend('/collection-visual', 'Collection visual', false, 'dinkster')
     app.setTabTarget(app.activeTab().id, backend.id)
+    backend.connection.status.set('connected')
     await app.refreshBackendSchemas(backend)
   })
   await openDock(page, 'library-toggle')
   const library = page.getByTestId('library-overlay')
   for (const state of ['empty', 'loading', 'error'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 })
-    await library.getByTestId('library-source-select').click()
-    await page.getByRole('option', { name: 'Packs', exact: true }).click()
+    await chooseLibrarySource(page, 'packs')
     mode = state
-    await library.getByTestId('library-source-select').click()
-    await page.getByRole('option', { name: 'Workflows', exact: true }).click()
+    // These pictures exercise first reads, not a quiet reread of the known empty list.
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      for (const backend of app.backends.get()) {
+        if (backend.baseUrl.endsWith('/collection-visual')) app.removeBackend(backend.id)
+      }
+    })
+    await connect()
+    await chooseLibrarySource(page, 'workflows')
     const presentation = library.locator('[data-collection-state]')
     await expect(presentation).toHaveAttribute('data-collection-state', state)
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
-    if (state === 'error') await expect(presentation.getByRole('alert')).toContainText('GET /api/library failed: 503')
+    if (state === 'error') {
+      const error = presentation.getByRole('alert')
+      await expect(error).toHaveText('Could not load workflows Try again')
+      await expect(error.getByTestId('collection-retry')).toBeEnabled()
+    }
     if (state === 'empty') {
       await expect(presentation).toContainText('No saved workflows')
       await expect(presentation.locator('img')).toHaveCount(0)
     }
-    if (state === 'error') await expect(library.getByTestId('collection-retry')).toBeEnabled()
     for (const [width, height] of [[1440, 900], [900, 700]] as const) {
       await page.setViewportSize({ width, height })
       await page.mouse.move(width / 2, height / 2)
@@ -639,7 +856,12 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
       await screenshot(page, `library-${state}-${width}`)
     }
-    if (state === 'loading') { release?.(); await expect(presentation).toHaveAttribute('data-collection-state', 'empty') }
+    if (state === 'loading') {
+      mode = 'empty'
+      for (const release of pendingReads) release()
+      pendingReads.clear()
+      await expect(presentation).toHaveAttribute('data-collection-state', 'empty')
+    }
   }
   mode = 'empty'
   await library.getByTestId('collection-retry').click()
@@ -655,40 +877,474 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     await expect(page.getByTestId('app-tooltip')).toBeHidden()
     await screenshot(page, `assets-outputs-empty-${width}`)
   }
+  await openDock(page, 'extensions-toggle')
+  await expect(page.getByTestId('extensions-empty')).toBeVisible()
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No extensions')
+  await page.screenshot({ path: testInfo.outputPath('extensions-empty.png'), animations: 'disabled' })
+  await page.route('**/collection-visual/api/history?*', (route) => route.fulfill({ status: 503, body: 'History fixture unavailable' }))
+  await openRail(page, 'Runs')
+  await chooseRunScope(page, 'all')
+  const runs = page.getByTestId('runs-panel')
+  await expect(runs.getByRole('alert')).toHaveText('Could not load runs Try again')
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.screenshot({ path: testInfo.outputPath(`runs-read-failed-${width}.png`), animations: 'disabled' })
+  }
+  await page.unroute('**/collection-visual/api/history?*')
+  await runs.getByTestId('collection-retry').click()
+  await expect(runs.getByRole('alert')).toHaveCount(0)
+  await page.route('**/collection-visual/api/models/settings?*', (route) => route.fulfill({ status: 503, body: 'Model settings fixture unavailable' }))
+  await openDock(page, 'assets-toggle')
+  await page.locator('[data-testid=asset-kind][data-kind=models]').click()
+  const models = page.getByTestId('asset-models')
+  await expect(models.getByRole('alert')).toHaveText('Could not read models Try again')
+  await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
+  await page.unroute('**/collection-visual/api/models/settings?*')
+  await models.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(models.getByRole('alert')).toHaveCount(0)
+  await expect(models).toContainText('No model folders')
 })
 
-test('Storage settings distinguish accounting policy and permission failures', async ({ page }) => {
-  let state: 'ready' | 'unavailable' | 'forbidden' = 'ready'
-  await page.route('**/api/library/storage', (route) => state === 'forbidden'
+test('A reopened workflow shows no missing node until the node definitions arrive without its type', async ({ page }) => {
+  let release!: () => void
+  const released = new Promise<void>((resolve) => { release = resolve })
+  await page.route('/api/nodes*', async (route) => {
+    await released
+    await route.fulfill({ json: {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'visual-fixture', schemaWire: 2 },
+      packs: { visual: { displayName: 'Visual' } },
+      nodes: {
+        'visual.Source': {
+          schemaVersion: 2, nodeType: 'visual.Source', displayName: 'Source', category: 'visual', pack: 'visual', signature: 'source',
+          body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } }],
+        },
+        'visual.Sink': {
+          schemaVersion: 2, nodeType: 'visual.Sink', displayName: 'Sink', category: 'visual', pack: 'visual', signature: 'sink',
+          body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', types: ['comfy.IMAGE'] } }],
+        },
+      },
+    } })
+  })
+  const document = {
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'definitions-pending', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nodes: {
+      source: { id: 'source', type: 'visual.Source', values: {} },
+      sink: { id: 'sink', type: 'visual.Sink', values: {} },
+      absent: { id: 'absent', type: 'visual.Absent', values: {} },
+    }, links: {
+      l0: { id: 'l0', from: { node: 'source', port: 'image' }, to: { node: 'sink', port: 'image' } },
+      l1: { id: 'l1', from: { node: 'source', port: 'image' }, to: { node: 'absent', port: 'image' } },
+    }, nets: {}, reroutes: {}, nextOrdinal: 3 } },
+    view: { graphs: { g0: { nodes: {
+      source: { position: { x: 160, y: 200 } },
+      sink: { position: { x: 480, y: 120 } },
+      absent: { position: { x: 480, y: 300 } },
+    } } } },
+  }
+  await page.addInitScript((doc) => {
+    localStorage.setItem('dinkster.openTabs', JSON.stringify({
+      v: 1, active: doc.lineage, tabs: [{ title: 'Definitions pending', doc, documentRevision: 0 }],
+    }))
+  }, document)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await expect(page.getByTestId('tab-bar')).toContainText('Definitions pending')
+  // The test bridge appears after startup begins, so read it optionally and let the poll retry.
+  const drawn = () => page.evaluate(() => ({
+    schemas: window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status,
+    nodes: Object.fromEntries((window.__dinksterTest?.renderer?.getScene().nodes ?? []).map((node) => [
+      node.id, node.unrecognized === true ? 'missing' : node.schemaPending === true ? 'pending' : 'resolved',
+    ])),
+    problems: window.__dinksterTest?.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
+  }))
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({
+    schemas: 'loading', nodes: {}, problems: 0,
+  })
+  await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
+  release()
+  // Cold scene-worker readiness measured 3.171s hosted and 8.461s on one CPU;
+  // 30s leaves over 3x margin without changing the catalog-ordering assertions.
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({
+    schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
+  })
+})
+
+test('A reopened workflow draws from the kept node definitions until the real ones arrive', async ({ page }) => {
+  const image = { kind: 'concrete', types: ['comfy.IMAGE'] }
+  const node = (nodeType: string, displayName: string, body: readonly unknown[]) => ({
+    schemaVersion: 2, nodeType, displayName, category: 'visual', pack: 'visual', signature: `${nodeType}:${body.length}`, body,
+  })
+  const table = (nodes: Record<string, unknown>) => ({
+    schemaVersion: 1, epoch: 7, dinkster: { version: 'visual-fixture', schemaWire: 2 }, packs: { visual: { displayName: 'Visual' } }, nodes,
+  })
+  const source = node('visual.Source', 'Source', [{ kind: 'output', id: 'image', type: image }])
+  // Pick is in no workflow: it is placed from search, and its choices come from the engine.
+  const pick = node('visual.Pick', 'Pick', [{
+    kind: 'input', id: 'model', required: true, type: { kind: 'concrete', types: ['COMBO'] }, default: 'kept.safetensors',
+    widget: { type: 'COMBO', options: [], remote: { route: '/api/choices/visual-models' } },
+  }])
+  // The kept copy: Sink has one input and Gone still exists; Late is unknown.
+  const kept = table({
+    'visual.Source': source,
+    'visual.Sink': node('visual.Sink', 'Sink', [{ kind: 'input', id: 'image', type: image }]),
+    'visual.Gone': node('visual.Gone', 'Gone', [{ kind: 'input', id: 'image', type: image }]),
+    'visual.Pick': pick,
+  })
+  // The real table: Sink gained a field row, Gone was removed and Late was added.
+  const real = table({
+    'visual.Source': source,
+    'visual.Sink': node('visual.Sink', 'Sink', [
+      { kind: 'input', id: 'strength', type: { kind: 'concrete', types: ['FLOAT'] }, default: 1 },
+      { kind: 'input', id: 'image', type: image },
+    ]),
+    'visual.Late': node('visual.Late', 'Late', [{ kind: 'input', id: 'image', type: image }]),
+    'visual.Pick': pick,
+  })
+  let answer: unknown = kept
+  let held: Promise<void> | undefined
+  let release!: () => void
+  await page.route('/api/nodes*', async (route) => {
+    if (held !== undefined) await held
+    await route.fulfill(answer === undefined ? { status: 500, body: 'engine error' } : { json: answer })
+  })
+  await page.route('**/api/choices/visual-models*', (route) => route.fulfill({ status: 503, body: 'engine not ready' }))
+  const link = (id: string, to: string) => ({ id, from: { node: 'source', port: 'image' }, to: { node: to, port: 'image' } })
+  const workflow = {
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'kept-definitions', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nodes: {
+      source: { id: 'source', type: 'visual.Source', values: {} },
+      sink: { id: 'sink', type: 'visual.Sink', values: {} },
+      gone: { id: 'gone', type: 'visual.Gone', values: {} },
+      late: { id: 'late', type: 'visual.Late', values: {} },
+    }, links: { l0: link('l0', 'sink'), l1: link('l1', 'gone'), l2: link('l2', 'late') }, nets: {}, reroutes: {}, nextOrdinal: 4 } },
+    view: { graphs: { g0: { nodes: {
+      source: { position: { x: 160, y: 220 } },
+      sink: { position: { x: 480, y: 100 } },
+      gone: { position: { x: 480, y: 240 } },
+      late: { position: { x: 480, y: 380 } },
+    } } } },
+  }
+  await page.addInitScript((doc) => {
+    if (localStorage.getItem('dinkster.openTabs') !== null) return
+    localStorage.setItem('dinkster.openTabs', JSON.stringify({
+      v: 1, active: doc.lineage, tabs: [{ title: 'Kept definitions', doc, documentRevision: 0 }],
+    }))
+  }, workflow)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  const keptNodeTypes = () => page.evaluate(() => new Promise<readonly string[]>((resolve) => {
+    const request = indexedDB.open('dinkster-kept-schemas')
+    request.onsuccess = () => {
+      const database = request.result
+      if (!database.objectStoreNames.contains('tables')) { database.close(); return resolve([]) }
+      const all = database.transaction('tables').objectStore('tables').getAll()
+      all.onsuccess = () => {
+        database.close()
+        resolve(all.result.flatMap((payload: { nodes: Record<string, unknown> }) => Object.keys(payload.nodes)).sort())
+      }
+    }
+    request.onerror = () => resolve([])
+  }))
+  await expect.poll(keptNodeTypes).toEqual(['visual.Gone', 'visual.Pick', 'visual.Sink', 'visual.Source'])
+
+  answer = real
+  held = new Promise<void>((resolve) => { release = resolve })
+  await page.reload()
+  const drawn = () => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const backend = window.__dinksterTest!.app.backendForTab(tab)
+    return {
+      schemas: backend.schemaState.get().status,
+      registry: backend.registry.get() !== undefined,
+      run: (document.querySelector('[data-testid=queue-button]') as HTMLButtonElement | null)?.disabled,
+      nodes: Object.fromEntries((window.__dinksterTest?.renderer?.getScene().nodes ?? []).map((node) => [
+        node.id,
+        node.unrecognized === true ? 'missing' : node.schemaPending === true ? 'pending' : node.layout.title,
+      ])),
+      rows: (window.__dinksterTest?.renderer?.getScene().nodes ?? []).find((node) => node.id === 'sink')?.layout.rows.length,
+      problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
+    }
+  })
+  // Kept definitions fill in without waiting for the live table or holding the frame.
+  await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
+  const first = await drawn()
+  await expect.poll(drawn).toEqual({
+    schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
+    nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
+  })
+  // Compare kept definitions at a fixed camera, independent of initial auto-fit.
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 40, y: 40, scale: 1 }))
+  await expect(page.getByTestId('graph-canvas')).toHaveScreenshot('node-definitions-kept-1440.png', {
+    animations: 'disabled',
+    maxDiffPixelRatio: 0.002,
+  })
+  // Renaming starts from the copy's display name, not the type id.
+  const title = await (await page.waitForFunction(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + (sink.x + 40) * viewport.scale + viewport.x, y: rect.top + (sink.y + sink.layout.headerHeight / 2) * viewport.scale + viewport.y }
+  })).jsonValue() as { x: number; y: number }
+  await page.mouse.click(title.x, title.y, { button: 'right' })
+  await page.getByRole('menuitem', { name: /^Rename/ }).click()
+  await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value)).toBe('Sink')
+  await page.keyboard.press('Escape')
+  // What waits for the engine says why on a plain hover.
+  const tooltip = page.getByTestId('app-tooltip')
+  await page.getByTestId('queue-button').hover()
+  await expect(tooltip).toHaveText('The engine is still starting')
+  await page.mouse.click(title.x, title.y, { button: 'right' })
+  await expect(page.getByRole('menuitem', { name: /^Rename/ })).toBeVisible()
+  const upTo = page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' })
+  await expect(upTo).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  // Search lists the copy's types, and placing one adds it with the copy's defaults.
+  await page.getByTestId('topbar-search').click()
+  await page.getByTestId('universal-search-input').fill('@ Pick')
+  await page.locator('[data-group="core.nodes"] [role="option"]', { hasText: 'Pick' }).click()
+  const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+  await page.mouse.click(canvas.x + 900, canvas.y + 160)
+  const placed = () => page.evaluate(() => Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes)
+    .filter((node) => node.type === 'visual.Pick').map((node) => ({ id: node.id, values: node.values })))
+  await expect.poll(placed).toEqual([{ id: expect.any(String), values: { model: 'kept.safetensors' } }])
+  const pickId = (await placed())[0]!.id
+  // A field whose choices come from the engine explains why it has none without offering a synthetic choice.
+  const field = await (await page.waitForFunction((id) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === id && candidate.schemaPending !== true)
+    const row = node?.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.inputId === 'model')
+    if (node === undefined || row === undefined) return undefined
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x, y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
+  }, pickId)).jsonValue() as { x: number; y: number }
+  await page.mouse.click(field.x, field.y)
+  const dropdown = page.locator('[data-editor-surface="in-row-list"]')
+  await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
+  await expect(dropdown.getByText('The engine is still starting', { exact: true })).toBeVisible()
+  await expect(dropdown.getByRole('option')).toHaveCount(0)
+  await expect(dropdown.locator('.dinkster-canvas-side-facts')).toContainText('kept.safetensors')
+  await page.keyboard.press('Escape')
+  release()
+  await expect.poll(drawn).toEqual({
+    schemas: 'ready', registry: true, run: false, problems: 1, rows: first.rows! + 1,
+    nodes: { source: 'Source', sink: 'Sink', gone: 'missing', late: 'Late', [pickId]: 'Pick' },
+  })
+  await expect(page.getByTestId('queue-button')).toHaveAttribute('data-tooltip-label', 'Run workflow')
+
+  // After the engine fails to answer, the same places say so.
+  answer = undefined
+  held = undefined
+  await page.reload()
+  await page.waitForFunction(() => window.__dinksterTest?.app.backends.get()[0]?.schemaState.get().status === 'error')
+  await expect(page.getByTestId('queue-button')).toBeDisabled()
+  await page.getByTestId('queue-button').hover()
+  await expect(tooltip).toHaveText('The engine is not answering')
+})
+
+test('A reopened workflow draws from the engine\'s recorded node definitions unless the browser kept newer ones', async ({ page }) => {
+  const image = { kind: 'concrete', types: ['comfy.IMAGE'] }
+  const node = (nodeType: string, displayName: string, body: readonly unknown[]) => ({
+    schemaVersion: 2, nodeType, displayName, category: 'visual', pack: 'visual', signature: `${nodeType}:${body.length}`, body,
+  })
+  const header = { schemaVersion: 1, dinkster: { version: 'visual-fixture', schemaWire: 2 }, packs: { visual: { displayName: 'Visual' } } }
+  const source = node('visual.Source', 'Source', [{ kind: 'output', id: 'image', type: image }])
+  // The always-on process's record names the sink apart from the real table, which also gives it a field row.
+  const recorded = (recordedAt: number) => ({ ...header, provisional: true, recordedAt, nodes: {
+    'visual.Source': source, 'visual.Sink': node('visual.Sink', 'Recorded sink', [{ kind: 'input', id: 'image', type: image }]),
+  } })
+  const real = { ...header, epoch: 7, nodes: {
+    'visual.Source': source, 'visual.Sink': node('visual.Sink', 'Sink', [
+      { kind: 'input', id: 'strength', type: { kind: 'concrete', types: ['FLOAT'] }, default: 1 },
+      { kind: 'input', id: 'image', type: image },
+    ]),
+  } }
+  let record = recorded(Date.now())
+  let unavailable = false
+  const hold = () => { unavailable = true }
+  const release = () => { unavailable = false }
+  await page.route('/supervisor/status', (route) => route.fulfill({
+    json: { protocol: 1, state: unavailable ? 'starting' : 'ready' },
+  }))
+  await page.route('/api/nodes/provisional*', (route) => route.fulfill({ json: record }))
+  await page.route('/api/nodes*', async (route) => {
+    if (unavailable) {
+      await route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'starting' } })
+      return
+    }
+    await route.fulfill({ json: real })
+  })
+  await page.addInitScript(() => {
+    if (localStorage.getItem('dinkster.openTabs') !== null) return
+    const doc = {
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'recorded-definitions', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        source: { id: 'source', type: 'visual.Source', values: {} },
+        sink: { id: 'sink', type: 'visual.Sink', values: {} },
+      }, links: { l0: { id: 'l0', from: { node: 'source', port: 'image' }, to: { node: 'sink', port: 'image' } } },
+      nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { source: { position: { x: 160, y: 220 } }, sink: { position: { x: 480, y: 180 } } } } } },
+    }
+    localStorage.setItem('dinkster.openTabs', JSON.stringify({
+      v: 1, active: doc.lineage, tabs: [{ title: 'Recorded definitions', doc, documentRevision: 0 }],
+    }))
+  })
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const drawn = () => page.evaluate(() => {
+    const app = window.__dinksterTest!.app, backend = app.backendForTab(app.activeTab()!)
+    const nodes = window.__dinksterTest?.renderer?.getScene().nodes ?? []
+    return {
+      registry: backend.registry.get() !== undefined,
+      run: (document.querySelector('[data-testid=queue-button]') as HTMLButtonElement | null)?.disabled ?? true,
+      nodes: Object.fromEntries(nodes.map((node) => [node.id, node.schemaPending === true ? 'pending' : node.layout.title])),
+      rows: nodes.find((node) => node.id === 'sink')?.layout.rows.length,
+    }
+  })
+  const sceneWithDefinitions = async (nodes: Record<string, string>) => {
+    await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 2)
+    await expect.poll(async () => (await drawn()).nodes).toEqual(nodes)
+    return drawn()
+  }
+
+  // An unavailable engine answers promptly; recorded definitions fill in until it becomes ready.
+  hold()
+  await page.goto('/')
+  const first = await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
+  await expect.poll(drawn).toEqual({ registry: false, run: true, nodes: { source: 'Source', sink: 'Recorded sink' }, rows: first.rows })
+  await page.screenshot({ path: test.info().outputPath('recorded-definitions-first-frame.png') })
+  release()
+  await expect.poll(drawn).toEqual({ registry: true, run: false, nodes: { source: 'Source', sink: 'Sink' }, rows: first.rows! + 1 })
+
+  // The browser has now kept the real table; a record from before it does not replace it.
+  await expect.poll(() => page.evaluate(async () => {
+    const schemasPath = '/src/kept-schemas.ts', projectsPath = '/src/projects.ts'
+    const { readKeptSchemas } = await import(schemasPath)
+    const { activeProjectId } = await import(projectsPath)
+    const backend = window.__dinksterTest!.app.backendForTab(window.__dinksterTest!.app.activeTab()!)
+    const kept = await readKeptSchemas(backend.baseUrl, activeProjectId())
+    return (kept?.recordedAt ?? 0) > 1 && kept?.nodes['visual.Sink']?.displayName === 'Sink'
+  })).toBe(true)
+  record = recorded(1)
+  hold()
+  await page.reload()
+  await sceneWithDefinitions({ source: 'Source', sink: 'Sink' })
+  release()
+
+  // A record made after the browser's copy is the one drawn.
+  record = recorded(Date.now() + 60_000)
+  hold()
+  await page.reload()
+  await sceneWithDefinitions({ source: 'Source', sink: 'Recorded sink' })
+  expect((await drawn()).registry).toBe(false)
+  release()
+  await expect.poll(drawn).toEqual({ registry: true, run: false, nodes: { source: 'Source', sink: 'Sink' }, rows: first.rows! + 1 })
+})
+
+test('Storage settings distinguish accounting policy and permission failures', async ({ page }, testInfo) => {
+  let state: 'ready' | 'unavailable' | 'forbidden' | 'failed' = 'failed'
+  let limit: number | null = 21474836480
+  let cleanupEnabled = false
+  let refusePolicy = false
+  let cleared = 0
+  await page.route('**/api/library/storage', (route) => state === 'failed'
+    ? route.fulfill({ status: 503, body: 'Accounting unavailable' }) : state === 'forbidden'
     ? route.fulfill({ status: 403, body: 'operator required' })
     : route.fulfill({ json: {
       temporaryBytes: state === 'ready' ? 37 : null, vaultBytes: 513, adoptedBytes: 299,
-      reclaimableBytes: null, collectionEnabled: false, blocked: ['owner_completeness_unknown'],
-      policyAvailable: state === 'ready', limitBytes: state === 'ready' ? 21474836480 : null,
+      reclaimableBytes: cleanupEnabled ? 113 : null, collectionEnabled: cleanupEnabled, blocked: cleanupEnabled ? [] : ['owner_completeness_unknown'],
+      policyAvailable: state === 'ready', limitBytes: state === 'ready' ? limit : null,
     } }))
+  await page.route('**/api/library/storage/policy', (route) => {
+    if (refusePolicy) return route.fulfill({ status: 403, body: 'operator required' })
+    limit = route.request().postDataJSON().limitBytes
+    return route.fulfill({ json: { limitBytes: limit, collectionEnabled: false } })
+  })
+  await page.route('**/api/library/storage/clear', (route) => {
+    cleared += 1
+    cleanupEnabled = false
+    return route.fulfill({ json: { collectionEnabled: true, blocked: [], reclaimedBytes: 113, reclaimedFiles: 2 } })
+  })
   await boot(page)
   await closeGallery(page)
-  await openModal(page, 'settings')
-  await page.getByTestId('modal-surface').getByRole('button', { name: 'Storage', exact: true }).click()
+  await page.getByTestId('settings-button').click()
+  await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Storage', exact: true }).click()
   const panel = page.getByTestId('library-storage-settings')
-  await expect(panel.getByText('513 bytes', { exact: true })).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Clear eligible assets', exact: true })).toBeDisabled()
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Try again')
+  await page.screenshot({ path: testInfo.outputPath('storage-first-failure.png') })
+  state = 'ready'
+  await panel.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(panel.getByRole('switch', { name: 'Read folders while a workflow runs', exact: true })).toBeEnabled()
+  await expect(panel.getByText('37 bytes', { exact: true })).toBeVisible()
+  await expect(panel.getByText('513 bytes', { exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0)
   await screenshot(page, 'storage-ready-1440')
-  await panel.getByRole('button', { name: 'Clear eligible assets', exact: true }).scrollIntoViewIfNeeded()
-  await expect(panel.locator('#library-storage-limit')).toHaveValue('21474836480')
+  await expect(panel.locator('#library-storage-limit')).toHaveValue('20 GB')
+  await panel.locator('#library-storage-limit').focus()
   await screenshot(page, 'storage-ready-controls-1440')
+  const amount = panel.getByRole('textbox', { name: 'Keep at most', exact: true })
+  await amount.fill('4097 B')
+  await amount.press('Enter')
+  await expect.poll(() => limit).toBe(4097)
+  await expect(amount).toBeEnabled()
+  refusePolicy = true
+  await amount.fill('8193 B')
+  await amount.press('Enter')
+  await expect(amount).toHaveValue('8193 B')
+  await expect(panel.getByRole('alert')).toHaveText('You do not have access.')
+  await expect(amount).toHaveAttribute('aria-invalid', 'true')
+  expect(limit).toBe(4097)
+  await amount.press('Escape')
+  await expect(amount).toHaveValue('0 GB')
+  await expect(amount).not.toHaveAttribute('aria-invalid', 'true')
+  await expect(panel.getByRole('alert')).toHaveCount(0)
+  refusePolicy = false
+  await panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true }).click()
+  await expect.poll(() => limit).toBeNull()
+  await expect(amount).toHaveCount(0)
+  cleanupEnabled = true
+  const settings = page.getByRole('region', { name: 'Settings', exact: true })
+  await settings.getByRole('link', { name: 'General', exact: true }).click()
+  await settings.getByRole('link', { name: 'Storage', exact: true }).click()
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click()
+  const confirmation = page.getByRole('dialog', { name: 'Clear run files?' })
+  await expect(confirmation).toContainText('Removes 113 bytes of files that no run or project is using. This cannot be undone.')
+  await screenshot(page, 'storage-clear-confirmation-1440')
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(cleared).toBe(0)
+  await expect(confirmation).toHaveCount(0)
+  await panel.getByRole('button', { name: 'Clear', exact: true }).click()
+  await confirmation.getByRole('button', { name: 'Clear', exact: true }).click()
+  await expect.poll(() => cleared).toBe(1)
+  await expect(confirmation).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Clear', exact: true })).toHaveCount(0)
   await page.setViewportSize({ width: 900, height: 700 })
   state = 'unavailable'
-  await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(panel.getByText('The saved policy is unavailable, not unlimited. Editing is disabled.', { exact: true })).toBeVisible()
-  await expect(panel.getByRole('checkbox')).not.toBeChecked()
-  await expect(panel.getByRole('checkbox')).toBeDisabled()
+  await settings.getByRole('link', { name: 'General', exact: true }).click()
+  await settings.getByRole('link', { name: 'Storage', exact: true }).click()
+  await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true })).toHaveCount(0)
+  await expect(panel.locator('output#library-storage-limited')).toHaveCount(0)
   await screenshot(page, 'storage-unavailable-900')
-  state = 'forbidden'
+  state = 'failed'
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(panel.getByRole('alert')).toContainText('403')
-  await expect(panel.getByRole('button', { name: 'Apply limit', exact: true })).toBeDisabled()
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Try again')
+  await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('storage-refresh-failure.png') })
+  state = 'forbidden'
+  await panel.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(panel.getByRole('alert')).toHaveText('You do not have access to storage sizes')
+  await expect(panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
+  await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
   await screenshot(page, 'storage-forbidden-900')
+  state = 'ready'
+  await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
+  await expect(panel.getByText('37 bytes', { exact: true })).toBeVisible()
+  await expect(panel.getByRole('alert')).toHaveCount(0)
 })
 
 test('Settings and subgraph cleanup empty states remain usable', async ({ page }) => {
@@ -696,27 +1352,30 @@ test('Settings and subgraph cleanup empty states remain usable', async ({ page }
   await closeGallery(page)
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
-    await openModal(page, 'settings')
-    await page.getByRole('searchbox', { name: 'Search settings', exact: true }).fill('unmatched-setting-507')
-    await expect(page.getByText('No matching settings', { exact: true })).toBeVisible()
+    await page.getByTestId('settings-button').click()
+    await page.getByRole('combobox', { name: 'Search settings', exact: true }).fill('unmatched-setting-507')
+    await expect(page.locator('.dinkster-search-empty-title')).toHaveText('No matching settings')
     await page.mouse.move(0, 0)
     await screenshot(page, `settings-no-results-${width}`)
+    await page.getByRole('button', { name: 'Close Settings', exact: true }).click()
     await openModal(page, 'subgraph-definitions')
-    await expect(page.getByText('No unused definitions', { exact: true })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'No unused definitions' })).toBeVisible()
     await page.getByText('Retained definitions (0)', { exact: true }).click()
-    await expect(page.getByText('No reusable subgraph definitions are reachable from the workflow root.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('status').filter({ hasText: 'No reusable subgraph definitions are reachable from the workflow root.' })).toBeVisible()
     await page.mouse.move(0, 0)
     await screenshot(page, `subgraph-empty-${width}`)
+    await page.keyboard.press('Escape')
   }
 })
 
 test('Collaboration discovery distinguishes unavailable loading empty and failed reads', async ({ page }) => {
   let mode: 'loading' | 'empty' | 'error' | 'ready' = 'loading'
-  let release: (() => void) | undefined
+  let release!: () => void
+  const loaded = new Promise<void>((resolve) => { release = resolve })
   await page.route('**/collab-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.endsWith('/api/sessions')) {
-      if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
+      if (mode === 'loading') await loaded
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Session fixture unavailable' })
         : route.fulfill({ json: { sessions: mode === 'ready' ? [{
@@ -761,29 +1420,15 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
     app.addBackend('/collab-visual', 'Collaboration visual', false, 'dinkster')
   })
   await openModal(page, 'collab')
-  await expect(page.getByTestId('collab-loading')).toContainText('Loading shared sessions')
-  // Compare the square at zero rotation, not an animation-dependent bounding box.
-  await page.getByTestId('collab-loading').locator('.collab-spinner').evaluate((element) => {
-    for (const animation of element.getAnimations()) {
-      animation.pause()
-      animation.currentTime = 0
-    }
-  })
-  const spinner = await page.getByTestId('collab-loading').locator('.collab-spinner').boundingBox()
-  expect(spinner!.width).toBeGreaterThan(8)
-  expect(spinner!.height).toBe(spinner!.width)
-  await page.getByTestId('collab-loading').locator('.collab-spinner').evaluate((element) => {
-    for (const animation of element.getAnimations()) animation.play()
-  })
+  await expect(page.getByTestId('collab-loading')).toHaveText(['Loading shared workflows', 'Loading Boards'])
   await capture('loading')
   mode = 'empty'
-  await expect.poll(() => release !== undefined).toBe(true)
-  release?.()
+  release()
   await expect(page.getByTestId('collab-empty')).toContainText('No shared sessions')
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toContainText('Sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -809,7 +1454,7 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
     }, 'Empty app')
   })
   await page.getByTestId('views-switcher').click()
-  await page.getByRole('menuitemradio', { name: 'App view' }).click()
+  await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('app-view-empty')).toContainText('Nothing is exposed yet.')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
@@ -826,9 +1471,8 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   }
 })
 
-test('Template gallery presents loading error retry and empty search states', async ({ page }) => {
-  let mode: 'loading' | 'empty' | 'error' = 'loading'
-  let mountChangesAllowed = false
+test('Templates page presents loading error retry and empty search states', async ({ page }, testInfo) => {
+  let mode: 'loading' | 'empty' | 'error' | 'settings-error' | 'populated' = 'loading'
   let release: (() => void) | undefined
   await page.route('**/gallery-visual/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
@@ -836,9 +1480,17 @@ test('Template gallery presents loading error retry and empty search states', as
       if (mode === 'loading') await new Promise<void>((resolve) => { release = resolve })
       return mode === 'error'
         ? route.fulfill({ status: 503, body: 'Template fixture unavailable' })
-        : route.fulfill({ json: { templates: [] } })
+        : route.fulfill({ json: { templates: mode === 'populated' ? [
+          { pack: 'native', id: 'image-starter', name: 'Image starter', digest: 'sha256:image', tags: ['image'] },
+          { pack: 'native', id: 'video-starter', name: 'Video starter', digest: 'sha256:video', tags: ['video'] },
+        ] : [] } })
     }
-    if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [], mountChangesAllowed } })
+    if (path.endsWith('/api/models/settings')) return mode === 'settings-error'
+      ? route.fulfill({ status: 503, body: 'Model settings fixture unavailable' })
+      : route.fulfill({ json: {
+        settings: { version: 1, locations: [], downloadLocation: null }, locations: [],
+        revision: 'r1', project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [],
+      } })
     if (path.endsWith('/api/settings')) return route.fulfill({ json: { features: { templates: { enabled: true } }, categories: { available: [], granted: [] }, settings: {} } })
     await emptyVisualBackend(route)
   })
@@ -847,64 +1499,90 @@ test('Template gallery presents loading error retry and empty search states', as
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as unknown as {
       activeTab(): { id: string }
-      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string }
+      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; templatesEnabled: { set(value: boolean): void } }
       setTabTarget(tab: string, backend: string): void
       refreshBackendSchemas(backend: unknown): Promise<void>
-      templateGalleryOpen: { set(value: boolean): void }
+      commands: { get(id: string): { run(): void } }
     }
     const backend = app.addBackend('/gallery-visual', 'Gallery visual', false, 'dinkster')
     app.setTabTarget(app.activeTab().id, backend.id)
     await app.refreshBackendSchemas(backend)
-    app.templateGalleryOpen.set(true)
+    backend.templatesEnabled.set(true)
   })
-  const gallery = page.getByTestId('template-gallery')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.commands.get('workflow.openTemplateGallery') !== undefined)).toBe(true)
+  await page.evaluate(() => {
+    const commands = window.__dinksterTest!.app.commands as unknown as { get(id: string): { run(): void } }
+    commands.get('workflow.openTemplateGallery').run()
+  })
+  const gallery = page.getByTestId('templates-page')
   const capture = async (state: string): Promise<void> => {
     for (const [width, height] of [[1440, 900], [900, 700]] as const) {
       await page.setViewportSize({ width, height })
-      if (state === 'folder-form') {
-        const grant = gallery.getByRole('button', { name: 'Grant folder', exact: true })
-        await grant.scrollIntoViewIfNeeded()
-        await expect(grant).toBeInViewport({ ratio: 1 })
-      }
+      const search = await gallery.getByRole('searchbox').boundingBox()
+      const blank = await gallery.getByRole('button', { name: 'Blank workflow', exact: true }).boundingBox()
+      expect(search).not.toBeNull()
+      expect(blank).not.toBeNull()
+      expect(search!.x + search!.width <= blank!.x || search!.y + search!.height <= blank!.y).toBe(true)
       await page.mouse.move(0, 0)
       await screenshot(page, `gallery-${state}-${width}`)
+      await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })
+      if (state !== 'loading') {
+        const message = gallery.locator('.dinkster-templates-main .dinkster-panel-message')
+        await expect(message).toBeVisible()
+        expect(Math.abs((await message.boundingBox())!.x - (await gallery.locator('input[type="search"]').boundingBox())!.x)).toBeLessThanOrEqual(1)
+      }
     }
   }
-  await expect(gallery.getByRole('status')).toContainText('Loading starter templates...')
+  await expect(gallery.getByText('Loading templates...', { exact: true })).toBeVisible()
   await capture('loading')
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'
   release?.()
-  await expect(gallery.getByRole('alert')).toContainText('GET /api/templates failed: 503')
-  await expect(gallery.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
+  await expect(gallery).not.toContainText('GET /api/templates')
+  await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
+  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
+  await expect(gallery.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  expect((await gallery.getByRole('alert').boundingBox())!.x).toBe((await gallery.getByRole('searchbox').boundingBox())!.x)
   await capture('error')
-  mode = 'empty'
-  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expect(gallery.getByText('No starter templates are available.', { exact: true })).toBeVisible()
+  mode = 'settings-error'
+  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('alert')).toHaveCount(0)
-  await expect(gallery.getByText('Grant read-only access to an existing folder. Dinkster indexes models in place without copying them.', { exact: true })).toBeVisible()
   await capture('empty')
-  await gallery.getByTestId('template-gallery-search').fill('unmatched-template-507')
-  await expect(gallery.getByText('No starter templates match this search.', { exact: true })).toBeVisible()
-  await capture('no-matches')
-  await gallery.getByTestId('template-gallery-search').press('Escape')
-  await expect(gallery.getByTestId('template-gallery-search')).toHaveValue('')
-  await expect(gallery.getByText('No starter templates are available.', { exact: true })).toBeVisible()
-  await expect(gallery.getByRole('button', { name: 'Grant folder', exact: true })).toHaveCount(0)
-  mountChangesAllowed = true
-  await closeGallery(page)
+  mode = 'error'
   await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { templateGalleryOpen: { set(value: boolean): void } }
-    app.templateGalleryOpen.set(true)
+    const app = window.__dinksterTest!.app
+    const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
+    connection.ingest({ type: 'mounts_changed' })
   })
-  await expect(gallery.getByRole('button', { name: 'Grant folder', exact: true })).toBeVisible()
-  await gallery.getByLabel('Path', { exact: true }).fill('/models/shared')
-  await gallery.getByLabel('Mount name', { exact: true }).fill('shared-models')
-  await expect(gallery.getByRole('button', { name: 'Grant folder', exact: true })).toBeEnabled()
-  await capture('folder-form')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
+  await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('templates-refresh-failure.png') })
+  mode = 'empty'
+  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(gallery.getByRole('alert')).toHaveCount(0)
+  await gallery.getByRole('searchbox', { name: 'Search templates' }).fill('unmatched-template-507')
+  await expect(gallery.getByRole('status')).toHaveText('No templates yet')
+  await expect(gallery.getByRole('button', { name: 'Grant folder', exact: true })).toHaveCount(0)
+  await expect(gallery.locator('form')).toHaveCount(0)
+  mode = 'populated'
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
+    connection.ingest({ type: 'mounts_changed' })
+  })
+  await expect(gallery.getByRole('option', { name: 'All 2', exact: true })).toBeVisible()
+  await expect(gallery.getByRole('status')).toHaveText('No template matches. Try other words or another group.')
+  await capture('no-matches')
+  await gallery.getByRole('searchbox', { name: 'Search templates' }).fill('Image starter')
+  await expect(gallery.getByRole('listbox', { name: 'Templates', exact: true }).getByRole('option', { name: /^Image starter / })).toBeVisible()
+  await gallery.getByRole('listbox', { name: 'Makes', exact: true }).getByRole('option', { name: 'Video 1', exact: true }).click()
+  await expect(gallery.getByRole('status')).toHaveText('No template matches. Try other words or another group.')
+  await capture('makes-no-matches')
 })
 
-test('Problems Selection only explains an empty selection and absent document', async ({ page }) => {
+test('Problems Selection explains an empty selection and absent document', async ({ page }) => {
   await boot(page)
   await closeGallery(page)
   await page.evaluate(async () => {
@@ -916,8 +1594,9 @@ test('Problems Selection only explains an empty selection and absent document', 
   })
   await openRail(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  await panel.getByRole('checkbox', { name: 'Selection only' }).check()
-  await expect(panel.getByTestId('problems-selection')).toHaveText('Nothing selected')
+  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
+  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
+  await expect(panel).toContainText('No problems in the selection')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await screenshot(page, `problems-selection-empty-${width}`)
@@ -926,7 +1605,7 @@ test('Problems Selection only explains an empty selection and absent document', 
     const app = window.__dinksterTest!.app as unknown as { tabs: { set(value: readonly unknown[]): void } }
     app.tabs.set([])
   })
-  await expect(panel.getByTestId('problems-selection')).toHaveText('Nothing selected')
+  await expect(panel).toContainText('No problems in the selection')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await screenshot(page, `problems-selection-no-document-${width}`)
@@ -941,7 +1620,7 @@ test('Badge popover empty and unavailable states preserve focus and actions', as
     bridge.app.registerSchemas([
       {
         type: 'EmptyImage', displayName: 'Empty Image', category: 'visual', source: 'visual', isOutputNode: false,
-        items: [
+        body: [
           ...['width', 'height', 'batch_size', 'color'].map((id) => ({
             kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'INT' }, optional: false,
             widget: { widgetType: 'INT', options: {} },
@@ -951,7 +1630,7 @@ test('Badge popover empty and unavailable states preserve focus and actions', as
       },
       {
         type: 'PreviewImage', displayName: 'Preview Image', category: 'visual', source: 'visual', isOutputNode: true,
-        items: [{ kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+        body: [{ kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
       },
     ])
     const diagnostics = (await bridge.app.openDocument({
@@ -969,9 +1648,6 @@ test('Badge popover empty and unavailable states preserve focus and actions', as
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
   for (const [name, badge, text] of [
-    ['error', 'core.error', 'No error details recorded.'],
-    ['info', 'core.log.info', 'No log records for this run.'],
-    ['warning', 'core.log.warning', 'No log records for this run.'],
     ['problem', 'core.problem.error', 'No problem details recorded.'],
     ['subgraph', 'core.subgraph', 'Definition missing.'],
     ['replacement', 'core.deprecated', 'Node missing.'],
@@ -987,11 +1663,9 @@ test('Badge popover empty and unavailable states preserve focus and actions', as
       document.querySelector('.canvas-pane')!.append(host)
       const dispose = render(() => BadgePopover({
         anchor: { x: 32, y: 96, nodeId: 'source', badge: { id: badge, glyph: '!', color: '#f00' } },
-        errors: () => [], nodeLogs: () => [], problems: () => [],
+        problems: () => [],
         subgraphInfo: () => undefined, deprecationInfo: () => undefined,
         onOpenSubgraph: () => {}, onClose: () => {},
-        onDismissError: () => { host.dataset['action'] = 'dismiss' },
-        onOpenExecutionLog: () => { host.dataset['action'] = 'log' },
       }), host)
       target.disposeBadgeVisual = () => { dispose(); host.remove() }
     }, badge)
@@ -1003,101 +1677,14 @@ test('Badge popover empty and unavailable states preserve focus and actions', as
       await page.mouse.move(0, 0)
       await screenshot(page, `badge-${name}-empty-${width}`)
     }
-    if (badge === 'core.error') {
-      await popover.getByRole('button', { name: 'Dismiss', exact: true }).click()
-      await expect(popover.locator('..')).toHaveAttribute('data-action', 'dismiss')
-    }
-    if (badge === 'core.log.info' || badge === 'core.log.warning') {
-      await popover.getByRole('button', { name: 'Open in Execution log', exact: true }).click()
-      await expect(popover.locator('..')).toHaveAttribute('data-action', 'log')
-    }
   }
   await page.evaluate(() => (window as unknown as { disposeBadgeVisual(): void }).disposeBadgeVisual())
 })
 
-test('Canvas badge popovers explain removed sources and selectors', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  await page.evaluate(async () => {
-    const app = window.__dinksterTest!.app
-    const diagnostics = (await app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'missing-badge-visual', root: 'root',
-      graphs: { root: { id: 'root', name: 'Badge targets', nodes: {}, links: {}, nets: {}, reroutes: {},
-        valueSources: { source: { id: 'source', value: 12, spec: { widgetType: 'INT', options: {} } } },
-        selectors: { selector: { id: 'selector', title: 'Choice', candidates: [{ id: 'first' }, { id: 'second' }], policy: { kind: 'fixed', candidate: 'first' } } },
-        nextOrdinal: 4 } },
-      view: { graphs: { root: { nodes: {}, valueSources: { source: { position: { x: 48, y: 80 } } }, selectors: { selector: { position: { x: 48, y: 180 } } } } } },
-    }, 'Badge targets'))
-    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
-  const clickBadge = async (kind: 'valueSources' | 'selectors'): Promise<void> => {
-    await page.waitForFunction((kind) => window.__dinksterTest!.renderer!.getScene()[kind].length > 0, kind)
-    const point = await page.evaluate((kind) => {
-      const renderer = window.__dinksterTest!.renderer!
-      const scene = renderer.getScene()
-      const item = scene[kind][0]!
-      const viewport = renderer.getViewport()
-      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      const height = kind === 'selectors' ? scene.selectors[0]!.headerHeight : item.height
-      return { x: canvas.left + viewport.x + (item.x + item.width - 13) * viewport.scale,
-        y: canvas.top + viewport.y + (item.y + height / 2) * viewport.scale }
-    }, kind)
-    await page.mouse.click(point.x, point.y)
-  }
-  await clickBadge('valueSources')
-  const source = page.getByTestId('value-source-popover')
-  await expect(source).toContainText('Value Source:')
-  await expect(source).toBeFocused()
-  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
-    command: 'graph.deleteItems', params: { graphId: 'root', valueSourceIds: ['source'] },
-  }))
-  await expect(source).toHaveText('Value source missing.')
-  await expect(source).toBeFocused()
-  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-    await page.setViewportSize({ width, height })
-    await page.mouse.move(0, 0)
-    await screenshot(page, `canvas-source-missing-${width}`)
-  }
-  await page.getByTestId('rail-toggle').focus()
-  await expect(source).toBeHidden()
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as {
-      activeTab(): { id: string }
-      tabs: { get(): { id: string }[]; set(tabs: unknown[]): void }
-    }
-    const id = app.activeTab().id
-    app.tabs.set(app.tabs.get().map((tab) => tab.id === id ? { ...tab, execution: { connection: 'visual', prompt: 'visual' } } : tab))
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
-  await clickBadge('selectors')
-  const selector = page.getByTestId('selector-exec-popover')
-  await expect(selector).toContainText('Selector: Choice')
-  await expect(selector).toBeFocused()
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as {
-      activeTab(): { store: { dispatch(command: unknown): unknown } }
-      tabs: { get(): object[]; set(tabs: unknown[]): void }
-    }
-    app.activeTab().store.dispatch({ command: 'graph.deleteItems', params: { graphId: 'root', selectorIds: ['selector'] } })
-    app.tabs.set(app.tabs.get().map((tab) => ({ ...tab })))
-  })
-  await expect(selector).toHaveText('Selector missing.')
-  await expect(selector).toBeFocused()
-  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-    await page.setViewportSize({ width, height })
-    await page.mouse.move(0, 0)
-    await screenshot(page, `canvas-selector-missing-${width}`)
-  }
-  await page.getByTestId('rail-toggle').focus()
-  await expect(selector).toBeHidden()
-})
-
-test('Editor host and target fallbacks explain unavailable editors', async ({ page }) => {
+test('Editor host fallback explains an unavailable editor', async ({ page }) => {
   await boot(page)
   await closeGallery(page)
   for (const [kind, text] of [
-    ['curve', 'No curve target is active.'],
     ['unregistered-editor', "No editor registered for kind 'unregistered-editor'"],
   ] as const) {
     await page.evaluate((kind) => {
@@ -1119,66 +1706,6 @@ test('Editor host and target fallbacks explain unavailable editors', async ({ pa
       await screenshot(page, `editor-missing-${kind}-${width}`)
     }
   }
-})
-
-test('Region iteration states keep unavailable, loading and retained refusal explanations', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  for (const [state, text] of [
-    ['empty', 'No retained iteration activity is available for this region.'],
-    ['no-outputs', 'This body node has no inspectable outputs.'],
-    ['unavailable', 'The execution backend is unavailable.'],
-    ['loading', 'Loading retained value...'],
-    ['refused', 'This intermediate is no longer retained.'],
-  ] as const) {
-    await page.evaluate(async (state) => {
-      const target = window as unknown as { disposeRegionVisual?: () => void }
-      target.disposeRegionVisual?.()
-      const componentPath = '/src/RegionIterationInspector.tsx'
-      const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-      const { RegionIterationInspector } = await import(componentPath)
-      const { render } = await import(rendererPath)
-      const host = document.createElement('div')
-      host.style.cssText = 'position:absolute;top:48px;right:16px;width:300px;z-index:20'
-      document.querySelector('.canvas-pane')!.append(host)
-      const documentFixture = {
-        root: 'root', graphs: {
-          root: { nodes: { outer: { id: 'outer', type: '#body', values: {} } } },
-          body: { nodes: { source: { id: 'source', type: 'Source', title: 'Retained result', values: {} } } },
-        },
-      }
-      const execution = {
-        ref: { connection: 'backend', prompt: 'region-visual' },
-        artifact: {
-          prompt: { 'outer.source': { outputIds: state === 'no-outputs' ? [] : ['value'] } },
-          provenance: { fromSource: { outer: ['outer'] }, toSource: { 'outer.source': 'outer.source' } },
-        },
-        nodes: state === 'empty' ? {} : { 'outer[0]/source': { state: 'done' } },
-        regions: { outer: { kind: 'map', binding: 'zip', iterations: 1, finishedIterations: 1 } },
-      }
-      const dispose = render(() => RegionIterationInspector({
-        execution, document: documentFixture,
-        regionOccurrence: { instancePath: [], node: 'outer' }, resolveSchema: () => undefined,
-        values: state === 'unavailable' ? undefined : {
-          peek: () => state === 'loading' ? new Promise(() => {}) : Promise.resolve({
-            available: false, reason: 'not-retained', status: 410,
-            error: 'This intermediate is no longer retained.',
-          }),
-        },
-      }), host)
-      target.disposeRegionVisual = () => { dispose(); host.remove() }
-    }, state)
-    const inspector = page.getByTestId('region-iteration-inspector')
-    await expect(inspector.getByText(text, { exact: true })).toBeVisible()
-    if (state === 'loading' || state === 'refused')
-      await expect(inspector.getByRole('status')).toContainText(text)
-    for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-      await page.setViewportSize({ width, height })
-      await page.mouse.move(0, 0)
-      await screenshot(page, `region-${state}-${width}`)
-    }
-  }
-  await page.evaluate(() => (window as unknown as { disposeRegionVisual(): void }).disposeRegionVisual())
 })
 
 test('Workflow queue empty popover preserves disclosure and Escape focus', async ({ page }) => {
@@ -1203,9 +1730,10 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   const toggle = control.getByTestId('workflow-queue-toggle')
   await toggle.click()
   const popover = control.getByRole('region', { name: 'Queue for Empty workflow' })
-  await expect(popover.getByText('No jobs for this workflow.', { exact: true })).toBeVisible()
+  await expect(popover.getByText('No runs for this workflow', { exact: true })).toBeVisible()
   await toggle.evaluate((element) => element.blur())
   await page.mouse.move(0, 0)
+  await expect(toggle).toHaveCSS('background-color', 'rgba(240, 245, 245, 0.16)')
   await expect(page.getByTestId('app-tooltip')).toBeHidden()
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
@@ -1215,77 +1743,81 @@ test('Workflow queue empty popover preserves disclosure and Escape focus', async
   await toggle.press('Escape')
   await expect(popover).toBeHidden()
   await expect(toggle).toBeFocused()
+  await expect(toggle).toHaveCSS('outline-offset', '-1px')
   await control.getByTestId('queue-button').click()
   await expect(control.locator('..')).toHaveAttribute('data-queued', 'true')
   await page.evaluate(() => (window as unknown as { disposeQueueVisual(): void }).disposeQueueVisual())
 })
 
-test('Asset selection instructions stay readable for the rail and single or multiple picks', async ({ page }) => {
+test('Backend destinations stay reachable when the connection notice and actions need separate lines', async ({ page }, testInfo) => {
   await boot(page)
   await closeGallery(page)
-  for (const mode of ['rail', 'single', 'multiple'] as const) {
-    await page.evaluate(async (mode) => {
-      const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-      const { render } = await import(rendererPath)
-      const host = document.createElement('div')
-      document.querySelector('.canvas-pane')!.append(host)
-      host.dataset['closed'] = 'false'
-      host.dataset['committed'] = 'false'
-      host.dataset['assetVisual'] = mode
-      let dispose: () => void
-      if (mode === 'rail') {
-        const componentPath = '/src/asset-browser/rail.tsx'
-        const { AssetEntrySelection } = await import(componentPath)
-        host.style.cssText = 'position:absolute;top:64px;left:32px;right:32px;z-index:20'
-        dispose = render(() => AssetEntrySelection({ entry: undefined, adapters: [], backendId: 'asset-visual' }), host)
-      } else {
-        const componentPath = '/src/editors/AssetWidgetEditor.tsx'
-        const { AssetWidgetEditor } = await import(componentPath)
-        const singleType = { kind: 'concrete', name: 'ASSET' }
-        const tab = { store: { doc: {}, revision: 0 } }
-        const backend = { id: 'asset-visual', label: 'Visual fixture', baseUrl: '', protocol: 'dinkster', connection: {
-          status: { subscribe: () => () => {} },
-          listMounts: async () => [],
-          listLocalAssets: async () => ({ assets: [] }),
-          checkAssetAvailability: async () => [],
-          onMountsChanged: () => () => {},
-          fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
-          fetchMountLocations: async () => ({ mounts: [], activeMounts: [] }),
-        } }
-        dispose = render(() => AssetWidgetEditor({
-          app: {
-            backendForTab: () => backend,
-            registryForTab: () => undefined,
-            tabs: { get: () => [tab] },
-            dispatchTo: () => { host.dataset['committed'] = 'true' },
-            widgetRegistry: { kind: () => undefined },
-          },
-          ed: {
-            tab, graphId: 'g0', target: { kind: 'input', nodeId: 'asset', valueKey: 'file' },
-            label: 'Reference file', spec: { widgetType: 'ASSET', options: { accept: ['application/octet-stream'] } },
-            declaredType: mode === 'multiple' ? { kind: 'list', element: singleType } : singleType,
-            multiline: false, rect: { x: 20, y: 20, width: 180, height: 24 }, initial: mode === 'multiple' ? [] : null,
-          },
-          viewport: () => ({ x: 0, y: 0, scale: 1 }),
-          onClose: () => { host.dataset['closed'] = 'true' },
-        }), host)
-      }
-      ;(window as unknown as { disposeAssetVisual: () => void }).disposeAssetVisual = () => { dispose(); host.remove() }
-    }, mode)
-    const selection = page.getByTestId('asset-selection-summary')
-    await expect(selection).toContainText(mode === 'rail' ? 'Click an asset' : mode === 'single' ? 'Click an asset in the list' : 'No assets selected.')
-    for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-      await page.setViewportSize({ width, height })
-      await page.mouse.move(0, 0)
-      await screenshot(page, `asset-selection-${mode}-${width}`)
-    }
-    if (mode !== 'rail') {
-      await page.getByTestId('asset-editor').getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect(page.locator(`[data-asset-visual="${mode}"]`)).toHaveAttribute('data-closed', 'true')
-      await expect(page.locator(`[data-asset-visual="${mode}"]`)).toHaveAttribute('data-committed', 'false')
-    }
-    await page.evaluate(() => (window as unknown as { disposeAssetVisual(): void }).disposeAssetVisual())
+  await page.evaluate(async () => {
+    const componentPath = '/src/BackendsPanel.tsx'
+    const statePath = '/src/app-state.ts'
+    const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
+    const { BackendsPanel } = await import(componentPath)
+    const { AppState } = await import(statePath)
+    const { render } = await import(rendererPath)
+    const host = document.createElement('section')
+    host.style.cssText = 'position:fixed;inset:0;max-width:720px;overflow:auto;z-index:100;background:var(--dinkster-surface-panel)'
+    host.setAttribute('aria-label', 'Backend destinations fixture')
+    document.body.append(host)
+    const app = new AppState()
+    const open = (destination: string) => { host.dataset['opened'] = destination }
+    const dispose = render(() => BackendsPanel({
+      app,
+      onOpenStorage: () => open('Storage'),
+      onOpenResources: () => open('Resources'),
+      onOpenSettings: () => open('Settings'),
+    }), host)
+    ;(window as unknown as { disposeDestinations(): void }).disposeDestinations = () => { dispose(); app.dispose(); host.remove() }
+  })
+  const fixture = page.getByRole('region', { name: 'Backend destinations fixture' })
+  const panel = fixture.getByTestId('backends-panel')
+  const row = panel.getByTestId('backend-row').first()
+  const notice = row.getByRole('status')
+  await expect(notice).toHaveText('Engine not connected Try again')
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.mouse.move(0, 0)
+    await panel.screenshot({ path: testInfo.outputPath(`backend-destinations-${width}.png`), animations: 'disabled' })
   }
+  for (const width of [390, 320, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    const bounds = (await panel.boundingBox())!
+    const message = (await notice.boundingBox())!
+    const destinations = row.locator('.backend-row-destinations')
+    const actions = (await destinations.boundingBox())!
+    expect(await destinations.getByRole('button').allTextContents()).toEqual(['Storage', 'Resources', 'Settings'])
+    for (const name of ['Storage', 'Resources', 'Settings']) {
+      const action = destinations.getByRole('button', { name, exact: true })
+      const box = (await action.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(bounds.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width)
+      await expect(action.locator('svg')).toBeVisible()
+      if (name === 'Settings') expect(await action.locator('svg').innerHTML()).toBe(await page.getByTestId('settings-button').locator('svg').innerHTML())
+      const spacing = await action.evaluate((button) => ({
+        iconGap: parseFloat(getComputedStyle(button).gap),
+        actionGap: parseFloat(getComputedStyle(button.closest('.backend-row-destinations')!).gap),
+        color: getComputedStyle(button).color,
+        iconColor: getComputedStyle(button.querySelector('svg')!).color,
+      }))
+      expect(spacing.actionGap).toBeGreaterThan(spacing.iconGap)
+      expect(spacing.iconColor).toBe(spacing.color)
+      await action.click()
+      await expect(fixture).toHaveAttribute('data-opened', name)
+    }
+    if (width < 1440) {
+      expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
+      const line = (await row.locator('.backend-row-actions').boundingBox())!
+      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+    } else {
+      expect(actions.y).toBeLessThan(message.y + message.height)
+      expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
+    }
+  }
+  await page.evaluate(() => (window as unknown as { disposeDestinations(): void }).disposeDestinations())
 })
 
 test('Saved connection rows retain actions, credential editing and connection failure', async ({ page }) => {
@@ -1309,7 +1841,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
     document.querySelector('.canvas-pane')!.append(host)
     desktopWindow.dinksterDesktop = {
       locale: async () => 'en',
-      status: async () => ({ phase: 'running', detail: 'Ready' }),
+      info: async () => ({}),
       connectionCredentials: async () => ({ custody: true, profiles: [profile.id] }),
       setConnectionCredential: async () => { host.dataset['savedToken'] = 'true' },
     }
@@ -1326,15 +1858,15 @@ test('Saved connection rows retain actions, credential editing and connection fa
   })
   const fixture = page.getByRole('region', { name: 'Saved connections fixture' })
   const row = fixture.getByTestId('backend-row').filter({ hasText: 'Studio render server' })
-  await row.locator('summary').click()
-  await expect(row.getByTestId('profile-credential-badge')).toBeVisible()
+  await row.locator('button[aria-controls]').click()
+  await expect(row.getByTestId('profile-connect')).toBeVisible()
   const capture = async (state: string): Promise<void> => {
     for (const [width, height] of [[1440, 900], [900, 700]] as const) {
       await page.setViewportSize({ width, height })
       const lastAction = state === 'token-editor' ? row.getByTestId('profile-token-save') : row.getByRole('button', { name: 'Actions for Studio render server', exact: false })
       await lastAction.scrollIntoViewIfNeeded()
       await expect(lastAction).toBeInViewport()
-      const identity = await row.locator('summary').boundingBox()
+      const identity = await row.locator('button[aria-controls]').boundingBox()
       expect(identity!.width).toBeGreaterThan(200)
       const area = await fixture.boundingBox()
       for (const action of await row.getByRole('button').all()) {
@@ -1342,12 +1874,24 @@ test('Saved connection rows retain actions, credential editing and connection fa
         expect(bounds!.x).toBeGreaterThanOrEqual(area!.x)
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(area!.x + area!.width)
       }
+      const selectedAddress = await row.locator('code.backend-address').evaluate((address) => {
+        const selection = window.getSelection()!
+        const range = document.createRange()
+        range.selectNodeContents(address)
+        selection.removeAllRanges()
+        selection.addRange(range)
+        const text = selection.toString()
+        selection.removeAllRanges()
+        return text
+      })
+      expect(selectedAddress).toBe('https://render-studio.example.test:8443/team/production')
       await page.mouse.move(0, 0)
       await screenshot(page, `connection-profile-${state}-${width}`)
     }
   }
   await capture('ready')
-  await row.getByTestId('profile-token-edit').click()
+  await row.getByRole('button', { name: 'Actions for Studio render server', exact: false }).click()
+  await row.getByRole('menuitem', { name: 'Change access token', exact: true }).click()
   await expect(row.getByTestId('profile-token-editor-input')).toHaveAttribute('type', 'password')
   await expect(row.getByTestId('profile-token-save')).toBeDisabled()
   await capture('token-editor')
@@ -1355,9 +1899,8 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await row.getByTestId('profile-token-save').click()
   await expect(fixture).toHaveAttribute('data-saved-token', 'true')
   await expect(row.getByTestId('profile-token-editor-input')).toBeHidden()
-  await row.getByTestId('profile-connect').click()
   await expect(row.getByTestId('profile-connect')).toBeDisabled()
-  await expect(row.getByTestId('profile-connect')).toHaveText('Connecting...')
+  await expect(row.getByTestId('profile-connect')).toHaveText('Try again')
   await capture('connecting')
   await page.evaluate(() => (window as unknown as { connectionVisual: { fail(): void } }).connectionVisual.fail())
   await expect(fixture.getByRole('alert')).toContainText('Studio render server')
@@ -1366,9 +1909,16 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await fixture.getByRole('button', { name: 'Add backend', exact: true }).click()
   await fixture.getByTestId('backend-url-input').fill('file:///invalid-server')
   await fixture.getByTestId('backend-add').click()
-  await expect(fixture.locator('#backend-add-error')).toHaveText('A profile needs an absolute http(s) address without embedded credentials.')
+  await expect(fixture.locator('#backend-add-error')).toHaveText('Enter an address that starts with http:// or https://, with no user name or password in it.')
   await expect(fixture.getByTestId('backend-row')).toHaveCount(2)
   await expect(fixture.getByTestId('backend-url-input')).toHaveValue('file:///invalid-server')
+  const addressField = fixture.getByRole('group', { name: 'Server address', exact: true })
+  await page.mouse.move(0, 0)
+  await expect(addressField).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(addressField.locator('label')).toHaveCSS('color', await fixture.locator('label[for="backend-name"]').evaluate((label) => getComputedStyle(label).color))
+  await expect(fixture.getByTestId('backend-url-input')).toHaveCSS('border-top-color', 'rgb(255, 116, 104)')
+  await expect(fixture.locator('#backend-add-error .dinkster-icon')).toBeVisible()
+  await expect(fixture.locator('#backend-add-error .dinkster-icon')).toHaveCSS('color', 'rgb(255, 116, 104)')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await fixture.locator('#backend-add-error').scrollIntoViewIfNeeded()
@@ -1380,7 +1930,9 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await fixture.getByTestId('backend-add').click()
   await expect(fixture.locator('#backend-add-error')).toHaveCount(0)
   await expect(fixture.getByTestId('backend-row')).toHaveCount(3)
-  await expect(fixture.getByTestId('backend-row').filter({ hasText: 'Recovered source' })).toContainText('https://recovered.example.test')
+  const recovered = fixture.getByTestId('backend-row').filter({ hasText: 'Recovered source' })
+  await recovered.locator('button[aria-controls]').click()
+  await expect(recovered).toContainText('https://recovered.example.test')
   await page.evaluate(() => (window as unknown as { connectionVisual: { dispose(): void } }).connectionVisual.dispose())
 })
 
@@ -1398,6 +1950,7 @@ test('Project rows preserve names, rename drafts and host actions', async ({ pag
       ['p-audio', { id: 'p-audio', name: 'Audio experiments', revision: 1 }],
     ])
     const connection = {
+      principalGeneration: window.__dinksterTest!.app.backends.get()[0]!.connection.principalGeneration,
       accountStatus: async () => ({ available: false }),
       listProjects: async () => ({ items: [...records.values()], cursor: null }),
       registerProject: async (id: string, name: string) => {
@@ -1470,7 +2023,7 @@ test('GLSL editor missing-data and refused-preview states preserve editing and d
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'GlslEmptyVisual', displayName: 'GLSL Shader', category: 'test', source: 'v3', isOutputNode: true, editorRole: 'glsl',
-      items: [{ kind: 'input', id: 'fragment_shader', optional: true, type: { kind: 'concrete', name: 'core.string' },
+      body: [{ kind: 'input', id: 'fragment_shader', optional: true, type: { kind: 'concrete', name: 'core.string' },
         widget: { widgetType: 'STRING', options: { multiline: true }, default: '#version 300 es\ninvalid shader' } }],
     }])
     const diagnostics = (await app.openDocument({

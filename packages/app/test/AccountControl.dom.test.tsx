@@ -1,31 +1,34 @@
 // @vitest-environment happy-dom
 
+import { BroadcastChannel } from 'node:worker_threads'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AccountStatus } from '@dinkster/client'
-import { AccountControl, createAccountSession } from '../src/AccountControl.js'
+import { AccountControl, createAccountSession, MachineSignInDialog } from '../src/AccountControl.js'
 
 const signedOut: AccountStatus = {
   available: true, canStartSignIn: true, signInUnavailableReason: null,
   signedIn: false, profile: null, signIn: 'idle',
 }
 
-function mount(initial: AccountStatus) {
+function mount(initial: AccountStatus, baseUrl = 'http://engine.test', machine = false) {
   let current = initial
   const connection = {
     accountStatus: vi.fn(async () => current),
     startAccountSignIn: vi.fn(async () => {
-      current = { ...current, signIn: 'pending' as const }
-      return { ...current, authorizationUrl: 'https://identity.example.test/authorize?state=1' }
+      const { signInError: _error, ...rest } = current
+      current = { ...rest, signIn: 'pending' as const, ...(machine ? { machineSignIn: { computerName: 'studio-pc' } } : {}) }
+      return { ...current, authorizationUrl: machine ? 'http://127.0.0.1:43123/start' : 'https://identity.example.test/authorize?state=1' }
     }),
+    accountSignInCode: vi.fn(async () => 'KQ7M-2XPD'),
     cancelAccountSignIn: vi.fn(async () => (current = { ...current, signIn: 'idle' })),
     signOutAccount: vi.fn(async () => (current = signedOut)),
   }
   const root = document.createElement('div')
   document.body.append(root)
   const dispose = render(() => {
-    const session = createAccountSession(() => connection)
-    return <AccountControl session={session} />
+    const session = createAccountSession(() => connection, baseUrl)
+    return <><AccountControl session={session} /><MachineSignInDialog session={session} /></>
   }, root)
   return {
     root, connection, dispose,
@@ -39,6 +42,7 @@ describe('account control', () => {
   afterEach(() => {
     vi.useRealTimers()
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     document.body.replaceChildren()
   })
 
@@ -71,6 +75,184 @@ describe('account control', () => {
     document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
     await settle()
     expect(view.connection.signOutAccount).toHaveBeenCalledOnce()
+    expect(view.root.querySelector('button[aria-label="Sign in"]')).not.toBeNull()
+    view.dispose()
+  })
+
+  it('keeps sign-out visible when an earlier account poll finishes late', async () => {
+    vi.useFakeTimers()
+    const signedIn: AccountStatus = { ...signedOut, signedIn: true,
+      profile: { displayName: 'Alex Rivers', email: null } }
+    const view = mount(signedIn)
+    await settle()
+    let release!: (value: AccountStatus) => void
+    view.connection.accountStatus.mockImplementationOnce(() => new Promise((resolve) => { release = resolve }))
+    await vi.advanceTimersByTimeAsync(30_000)
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Account menu: Alex Rivers"]')!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
+    await settle()
+    expect(view.root.querySelector('button[aria-label="Sign in"]')).not.toBeNull()
+    release(signedIn)
+    await settle()
+    expect(view.root.querySelector('button[aria-label="Sign in"]')).not.toBeNull()
+    expect(view.root.querySelector('button[aria-label="Account menu: Alex Rivers"]')).toBeNull()
+    view.dispose()
+  })
+
+  it('retires another window on sign-out without waiting for focus or its account poll', async () => {
+    vi.stubGlobal('BroadcastChannel', BroadcastChannel)
+    const signedIn: AccountStatus = { ...signedOut, signedIn: true,
+      profile: { displayName: 'Alex Rivers', email: null } }
+    const first = mount(signedIn)
+    const second = mount(signedIn)
+    const unrelated = mount(signedIn, 'http://another-engine.test')
+    try {
+      await vi.waitFor(() => expect(second.root.querySelector('button[aria-label="Account menu: Alex Rivers"]')).not.toBeNull())
+      second.become(signedOut)
+      unrelated.become(signedOut)
+      first.root.querySelector<HTMLButtonElement>('button[aria-label="Account menu: Alex Rivers"]')!.click()
+      await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')).not.toBeNull())
+      document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
+      await vi.waitFor(() => expect(second.root.querySelector('button[aria-label="Sign in"]')).not.toBeNull())
+      expect(unrelated.root.querySelector('button[aria-label="Account menu: Alex Rivers"]')).not.toBeNull()
+    } finally {
+      first.dispose()
+      second.dispose()
+      unrelated.dispose()
+    }
+  })
+
+  it('keeps today\'s waiting state when the engine has no machine sign-in', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = mount(signedOut)
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    expect(view.root.querySelector('button[aria-label="Signing in"]')).not.toBeNull()
+    expect(document.querySelector('[data-testid="machine-sign-in"]')).toBeNull()
+    view.dispose()
+  })
+
+  it('shows a machine sign-in code only after the person says the page asks for it', async () => {
+    vi.useFakeTimers()
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const write = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: write } })
+    const view = mount(signedOut, 'http://engine.test', true)
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    const dialog = () => document.querySelector<HTMLElement>('[data-testid="machine-sign-in"]')
+    const button = (name: string) => [...dialog()!.querySelectorAll('button')].find((entry) => entry.textContent === name)
+    expect(dialog()!.textContent).toContain('Finish signing in on the Dinkster page that opened in your browser.')
+    expect(dialog()!.textContent).toContain('Signing in trusts this computer, studio-pc, with the secrets in your account.')
+    await vi.advanceTimersByTimeAsync(6000)
+    expect(view.connection.accountSignInCode).not.toHaveBeenCalled()
+    expect(dialog()!.textContent).not.toContain('KQ7M')
+    button('The page asks for a code')!.click()
+    await settle()
+    expect(view.connection.accountSignInCode).toHaveBeenCalledOnce()
+    expect(dialog()!.textContent).toContain('Type this code on the Dinkster page that opened in your browser.')
+    expect(dialog()!.querySelector('output')!.textContent).toBe('KQ7M-2XPD')
+    expect(button('The page asks for a code')).toBeUndefined()
+    expect(write).not.toHaveBeenCalled()
+    button('Copy')!.click()
+    expect(write).toHaveBeenCalledWith('KQ7M-2XPD')
+    button('Open the page again')!.click()
+    expect(open.mock.calls.map(([url]) => url)).toEqual(['http://127.0.0.1:43123/start', 'http://127.0.0.1:43123/start'])
+
+    view.become({ ...signedOut, signedIn: true, profile: { displayName: 'Alex Rivers', email: null } })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(dialog()).toBeNull()
+    expect(view.root.querySelector('button[aria-label="Account menu: Alex Rivers"]')).not.toBeNull()
+    view.dispose()
+  })
+
+  it('says only that the code could not be got, under the action that tries again', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = mount(signedOut, 'http://engine.test', true)
+    let answer!: (code: string) => void
+    view.connection.accountSignInCode
+      .mockRejectedValueOnce(Object.assign(new Error('upstream 502 from identity'), { status: 502 }))
+      .mockImplementationOnce(() => new Promise<string>((resolve) => { answer = resolve }))
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    const dialog = () => document.querySelector<HTMLElement>('[data-testid="machine-sign-in"]')!
+    const action = () => [...dialog().querySelectorAll('button')].find((entry) => entry.textContent === 'The page asks for a code')
+    const failure = () => dialog().querySelector('.dinkster-field-error')
+    action()!.click()
+    await settle()
+    expect(failure()!.textContent).toBe('Could not get the code.')
+    expect(failure()!.closest('.dinkster-panel')).toBe(action()!.closest('.dinkster-panel'))
+    expect(dialog().textContent).not.toContain('502')
+    action()!.click()
+    await settle()
+    expect(failure()).toBeNull()
+    answer('KQ7M-2XPD')
+    await settle()
+    expect(dialog().querySelector('output')!.textContent).toBe('KQ7M-2XPD')
+    expect(view.connection.accountSignInCode).toHaveBeenCalledTimes(2)
+    view.dispose()
+  })
+
+  for (const close of ['Cancel', 'Close'] as const) {
+    it(`ends a machine sign-in when the dialog is closed with ${close}`, async () => {
+      vi.useFakeTimers()
+      vi.spyOn(window, 'open').mockReturnValue(null)
+      const view = mount(signedOut, 'http://engine.test', true)
+      await settle()
+      view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+      await settle()
+      const dialog = document.querySelector<HTMLElement>('[data-testid="machine-sign-in"]')!
+      const target = close === 'Cancel'
+        ? [...dialog.querySelectorAll('button')].find((entry) => entry.textContent === 'Cancel')!
+        : dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!
+      target.click()
+      await settle()
+      expect(view.connection.cancelAccountSignIn).toHaveBeenCalledOnce()
+      expect(document.querySelector('[data-testid="machine-sign-in"]')).toBeNull()
+      view.dispose()
+    })
+  }
+
+  for (const [error, text] of [
+    ['account-sign-in-denied', 'Sign-in was not allowed in the browser.'],
+    ['account-sign-in-expired', 'Sign-in was not finished in time.'],
+  ] as const) {
+    it(`keeps the dialog after ${error} and offers Sign in again`, async () => {
+      vi.useFakeTimers()
+      vi.spyOn(window, 'open').mockReturnValue(null)
+      const view = mount(signedOut, 'http://engine.test', true)
+      await settle()
+      view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+      await settle()
+      view.become({ ...signedOut, signIn: 'failed', signInError: error })
+      await vi.advanceTimersByTimeAsync(2000)
+      const dialog = () => document.querySelector<HTMLElement>('[data-testid="machine-sign-in"]')
+      expect(dialog()!.textContent).toContain(text)
+      expect([...dialog()!.querySelectorAll('button')].map((entry) => entry.textContent).filter((label) => label !== '')).toEqual(['Cancel', 'Sign in again'])
+      ;[...dialog()!.querySelectorAll('button')].find((entry) => entry.textContent === 'Sign in again')!.click()
+      await settle()
+      expect(view.connection.startAccountSignIn).toHaveBeenCalledTimes(2)
+      expect(dialog()!.textContent).toContain('Finish signing in on the Dinkster page that opened in your browser.')
+      view.dispose()
+    })
+  }
+
+  it('closes the machine sign-in dialog on a generic failure', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const view = mount(signedOut, 'http://engine.test', true)
+    await settle()
+    view.root.querySelector<HTMLButtonElement>('button[aria-label="Sign in"]')!.click()
+    await settle()
+    view.become({ ...signedOut, signIn: 'failed', signInError: 'account-sign-in-failed' })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(document.querySelector('[data-testid="machine-sign-in"]')).toBeNull()
     expect(view.root.querySelector('button[aria-label="Sign in"]')).not.toBeNull()
     view.dispose()
   })

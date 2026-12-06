@@ -1,4 +1,4 @@
-import type { Json } from '@dinkster/core'
+import type { BoardCardSource, Json } from '@dinkster/core'
 
 /** Presence payload schema version. Additive optional fields remain on v1. */
 export const PRESENCE_VERSION = 1
@@ -24,6 +24,8 @@ export interface PresenceIdentity {
   readonly displayName?: string
   readonly owner?: string
   readonly harness?: string
+  readonly guestNumber?: number
+  readonly guestCount?: number
 }
 
 export interface AgentActivity {
@@ -75,8 +77,17 @@ export interface PresenceLinkDrag {
   readonly cursor: { readonly x: number; readonly y: number }
 }
 
+export interface PresenceWorkflow {
+  readonly source: BoardCardSource
+  readonly documentId: string
+  readonly graphStack: readonly string[]
+  readonly instancePath: readonly string[]
+  readonly sessionId?: string
+}
+
 /** What a client broadcasts: where it is and what it holds. */
 export interface LocalPresence {
+  readonly workflow?: PresenceWorkflow
   readonly activity?: AgentActivity
   readonly graph: string
   readonly cursor: { readonly x: number; readonly y: number } | undefined
@@ -92,6 +103,7 @@ export interface LocalPresence {
 
 /** A decoded remote participant payload before transport metadata is attached. */
 export interface DecodedPresence {
+  readonly workflow?: PresenceWorkflow
   readonly activity?: AgentActivity
   readonly graph: string
   readonly cursor?: { readonly x: number; readonly y: number }
@@ -130,12 +142,31 @@ const decodeIdentity = (raw: Json | undefined): PresenceIdentity | undefined => 
   const displayName = stringField('displayName')
   const owner = stringField('owner')
   const harness = stringField('harness')
+  const guestNumber = record['guestNumber']
+  const guestCount = record['guestCount']
   return {
     kind,
     ...(displayName !== undefined ? { displayName } : {}),
     ...(owner !== undefined ? { owner } : {}),
     ...(harness !== undefined ? { harness } : {}),
+    ...(typeof guestNumber === 'number' && Number.isSafeInteger(guestNumber) && guestNumber > 0 ? { guestNumber } : {}),
+    ...(typeof guestCount === 'number' && Number.isSafeInteger(guestCount) && guestCount > 0 ? { guestCount } : {}),
   }
+}
+
+/** Server-owned names for this shared session, including the receiving actor. */
+export function decodePresencePeople(payload: Json | undefined): ReadonlyMap<string, PresenceIdentity> | undefined {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return undefined
+  const record = payload as { [key: string]: Json | undefined }
+  if (record['v'] !== 1) return undefined
+  const people = record['people']
+  if (typeof people !== 'object' || people === null || Array.isArray(people)) return undefined
+  const result = new Map<string, PresenceIdentity>()
+  for (const [actorId, raw] of Object.entries(people as { [key: string]: Json })) {
+    const identity = decodeIdentity(raw)
+    if (identity !== undefined) result.set(actorId, identity)
+  }
+  return result
 }
 
 const encodeIdentity = (identity: PresenceIdentity): Json => {
@@ -181,6 +212,28 @@ const encodeProposals = (proposals: readonly SettingsProposal[]): Json[] => {
     if (encoded.length === PRESENCE_MAX_PROPOSALS) break
   }
   return encoded
+}
+
+function decodeWorkflow(value: Json | undefined): PresenceWorkflow | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as { [key: string]: Json | undefined }
+  const text = (value: Json | undefined): value is string => typeof value === 'string' && value.length > 0 && value.length <= 1024
+  const rawSource = raw['source']
+  if (rawSource === null || typeof rawSource !== 'object' || Array.isArray(rawSource)) return undefined
+  const source = rawSource as { [key: string]: Json | undefined }
+  let ref: BoardCardSource
+  if (source['kind'] === 'library' && text(source['recordId'])) ref = { kind: 'library', recordId: source['recordId'] }
+  else if (source['kind'] === 'pack' && text(source['packId']) && text(source['blueprintId']) &&
+    typeof source['digest'] === 'string' && /^sha256:[0-9a-f]{64}$/.test(source['digest'])) {
+    ref = { kind: 'pack', packId: source['packId'], blueprintId: source['blueprintId'], digest: source['digest'] }
+  } else return undefined
+  const stack = raw['graphStack']
+  const path = raw['instancePath']
+  if (!text(raw['documentId']) || !Array.isArray(stack) || !Array.isArray(path) ||
+    stack.length === 0 || stack.length > 64 || path.length !== stack.length - 1 ||
+    !stack.every(text) || !path.every(text) || (raw['sessionId'] !== undefined && !text(raw['sessionId']))) return undefined
+  return { source: ref, documentId: raw['documentId'], graphStack: stack, instancePath: path,
+    ...(raw['sessionId'] === undefined ? {} : { sessionId: raw['sessionId'] }) }
 }
 
 /** Validate an untrusted presence frame. Off-shape frames are dropped as noise. */
@@ -273,6 +326,7 @@ export function decodePresence(payload: Json | undefined): DecodedPresence | 'go
     link = { origin, cursor: { x: rawLinkCursor.x, y: rawLinkCursor.y } }
   }
   const identity = decodeIdentity(p['identity'])
+  const workflow = decodeWorkflow(p['workflow'])
   const activity = identity?.kind === 'agent' ? decodeActivity(p['activity']) : undefined
   const rawProposals = p['proposals']
   let proposals: SettingsProposal[] | undefined
@@ -301,6 +355,7 @@ export function decodePresence(payload: Json | undefined): DecodedPresence | 'go
     graph,
     selection,
     reroutes,
+    ...(workflow !== undefined ? { workflow } : {}),
     ...(cursor !== undefined ? { cursor } : {}),
     ...(view !== undefined ? { view } : {}),
     ...(hover !== undefined ? { hover } : {}),
@@ -318,6 +373,7 @@ export const encodePresence = (local: LocalPresence): Json => {
   const activity = decodeActivity(local.activity as unknown as Json)
   return {
     v: PRESENCE_VERSION,
+    ...(local.workflow !== undefined ? { workflow: local.workflow as unknown as Json } : {}),
     graph: local.graph,
     cursor: local.cursor === undefined ? null : { x: local.cursor.x, y: local.cursor.y },
     selection: local.selection as string[],

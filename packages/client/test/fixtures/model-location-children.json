@@ -1,0 +1,33 @@
+{
+  "available": {
+    "location": "studio / models",
+    "revision": "shared:7",
+    "knownKinds": ["model/checkpoint", "model/lora"],
+    "children": {
+      "status": "available",
+      "entries": [
+        { "name": "clip", "kinds": ["model/text-encoder"], "state": "available" },
+        { "name": "unet", "kinds": ["model/diffusion"], "state": "available" },
+        { "name": "upscale_models", "kinds": ["model/upscale", "model/upscaler"], "state": "available" },
+        { "name": "not_a_known_kind", "kinds": [], "state": "available" },
+        { "name": "linked", "kinds": [], "state": "symlink" },
+        { "name": "denied", "kinds": [], "state": "unavailable" }
+      ]
+    }
+  },
+  "truncated": {
+    "location": "studio / models",
+    "revision": "shared:7",
+    "knownKinds": ["model/checkpoint", "model/lora"],
+    "children": {
+      "status": "truncated",
+      "entries": [{ "name": "clip", "kinds": ["model/text-encoder"], "state": "available" }]
+    }
+  },
+  "unavailable": {
+    "location": "studio / models",
+    "revision": "shared:7",
+    "knownKinds": ["model/checkpoint", "model/lora"],
+    "children": { "status": "unavailable", "reason": "permission-denied" }
+  }
+}

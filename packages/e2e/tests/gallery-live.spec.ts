@@ -18,24 +18,10 @@ async function addNativeBackend(page: Page): Promise<void> {
   await page.getByTestId('backend-url-input').fill(NATIVE_BACKEND)
   await page.getByTestId('backend-add').click()
   // Initial socket connection retires settings fetched before its handshake.
-  await expect(page.getByTestId('backend-row').filter({ hasText: NATIVE_BACKEND }))
+  await expect(page.getByTestId('backend-row').filter({ hasText: new URL(NATIVE_BACKEND).host }))
     .toHaveAttribute('data-status', 'connected')
   await expect(page.getByTestId('tab-target')).toBeVisible()
   await selectProductOption(page, page.getByTestId('tab-target'), NATIVE_BACKEND)
-}
-
-async function selectSource(page: Page, source: string): Promise<void> {
-  const library = page.getByTestId('library-overlay')
-  const sourceTab = library.locator(`[data-testid=collection-source][data-source=${source}]`)
-  await expect(sourceTab).toHaveCount(1)
-  if (await sourceTab.isVisible()) await sourceTab.click()
-  else {
-    const control = library.getByTestId('library-source-select')
-    await control.click()
-    const listboxId = await control.getAttribute('aria-controls')
-    await page.locator(`[id="${listboxId}"] [role="option"][data-option-id="${source}"]`).click()
-    await expect(control).toHaveAttribute('data-selected-id', source)
-  }
 }
 
 test.beforeEach(async ({ page }, testInfo) => {
@@ -53,16 +39,15 @@ test.beforeEach(async ({ page }, testInfo) => {
   await waitForWorkspaceReady(page)
   await addNativeBackend(page)
 
-  // Open the backend-shipped template through the production Library flow.
-  const library = page.getByTestId('library-overlay')
-  if (!await library.isVisible()) await page.getByTestId('library-toggle').click()
-  await expect(library).toBeVisible()
-  await selectSource(page, 'templates')
-  await library.getByTestId('collection-search').fill('gallery')
-  await expect(library.getByTestId('collection-entry').first()).toContainText('Widget & Socket Gallery')
-  await library.getByTestId('collection-entry').first().click()
-  await library.locator('[data-testid=collection-action][data-action=open]').click()
-  await expect(library).not.toBeVisible()
+  // Open the backend-shipped template through the production Templates page.
+  await page.getByTestId('topbar-search').click()
+  await page.getByTestId('universal-search-input').fill('> From a template')
+  await page.locator('[data-group="core.commands"]').getByRole('option', { name: /From a template/ }).click()
+  const gallery = page.getByTestId('templates-page')
+  await gallery.getByRole('searchbox', { name: 'Search templates', exact: true }).fill('gallery')
+  await gallery.getByRole('option', { name: /Widget & Socket Gallery/ }).click()
+  await gallery.getByRole('button', { name: 'Use template', exact: true }).click()
+  await expect(gallery).toBeHidden()
 
   // openTemplate targets the freshly opened tab at the library backend
   // itself, so no manual tab-target step here.

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { asConnectionId } from '@dinkster/core'
-import { DinksterConnection, EngineNotReadyError, noEngineOpen, parseSupervisorStatus, probeSupervisorStatus, restartSupervisorEngine, type FetchLike } from '../src/index.js'
+import { DinksterConnection, EngineNotReadyError, fetchSupervisorEngineLog, noEngineOpen, parseSupervisorStatus, probeSupervisorStatus, restartSupervisorEngine, type FetchLike } from '../src/index.js'
 
 const jsonResponse = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -27,7 +27,7 @@ describe('probeSupervisorStatus', () => {
       )
       expect(probe).toEqual({
         kind: 'unreachable',
-        error: `GET /supervisor/status failed: ${status}`,
+        error: status === 401 ? 'You do not have access.' : 'The engine reported an error.',
       })
     }
   })
@@ -36,7 +36,7 @@ describe('probeSupervisorStatus', () => {
     const probe = await probeSupervisorStatus('http://test', async () => {
       throw new Error('ECONNREFUSED')
     })
-    expect(probe).toEqual({ kind: 'unreachable', error: 'ECONNREFUSED' })
+    expect(probe).toEqual({ kind: 'unreachable', error: 'The engine did not answer.' })
   })
 })
 
@@ -77,7 +77,39 @@ describe('restartSupervisorEngine', () => {
     const result = await restartSupervisorEngine('http://test', async () => {
       throw new Error('boom')
     })
-    expect(result).toEqual({ ok: false, error: 'boom' })
+    expect(result).toEqual({ ok: false, error: 'The engine did not answer.' })
+  })
+})
+
+describe('fetchSupervisorEngineLog', () => {
+  it('keeps the real tail and distinguishes a missing log from an empty log', async () => {
+    for (const log of [
+      { available: true, text: 'last engine failure\n', truncated: true },
+      { available: true, text: '', truncated: false },
+      { available: false, text: '', truncated: false },
+    ]) {
+      const result = await fetchSupervisorEngineLog('http://test', async (url, init) => {
+        expect(url).toBe('http://test/supervisor/engine/log')
+        expect(init?.method ?? 'GET').toBe('GET')
+        return jsonResponse(200, log)
+      })
+      expect(result).toEqual({ ok: true, ...log })
+    }
+  })
+
+  it('does not show refusal bodies or other response shapes as an engine log', async () => {
+    for (const status of [403, 404, 409, 500]) {
+      expect(await fetchSupervisorEngineLog('http://test', async () =>
+        jsonResponse(status, { text: 'not the engine log' }),
+      )).toEqual({ ok: false, error: status === 403 ? 'You do not have access.' : status === 500 ? 'The engine reported an error.' : 'The engine log could not be loaded.' })
+    }
+    for (const body of [null, {}, { available: true, text: 5, truncated: false }, { available: 'yes', text: '', truncated: false }, { available: true, text: '' }]) {
+      expect(await fetchSupervisorEngineLog('http://test', async () => jsonResponse(200, body)))
+        .toEqual({ ok: false, error: 'Invalid engine log response' })
+    }
+    expect(await fetchSupervisorEngineLog('http://test', async () => {
+      throw new Error('connection refused')
+    })).toEqual({ ok: false, error: 'The engine did not answer.' })
   })
 })
 
@@ -107,5 +139,38 @@ describe('project startup behind a pre-ready supervisor', () => {
     const error = await conn.fetchSchemas().catch((e: unknown) => e)
     expect(error).not.toBeInstanceOf(EngineNotReadyError)
     expect(String(error)).toContain('503')
+  })
+
+  it('parses additive libraryPause values and preserves coded library request failures', async () => {
+    const updating = await probeSupervisorStatus('http://test', async () =>
+      jsonResponse(200, { protocol: 1, role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' }),
+    )
+    expect(updating).toEqual({
+      kind: 'status',
+      status: { protocol: 1, role: 'home', state: 'starting', detail: 'Updating library...', libraryPause: 'updating' },
+    })
+    const moving = await probeSupervisorStatus('http://test', async () =>
+      jsonResponse(200, { protocol: 1, role: 'home', state: 'stopped', libraryPause: 'moving' }),
+    )
+    expect(moving).toEqual({
+      kind: 'status',
+      status: { protocol: 1, role: 'home', state: 'stopped', libraryPause: 'moving' },
+    })
+    const conn = new DinksterConnection({
+      id: asConnectionId('c0'),
+      baseUrl: 'http://test',
+      clientId: 'cid',
+      fetchFn: async () =>
+        jsonResponse(503, {
+          error: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+          code: 'disconnected',
+          message: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+        }),
+    })
+    const failure = await conn.patchLibraryRecord('rec-1', { scope: 'local', revision: 1, name: 'Next' }).catch((e: unknown) => e)
+    expect(failure).toMatchObject({
+      code: 'disconnected',
+      serverMessage: 'Lost the library connection. Your last change may have saved; check it before trying again.',
+    })
   })
 })

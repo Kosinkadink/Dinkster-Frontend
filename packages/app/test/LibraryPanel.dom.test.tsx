@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerCatalog, setLocale, type CollectionEntry, type CollectionSource } from '@dinkster/core'
+import { RequestFailure } from '@dinkster/client'
 import { LibraryPanel } from '../src/LibraryPanel.js'
 import '../src/locale.js'
 
@@ -14,37 +15,105 @@ const source = (id: string, label: string, entries: readonly CollectionEntry[]):
 })
 
 const backend = { label: 'Studio backend', protocol: 'dinkster' as const, status: 'connected' as const }
+/** The tab of one source, as its radio in the row of tabs. */
+const tab = (root: Element, id: string) => root.querySelector<HTMLInputElement>(`.library-source-tabs input[value="${id}"]`)
 
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
   setLocale('en')
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('LibraryPanel', () => {
+  it('keeps a named blueprint removal open while pending or refused, then removes it on retry', async () => {
+    const entry: CollectionEntry = {
+      id: 'saved-color-tools', title: 'Color tools', subtitle: 'Saved today',
+      actions: [{ id: 'remove', label: 'Remove' }],
+    }
+    const [entries, setEntries] = createSignal<readonly CollectionEntry[]>([entry])
+    const [tick, setTick] = createSignal(0)
+    const [blueprintsFocus, setBlueprintsFocus] = createSignal<object>()
+    let settle!: (ok: boolean) => void
+    const blueprints: CollectionSource = {
+      id: 'blueprints', label: 'Blueprints',
+      page: async () => ({ items: entries(), total: entries().length }),
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <LibraryPanel backend={() => backend}
+      sources={[source('packs', 'Packs', [{ id: 'pack', title: 'Installed pack' }]), blueprints]}
+      blueprintsFocus={blueprintsFocus()} refreshTick={tick}
+      onAction={async () => {
+        const ok = await new Promise<boolean>((resolve) => { settle = resolve })
+        if (ok) { setEntries([]); setTick((value) => value + 1) }
+        return ok
+      }} />, root)
+    try {
+      await vi.waitFor(() => expect(root.textContent).toContain('Installed pack'))
+      setBlueprintsFocus({})
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull())
+      tab(root, 'packs')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain('Installed pack'))
+      setBlueprintsFocus({})
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-entry="saved-color-tools"]')!.click()
+      expect(root.querySelector('.library-detail-initials svg')).not.toBeNull()
+      root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"][data-action="remove"]')!.click()
+      const dialog = () => root.querySelector<HTMLDialogElement>('dialog')!
+      const button = (label: string) => [...dialog().querySelectorAll('button')].find((item) => item.textContent === label)!
+      await vi.waitFor(() => expect(document.activeElement).toBe(button('Cancel')))
+      expect(dialog().textContent).toContain('Color tools')
+      expect(dialog().querySelector('.dinkster-row svg')).not.toBeNull()
+      button('Cancel').click()
+      expect(dialog()).toBeNull()
+      expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull()
+
+      root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"][data-action="remove"]')!.click()
+      button('Remove blueprint').click()
+      expect(button('Cancel').disabled).toBe(true)
+      const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      dialog().dispatchEvent(escape)
+      expect(escape.defaultPrevented).toBe(true)
+      expect(dialog().open).toBe(true)
+      settle(false)
+      await vi.waitFor(() => expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('Color tools'))
+      expect(button('Cancel').disabled).toBe(false)
+      expect(root.querySelector('[data-entry="saved-color-tools"]')).not.toBeNull()
+      button('Remove blueprint').click()
+      settle(true)
+      await vi.waitFor(() => {
+        expect(dialog()).toBeNull()
+        expect(root.querySelector('[data-entry="saved-color-tools"]')).toBeNull()
+      })
+    } finally {
+      dispose()
+    }
+  })
+
   it('adds and withdraws a capability-controlled source without leaving its results reachable', async () => {
     const packs = source('packs', 'Packs', [{ id: 'pack', title: 'Installed pack' }])
-    const templates = source('templates', 'Templates', [{ id: 'starter', title: 'Starter workflow' }])
+    const boards = source('boards', 'Boards', [{ id: 'review', title: 'Review board' }])
     const [sources, setSources] = createSignal<readonly CollectionSource[]>([packs])
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => <LibraryPanel backend={() => backend} sources={sources()} />, root)
     await vi.waitFor(() => expect(root.textContent).toContain('Installed pack'))
-    setSources([packs, templates])
-    root.querySelector<HTMLButtonElement>('[data-source="templates"]')!.click()
-    await vi.waitFor(() => expect(root.textContent).toContain('Starter workflow'))
+    setSources([packs, boards])
+    tab(root, 'boards')!.click()
+    await vi.waitFor(() => expect(root.textContent).toContain('Review board'))
     setSources([packs])
     await vi.waitFor(() => {
       expect(root.querySelector('[data-testid="library-overlay"]')?.getAttribute('data-source')).toBe('packs')
-      expect(root.querySelector('[data-source="templates"]')).toBeNull()
-      expect(root.textContent).not.toContain('Starter workflow')
+      expect(tab(root, 'boards')).toBeNull()
+      expect(root.textContent).not.toContain('Review board')
       expect(root.textContent).toContain('Installed pack')
     })
     dispose()
   })
 
-  it('updates open detail and transition chrome when the active locale changes', async () => {
+  it('updates open detail and loading chrome when the active locale changes', async () => {
     registerCatalog('de-DE', {
       'library.action.confirmDelete': '[Loschen bestatigen]',
       'library.backend': '[Server]',
@@ -53,15 +122,14 @@ describe('LibraryPanel', () => {
       'library.results': '[Ergebnisse: {source}]',
       'library.search': '[Suche: {source}]',
       'library.source.collection': '[Bibliothekssammlung]',
-      'library.source.collections': '[Bibliothekssammlungen]',
       'library.state.loading.directDetail': '[Lese {source} von {backend}.]',
       'library.state.loading.title': '[Lade {source}]',
     })
-    let releaseTemplates!: (page: { items: readonly CollectionEntry[]; total: number }) => void
-    const templateSource: CollectionSource = {
-      id: 'templates',
-      label: 'Templates',
-      page: () => new Promise((resolve) => { releaseTemplates = resolve }),
+    let releaseBoards!: (page: { items: readonly CollectionEntry[]; total: number }) => void
+    const boardSource: CollectionSource = {
+      id: 'boards',
+      label: 'Boards',
+      page: () => new Promise((resolve) => { releaseBoards = resolve }),
     }
     const entry: CollectionEntry = {
       id: 'pack.proof',
@@ -74,7 +142,7 @@ describe('LibraryPanel', () => {
     document.body.append(root)
     const dispose = render(() => <LibraryPanel
       backend={() => backend}
-      sources={[source('packs', 'Packs', [entry]), templateSource]}
+      sources={[source('packs', 'Packs', [entry]), boardSource]}
       onAction={() => {}}
     />, root)
 
@@ -84,16 +152,14 @@ describe('LibraryPanel', () => {
     const deleteAction = root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"]')!
     deleteAction.click()
     expect(root.querySelector('.library-backend-context')?.textContent).toContain('BackendStudio backend')
-    expect(root.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Library collections')
-    expect(root.querySelector('[data-testid="library-source-select"]')?.getAttribute('aria-label')).toBe('Library collection')
+    expect(root.querySelector('.library-source-tabs [role="radiogroup"]')?.getAttribute('aria-label')).toBe('Library collection')
     expect(detail.getAttribute('aria-label')).toBe('Selected library item')
     expect(deleteAction.textContent).toBe('Confirm delete')
 
     setLocale('de-DE')
 
     expect(root.querySelector('.library-backend-context')?.textContent).toContain('[Server]Studio backend')
-    expect(root.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('[Bibliothekssammlungen]')
-    expect(root.querySelector('[data-testid="library-source-select"]')?.getAttribute('aria-label')).toBe('[Bibliothekssammlung]')
+    expect(root.querySelector('.library-source-tabs [role="radiogroup"]')?.getAttribute('aria-label')).toBe('[Bibliothekssammlung]')
     expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('[Suche: packs]')
     expect(detail.getAttribute('aria-label')).toBe('[Ausgewahlter Eintrag]')
     expect(detail.querySelector('.library-detail-badges')?.getAttribute('aria-label')).toBe('[Eintragsmerkmale]')
@@ -103,18 +169,39 @@ describe('LibraryPanel', () => {
     expect(detail.textContent).toContain('pack supplied value')
 
     setLocale('en')
-    root.querySelector<HTMLButtonElement>('[data-source="templates"]')!.click()
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="library-source-transition"]')?.textContent).toContain('Loading templates'))
+    tab(root, 'boards')!.click()
+    await vi.waitFor(() => expect(root.querySelector('.collection-state-list')?.textContent).toContain('Loading boards'))
     setLocale('de-DE')
-    const transition = root.querySelector<HTMLElement>('[data-testid="library-source-transition"]')!
-    expect(transition.textContent).toContain('[Lade templates]')
-    expect(transition.textContent).toContain('[Lese Templates von Studio backend.]')
-    expect(transition.querySelector('[role="listbox"]')?.getAttribute('aria-label')).toBe('[Ergebnisse: Templates]')
-    releaseTemplates({ items: [], total: 0 })
+    const transition = root.querySelector<HTMLElement>('.collection-state-list')!
+    expect(transition.textContent).toContain('[Lade boards]')
+    const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+    expect(search.getAttribute('aria-controls')).toBe(transition.id)
+    expect(root.querySelector('[data-entry="pack.proof"]')).toBeNull()
+    releaseBoards({ items: [], total: 0 })
     dispose()
   })
 
-  it('presents backend provenance, keyboard source navigation, and direct-source states', async () => {
+  it('offers New Board in the empty Boards tab, and in the toolbar once Boards are listed', async () => {
+    for (const boards of [[], [{ id: 'mood', title: 'Mood board' }]]) {
+      const root = document.createElement('div')
+      document.body.append(root)
+      const onNewBoard = vi.fn()
+      const dispose = render(() => <LibraryPanel backend={() => backend} onNewBoard={onNewBoard}
+        sources={[source('workflows', 'Workflows', []), source('boards', 'Boards', boards)]} />, root)
+      tab(root, 'boards')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain(boards.length === 0 ? 'No boards yet' : 'Mood board'))
+      const buttons = root.querySelectorAll<HTMLButtonElement>('[data-testid="library-new-board"]')
+      expect(buttons).toHaveLength(1)
+      expect(buttons[0]!.closest('.collection-toolbar') !== null).toBe(boards.length > 0)
+      expect(buttons[0]!.textContent).toBe('New board')
+      buttons[0]!.click()
+      expect(onNewBoard).toHaveBeenCalledTimes(1)
+      dispose()
+      root.remove()
+    }
+  })
+
+  it('presents backend provenance, the tabs in one row, and each item on the shared row', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const [backendContext, setBackendContext] = createSignal<{
@@ -125,71 +212,73 @@ describe('LibraryPanel', () => {
     const dispose = render(() => <LibraryPanel
       backend={backendContext}
       sources={[
+        source('workflows', 'Workflows', [{ id: 'portrait', title: 'Portrait upscale', subtitle: 'Modified today, 9:59 AM', badges: ['review'] }]),
+        source('boards', 'Boards', []),
+        source('blueprints', 'Blueprints', []),
         source('packs', 'Packs', [{ id: 'pack.long', title: 'Long Pack', details: [{ label: 'pack id', text: 'pack.long' }] }]),
-        source('templates', 'Templates', []),
-        source('workflows', 'Workflows', []),
-        source('history', 'History', []),
-        source('runs', 'Runs', []),
       ]}
     />, root)
 
-    await vi.waitFor(() => expect(root.querySelector('[data-entry="pack.long"]')).not.toBeNull())
+    await vi.waitFor(() => expect(root.querySelector('[data-entry="portrait"]')).not.toBeNull())
     expect(root.querySelector('.library-backend-context')?.textContent).toContain('Studio backend')
     expect(root.querySelector('.library-backend-context')?.textContent).toContain('Dinkster - connected')
-    expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search packs')
-    expect(root.querySelector('[data-testid="library-source-select"]')?.getAttribute('data-selected-id')).toBe('packs')
-
-    const tabs = root.querySelectorAll<HTMLButtonElement>('[data-testid="collection-source"]')
-    expect(root.querySelector('[role="group"][aria-label="Library collections"]')).not.toBeNull()
-    expect(root.querySelector('[role="tablist"]')).toBeNull()
-    expect([...tabs].map((tab) => tab.dataset['source'])).toEqual(['packs', 'templates', 'workflows', 'history', 'runs'])
-    expect(tabs[0]?.tabIndex).toBe(0)
-    expect(tabs[1]?.tabIndex).toBe(-1)
-    tabs[0]!.focus()
-    tabs[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
-    await vi.waitFor(() => expect(tabs[1]?.getAttribute('aria-pressed')).toBe('true'))
-    await vi.waitFor(() => expect(document.activeElement).toBe(tabs[1]))
-    expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search templates')
-    await vi.waitFor(() => expect(root.textContent).toContain('No templates available'))
-    expect(root.textContent).toContain('No workflow templates are available from Studio backend.')
+    expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search workflows')
+    expect([...root.querySelectorAll<HTMLInputElement>('.library-source-tabs input')].map((input) => input.value)).toEqual(['workflows', 'boards', 'blueprints', 'packs'])
+    expect(tab(root, 'workflows')!.checked).toBe(true)
+    // The row is the item's icon, its name and one line; its labels stay in the selected item's card.
+    const entry = root.querySelector('[data-entry="portrait"]')!
+    expect(entry.querySelector('.asset-picture svg')).not.toBeNull()
+    expect(entry.querySelector('.asset-row-name')?.textContent).toBe('Portrait upscale')
+    expect(entry.querySelector('.asset-row-facts')?.textContent).toBe('Modified today, 9:59 AM')
+    expect(entry.textContent).not.toContain('review')
+    expect(root.querySelector('[data-testid="collection-more"]')).toBeNull()
+    expect(root.querySelector('[data-testid="collection-mode"]')).toBeNull()
+    tab(root, 'boards')!.click()
+    expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search boards')
+    await vi.waitFor(() => expect(root.textContent).toContain('No boards yet'))
     setBackendContext({ ...backend, status: 'disconnected' })
     await vi.waitFor(() => expect(root.querySelector('.library-backend-context')?.textContent).toContain('disconnected'))
-    expect(root.querySelector('[data-testid="library-overlay"]')?.getAttribute('data-source')).toBe('templates')
-    expect(tabs[1]?.getAttribute('aria-pressed')).toBe('true')
+    expect(root.querySelector('[data-testid="library-overlay"]')?.getAttribute('data-source')).toBe('boards')
+    expect(tab(root, 'boards')!.checked).toBe(true)
     dispose()
   })
 
-  it('keeps direct item details inspectable and routes explicit actions with source identity', async () => {
+  it('copies diagnostics from the menu without displaying them and preserves item actions', async () => {
     const onAction = vi.fn()
-    const template: CollectionEntry = {
-      id: 'pack/template/with/a/very/long/id',
-      title: 'Template with a long descriptive name',
-      subtitle: 'Modified 8/16/2026, 1:00:00 PM',
-      badges: ['review', 'rev 7'],
-      details: [
-        { label: 'template id', text: 'pack/template/with/a/very/long/id' },
-        { label: 'backend', text: 'Studio backend' },
-        { label: 'digest', text: `blake3:${'a'.repeat(64)}` },
-      ],
-      actions: [{ id: 'open', label: 'Open template' }],
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
+    const workflow: CollectionEntry = {
+      id: 'workflow/with/a/very/long/id',
+      title: 'Workflow with a long descriptive name',
+      subtitle: 'Modified today, 9:59 AM',
+      description: 'Adjust colors in a picture.',
+      badges: ['review'],
+      diagnostics: JSON.stringify({ id: 'workflow/with/a/very/long/id', digest: `blake3:${'a'.repeat(64)}` }),
+      actions: [{ id: 'open', label: 'Open workflow' }],
     }
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => <LibraryPanel
       backend={() => backend}
-      sources={[source('templates', 'Templates', [template])]}
+      sources={[source('workflows', 'Workflows', [workflow])]}
       onAction={onAction}
     />, root)
 
-    await vi.waitFor(() => expect(root.querySelector('[data-entry="pack/template/with/a/very/long/id"]')).not.toBeNull())
-    root.querySelector<HTMLElement>('[data-entry="pack/template/with/a/very/long/id"]')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-entry="workflow/with/a/very/long/id"]')).not.toBeNull())
+    expect(root.querySelector('[data-testid="library-detail-rail"]')?.textContent).toBe('Nothing selected')
+    expect(root.querySelector('.library-source-tabs')).toBeNull()
+    root.querySelector<HTMLElement>('[data-entry="workflow/with/a/very/long/id"]')!.click()
     const rail = root.querySelector('[data-testid="library-detail-rail"]')!
-    expect(rail.textContent).toContain('pack/template/with/a/very/long/id')
-    expect(rail.textContent).toContain(`blake3:${'a'.repeat(64)}`)
+    expect(rail.textContent).toContain('Adjust colors in a picture.')
+    expect(rail.textContent).not.toContain('workflow/with/a/very/long/id')
+    expect(rail.textContent).not.toContain('blake3:')
+    rail.querySelector<HTMLButtonElement>('button[aria-label="Item actions"]')!.click()
+    await vi.waitFor(() => expect(document.querySelector('[role="menuitem"]')?.textContent).toBe('Copy details'))
+    document.querySelector<HTMLButtonElement>('[role="menuitem"]')!.click()
+    expect(writeText).toHaveBeenCalledWith(workflow.diagnostics)
     const action = root.querySelector<HTMLButtonElement>('[data-testid="library-detail-action"]')!
-    expect(action.textContent).toBe('Open template')
+    expect(action.textContent).toBe('Open workflow')
     action.click()
-    expect(onAction).toHaveBeenCalledWith('templates', template, 'open')
+    expect(onAction).toHaveBeenCalledWith('workflows', workflow, 'open')
     dispose()
   })
 
@@ -244,18 +333,21 @@ describe('LibraryPanel', () => {
     const dispose = render(() => <LibraryPanel backend={() => backend} sources={[pending]} />, root)
     await vi.waitFor(() => expect([...root.querySelectorAll('[role="status"]')].map((element) => element.textContent)).toContainEqual(expect.stringContaining('Loading packs')))
     expect(root.textContent).toContain('Loading packs')
+    expect(root.querySelector('[data-testid="library-detail-rail"]')).toBeNull()
     resolve({ items: [], total: 0 })
     await vi.waitFor(() => expect(root.textContent).toContain('No packs available'))
     dispose()
 
-    const failed: CollectionSource = { id: 'templates', label: 'Templates', page: async () => { throw new Error('catalog offline') } }
+    const failed: CollectionSource = { id: 'boards', label: 'Boards', page: async () => { throw new RequestFailure('GET', '/api/library', 503, 'catalog offline') } }
     const disposeFailed = render(() => <LibraryPanel backend={() => backend} sources={[failed]} />, root)
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('catalog offline'))
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load boards'))
+    expect(root.querySelector('[data-testid="library-detail-rail"]')).toBeNull()
+    expect(root.querySelector('[role="alert"] [data-testid="collection-retry"]')).not.toBeNull()
+    expect(root.textContent).not.toContain('catalog offline')
     disposeFailed()
 
     const disposeHistory = render(() => <LibraryPanel backend={() => backend} sources={[source('history', 'History', [])]} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-collection-state="empty"]')?.textContent).toContain('No local execution snapshots'))
-    expect(root.textContent).toContain('backend acceptance')
     disposeHistory()
   })
 

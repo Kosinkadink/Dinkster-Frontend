@@ -1,11 +1,15 @@
 import { createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import Check from 'lucide-solid/icons/check'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { createListPointer, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
+import { ProductChoiceField } from './ProductControls.js'
 
 export interface ProductSelectOption<T> {
   readonly id: string
   readonly label: string
+  readonly labelContent?: JSX.Element
   readonly value: T
   readonly disabled?: boolean
 }
@@ -13,7 +17,9 @@ export interface ProductSelectOption<T> {
 export function ProductSelect<T>(props: {
   readonly options: readonly ProductSelectOption<T>[]
   readonly selectedId: string
+  readonly selectedLabel?: JSX.Element
   readonly onSelect?: (option: ProductSelectOption<T>) => void
+  readonly onReselect?: () => void
   readonly onSelectAsync?: (option: ProductSelectOption<T>, stillWanted: () => boolean) => Promise<boolean>
   readonly id?: string
   readonly class?: string
@@ -31,8 +37,10 @@ export function ProductSelect<T>(props: {
   const listboxId = `product-select-listbox-${instanceId}`
   const optionId = (index: number): string => `${listboxId}-option-${index}`
   const [open, setOpen] = createSignal(false)
+  const presence = createProductMenuPresence(() => open() ? true : undefined)
   const [pending, setPending] = createSignal(false)
   const [activeIndex, setActiveIndex] = createSignal(-1)
+  const pointer = createListPointer((index) => { if (!pending() && props.disabled !== true) setActiveIndex(index) })
   const [position, setPosition] = createSignal({ left: 0, top: 0, width: 160, maxWidth: 160, maxHeight: 240 })
   let trigger: HTMLButtonElement | undefined
   let listbox: HTMLDivElement | undefined
@@ -112,6 +120,7 @@ export function ProductSelect<T>(props: {
   }
   const show = (index = initialActive()): void => {
     if (props.disabled === true || props.options.length === 0) return
+    pointer.keyboard()
     setActiveIndex(index)
     setOpen(true)
     queueMicrotask(() => {
@@ -138,6 +147,7 @@ export function ProductSelect<T>(props: {
     const option = props.options[index]
     if (!option || option.disabled === true) return
     if (option.id === props.selectedId) {
+      props.onReselect?.()
       close(true)
       return
     }
@@ -173,6 +183,7 @@ export function ProductSelect<T>(props: {
   }
 
   const keydown = (event: KeyboardEvent): void => {
+    pointer.keyboard()
     if (event.key === 'Tab') {
       if (open()) close(false)
       return
@@ -226,8 +237,10 @@ export function ProductSelect<T>(props: {
 
   createEffect(() => {
     const index = activeIndex()
+    pointer.shouldReveal()
     if (!open() || index < 0) return
     queueMicrotask(() => {
+      if (!pointer.shouldReveal()) return
       listbox?.querySelector<HTMLElement>(`#${CSS.escape(optionId(index))}`)?.scrollIntoView({ block: 'nearest' })
     })
   })
@@ -253,7 +266,7 @@ export function ProductSelect<T>(props: {
 
   return (
     <>
-      <button
+      <ProductChoiceField
         {...props.dataAttributes}
         ref={trigger}
         id={props.id}
@@ -271,23 +284,29 @@ export function ProductSelect<T>(props: {
         aria-expanded={open()}
         aria-busy={pending()}
         aria-disabled={props.disabled === true || pending()}
-        aria-activedescendant={open() && activeIndex() >= 0 ? optionId(activeIndex()) : undefined}
+        aria-activedescendant={open() && pointer.visible() && activeIndex() >= 0 ? optionId(activeIndex()) : undefined}
         disabled={props.disabled}
         onFocus={props.onFocus}
         onPointerDown={props.onPointerDown}
         onClick={() => { if (!pending()) open() ? close(true) : show() }}
         onKeyDown={keydown}
       >
-        <span class="product-select-value">{selectedOption()?.label ?? props.selectedId}</span>
-        <span class="product-select-caret" aria-hidden="true" />
-      </button>
-      <Show when={open()}>
+        {props.selectedLabel ?? selectedOption()?.label ?? props.selectedId}
+      </ProductChoiceField>
+      <Show when={presence.value()}>
         <Portal mount={trigger?.closest('dialog') ?? document.body}>
           <div
             ref={listbox}
             id={listboxId}
-            class="product-select-listbox floating-surface"
+            class="product-select-listbox floating-surface dinkster-select-list"
+            data-closing={presence.closing() ? '' : undefined}
+            inert={presence.closing()}
+            aria-hidden={presence.closing() || undefined}
+            data-density={trigger?.closest('[data-density]')?.getAttribute('data-density') ?? undefined}
             role="listbox"
+            on:wheel={{ handleEvent: pointer.wheel, capture: true }}
+            onPointerLeave={pointer.leave}
+            onScroll={() => { if (listbox) pointer.scroll(listbox) }}
             aria-busy={pending()}
             aria-label={props.ariaLabel}
             aria-labelledby={props.ariaLabelledBy}
@@ -299,6 +318,7 @@ export function ProductSelect<T>(props: {
               'max-height': `${position().maxHeight}px`,
             }}
             onPointerDown={(event) => {
+              pointer.wheel(event)
               event.preventDefault()
               event.stopPropagation()
             }}
@@ -309,24 +329,26 @@ export function ProductSelect<T>(props: {
                 return (
                   <div
                     id={optionId(index())}
-                    classList={{
-                      'product-select-option': true,
-                      active: index() === activeIndex(),
-                      selected: id === props.selectedId,
-                      disabled: option().disabled === true,
-                    }}
+                    class="dinkster-canvas-list-option"
+                    data-active={pointer.visible() && index() === activeIndex()}
                     data-option-id={id}
                     role="option"
                     aria-selected={id === props.selectedId}
                     aria-disabled={option().disabled === true || pending()}
-                    onPointerMove={() => { if (!pending() && option().disabled !== true) setActiveIndex(index()) }}
+                    onPointerMove={(event) => { if (!pending() && option().disabled !== true) pointer.move(event, index()) }}
                     onClick={() => choose(index())}
                   >
-                    {option().label}
+                    <span class="dinkster-canvas-list-copy">
+                      <span class="dinkster-canvas-list-label">{option().labelContent ?? option().label}</span>
+                    </span>
+                    <Show when={id === props.selectedId}>
+                      <Check class="dinkster-canvas-list-check" aria-hidden="true" />
+                    </Show>
                   </div>
                 )
               }}
             </For>
+            <ProductScrollbar inside />
           </div>
         </Portal>
       </Show>

@@ -1,4 +1,5 @@
-import { createRenderEffect, createSignal, createUniqueId, For, type JSX } from 'solid-js'
+import { children, createRenderEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { useFieldFocus, ProductScrollbar } from '@dinkster/ui'
 
 export interface ProductTab {
   readonly id: string
@@ -14,6 +15,8 @@ interface ProductTabsBaseProps {
   readonly class?: string
   /** Actions rendered in the tab row, after the tablist (e.g. host chrome). */
   readonly trailing?: JSX.Element
+  readonly draggedId?: string | undefined
+  readonly dropSlot?: { readonly beforeId: string | undefined } | undefined
 }
 
 type ProductTabsAccessibleName =
@@ -58,6 +61,7 @@ const assertUniqueIds = (tabs: readonly ProductTab[]): void => {
 }
 
 export function ProductTabs(props: ProductTabsProps) {
+  useFieldFocus()
   assertUniqueIds(props.tabs)
   const generatedId = createUniqueId()
   const baseId = () => props.id ?? `product-tabs-${generatedId}`
@@ -70,6 +74,33 @@ export function ProductTabs(props: ProductTabsProps) {
   )
   let root!: HTMLDivElement
   let tablist!: HTMLDivElement
+  let marker!: HTMLSpanElement
+  const [direction, setDirection] = createSignal<'forward' | 'backward'>('forward')
+  let motionSelected = resolvedSelected()
+  const measureMark = () => {
+    const selected = tablist.querySelector<HTMLElement>('[aria-selected="true"]')
+    marker.hidden = !selected || selected.hidden
+    if (!selected || selected.hidden) return
+    marker.style.left = `${selected.offsetLeft}px`
+    marker.style.top = `${selected.offsetTop}px`
+    marker.style.width = `${selected.offsetWidth}px`
+    marker.style.height = `${selected.offsetHeight}px`
+  }
+  onMount(() => {
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(measureMark)
+    observer.observe(tablist)
+    onCleanup(() => observer.disconnect())
+  })
+  createRenderEffect(() => {
+    const selected = resolvedSelected()
+    const ids = props.tabs.map((tab) => tab.id)
+    if (selected !== motionSelected) {
+      setDirection(ids.indexOf(selected!) >= ids.indexOf(motionSelected!) ? 'forward' : 'backward')
+      motionSelected = selected
+    }
+    queueMicrotask(measureMark)
+  })
   let previousTabs = props.tabs
   let previousSelected = resolvedSelected()
   let focusedId: string | undefined
@@ -147,7 +178,12 @@ export function ProductTabs(props: ProductTabsProps) {
     })
   })
 
-  const tablistRow = (
+  // A strip that scrolls keeps the drop slot in sight where it opens.
+  const revealSlot = (slot: HTMLElement): void => {
+    queueMicrotask(() => slot.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }))
+  }
+
+  const tablistRow = (<>
     <div
       ref={tablist}
       class="product-tablist"
@@ -157,12 +193,16 @@ export function ProductTabs(props: ProductTabsProps) {
       aria-orientation={props.orientation ?? 'horizontal'}
     >
         <For each={tabIds()}>
-          {(id) => (
+          {(id) => (<>
+            <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === id}>
+              <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
+            </Show>
             <button
               id={tabId(id)}
               type="button"
               class="product-tab"
               data-tab-id={id}
+              data-dragged={props.draggedId === id ? 'true' : undefined}
               role="tab"
               aria-selected={resolvedSelected() === id}
               aria-controls={panelId(id)}
@@ -194,18 +234,25 @@ export function ProductTabs(props: ProductTabsProps) {
             >
               {tabOf(id).label}
             </button>
-          )}
+          </>)}
         </For>
+        <Show when={props.dropSlot !== undefined && props.dropSlot.beforeId === undefined}>
+          <div ref={revealSlot} class="panel-tab-drop-slot" aria-hidden="true" />
+        </Show>
+        <span ref={marker} class="product-tab-mark" aria-hidden="true" hidden />
       </div>
-  )
+    <ProductScrollbar />
+  </>)
+  // JSX getters can create another tree on each read, overwriting action refs.
+  const trailing = children(() => props.trailing)
   return (
-    <div ref={root} id={props.id} class={`product-tabs${props.class ? ` ${props.class}` : ''}`}>
-      {props.trailing !== undefined
-        ? <div class="product-tabs-header">{tablistRow}{props.trailing}</div>
+    <div ref={root} id={props.id} data-tab-direction={direction()} class={`product-tabs${props.class ? ` ${props.class}` : ''}`}>
+      {trailing() !== undefined
+        ? <div class="product-tabs-header">{tablistRow}{trailing()}</div>
         : tablistRow}
       <For each={tabIds()}>
         {(id) => (
-          <div
+          <><div
             id={panelId(id)}
             class="product-tabpanel"
             role="tabpanel"
@@ -214,7 +261,7 @@ export function ProductTabs(props: ProductTabsProps) {
             hidden={resolvedSelected() !== id}
           >
             {tabOf(id).panel}
-          </div>
+          </div><ProductScrollbar /></>
         )}
       </For>
     </div>

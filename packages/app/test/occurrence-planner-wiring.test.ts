@@ -1,17 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
-import { asGraphDefId, asConnectionId, asLineageId, asNodeId, asPortId, compile, coreCommandRegistry, createTransactionBuilder, documentResolver, DocumentStore, elaborateInterface, elabInputsOf, executeCommand, occurrenceKey, type CommandInvocation, type NodeSchema, type OccurrenceRef, type WorkflowDocument } from '@dinkster/core'
+import { asGraphDefId, asLineageId, asNodeId, asPortId, coreCommandRegistry, DocumentStore, occurrenceKey, type NodeSchema, type OccurrenceRef, type WorkflowDocument, boundaryOf } from '@dinkster/core'
 import type { OccurrenceLinkEndpoint } from '@dinkster/core'
+import { asConnectionId, compile, documentResolver, loadDocument } from '@dinkster/core'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
 
 vi.mock('lucide-solid', () => ({
-  Ban: {}, Check: {}, CirclePlay: {}, Copy: {}, CopyPlus: {}, Eye: {}, FolderOpen: {}, Group: {},
-  Palette: {}, SlidersHorizontal: {}, Trash2: {}, Ungroup: {}, VolumeX: {}, X: {},
+  ArrowDown: {}, ArrowLeftRight: {}, ArrowUp: {}, Ban: {}, Camera: {}, Check: {}, Circle: {}, CirclePlay: {}, CircleSlash2: {}, Frame: {}, MessageCircleWarning: {}, Route: {}, Copy: {}, CopyPlus: {}, Dice5: {}, DraftingCompass: {}, Eye: {},
+  FolderOpen: {}, Group: {}, Lock: {}, Maximize2: {}, Minimize2: {}, Palette: {}, Pencil: {}, Play: {}, Repeat: {}, RotateCcw: {}, SlidersHorizontal: {}, Square: {}, SquareDashed: {}, Trash2: {}, Ungroup: {}, VolumeX: {}, X: {},
 }))
 
 import { coreOccurrencePlanner, dispatchOccurrenceIntention } from '../src/CanvasHost.js'
 
 const schema = (type: string, inputs: string[], outputs: string[]): NodeSchema => ({
   type, displayName: type, category: 'test', source: 'v3', isOutputNode: type === 'Sink',
-  items: [
+  body: [
     ...inputs.map((id) => ({ kind: 'input' as const, id, type: { kind: 'concrete' as const, name: 'IMAGE' }, optional: true })),
     ...outputs.map((id) => ({ kind: 'output' as const, id, type: { kind: 'concrete' as const, name: 'IMAGE' } })),
   ],
@@ -19,17 +21,6 @@ const schema = (type: string, inputs: string[], outputs: string[]): NodeSchema =
 const schemas: Record<string, NodeSchema> = {
   Src: schema('Src', [], ['out']),
   Sink: schema('Sink', ['in', 'other'], []),
-  FamilySink: {
-    ...schema('FamilySink', [], []),
-    items: [{
-      kind: 'input', id: 'items', type: { kind: 'wildcard' }, optional: false,
-      dynamic: {
-        kind: 'autogrow',
-        template: [{ kind: 'input', id: 'item', type: { kind: 'concrete', name: 'IMAGE' }, optional: true }],
-        naming: { kind: 'prefix', prefix: 'item', min: 0, max: 4 },
-      },
-    }],
-  },
 }
 const resolve = (type: string) => schemas[type]
 const owner = (node: string): OccurrenceRef => ({ instancePath: [], node: asNodeId(node) })
@@ -63,10 +54,7 @@ function fixtureDocument(): WorkflowDocument {
           },
         },
         nets: {}, reroutes: {}, nextOrdinal: 2,
-        boundary: {
-          inputs: [],
-          outputs: [{ id: 'feed' as never, binds: binding() }],
-        },
+        boundary: boundaryOf([], [{ id: 'feed' as never, binds: binding() }]),
       },
     },
     view: { graphs: {} },
@@ -82,6 +70,61 @@ const bodyTo = (): OccurrenceLinkEndpoint => ({
 })
 
 describe('production occurrence planner wiring', () => {
+
+  it('connects an entered outer counter through an open inner Repeat wall in one undoable edit', async () => {
+    const integer = { kind: 'concrete', name: 'INT' } as const
+    const int: NodeSchema = { type: 'Int', displayName: 'Int', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: integer, optional: false }, { kind: 'output', id: 'out', type: integer }] }
+    const resolve = (type: string) => type === 'Int' ? int : schemas[type]
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'nested-counter', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: {
+          outer: { id: 'outer', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+        body: { id: 'body', name: 'Outer', nodes: {
+          inner: { id: 'inner', type: '#nested', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+        boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'inner', port: 'result' } }] } },
+        nested: { id: 'nested', name: 'Inner', nodes: { int: { id: 'int', type: 'Int', values: { value: 17 } } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+          boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'int', port: 'out' } }] } },
+      }, occurrenceTopologies: { 'outer.inner': {
+        owner: { instancePath: ['outer'], node: 'inner' }, bodyGraph: 'nested', nextOrdinal: 1,
+        links: { l0: { id: 'l0', from: { kind: 'body', endpoint: { node: '$region', port: 'index' } },
+          to: { kind: 'body', endpoint: { node: 'int', port: 'value' } } } },
+      } }, view: { graphs: { body: { nodes: { inner: { frame: { open: true } } } } } },
+    }).document!
+    const store = new DocumentStore(document, coreCommandRegistry())
+    const scene = buildScene({ document, graphId: 'body', resolve: documentResolver(document, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      occurrence: { owner: owner('outer'), plannerAvailable: true } })
+    const target = scene.nodes.find((node) => node.source?.nodeId === 'int')!
+    const outcome = await dispatchOccurrenceIntention({
+      document, resolver: resolve, scene, prepare: store.prepareDispatch.bind(store),
+      intention: { kind: 'connect', owner: owner('outer'), bodyGraph: asGraphDefId('body'),
+        from: { kind: 'body', endpoint: { node: asNodeId('$region'), port: asPortId('index') } },
+        to: { kind: 'body', endpoint: { node: asNodeId(target.id), port: asPortId('value') } } },
+      planner: coreOccurrencePlanner, dispatch: (invocation) => store.dispatch(invocation), report: () => {},
+    })
+    expect(outcome.ok, JSON.stringify(!outcome.ok ? outcome.diagnostics : undefined)).toBe(true)
+    const result = compile({ document: store.doc, resolve, revision: 1, scope: { kind: 'full' },
+      connection: asConnectionId('test'), schemaHash: 'test', graphFeatures: ['regions'] })
+    expect(result.ok, JSON.stringify(!result.ok ? result.diagnostics : undefined)).toBe(true)
+    if (!result.ok) throw new Error('Nested counter did not compile')
+    expect(result.artifact.dinksterGraph?.nodes.outer).toMatchObject({ region: { body: { nodes: {
+      inner: { region: { inputs: { value: { $link: { node: '$region', output: 'index' } } },
+        body: { nodes: { int: { inputs: { value: { $link: { node: '$region', output: 'value' } } } } } } } },
+    } } } })
+    const connected = store.doc
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs).toEqual(document.graphs)
+    expect(store.doc.view).toEqual(document.view)
+    expect(store.doc.occurrenceTopologies?.[occurrenceKey(owner('outer'))]?.links ?? {}).toEqual({})
+    expect(store.doc.occurrenceTopologies?.['outer.inner']).toEqual(document.occurrenceTopologies?.['outer.inner'])
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(connected)
+  })
 
   it('commits a real occurrence-local connect through the core planner and one undo restores', async () => {
     const store = new DocumentStore(fixtureDocument(), coreCommandRegistry())
@@ -133,152 +176,6 @@ describe('production occurrence planner wiring', () => {
     expect(report).toHaveBeenCalledOnce()
     const codes = report.mock.calls[0]![0].map((diagnostic: { code: string }) => diagnostic.code)
     expect(codes).toEqual(['occurrence.link.planUnavailable'])
-  })
-
-  it('disconnects and compacts an occurrence-owned member in one replayable undo record', async () => {
-    const initial = fixtureDocument()
-    const target = owner('a')
-    const familyBinding = {
-      kind: 'family' as const,
-      node: asNodeId('sink'),
-      port: asPortId('items'),
-    }
-    ;(initial.graphs.root!.nodes.a as any).dynamic = { ingest: { members: ['m0'], seq: 1 } }
-    ;(initial.graphs.root!.nodes.b as any).dynamic = { ingest: { members: ['m0'], seq: 1 } }
-    ;(initial.graphs.body!.nodes.sink as any) = {
-      id: asNodeId('sink'), type: 'FamilySink', values: {},
-    }
-    ;(initial.graphs.body!.nodes as any).staticSink = {
-      id: asNodeId('staticSink'), type: 'Sink', values: {},
-    }
-    ;(initial.graphs.body!.links as any) = {}
-    ;(initial.graphs.body!.boundary as any).inputs = [{ id: 'ingest', binds: familyBinding }]
-    const configured: WorkflowDocument = { ...initial, occurrenceTopologies: {
-      [occurrenceKey(target)]: {
-        owner: target,
-        bodyGraph: asGraphDefId('body'),
-        links: {
-          l0: {
-            id: 'l0' as never,
-            from: { kind: 'body', endpoint: { node: asNodeId('producerOne'), port: asPortId('out') } },
-            to: {
-              kind: 'boundary',
-              occurrence: target,
-              address: { port: asPortId('ingest.item'), members: ['m0' as never] },
-              route: [{ graph: asGraphDefId('body'), boundaryId: 'ingest', binding: familyBinding }],
-            },
-          },
-        },
-        nextOrdinal: 1,
-      },
-    } }
-    const replayInitial = structuredClone(configured)
-    const registry = coreCommandRegistry()
-    const store = new DocumentStore(configured, registry)
-    const dispatched: CommandInvocation[] = []
-    const intention = {
-      kind: 'disconnect' as const, owner: target, bodyGraph: asGraphDefId('body'),
-      link: { kind: 'occurrence' as const, owner: target, linkId: 'l0' as never },
-    }
-    const planned = coreOccurrencePlanner.planOccurrenceLinkMutation(configured, resolve, intention)
-    expect(planned.ok).toBe(true)
-    if (!planned.ok) throw new Error('disconnect planning failed')
-    const outcome = await dispatchOccurrenceIntention({
-      document: store.doc,
-      resolver: resolve,
-      intention,
-      planner: coreOccurrencePlanner,
-      dispatch: (invocation) => {
-        dispatched.push(invocation)
-        return store.dispatch(invocation)
-      },
-      report: () => undefined,
-    })
-
-    expect(outcome.ok, JSON.stringify(!outcome.ok ? outcome.diagnostics : undefined)).toBe(true)
-    expect(dispatched).toEqual([{
-      command: 'batch',
-      params: {
-        invocations: [
-          planned.invocation,
-          { command: 'dynamic.compact', params: { graphId: 'root', nodeId: 'a' } },
-        ],
-      },
-    }])
-    expect(store.doc.occurrenceTopologies!.a!.links).toEqual({})
-    expect(store.doc.graphs.root!.nodes.a!.dynamic).toEqual({ ingest: { seq: 1 } })
-    expect(store.doc.graphs.root!.nodes.b!.dynamic).toEqual({ ingest: { members: ['m0'], seq: 1 } })
-    expect(store.doc.graphs.body!.nodes.sink!.dynamic).toBeUndefined()
-
-    const derived = documentResolver(store.doc, resolve)('#body')
-    expect(derived).toBeDefined()
-    expect(elabInputsOf(elaborateInterface(derived!, store.doc.graphs.root!.nodes.a!))
-      .filter((input) => input.origin.kind === 'member' && input.origin.ghost === true)).toHaveLength(1)
-
-    const reloaded = JSON.parse(JSON.stringify(store.doc)) as WorkflowDocument
-    const compileDoc = (document: WorkflowDocument) => compile({
-      document,
-      revision: 1,
-      resolve,
-      scope: { kind: 'full' },
-      connection: asConnectionId('test'),
-      schemaHash: 'test',
-    })
-    expect(compileDoc(reloaded)).toEqual(compileDoc(store.doc))
-
-    const batch = dispatched[0]!
-    const runReplay = (kind: 'initial' | 'shared-replay') => {
-      const tx = createTransactionBuilder(replayInitial)
-      expect(executeCommand(registry.get('batch')!, replayInitial, batch.params, tx, { kind })).toEqual([])
-      return tx.result().doc
-    }
-    expect(runReplay('shared-replay')).toEqual(runReplay('initial'))
-
-    const rejected = structuredClone(batch) as unknown as { command: string; params: { invocations: CommandInvocation[] } }
-    rejected.params.invocations[1] = { command: 'dynamic.compact', params: { graphId: 'missing', nodeId: 'a' } }
-    for (const kind of ['initial', 'shared-replay'] as const) {
-      const rejectingStore = new DocumentStore(replayInitial, registry, 200, () => undefined, () => ({ kind }))
-      const before = rejectingStore.doc
-      const refusal = rejectingStore.dispatch(rejected as unknown as CommandInvocation)
-      expect(refusal.ok).toBe(false)
-      expect(rejectingStore.doc).toBe(before)
-      expect(rejectingStore.canUndo).toBe(false)
-    }
-
-    const rewireStore = new DocumentStore(replayInitial, registry)
-    const rewireDispatches: CommandInvocation[] = []
-    const rewire = await dispatchOccurrenceIntention({
-      document: rewireStore.doc,
-      resolver: resolve,
-      intention: {
-        kind: 'rewire', owner: target, bodyGraph: asGraphDefId('body'),
-        link: { kind: 'occurrence', owner: target, linkId: 'l0' as never },
-        to: { kind: 'body', endpoint: { node: asNodeId('staticSink'), port: asPortId('in') } },
-      },
-      planner: coreOccurrencePlanner,
-      dispatch: (invocation) => {
-        rewireDispatches.push(invocation)
-        return rewireStore.dispatch(invocation)
-      },
-      report: () => undefined,
-    })
-    expect(rewire.ok).toBe(true)
-    expect((rewireDispatches[0]!.params as any).invocations[1]).toEqual({
-      command: 'dynamic.compact', params: { graphId: 'root', nodeId: 'a' },
-    })
-    expect(rewireStore.doc.graphs.root!.nodes.a!.dynamic).toEqual({ ingest: { seq: 1 } })
-    expect(rewireStore.doc.occurrenceTopologies!.a!.links.l0!.to).toEqual({
-      kind: 'body', endpoint: { node: 'staticSink', port: 'in' },
-    })
-    expect(rewireStore.undo()).toBe(true)
-    expect(rewireStore.doc.graphs.root!.nodes.a!.dynamic).toEqual({ ingest: { members: ['m0'], seq: 1 } })
-
-    expect(store.undo()).toBe(true)
-    expect(store.doc.occurrenceTopologies!.a!.links.l0).toBeDefined()
-    expect(store.doc.graphs.root!.nodes.a!.dynamic).toEqual({ ingest: { members: ['m0'], seq: 1 } })
-    expect(store.redo()).toBe(true)
-    expect(store.doc.occurrenceTopologies!.a!.links).toEqual({})
-    expect(store.doc.graphs.root!.nodes.a!.dynamic).toEqual({ ingest: { seq: 1 } })
   })
 
 })

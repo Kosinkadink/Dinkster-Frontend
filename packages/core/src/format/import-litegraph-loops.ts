@@ -5,13 +5,14 @@ import {
   elaborateInterface,
   elabInputsOf,
   elabOutputsOf,
-  elabKeyOf,
 } from '../schema/elaborate.js'
 import { solveGraphTypes } from '../schema/solve.js'
+import { memberKeyAt } from '../schema/body.js'
 import {
   cardinalityOf,
   inputsOf,
   outputsOf,
+  scopeRowsOf,
   type NodeSchema,
   type TypeExpr,
 } from '../schema/model.js'
@@ -31,12 +32,23 @@ const endpointNode = (endpoint: Mutable): string | undefined =>
 export function convertLitegraphListConsumers(
   document: JsonObject,
   resolve: (type: string) => NodeSchema | undefined,
+  graphId = 'g0',
+  keptNodes: ReadonlySet<string> = new Set(),
 ): void {
   const doc = document as Mutable
-  const graph = doc['graphs']['g0'] as Mutable
+  const graph = doc['graphs'][graphId] as Mutable
   const generated = new Map<string, NodeSchema>()
-  const localResolve = (type: string): NodeSchema | undefined =>
-    generated.get(type) ?? resolve(type)
+  const maps = new Map(Object.values(doc['graphs']).flatMap((definition: any) =>
+    Object.values(definition.nodes).filter((node: any) => node.region?.kind === 'map')
+      .map((node: any) => [node.type, node.region] as const)))
+  const localResolve = (type: string): NodeSchema | undefined => {
+    const known = generated.get(type)
+    if (known !== undefined) return known
+    const body = type.startsWith('#') ? doc['graphs'][type.slice(1)] : undefined
+    const schema = body ? deriveBoundarySchema(body, localResolve, maps.get(type)).schema : resolve(type)
+    if (schema !== undefined && body) generated.set(type, schema)
+    return schema
+  }
   const controls = new Set([
     'StartLoop',
     'EndLoop',
@@ -65,11 +77,14 @@ export function convertLitegraphListConsumers(
   const sourceType = (endpoint: Mutable): TypeExpr | undefined => {
     const traced = traceEndpoint(graph as GraphDef, endpoint as LinkEndpoint)
     if (traced.kind !== 'output') return undefined
-    const key = `${traced.ref.node}/${elabKeyOf(traced.ref)}`
+    const key = `${traced.ref.node}/${traced.ref.port}`
     const cached = sourceTypes.get(key)
     if (cached) return cached
     const source = graph['nodes'][traced.ref.node] as Mutable | undefined
-    const schema = source && localResolve(source['type'])
+    const body = source?.['type']?.startsWith('#') ? doc['graphs'][source['type'].slice(1)] : undefined
+    const schema = source && (body && source['region']
+      ? deriveBoundarySchema(body, localResolve, source['region']).schema
+      : localResolve(source['type']))
     if (!source || !schema || resolving.has(key)) return undefined
     resolving.add(key)
     const projectedInputs = incomingTo(traced.ref.node).flatMap((link) => {
@@ -84,13 +99,13 @@ export function convertLitegraphListConsumers(
         nets: {},
         reroutes: {},
       } as GraphDef,
-      localResolve,
+      (type) => type === source['type'] ? schema : localResolve(type),
       { projectedInputs },
     )
     const type = solved.portTypeOf(
       traced.ref.node,
       'output',
-      elabKeyOf(traced.ref),
+      traced.ref.port,
     )
     resolving.delete(key)
     if (type) sourceTypes.set(key, type)
@@ -104,11 +119,16 @@ export function convertLitegraphListConsumers(
       string,
       Mutable,
     ][]) {
+      if (keptNodes.has(id)) continue
+      // Create List consumes each execution list; the map joins iterations.
+      const concat = localResolve('CreateList')
+      const lists = concat && scopeRowsOf(concat.body).find((row) => row.kind === 'group' && row.id === 'inputs')
+      const firstList = lists?.kind === 'group' && lists.value?.kind === 'input' ? memberKeyAt(lists.keys, 0) : undefined
       if (
         node['type'] === 'EndLoop' &&
         (node['mode'] === undefined || node['mode'] === 'active') &&
         !flattened.has(id) &&
-        localResolve('std.list.concat')
+        firstList !== undefined
       ) {
         const output = incomingTo(id).find(
           (link) => link['to']['port'] === 'output_value',
@@ -123,9 +143,9 @@ export function convertLitegraphListConsumers(
             nodes: {
               body: {
                 id: 'body',
-                type: 'std.list.concat',
+                type: concat!.type,
                 values: {},
-                dynamic: { lists: { members: ['m0'], seq: 1 } },
+                dynamic: { inputs: { members: [firstList], seq: 1 } },
               },
             },
             links: {},
@@ -133,19 +153,18 @@ export function convertLitegraphListConsumers(
             reroutes: {},
             nextOrdinal: 1,
             boundary: {
-              inputs: [
+              body: [
                 {
+                  kind: 'input',
                   id: 'item',
                   binds: {
                     kind: 'port',
                     node: 'body',
-                    port: 'lists.lists',
-                    members: ['m0'],
+                    port: `inputs.${firstList}`,
                   },
                 },
-              ],
-              outputs: [
                 {
+                  kind: 'output',
                   id: 'list',
                   binds: { kind: 'port', node: 'body', port: 'list' },
                 },
@@ -187,8 +206,9 @@ export function convertLitegraphListConsumers(
             doc['view']['graphs'][defId] = {
               nodes: { body: { position: { x: 0, y: 0 } } },
             }
-            doc['view']['graphs']['g0']['nodes'][helperId] = {
-              position: { x: 0, y: 0 },
+            const endPosition = doc['view']['graphs'][graphId]['nodes'][id]?.position
+            doc['view']['graphs'][graphId]['nodes'][helperId] = {
+              position: { x: endPosition?.x ?? 0, y: (endPosition?.y ?? 0) + 400 },
             }
             generated.set(derived.schema.type, derived.schema)
             flattened.add(id)
@@ -220,9 +240,9 @@ export function convertLitegraphListConsumers(
       const elementInputs = new Set(
         incoming
           .filter((link) => {
-            const key = previous ? link['to']['port'] : elabKeyOf(link['to'])
+            const key = link['to']['port']
             const input = inputs.find(
-              (input) => elabKeyOf(input.address) === key,
+              (input) => input.address.port === key,
             )
             return (
               input !== undefined &&
@@ -231,9 +251,7 @@ export function convertLitegraphListConsumers(
               sourceIsList(link['from'])
             )
           })
-          .map((link) =>
-            previous ? (link['to']['port'] as string) : elabKeyOf(link['to']),
-          ),
+          .map((link) => link['to']['port'] as string),
       )
       if (elementInputs.size === 0) continue
       if (
@@ -250,11 +268,11 @@ export function convertLitegraphListConsumers(
         (output) => output.wireable !== false,
       )
       const boundaryKeys = new Set(
-        inputs.map((input) => elabKeyOf(input.address)),
+        inputs.map((input) => input.address.port),
       )
       const outputKeys = new Map(
         outputs.map((output) => {
-          const key = elabKeyOf(output.address)
+          const key = output.address.port
           let exposed = key
           while (boundaryKeys.has(exposed)) exposed = `output.${exposed}`
           boundaryKeys.add(exposed)
@@ -269,20 +287,22 @@ export function convertLitegraphListConsumers(
         nets: {},
         reroutes: {},
         nextOrdinal: 1,
-        boundary: {
-          inputs: inputs.map((input) => ({
-            id: elabKeyOf(input.address),
+        boundary: { body: [
+          ...inputs.map((input) => ({
+            kind: 'input',
+            id: input.address.port,
             binds: { kind: 'port', node: 'body', ...input.address },
             ...(input.spec.widget &&
-            !elementInputs.has(elabKeyOf(input.address))
+            !elementInputs.has(input.address.port)
               ? { promoted: true }
               : {}),
           })),
-          outputs: outputs.map((output) => ({
-            id: outputKeys.get(elabKeyOf(output.address))!,
+          ...outputs.map((output) => ({
+            kind: 'output',
+            id: outputKeys.get(output.address.port)!,
             binds: { kind: 'port', node: 'body', ...output.address },
           })),
-        },
+        ] },
       } as unknown as GraphDef
       const region: RegionContract = {
         kind: 'map',
@@ -290,7 +310,7 @@ export function convertLitegraphListConsumers(
         binding: 'broadcast',
         outputRoles: Object.fromEntries(
           outputs.map((output) => [
-            outputKeys.get(elabKeyOf(output.address))!,
+            outputKeys.get(output.address.port)!,
             { kind: output.spec.type.kind === 'list' ? 'flatten' : 'gather' },
           ]),
         ),
@@ -322,24 +342,21 @@ export function convertLitegraphListConsumers(
                 node: id,
                 port:
                   side === 'from'
-                    ? outputKeys.get(elabKeyOf(link[side]))!
-                    : elabKeyOf(link[side]),
+                    ? outputKeys.get(link[side].port)!
+                    : link[side].port,
               }
         }
         for (const net of Object.values(graph['nets']) as Mutable[]) {
           if (endpointNode(net['source']) === id)
             net['source'] = {
               node: id,
-              port: outputKeys.get(elabKeyOf(net['source']))!,
+              port: outputKeys.get(net['source'].port)!,
             }
           net['sinks'] = net['sinks'].map((sink: Mutable) =>
             endpointNode(sink) === id
               ? {
                   node: id,
-                  port: elabKeyOf({
-                    port: sink['port'],
-                    members: sink['members'],
-                  }),
+                  port: sink['port'],
                 }
               : sink,
           )

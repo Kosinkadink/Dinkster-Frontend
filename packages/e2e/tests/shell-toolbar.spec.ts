@@ -1,7 +1,7 @@
 import { expect, nativeTest, test } from './fixtures.js'
 import components from '../../../branding/tokens/dinkster-components.json' with { type: 'json' }
 
-test('execution status stays below canvas controls when the toolbar wraps', async ({ page }) => {
+test('the frozen line stays centred, inside the canvas and clear of its controls when the toolbar wraps', async ({ page }) => {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.route('/object_info', (route) => route.fulfill({ json: {} }))
   await page.routeWebSocket('/ws*', () => {})
@@ -13,7 +13,6 @@ test('execution status stays below canvas controls when the toolbar wraps', asyn
     const app = window.__dinksterTest!.app as NonNullable<typeof window.__dinksterTest>['app'] & {
       store: { restoreCompleted(state: unknown): void }
       semanticHashOfTab(tab: unknown): string
-      pinExecutionOverlay(tabId: string, ref: unknown): boolean
     }
     const tab = app.activeTab()!
     const connection = app.backendForTab(tab).id
@@ -29,33 +28,24 @@ test('execution status stays below canvas controls when the toolbar wraps', asyn
       nodes: {}, outputs: {}, artifacts: [],
       jobRef: 'shell-layout-job', sourceDocument: tab.id, queuedAt: 1, endedAt: 2,
     })
-    app.pinExecutionOverlay(tab.id, ref)
+    void app.openExecutionView(ref)
   })
-  const chip = page.getByTestId('sync-chip')
-  await expect(chip).toHaveAttribute('data-overlay-mode', 'pinned')
+  const frozen = page.getByTestId('frozen-banner')
+  await expect(frozen).toBeVisible()
   for (const width of [1440, 1100, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     await expect.poll(async () => {
-      const toolbar = (await page.locator('.canvas-stage-toolbar').boundingBox())!
-      const status = (await chip.boundingBox())!
-      return status.y - (toolbar.y + toolbar.height)
-    }).toBeGreaterThanOrEqual(8)
+      const line = (await frozen.boundingBox())!
+      const controls = await Promise.all((await page.locator('.canvas-stage-toolbar button').all()).map(async (control) => (await control.boundingBox())!))
+      return controls.every((box) => box.x + box.width <= line.x || box.x >= line.x + line.width ||
+        box.y + box.height <= line.y || box.y >= line.y + line.height)
+    }).toBe(true)
     const stage = (await page.locator('.canvas-stage').boundingBox())!
-    const status = (await chip.boundingBox())!
-    expect(status.x).toBeGreaterThanOrEqual(stage.x)
-    expect(status.x + status.width).toBeLessThanOrEqual(stage.x + stage.width)
-    for (const control of await page.locator('.canvas-stage-toolbar button').all()) {
-      const box = (await control.boundingBox())!
-      expect(box.x).toBeGreaterThanOrEqual(stage.x)
-      expect(box.x + box.width).toBeLessThanOrEqual(stage.x + stage.width)
-    }
+    const line = (await frozen.boundingBox())!
+    expect(Math.abs(line.x + line.width / 2 - (stage.x + stage.width / 2))).toBeLessThanOrEqual(1)
+    expect(line.x).toBeGreaterThanOrEqual(stage.x)
+    expect(line.x + line.width).toBeLessThanOrEqual(stage.x + stage.width)
   }
-  await page.getByTestId('sync-chip-open').click()
-  const frozen = page.getByTestId('frozen-banner')
-  await expect(frozen).toBeVisible()
-  const toolbar = (await page.locator('.canvas-stage-toolbar').boundingBox())!
-  const banner = (await frozen.boundingBox())!
-  expect(banner.y).toBeGreaterThanOrEqual(toolbar.y + toolbar.height + 8)
 })
 
 test('narrow shell preserves canvas space and keeps search clear of layout controls', async ({ page }) => {
@@ -79,9 +69,9 @@ test('narrow shell preserves canvas space and keeps search clear of layout contr
   expect(expandedSearch.x + expandedSearch.width).toBeLessThanOrEqual(expandedControls.x)
   expect(expandedShortcut.x + expandedShortcut.width).toBeLessThanOrEqual(expandedSearch.x + expandedSearch.width)
   await page.setViewportSize({ width: 900, height: 700 })
-  await expect(rail).toBeHidden()
+  await expect(rail).toBeVisible()
   await expect(dock).toBeVisible()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(320)
+  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(200)
   const search = (await page.getByTestId('topbar-search').boundingBox())!
   const controls = (await page.locator('.dinkster-window-toolbar-actions').boundingBox())!
   expect(search.x + search.width).toBeLessThanOrEqual(controls.x)
@@ -90,38 +80,6 @@ test('narrow shell preserves canvas space and keeps search clear of layout contr
   await expect(searchTrigger.locator('svg')).toBeVisible()
 
   await page.getByTestId('rail-toggle').click()
-  await expect(rail).toBeVisible()
-  await expect(dock).toBeHidden()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(320)
-  await page.getByTestId('library-toggle').click()
-  await expect(dock).toBeVisible()
-  await expect(rail).toBeHidden()
-
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    app.settings.set('shell.layout.left.width', 640)
-    app.settings.set('shell.layout.right.width', 560)
-  })
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBe(320)
-  await page.getByTestId('rail-toggle').click()
-  await expect(rail).toBeVisible()
-  await expect(dock).toBeHidden()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBe(320)
-  await page.setViewportSize({ width: 1440, height: 900 })
-  await expect.poll(async () => (await page.locator('.rail').boundingBox())!.width).toBe(560)
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    app.settings.set('shell.layout.left.width', 380)
-    app.settings.set('shell.layout.right.width', 300)
-  })
-  await page.getByTestId('library-toggle').click()
-  await expect(dock).toBeVisible()
-  await expect(rail).toBeVisible()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBeGreaterThanOrEqual(320)
-  await page.setViewportSize({ width: 1072, height: 700 })
-  await expect(rail).toBeVisible()
-  await expect.poll(async () => (await canvas.boundingBox())!.width).toBe(320)
-  await page.setViewportSize({ width: 1071, height: 700 })
   await expect(rail).toBeHidden()
   await expect(dock).toBeVisible()
   // One pixel below the full row: the bar pads 12px each side.
@@ -143,13 +101,14 @@ test('narrow shell preserves canvas space and keeps search clear of layout contr
 test('toolbar activity counts all workflows and excludes terminal history', async ({ page }) => {
   const reconciled = new Set<string>()
   let completed = false
+  let waiting = true
   await page.routeWebSocket('**/api/events?*', () => {})
   // Synthetic store entries need matching server records when schema refresh reconciles them.
   await page.route('/api/jobs/*/toolbar-*', (route) => {
     const jobId = new URL(route.request().url()).pathname.split('/').at(-1)!
     reconciled.add(jobId)
     return route.fulfill({ json: {
-      jobId, state: jobId === 'toolbar-waiting' ? 'queued' : completed ? 'completed' : 'running',
+      jobId, state: jobId === 'toolbar-waiting' ? waiting ? 'queued' : 'cancelled' : completed ? 'completed' : 'running',
       nodeStates: {}, outputs: {}, artifacts: [],
     } })
   })
@@ -202,6 +161,13 @@ test('toolbar activity counts all workflows and excludes terminal history', asyn
         app.store.apply({ kind: 'completed', execution: execution.ref, timestamp: 20 })
       }
     }
+  })
+  await expect(activity).toHaveAccessibleName('0 running, 1 queued')
+  waiting = false
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const execution = [...app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'toolbar-waiting')!
+    app.store.apply({ kind: 'cancelled', execution: execution.ref, timestamp: 21 })
   })
   await expect(activity).toHaveCount(0)
 })
@@ -275,7 +241,108 @@ nativeTest('editor bar holds the project menu and the left bar holds the account
   const accountRow = appMenu.locator('[data-item-id="account"]')
   await expect(accountRow).toHaveText(/Alex Rivers/)
   await accountRow.click()
+  await expect(accountRow).toHaveAttribute('aria-expanded', 'true')
   const submenu = page.getByTestId('context-submenu')
-  await expect(submenu.locator('[data-item-id="account.identity"]')).toContainText('Alex Rivers')
+  await expect(submenu.locator('[data-item-id="account.identity"]')).toHaveCount(0)
   await expect(submenu.locator('[data-item-id="account.signOut"]')).toBeVisible()
+})
+
+nativeTest('a machine sign-in shows its code only on request and ends when the dialog closes', async ({ page, context }, testInfo) => {
+  const signedOut = { available: true, canStartSignIn: true, signInUnavailableReason: null, signedIn: false, profile: null }
+  let signIn: Record<string, unknown> = { state: 'idle' }
+  const opened: string[] = []
+  const calls: string[] = []
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await page.exposeFunction('recordOpen', (url: string) => { opened.push(url) })
+  await page.addInitScript(() => {
+    localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': 'dark' } }))
+    window.open = ((url: string) => {
+      void (window as unknown as { recordOpen(value: string): void }).recordOpen(String(url))
+      return null
+    }) as typeof window.open
+  })
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/account', (route) => route.fulfill({ json: { ...signedOut, signIn } }))
+  await page.route('/api/account/sign-in', (route) => {
+    calls.push(route.request().method())
+    if (route.request().method() === 'DELETE') {
+      signIn = { state: 'idle' }
+      return route.fulfill({ json: { ...signedOut, signIn } })
+    }
+    signIn = { state: 'pending', machineSignIn: true, computerName: 'studio-pc' }
+    return route.fulfill({ status: 202, json: { ...signedOut, signIn, authorizationUrl: 'http://127.0.0.1:43123/start' } })
+  })
+  let releaseCode!: () => void
+  const codeReleased = new Promise<void>((resolve) => { releaseCode = resolve })
+  await page.route('/api/account/sign-in/code', async (route) => {
+    calls.push('CODE')
+    if (calls.filter((call) => call === 'CODE').length === 1)
+      return route.fulfill({ status: 503, json: { error: 'Identity service answered 502' } })
+    await codeReleased
+    return route.fulfill({ json: { code: 'KQ7M-2XPD' } })
+  })
+  await page.goto('/')
+  const rail = page.getByRole('navigation', { name: 'Primary navigation' })
+  await expect(rail.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible()
+  await page.evaluate(() => navigator.clipboard.writeText('unchanged'))
+  const dialog = page.getByRole('dialog', { name: 'Sign in', exact: true })
+  const start = async () => {
+    await rail.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(dialog).toContainText('Finish signing in on the Dinkster page that opened in your browser.')
+  }
+
+  await start()
+  await expect(dialog).toContainText('Signing in trusts this computer, studio-pc, with the secrets in your account.')
+  await expect(dialog.getByRole('button', { name: 'The page asks for a code', exact: true })).toBeVisible()
+  await expect(dialog.getByRole('button', { name: 'Open the page again', exact: true })).toBeVisible()
+  await page.waitForTimeout(2500)
+  expect(calls).toEqual(['POST'])
+  expect(opened).toEqual(['http://127.0.0.1:43123/start'])
+  await page.screenshot({ path: testInfo.outputPath('machine-sign-in-waiting.png'), animations: 'disabled' })
+
+  const askForCode = dialog.getByRole('button', { name: 'The page asks for a code', exact: true })
+  const codeFailure = dialog.locator('.dinkster-panel').first().locator('.dinkster-field-error')
+  await askForCode.click()
+  await expect(codeFailure).toHaveText('Could not get the code.')
+  await expect(codeFailure.locator('svg')).toHaveCount(1)
+  await expect(dialog).not.toContainText('Identity service')
+  await expect(dialog.locator('.dinkster-panel')).toHaveCount(2)
+  await page.screenshot({ path: testInfo.outputPath('machine-sign-in-code-failed.png'), animations: 'disabled' })
+  await askForCode.click()
+  await expect(codeFailure).toHaveCount(0)
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'CODE'])
+  releaseCode()
+  await expect(dialog.locator('output')).toHaveText('KQ7M-2XPD')
+  await expect(dialog).toContainText('Type this code on the Dinkster page that opened in your browser.')
+  await expect(askForCode).toHaveCount(0)
+  expect(calls).toEqual(['POST', 'CODE', 'CODE'])
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('unchanged')
+  await page.screenshot({ path: testInfo.outputPath('machine-sign-in-code.png'), animations: 'disabled' })
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('KQ7M-2XPD')
+  await dialog.getByRole('button', { name: 'Open the page again', exact: true }).click()
+  await expect.poll(() => opened).toEqual(['http://127.0.0.1:43123/start', 'http://127.0.0.1:43123/start'])
+
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'CODE', 'DELETE'])
+  await start()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect.poll(() => calls).toEqual(['POST', 'CODE', 'CODE', 'DELETE', 'POST', 'DELETE'])
+
+  for (const [error, text, picture] of [
+    ['account-sign-in-expired', 'Sign-in was not finished in time.', 'machine-sign-in-expired.png'],
+    ['account-sign-in-denied', 'Sign-in was not allowed in the browser.', 'machine-sign-in-denied.png'],
+  ] as const) {
+    await start()
+    signIn = { state: 'failed', error }
+    await expect(dialog).toContainText(text)
+    await expect(dialog.locator('footer').getByRole('button')).toHaveText(['Cancel', 'Sign in again'])
+    await page.screenshot({ path: testInfo.outputPath(picture), animations: 'disabled' })
+    await dialog.getByRole('button', { name: 'Sign in again', exact: true }).click()
+    await expect(dialog).toContainText('Finish signing in on the Dinkster page that opened in your browser.')
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+  }
 })

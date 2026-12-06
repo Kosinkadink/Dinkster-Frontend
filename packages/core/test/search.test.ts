@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { nodeSearchFields, rankSearch, scoreMatch, type SearchField } from '../src/search.js'
+import { createNodeSearch } from '../src/node-search.js'
 
 const f = (text: string, weight = 1): SearchField => ({ text, weight })
 
@@ -94,9 +95,67 @@ describe('rankSearch', () => {
     expect(out).toHaveLength(2)
   })
 
+  it('orders palette names by exact, prefix, phrase, all words, some words, then metadata without changing empty queries', () => {
+    const names = [
+      'Load Checkpoint Image Only (img2vid model)', 'Load Image (from Outputs)',
+      'Load Image (as Mask)', 'Reload Image', 'Image Load', 'Load Image',
+      'Load SAM3D Body Model', 'Load CLIP (Dual)', 'Zeta', 'Beta', 'Unrelated',
+    ]
+    const nodes = names.map((displayName) => ({
+      displayName, type: displayName, category: 'load image',
+    }))
+    nodes[nodes.length - 1] = { displayName: 'Unrelated', type: 'Unrelated', category: 'other' }
+    const options = { nameOf: (node: typeof nodes[number]) => node.displayName }
+    expect(rankSearch('  lOaD iMaGe  ', nodes, nodeSearchFields, options).map((node) => node.displayName)).toEqual([
+      'Load Image', 'Load Image (as Mask)', 'Load Image (from Outputs)', 'Reload Image',
+      'Image Load', 'Load Checkpoint Image Only (img2vid model)',
+      'Load CLIP (Dual)', 'Load SAM3D Body Model', 'Beta', 'Zeta',
+    ])
+    expect(rankSearch('load image', nodes, nodeSearchFields, { ...options, limit: 1 })).toEqual([nodes[5]])
+    expect(rankSearch('  ', nodes, nodeSearchFields, options)).toEqual(nodes)
+    const upscale = [
+      'KSampler', 'Save Image', 'VAE Decode', 'Load Image', 'Load SAM3D Body Model',
+      'Load Checkpoint Image Only (img2vid model)', 'Load Latent Upscale Model', 'Load Upscale Model',
+      'Load CLIP (Dual)',
+    ].map((displayName) => ({
+      displayName, type: displayName, category: 'load upscale model',
+    }))
+    expect(rankSearch('Load Upscale Model', upscale, nodeSearchFields, options).map((node) => node.displayName)).toEqual([
+      'Load Upscale Model', 'Load Latent Upscale Model', 'Load SAM3D Body Model',
+      'Load Checkpoint Image Only (img2vid model)', 'Load Image', 'Load CLIP (Dual)',
+      'KSampler', 'Save Image', 'VAE Decode',
+    ])
+  })
+
 })
 
 describe('node search terms', () => {
+  it('finds mistyped and reordered node names without losing exact priority or eligibility', () => {
+    const nodes = [
+      { displayName: 'Load Image (Mask)', type: 'mask', category: 'image' },
+      { displayName: 'Load Image', type: 'image', category: 'image' },
+      { displayName: 'KSampler', type: 'sampler', category: 'sampling' },
+      { displayName: 'VAE Decode', type: 'decode', category: 'latent' },
+      { displayName: 'Upscale Image', type: 'upscale', category: 'image' },
+      { displayName: 'Unrelated', type: 'other', category: 'other', searchTerms: ['load image'] },
+      { displayName: 'Load GLIGEN Model', type: 'gligen', category: 'model' },
+    ]
+    const search = createNodeSearch(nodes, nodeSearchFields, (node) => node.displayName)
+    for (const query of ['load iamge', 'load imge', 'load immage', 'load imafe', 'image load', 'lo im', 'load image']) {
+      expect(search(query).slice(0, 2).map((node) => node.type), query).toEqual(['image', 'mask'])
+    }
+    expect(search('ksmapler')[0]?.type).toBe('sampler')
+    expect(search('vae dec')[0]?.type).toBe('decode')
+    expect(search('upscal')[0]?.type).toBe('upscale')
+    expect(search('kslr')).toEqual([])
+    expect(search('load banana')).toEqual([])
+    expect(search('load imge').some((node) => node.type === 'gligen')).toBe(false)
+    expect(search('load-image')).toEqual([])
+    expect(search('(').map((node) => node.type)).toEqual(['mask'])
+    expect(search('load image', { filter: (node) => node.type !== 'image', limit: 1 })).toEqual([nodes[0]])
+    expect(search('')).toEqual(nodes)
+  })
+
   it('finds a node by a search term but ranks an exact display name above it', () => {
     const nodes = [
       { displayName: 'CheckpointLoaderSimple', type: 'test.direct', category: 'test' },

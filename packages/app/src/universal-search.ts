@@ -1,20 +1,36 @@
-import { decodeSearchHostAction, nodeSearchFields, rankSearch, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
-import type { AppState } from './app-state.js'
+import { createNodeSearch, decodeSearchHostAction, nodeSearchFields, scoreMatch, searchVisibilityOf, sha256Hex, t, type NodeSchema, type PackInfo, type SearchAction, type SearchProvider, type SearchResult } from '@dinkster/core'
+import { LIBRARY_SCOPE, WORKFLOW_LABEL, type AppState } from './app-state.js'
 import { RemoteNodeCatalog, type CatalogNode } from './node-catalog.js'
-import { placementSchemaKey } from './palette-node-preview.js'
+import { activeProjectId } from './projects.js'
+import { palettePreviewSchema, placementSchemaKey } from './palette-node-preview.js'
 import type { SettingsRegistry } from './settings.js'
-import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions } from './settings-search.js'
+import { buildSettingsSearchIndex, querySettingsIndex, searchableSettingsDefinitions, settingsCategoryLabel } from './settings-search.js'
+import { createRoot } from 'solid-js'
+import { createPageLoad, retainedPageRead, retainedPageValue } from '@dinkster/ui'
 
 export const SEARCH_RECENTS_SETTING = 'search.recentActivations'
 const fields = (title: string, detail = '', keywords: readonly string[] = []) => [
   { text: title, weight: 3 }, { text: detail, weight: 1 }, ...keywords.map((text) => ({ text, weight: 1 })),
 ]
-const catalogNodeKey = (entry: CatalogNode): string => sha256Hex(JSON.stringify([
-  entry.pack.name, entry.pack.version, entry.pack.digest, placementSchemaKey(entry.schema),
-]))
+const catalogKeys = new WeakMap<NodeSchema, { readonly pack: string; readonly key: string }>()
+export const catalogNodeKey = (entry: CatalogNode): string => {
+  const pack = JSON.stringify([entry.pack.name, entry.pack.version, entry.pack.digest])
+  const cached = catalogKeys.get(entry.schema)
+  if (cached?.pack === pack) return cached.key
+  const key = sha256Hex(JSON.stringify([
+    entry.pack.name, entry.pack.version, entry.pack.digest, placementSchemaKey(entry.schema),
+  ]))
+  catalogKeys.set(entry.schema, { pack, key })
+  return key
+}
 const result = (q: string, id: string, title: string, detail: string | undefined, action: SearchAction, keywords: readonly string[] = []): SearchResult | undefined => {
   const score = scoreMatch(q, fields(title, detail, keywords))
   return score === undefined ? undefined : { id, title, ...(detail !== undefined ? { detail } : {}), score, action, keywords }
+}
+
+/** A category path as the search shows where a thing lives: "dev/image" reads "dev / image". */
+export function searchPlace(category: string): string {
+  return category.split('/').map((part) => part.trim()).filter(Boolean).join(' / ')
 }
 
 /** Secondary context for node rows; canonical identity is added only when a display name collides. */
@@ -36,31 +52,63 @@ export function recordSearchRecent(settings: SettingsRegistry, key: string): voi
 }
 
 export function registerCoreSearchProviders(app: AppState): readonly (() => void)[] {
+  let indexedSchemas: readonly NodeSchema[] = []
+  let indexedPacks: ReadonlyMap<string, PackInfo> | undefined
+  let nodeSearch = createNodeSearch<NodeSchema>([], nodeSearchFields, (schema) => schema.displayName)
+  const workflowRead = (q: string) => {
+    const backend = app.libraryBackend()
+    if (backend === undefined || q.trim() === '') return undefined
+    const project = activeProjectId()
+    return retainedPageRead(backend.connection, JSON.stringify(['workflow-search', backend.id, project, backend.connection.principalGeneration.get(), q]), async (): Promise<readonly SearchResult[]> => {
+      const page = await backend.connection.listLibrary({ scope: LIBRARY_SCOPE, project, query: q, label: WORKFLOW_LABEL, limit: 20 })
+      // The engine ranks the query; keep its order.
+      return page.records.map((record, index) => ({
+        id: record.id, title: record.name,
+        ...(record.folder === undefined ? {} : { detail: record.folder }),
+        score: page.records.length - index,
+        action: { kind: 'host' as const, action: 'workflow.open' as const, params: { id: record.id, backendId: backend.id } },
+      }))
+    })
+  }
   const providers: SearchProvider[] = [
     { id: 'core.commands', label: 'Commands', prefix: '>', priority: 40, query: (q) => app.commands.list().flatMap((command) => {
       const match = result(q, command.id, command.label, app.keybindings.combo(command.id), { kind: 'host', action: 'command.run', params: { id: command.id } })
       return match ? [match] : []
     }) },
     { id: 'core.settings', label: 'Settings', prefix: '#', priority: 30, query: (q) => querySettingsIndex(buildSettingsSearchIndex(searchableSettingsDefinitions(app.settings.list()), (d) => app.settings.categoryOf(d), app.commands.list()), q).flatMap((group) => group.matches.map((match) => ({
-      id: match.id, title: match.name, detail: group.category, score: match.score,
+      id: match.id, title: match.name, detail: settingsCategoryLabel(group.category, (key) => t(key)), score: match.score,
       action: { kind: 'host' as const, action: 'settings.open', params: { category: match.action.category, id: match.action.id } },
     }))) },
-    { id: 'core.nodes', label: 'Nodes', prefix: '@', priority: 20, query: (q) => {
+    { id: 'core.nodes', label: 'Nodes', prefix: '@', priority: 60, query: (q) => {
       const tab = app.activeTab()
-      const registry = tab && tab.execution === undefined && app.canvasBridge.get() ? app.registryForTab(tab) : undefined
+      const registry = tab && tab.execution === undefined && app.canvasBridge.get() ? app.registryForTab(tab) ?? app.keptRegistryForTab(tab) : undefined
       const external = tab === undefined || tab.execution !== undefined || !app.canvasBridge.get() ? [] : app.searchCatalog.get().filter((entry) =>
         !registry?.schemas.has(entry.schema.type) && !registry?.packs?.has(entry.pack.name))
       const externalByType = new Map(external.map((entry) => [entry.schema.type, entry]))
       const schemas = [...(registry?.schemas.values() ?? []), ...[...externalByType.values()].map((entry) => entry.schema)].filter((schema) => searchVisibilityOf(schema) === 'normal')
       const duplicateNames = duplicateNodeNames(schemas)
       const backendId = tab === undefined ? '' : app.backendForTab(tab).id
-      return rankSearch(q, schemas, nodeSearchFields).map((schema) => {
+      if (indexedPacks !== registry?.packs || schemas.length !== indexedSchemas.length ||
+        schemas.some((schema, index) => schema !== indexedSchemas[index])) {
+        indexedSchemas = schemas
+        indexedPacks = registry?.packs
+        nodeSearch = createNodeSearch(schemas, (schema) => {
+          const pack = externalByType.get(schema.type)?.pack.displayName ??
+            (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)
+          return [...nodeSearchFields(schema), ...(pack === undefined ? [] : [{ text: pack, weight: 1 }])]
+        }, (schema) => schema.displayName)
+      }
+      const matches = nodeSearch(q)
+      return matches.map((schema, index) => {
         const entry = externalByType.get(schema.type)
         return {
-        id: schema.type, title: schema.displayName, detail: entry === undefined ? nodeSearchDetail(schema, duplicateNames, registry?.packs)
-          : `${entry.pack.displayName} - ${t('search.notInstalled')} - ${schema.category}`,
-        score: scoreMatch(q, nodeSearchFields(schema)) ?? 0,
-        preview: { version: 1 as const, title: schema.displayName, ...(schema.description === undefined ? {} : { description: schema.description }) },
+        id: schema.type, title: schema.displayName, detail: entry === undefined ? searchPlace(nodeSearchDetail(schema, duplicateNames, registry?.packs))
+          : t('search.notInstalled'),
+        score: q.trim() === '' ? 0 : matches.length - index,
+        preview: { version: 1 as const, title: schema.displayName, ...(schema.description === undefined ? {} : { description: schema.description }), fields: [{
+          label: 'Where',
+          value: [searchPlace(schema.category), entry?.pack.displayName ?? (schema.pack === undefined ? undefined : registry?.packs?.get(schema.pack)?.displayName ?? schema.pack)].filter((part) => part !== undefined && part !== '').join(' - '),
+        }].filter((field) => field.value !== '') },
         action: { kind: 'host' as const, action: entry === undefined ? 'node.armPlacement' as const : 'node.previewInstall' as const, params: {
           type: schema.type,
           schemaKey: entry === undefined ? placementSchemaKey(schema) : catalogNodeKey(entry),
@@ -68,16 +116,50 @@ export function registerCoreSearchProviders(app: AppState): readonly (() => void
         } },
       }})
     } },
+    { id: 'core.blueprints', label: 'Blueprints', priority: 55, query: (q) => {
+      const tab = app.activeTab()
+      const bridge = tab && tab.execution === undefined ? app.canvasBridge.get() : undefined
+      if (tab === undefined || bridge?.blueprintEntries === undefined) return []
+      const backendId = app.backendForTab(tab).id
+      return bridge.blueprintEntries().flatMap((entry) => {
+        const match = result(q, entry.type, entry.name, t('search.blueprint'), {
+          kind: 'host', action: 'blueprint.armPlacement', params: { type: entry.type, backendId },
+        }, entry.fields.map((field) => field.text))
+        return match === undefined ? [] : [{ ...match, preview: {
+          version: 1 as const,
+          title: entry.name,
+          ...(entry.description === undefined ? {} : { description: entry.description }),
+          fields: [{ label: 'Where', value: `${t('search.blueprint')} - ${entry.pack ?? entry.category}` }],
+        } }]
+      })
+    } },
+    { id: 'core.workflows', label: 'Workflows', priority: 20, async: true,
+      cached: (q) => { const read = workflowRead(q); return read === undefined ? undefined : retainedPageValue(read) },
+      query: (q, context) => {
+        const read = workflowRead(q)
+        if (read === undefined || context.signal.aborted) return []
+        return createRoot((dispose) => {
+          const page = createPageLoad<readonly SearchResult[]>()
+          context.signal.addEventListener('abort', dispose, { once: true })
+          return page.load(read, { loading: false }).then(() => {
+            if (page.error()) throw page.error()
+            return page.value() ?? []
+          }).finally(() => { context.signal.removeEventListener('abort', dispose); dispose() })
+        })
+      },
+    },
     { id: 'core.tabs', label: 'Tabs', prefix: '~', priority: 10, query: (q) => app.tabs.get().flatMap((tab) => {
-      const match = result(q, tab.id, tab.title, 'Open tab', { kind: 'host', action: 'tab.activate', params: { id: tab.id } })
+      const match = result(q, tab.id, tab.title, app.isTabDirty(tab.id) ? t('search.edited') : undefined, { kind: 'host', action: 'tab.activate', params: { id: tab.id } })
       return match ? [match] : []
     }) },
   ]
   const disposers = providers.map((provider) => app.searchRegistry.register(provider))
-  const nodesProvider = providers.find((provider) => provider.id === 'core.nodes')!
-  let unregisterNodes = disposers[2]!
-  disposers[2] = () => unregisterNodes()
+  const nodesAt = providers.findIndex((provider) => provider.id === 'core.nodes')
+  const nodesProvider = providers[nodesAt]!
+  let unregisterNodes = disposers[nodesAt]!
+  disposers[nodesAt] = () => unregisterNodes()
   disposers.push(app.searchCatalog.subscribe(() => {
+    indexedSchemas = []
     const finish = app.searchRegistry.beginBatch()
     unregisterNodes()
     unregisterNodes = app.searchRegistry.register(nodesProvider)
@@ -98,7 +180,7 @@ export function bindSearchCatalog(app: AppState): () => void {
       app.searchCatalog.set(catalog.cached())
     }
     const current = catalog!
-    if (!app.searchOpen.get()) return
+    if (!app.searchOpen.get() && !revalidate) return
     void current.refresh().then((nodes) => {
       if (!disposed && catalog === current) app.searchCatalog.set(nodes)
     })
@@ -106,15 +188,21 @@ export function bindSearchCatalog(app: AppState): () => void {
   refresh()
   const stop = app.settings.changed.subscribe(() => refresh())
   const stopOpen = app.searchOpen.subscribe((open) => { if (open) refresh(true) })
-  return () => { disposed = true; stop(); stopOpen() }
+  const stopRequest = app.searchCatalogRequests.subscribe(() => refresh(true))
+  return () => { disposed = true; stop(); stopOpen(); stopRequest() }
 }
 
 export function searchNodeSchema(app: AppState, action: SearchAction): NodeSchema | undefined {
   const decoded = decodeSearchHostAction(action)
-  if (decoded === undefined || (decoded.action !== 'node.armPlacement' && decoded.action !== 'node.previewInstall')) return undefined
+  if (decoded === undefined || (decoded.action !== 'node.armPlacement' && decoded.action !== 'node.previewInstall' && decoded.action !== 'blueprint.armPlacement')) return undefined
   const tab = app.activeTab()
   if (tab === undefined || tab.execution !== undefined || app.backendForTab(tab).id !== decoded.params.backendId) return undefined
-  const installed = app.registryForTab(tab)?.resolve(decoded.params.type)
+  if (decoded.action === 'blueprint.armPlacement') {
+    const entry = app.canvasBridge.get()?.blueprintEntries?.().find((item) => item.type === decoded.params.type)
+    if (entry === undefined) return undefined
+    return palettePreviewSchema(entry)
+  }
+  const installed = (app.registryForTab(tab) ?? app.keptRegistryForTab(tab))?.resolve(decoded.params.type)
   if (decoded.action === 'node.armPlacement') return installed !== undefined && placementSchemaKey(installed) === decoded.params.schemaKey ? installed : undefined
   if (installed !== undefined) return undefined
   const entry = app.searchCatalog.get().find((entry) => entry.schema.type === decoded.params.type)
@@ -147,8 +235,7 @@ export function runSearchAction(app: AppState, action: SearchAction): boolean | 
     return true
   }
   else if (decoded.action === 'settings.open') {
-    app.settingsOpenRequest.set({ category: decoded.params.category, id: decoded.params.id ?? '' })
-    app.modalPanel.set('settings')
+    app.openSettings({ category: decoded.params.category, id: decoded.params.id ?? '' })
     return true
   }
   else if (decoded.action === 'tab.activate') {
@@ -162,6 +249,12 @@ export function runSearchAction(app: AppState, action: SearchAction): boolean | 
       schemaKey: decoded.params.schemaKey,
       backendId: decoded.params.backendId,
     }) ?? false
+  }
+  else if (decoded.action === 'blueprint.armPlacement') {
+    return app.canvasBridge.get()?.armBlueprintPlacement?.(decoded.params.type, decoded.params.backendId) ?? false
+  }
+  else if (decoded.action === 'workflow.open') {
+    return app.openFromLibrary(decoded.params.id, decoded.params.backendId)
   }
   else if (decoded.action === 'node.previewInstall') {
     const schema = searchNodeSchema(app, decoded)

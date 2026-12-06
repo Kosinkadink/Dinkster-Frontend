@@ -1,7 +1,11 @@
+import { ProductScrollbar } from '@dinkster/ui'
 import { colorKind, hexToHsv, hsvToHex, intKind, integerColorHex } from '@dinkster/widgets'
-import { Check, X } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import X from 'lucide-solid/icons/x'
 import { createSignal, onCleanup, type Component } from 'solid-js'
 import { Icon } from '../Icon.js'
+import { ProductButton } from '../ProductControls.js'
+import { InRowColorImplementation } from './InRowColorEditor.js'
 import { ProductActionFooter, ProductField, productFieldIds } from '../ProductForm.js'
 import {
   WidgetEditorController,
@@ -75,15 +79,16 @@ const ColorImplementation: Component<WidgetEditorImplementationProps> = (props) 
     <div class="color-saturation-value" data-testid="color-saturation-value" data-editor-interactive style={{ 'background-color': `hsl(${hue()} 100% 50%)` }} onPointerDown={pickSaturationValue} onPointerMove={pickSaturationValue} />
     <div class="color-hue" data-testid="color-hue" data-editor-interactive onPointerDown={pickHue} onPointerMove={pickHue} />
     <ProductField controlId="color-editor-value" label="Color value" layout="compact" class="color-value-field" message={error()} messageTestId="color-error" invalid={error() !== undefined}>
-      <input id="color-editor-value" data-testid="color-text" aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} value={text()} ref={(el) => queueMicrotask(() => { el.focus(); el.select() })} onInput={(event) => { setText(event.currentTarget.value); setError(undefined) }} onKeyDown={(event) => { if (event.key === 'Enter') { if (event.isComposing) return; event.preventDefault(); commit() } }} />
+      <input id="color-editor-value" spellcheck={false} data-testid="color-text" aria-labelledby={fieldIds.label} aria-describedby={error() === undefined ? undefined : fieldIds.message} aria-invalid={error() === undefined ? undefined : 'true'} value={text()} ref={(el) => queueMicrotask(() => { el.focus(); el.select() })} onInput={(event) => { setText(event.currentTarget.value); setError(undefined) }} onKeyDown={(event) => { if (event.key === 'Enter') { if (event.isComposing) return; event.preventDefault(); commit() } }} />
     </ProductField>
     <ProductActionFooter class="color-editor-footer">
-      <button type="button" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</button>
-      <button type="button" class="primary" onPointerDown={(event) => event.preventDefault()} onClick={commit}><Icon icon={Check} /> Commit</button>
+      <ProductButton size="compact" onPointerDown={(event) => event.preventDefault()} onClick={props.close}><Icon icon={X} /> Cancel</ProductButton>
+      <ProductButton size="compact" variant="accent" onPointerDown={(event) => event.preventDefault()} onClick={commit}><Icon icon={Check} /> Commit</ProductButton>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 
 export const ColorWidgetEditor: Component<WidgetEditorProps> = (props) => (
-  <WidgetEditorController {...props} implementation={ColorImplementation} />
+  <WidgetEditorController {...props} implementation={props.ed.inRow === undefined ? ColorImplementation : InRowColorImplementation} />
 )

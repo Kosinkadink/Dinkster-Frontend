@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '../../e2e/visual.js'
 import axe from 'axe-core'
 import type { AccountModel } from '../src/account.js'
+import type { AuthorizationConfig } from '../src/authorization.js'
 
 const profile: AccountModel = {
   screen: {
@@ -60,7 +61,7 @@ async function open(
     window.actions = [];
     window.view = accountView({root:document.getElementById('root'), config:{providers:['github','google']},
       onAction: async control => { window.actions.push(control.text); await new Promise(resolve => { window.finish = resolve }); },
-      onNavigate: id => { window.navigated = id; window.model.state.loading = true; window.model.screen.id = id; window.model.screen.nav = 'api-keys'; window.view.render(window.model); },
+      onNavigate: id => { window.navigated = id; window.model.screen.id = id; window.model.screen.nav = 'api-keys'; window.view.load(window.model, () => new Promise(resolve => { window.finishRead = () => resolve(window.model); })); },
       onChange: (id, value) => { window.changed = {id, value}; }
     }); window.view.render(window.model);
   </script></body></html>`,
@@ -69,6 +70,275 @@ async function open(
   await page.goto('/fixture')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
+
+test('administration waits for answers and retains controls while refreshing', async ({ page }, testInfo) => {
+  await page.clock.install()
+  await page.clock.pauseAt(new Date())
+  await page.route('**/admin-fixture', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Administration test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">
+      import { adminView } from '/admin.js';
+      window.reads = []; window.frames = [];
+      function frame() {
+        const answer = document.querySelector('.dinkster-page-load-answer');
+        if (answer) window.frames.push(answer.textContent);
+        requestAnimationFrame(frame);
+      } requestAnimationFrame(frame);
+      window.dispose = adminView({root:document.getElementById('root'), request:path => new Promise((resolve,reject) => window.reads.push({path,resolve,reject}))});
+    </script></body></html>`,
+  }))
+  await page.goto('/admin-fixture')
+  await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible()
+  await expect(page.getByText('QA environment - test accounts and data. Not production.')).toBeVisible()
+  await expect(page.getByText('No accounts yet')).toHaveCount(0)
+  await page.clock.runFor(199)
+  await expect(page.getByRole('status').filter({ hasText: 'Loading accounts' })).toHaveCount(0)
+  await page.clock.runFor(1)
+  await expect(page.getByText('Loading accounts...', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('administration-loading.png') })
+  const account = {
+    id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
+    admin: false, real_partner_access: true, daily_limit_mode: 'default', daily_limit_usd: null,
+  }
+  await page.evaluate((account) => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[0]!.resolve([account])
+  }, account)
+  await page.clock.runFor(300)
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  await page.clock.runFor(32)
+  const frames = await page.evaluate(() => (window as unknown as { frames: string[] }).frames)
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toHaveLength(1)
+  expect(frames[0]).toContain('Alice')
+  expect(frames[0]).not.toContain('No accounts yet')
+  await page.screenshot({ path: testInfo.outputPath('administration-ready.png') })
+
+  const search = page.getByRole('searchbox', { name: 'Search accounts' })
+  const input = await search.elementHandle()
+  await search.fill('Bob')
+  const clear = page.getByRole('button', { name: 'Clear account search', exact: true })
+  await clear.hover()
+  await page.clock.runFor(500)
+  await expect(page.getByRole('tooltip')).toHaveText('Clear account search')
+  await page.mouse.move(0, 0)
+  await page.clock.runFor(300)
+  await search.focus()
+  await page.keyboard.press('Tab')
+  await expect(clear).toBeFocused()
+  await expect(page.getByRole('tooltip')).toHaveText('Clear account search')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await page.clock.runFor(1000)
+  await expect(search).toHaveValue('Bob')
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { path: string; resolve(value: unknown): void }[] }
+    if (!state.reads[1]!.path.includes('search=Bob')) throw new Error('Search query was not sent')
+    state.reads[1]!.resolve([])
+  })
+  await expect(page.getByText('No matching accounts')).toBeVisible()
+  await expect(page.getByText('Alice', { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-empty.png') })
+  expect(await input!.evaluate((node) => node === document.querySelector('input[type="search"]'))).toBe(true)
+  await search.fill('')
+  await expect(page.getByText('No matching accounts')).toBeVisible()
+  await expect(page.getByText('No accounts yet')).toHaveCount(0)
+
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click()
+  await expect(page.getByText('No invitations yet')).toHaveCount(0)
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void; reject(reason: unknown): void }[] }
+    state.reads[3]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+    state.reads[2]!.resolve([{ email: 'stale@example.test', real_partner_access: true }])
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load settings')
+  await expect(page.getByText('stale@example.test')).toHaveCount(0)
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-failure.png') })
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[4]!.resolve({ default_daily_limit_usd: '3.25', daily_total_limit_usd: '81.50', monthly_total_limit_usd: null })
+  })
+  await expect(page.getByRole('textbox', { name: 'Default daily limit per account (USD)' })).toHaveValue('3.25')
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toBeEnabled()
+  await page.clock.runFor(1000)
+  await page.screenshot({ path: testInfo.outputPath('administration-settings.png') })
+  await page.getByRole('textbox', { name: 'QA-wide daily total (USD)' }).fill('91.75')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: 'Undo changes', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: 'QA-wide daily total (USD)' })).toHaveValue('81.50')
+  await expect(page.getByRole('button', { name: 'Save', exact: true })).toHaveCount(0)
+  await page.getByRole('link', { name: 'History', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[5]!.reject(Object.assign(new Error('Forbidden'), { status: 403 }))
+  })
+  await expect(page.getByRole('alert')).toHaveText('You do not have access to administration')
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  await expect(page.getByText('No changes yet')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('administration-refusal.png') })
+
+  await page.addInitScript(() => {
+    const releases: (() => void)[] = []
+    document.fonts.load = () => new Promise<FontFace[]>((resolve) => releases.push(() => resolve([])))
+    ;(window as unknown as { releaseFonts(): void }).releaseFonts = () => releases.forEach((release) => release())
+  })
+  await page.goto('/admin-fixture')
+  const shell = page.locator('.dinkster-shell')
+  await expect(shell).toHaveCSS('opacity', '0')
+  await page.clock.runFor(199)
+  await expect(shell).toHaveCSS('opacity', '0')
+  await page.clock.runFor(1)
+  await expect(shell).toHaveCSS('opacity', '1')
+  await expect(page.getByRole('img', { name: 'Dinkster', exact: true })).toBeVisible()
+
+  await page.goto('/admin-fixture')
+  await expect(shell).toHaveCSS('opacity', '0')
+  await page.evaluate(() => (window as unknown as { releaseFonts(): void }).releaseFonts())
+  await expect(shell).toHaveCSS('opacity', '1')
+})
+
+test('administration only offers paging to existing account rows', async ({ page }) => {
+  await page.route('**/paging-fixture', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html><head><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site"><div id="root"></div><script type="module">
+      import { adminView } from '/admin.js';
+      window.count = 50;
+      adminView({root:document.getElementById('root'), request:async path => {
+        const query = new URL(path, location.origin).searchParams;
+        const offset = Number(query.get('offset'));
+        const rows = Array.from({length:window.count}, (_,i) => ({id:String(i),kind:'user',name:'Account '+i,email:null,admin:false,real_partner_access:false,daily_limit_mode:'default',daily_limit_usd:null})).slice(offset, offset+Number(query.get('limit')));
+        if (window.hold) return new Promise(resolve => window.release = () => resolve(rows));
+        return rows;
+      }});
+    </script></body></html>`,
+  }))
+  await page.goto('/paging-fixture')
+  const previous = page.getByRole('button', { name: 'Previous', exact: true })
+  const next = page.getByRole('button', { name: 'Next', exact: true })
+  await expect(page.getByText('Account 49', { exact: true })).toBeVisible()
+  await expect(previous).toHaveCount(0)
+  await expect(next).toHaveCount(0)
+  await page.evaluate(() => { (window as unknown as {count:number}).count = 101 })
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(next).toBeVisible()
+  await expect(page.getByText('Account 50', { exact: true })).toHaveCount(0)
+  await page.evaluate(() => { (window as unknown as {hold:boolean}).hold = true })
+  await next.click()
+  await expect(previous).toHaveCount(0)
+  await expect(page.getByText('Account 49', { exact: true })).toBeVisible()
+  await page.evaluate(() => {
+    const state = window as unknown as {hold:boolean;release():void}
+    state.hold = false
+    state.release()
+  })
+  await expect(page.getByText('Account 50', { exact: true })).toBeVisible()
+  await expect(previous).toBeVisible()
+  await expect(next).toBeVisible()
+  await next.click()
+  await expect(page.getByText('Account 100', { exact: true })).toBeVisible()
+  await expect(next).toHaveCount(0)
+  await previous.click()
+  await expect(page.getByText('Account 50', { exact: true })).toBeVisible()
+})
+
+test('administration draws search and New invitation before lists answer and keeps them in place', async ({ page }) => {
+  await page.route('**/admin-controls-fixture', (route) => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Administration controls</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">
+      import { adminView } from '/admin.js';
+      window.reads = [];
+      window.dispose = adminView({root:document.getElementById('root'), request:path => new Promise((resolve,reject) => window.reads.push({path,resolve,reject}))});
+    </script></body></html>`,
+  }))
+  await page.goto('/admin-controls-fixture')
+
+  const searchBox = page.getByRole('searchbox', { name: 'Search accounts' })
+  const searchButton = page.getByRole('button', { name: 'Search', exact: true })
+  await expect(searchBox).toBeVisible()
+  await expect(searchBox).toBeDisabled()
+  await expect(searchButton).toBeVisible()
+  await expect(searchButton).toBeDisabled()
+  const pendingSearchRect = await searchBox.boundingBox()
+
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[0]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load accounts')
+  await expect(searchBox).toBeVisible()
+  await expect(searchBox).toBeDisabled()
+  await expect(searchButton).toBeDisabled()
+  expect(await searchBox.boundingBox()).toEqual(pendingSearchRect)
+
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[1]!.resolve([{
+      id: 'alice', kind: 'user', name: 'Alice', email: 'alice@example.test',
+      admin: false, real_partner_access: true, daily_limit_mode: 'default', daily_limit_usd: null,
+    }])
+  })
+  await expect(page.getByText('Alice', { exact: true })).toBeVisible()
+  await expect(searchBox).toBeEnabled()
+  await expect(searchButton).toBeEnabled()
+  expect(await searchBox.boundingBox()).toEqual(pendingSearchRect)
+
+  await page.getByRole('link', { name: 'Invitations', exact: true }).click()
+  const newInvitation = page.getByRole('button', { name: 'New invitation', exact: true })
+  await expect(newInvitation).toBeVisible()
+  await expect(newInvitation).toBeDisabled()
+  const pendingInviteRect = await newInvitation.boundingBox()
+  await expect(page.getByRole('textbox', { name: 'Email' })).toHaveCount(0)
+
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { reject(reason: unknown): void }[] }
+    state.reads[2]!.reject(Object.assign(new Error('Unavailable'), { status: 503 }))
+  })
+  await expect(page.getByRole('alert')).toContainText('Could not load invitations')
+  await expect(newInvitation).toBeVisible()
+  await expect(newInvitation).toBeDisabled()
+  expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
+
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.evaluate(() => {
+    const state = window as unknown as { reads: { resolve(value: unknown): void }[] }
+    state.reads[3]!.resolve([{ email: 'guest@example.test', real_partner_access: false }])
+  })
+  await expect(page.getByText('guest@example.test', { exact: true })).toBeVisible()
+  await expect(newInvitation).toBeEnabled()
+  expect(await newInvitation.boundingBox()).toEqual(pendingInviteRect)
+})
+
+test('account load failures keep the previous answer and only offer usable retries', async ({ page }, testInfo) => {
+  await open(page)
+  const fail = async (status = 503) => page.evaluate(async (status) => {
+    const current = window as unknown as { model: AccountModel; view: { load(model: AccountModel, read: () => Promise<AccountModel>): Promise<void> } }
+    await current.view.load(current.model, async () => { throw Object.assign(new Error('Server details'), { status }) })
+  }, status)
+  await fail()
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByLabel('Display name')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('account-first-failure.png') })
+  await page.evaluate(async () => {
+    const current = window as unknown as { model: AccountModel; view: { load(model: AccountModel, read: () => Promise<AccountModel>): Promise<void> } }
+    await current.view.load(current.model, async () => current.model)
+  })
+  await expect(page.getByLabel('Display name')).toHaveValue('Alice')
+  await fail()
+  await expect(page.getByRole('alert')).toHaveText('Could not load account Try again')
+  await expect(page.getByLabel('Display name')).toHaveValue('Alice')
+  await page.screenshot({ path: testInfo.outputPath('account-refresh-failure.png') })
+  await fail(403)
+  await expect(page.getByRole('alert')).toHaveText('Could not load account. You do not have access.')
+  await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(0)
+})
 
 test('captures reject missing product fonts rather than saving fallback pixels', async ({
   page,
@@ -118,6 +388,73 @@ test('templates fetch renderer dependencies before service controllers run', asy
   }
 })
 
+for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+  test(`Save stays readable while enabling and disabling (${reducedMotion})`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion })
+    await open(page)
+    await expect(
+      page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeDisabled()
+    const contrasts = await page
+      .getByLabel('Display name')
+      .evaluate(async (input: HTMLInputElement) => {
+        const save = document.querySelector<HTMLButtonElement>(
+          'button[type="submit"]',
+        )!
+        const ratios: number[] = []
+        const sample = () => {
+          const style = getComputedStyle(save)
+          const layers: string[] = []
+          for (let node: Element | null = save; node; node = node.parentElement)
+            layers.unshift(getComputedStyle(node).backgroundColor)
+          let background = [255, 255, 255]
+          for (const layer of layers) {
+            const channels = layer.match(/[\d.]+/g)!.map(Number)
+            const alpha = channels[3] ?? 1
+            background = background.map((behind, index) =>
+              channels[index]! * alpha + behind * (1 - alpha),
+            )
+          }
+          const foreground = style.color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
+          const luminances = [foreground, background].map((channels) =>
+            channels
+              .map((channel) => channel / 255)
+              .map((channel) =>
+                channel <= 0.04045
+                  ? channel / 12.92
+                  : ((channel + 0.055) / 1.055) ** 2.4,
+              )
+              .reduce(
+                (sum, channel, index) =>
+                  sum + channel * [0.2126, 0.7152, 0.0722][index]!,
+                0,
+              ),
+          )
+          ratios.push(
+            (Math.max(...luminances) + 0.05) / (Math.min(...luminances) + 0.05),
+          )
+        }
+        sample()
+        for (const value of ['Alice Example', 'Alice']) {
+          input.value = value
+          input.dispatchEvent(new Event('input', { bubbles: true }))
+          sample()
+          for (let frame = 0; frame < 12; frame++) {
+            await new Promise(requestAnimationFrame)
+            sample()
+          }
+        }
+        return ratios
+      })
+    expect(Math.min(...contrasts)).toBeGreaterThanOrEqual(4.5)
+    await expect(
+      page.getByRole('button', { name: 'Save', exact: true }),
+    ).toBeDisabled()
+  })
+}
+
 for (const width of [1280, 1440, 1920, 390]) {
   test(`profile shared shell and keyboard labels at ${width}px`, async ({
     page,
@@ -140,6 +477,13 @@ for (const width of [1280, 1440, 1920, 390]) {
     await expect(
       page.getByRole('button', { name: 'Save', exact: true }),
     ).toBeEnabled()
+    await page
+      .getByRole('button', { name: 'Save', exact: true })
+      .evaluate(async (button) => {
+        await Promise.all(
+          button.getAnimations().map((animation) => animation.finished),
+        )
+      })
     await page.addScriptTag({ content: axe.source })
     expect(
       await page.evaluate(
@@ -203,6 +547,11 @@ for (const width of [1280, 1440, 1920, 390]) {
     const card = page.locator('.dinkster-auth-card')
     await expect(card).toBeVisible()
     expect(
+      await page
+        .locator('.dinkster-wordmark')
+        .evaluate((element) => element.getBoundingClientRect().top),
+    ).toBe(200)
+    expect(
       await card.evaluate((element) => element.getBoundingClientRect().width),
     ).toBe(Math.min(440, width - 32))
     await expect(page.locator('.dinkster-auth-footer')).toContainText(
@@ -244,6 +593,105 @@ for (const width of [1280, 1440, 1920, 390]) {
     await expect(
       page.getByRole('button', { name: 'Sign in', exact: true }),
     ).toBeDisabled()
+  })
+}
+
+for (const motion of ['no-preference', 'reduce'] as const) {
+  test(`sign-in card stays anchored and grows downward with ${motion} motion`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: motion })
+    await page.setViewportSize({ width: 390, height: 220 })
+    const model: AccountModel = {
+      ...structuredClone(profile),
+      screen: {
+        id: 'sign-in',
+        layout: 'card',
+        blocks: [{ t: 'h1', text: 'Sign in' }],
+      },
+    }
+    await open(page, model)
+    const before = await page.locator('.dinkster-auth-card').boundingBox()
+    expect(before).not.toBeNull()
+    expect(
+      await page
+        .locator('.dinkster-wordmark')
+        .evaluate((element) => element.getBoundingClientRect().top),
+    ).toBe(48)
+    const samples = await page.evaluate(async () => {
+      const current = window as unknown as {
+        model: AccountModel
+        view: {
+          load(
+            model: AccountModel,
+            read: () => Promise<AccountModel>,
+          ): Promise<void>
+        }
+      }
+      const next = structuredClone(current.model)
+      next.screen.blocks.push(
+        { t: 'p', text: 'Enter your account details.' },
+        { t: 'field', id: 'username', label: 'Username or email' },
+        { t: 'field', id: 'password', kind: 'password', label: 'Password' },
+        { t: 'button', text: 'Sign in', press: 'commits' },
+      )
+      void current.view.load(current.model, async () => next)
+      const frames: {
+        top: number
+        bottom: number
+        heading: number
+        logo: number
+      }[] = []
+      const start = performance.now()
+      while (performance.now() - start < 350) {
+        await new Promise(requestAnimationFrame)
+        const card = document
+          .querySelector('.dinkster-auth-card')!
+          .getBoundingClientRect()
+        frames.push({
+          top: card.top,
+          bottom: card.bottom,
+          heading: document.querySelector('h1')!.getBoundingClientRect().top,
+          logo: document
+            .querySelector('.dinkster-wordmark')!
+            .getBoundingClientRect().top,
+        })
+      }
+      return frames
+    })
+    expect(new Set(samples.map((frame) => frame.top)).size).toBe(1)
+    expect(new Set(samples.map((frame) => frame.heading)).size).toBe(1)
+    expect(new Set(samples.map((frame) => frame.logo)).size).toBe(1)
+    const final = samples.at(-1)!.bottom
+    expect(final).toBeGreaterThan(before!.y + before!.height + 100)
+    if (motion === 'no-preference') {
+      expect(
+        samples.some(
+          (frame) =>
+            frame.bottom > before!.y + before!.height + 1 &&
+            frame.bottom < final - 1,
+        ),
+      ).toBe(true)
+    } else {
+      expect(
+        samples.every(
+          (frame) =>
+            frame.bottom === before!.y + before!.height ||
+            frame.bottom === final,
+        ),
+      ).toBe(true)
+    }
+    await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
+    const paragraph = page.getByText('Enter your account details.', {
+      exact: true,
+    })
+    await expect(paragraph).toHaveCSS('margin-top', '0px')
+    await expect(paragraph).toHaveCSS('margin-bottom', '0px')
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollHeight > innerHeight,
+      ),
+    ).toBe(true)
   })
 }
 
@@ -536,8 +984,8 @@ test('pending actions keep focus and cannot repeat; service refusal keeps entere
   await expect(save).toBeDisabled()
   await expect(page.getByRole('status')).toContainText('Saved.')
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
-  expect(
-    await page.evaluate(
+  await expect.poll(
+    () => page.evaluate(
       () => (window as unknown as { model: AccountModel }).model.state.flash,
     ),
   ).toBeNull()
@@ -624,7 +1072,7 @@ test('navigation marks current immediately during loading', async ({
     'page',
   )
   await expect(
-    page.getByRole('status').filter({ hasText: 'Loading...' }),
+    page.getByRole('status').filter({ hasText: 'Loading account...' }),
   ).toBeVisible()
   await expect(page.getByLabel('Display name')).toHaveCount(0)
 })
@@ -703,7 +1151,7 @@ for (const width of [1280, 1440, 1920, 390])
       await page.route('**/fixture', (route) =>
         route.fulfill({
           contentType: 'text/html',
-          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
+          body: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), {clientName:'Example <script> app',scopes:['email','offline_access','openid','profile','projects:gateway','machines:manage','api:read'],consentToken:'test-consent-only'});</script></body></html>`,
         }),
       )
       await page.goto('/fixture')
@@ -718,6 +1166,7 @@ for (const width of [1280, 1440, 1920, 390])
       for (const sentence of [
         'See your name, picture and email address.',
         'Stay signed in between visits.',
+        'Trust machines with your account and stop trusting them. A trusted machine can receive your secrets.',
         "See your projects and use Dinkster's online services with the access you have in each project.",
         'Use the permission api:read.',
       ])
@@ -728,6 +1177,7 @@ for (const width of [1280, 1440, 1920, 390])
         'openid',
         'profile',
         'projects:gateway',
+        'machines:manage',
       ])
         await expect(page.getByText(scope, { exact: true })).toHaveCount(0)
       await expect(page.locator('pre')).toHaveCount(0)
@@ -742,6 +1192,7 @@ for (const width of [1280, 1440, 1920, 390])
       await expect(page.locator('input[name="consent_token"]')).toHaveValue(
         'test-consent-only',
       )
+      await expect(page.getByRole('textbox')).toHaveCount(0)
       const requests: string[] = []
       await page.route('**/authorize', async (route) => {
         requests.push(route.request().postData() ?? '')
@@ -757,3 +1208,153 @@ for (const width of [1280, 1440, 1920, 390])
         `consent_token=test-consent-only&action=${choice === 'Allow' ? 'approve' : 'deny'}`,
       )
     })
+
+function authorizationPage(config: Partial<AuthorizationConfig>) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Authorization test</title><link rel="stylesheet" href="/assets/style.css"></head><body class="dinkster-root" data-density="site" data-theme="dark"><div id="root"></div><script type="module">import {authorizationView} from '/authorization.js'; authorizationView(document.getElementById('root'), ${JSON.stringify(
+    {
+      clientName: 'Dinkster',
+      scopes: [
+        'openid',
+        'profile',
+        'email',
+        'offline_access',
+        'machines:manage',
+      ],
+      consentToken: 'test-consent-only',
+      ...config,
+    },
+  )});</script></body></html>`
+}
+
+for (const width of [1280, 390])
+  test(`machine sign-in requires the code Dinkster shows and keeps a wrong one at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({ machineCode: true }),
+      }),
+    )
+    const requests: string[] = []
+    await page.route('**/authorize', async (route) => {
+      requests.push(route.request().postData() ?? '')
+      await route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({
+          machineCode: true,
+          machineCodeError: 'code-wrong',
+        }),
+      })
+    })
+    await page.goto('/fixture')
+    const code = page.getByLabel(
+      'Code shown by Dinkster on the computer you are signing in',
+    )
+    await expect(code).toBeFocused()
+    await expect(code).toHaveValue('')
+    await expect(code).toHaveAttribute('autocomplete', 'off')
+    await expect(
+      page.getByText(
+        'If someone sent you a code or a link to this page, choose Deny.',
+      ),
+    ).toBeVisible()
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-${width}.png`,
+      fullPage: true,
+    })
+    const allow = page.getByRole('button', { name: 'Allow', exact: true })
+    await expect(allow).toBeEnabled()
+    await allow.click()
+    await expect(page.getByRole('alert')).toHaveText(
+      'Enter the code Dinkster is showing.',
+    )
+    await expect(code).toBeFocused()
+    expect(requests).toEqual([])
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-empty-${width}.png`,
+      fullPage: true,
+    })
+    await code.pressSequentially('kq7m 2xp')
+    await code.press('ArrowLeft')
+    await code.pressSequentially('d')
+    await expect(code).toHaveValue('KQ7M-2XDP')
+    await code.press('Enter')
+    await expect
+      .poll(() => requests)
+      .toEqual([
+        'user_code=KQ7M-2XDP&consent_token=test-consent-only&action=approve',
+      ])
+    await expect(page.getByRole('alert')).toHaveText(
+      'That is not the code Dinkster is showing.',
+    )
+    await expect(code).toHaveValue('KQ7M-2XDP')
+    await expect(code).toBeFocused()
+    await page.addScriptTag({ content: axe.source })
+    expect(
+      await page.evaluate(
+        async () =>
+          (await (window as unknown as { axe: typeof axe }).axe.run())
+            .violations,
+      ),
+    ).toEqual([])
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true)
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-wrong-${width}.png`,
+      fullPage: true,
+    })
+    await page.reload()
+    await expect(code).toHaveValue('')
+  })
+
+test('machine sign-in can be denied without a code', async ({ page }) => {
+  await page.route('**/fixture', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: authorizationPage({ machineCode: true }),
+    }),
+  )
+  const requests: string[] = []
+  await page.route('**/authorize', async (route) => {
+    requests.push(route.request().postData() ?? '')
+    await route.fulfill({ body: 'Denied' })
+  })
+  await page.goto('/fixture')
+  await page.getByRole('button', { name: 'Deny', exact: true }).click()
+  await expect
+    .poll(() => requests)
+    .toEqual(['user_code=&consent_token=test-consent-only&action=deny'])
+})
+
+for (const width of [1280, 390])
+  test(`a stopped machine sign-in offers nothing to allow at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 })
+    await page.route('**/fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: authorizationPage({ machineCode: true, machineStopped: true }),
+      }),
+    )
+    await page.goto('/fixture')
+    await expect(
+      page.getByRole('heading', { name: 'This sign-in was stopped' }),
+    ).toBeVisible()
+    await expect(
+      page.getByText(
+        'Nothing was allowed. To sign in, start again from Dinkster on your computer.',
+      ),
+    ).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    await expect(page.getByRole('button')).toHaveCount(0)
+    await page.screenshot({
+      path: `test-results/captures/authorization-machine-stopped-${width}.png`,
+      fullPage: true,
+    })
+  })

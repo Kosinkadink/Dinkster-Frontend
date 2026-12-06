@@ -2,7 +2,7 @@
 
 import { render } from 'solid-js/web'
 import { createSignal, onCleanup } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   asPromptId,
   coreMenuContributions,
@@ -18,7 +18,8 @@ import {
   dispatchAppCommandKey,
 } from '../src/App.js'
 import { ActivityBarButton, DockZoneHost, FloatingPanelHost, IconBar, ShellResizeHandle } from '../src/ShellChrome.js'
-import { CanvasViewControls } from '../src/CanvasHost.js'
+import { CanvasCornerControls, CanvasViewControls, type CanvasCornerMenu } from '../src/CanvasChrome.js'
+import { createCoreLensRegistry } from '../src/lenses.js'
 import { ContextMenu } from '../src/ContextMenu.js'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from '../src/editors.js'
 import { AppState, workflowExportFilename } from '../src/app-state.js'
@@ -28,16 +29,28 @@ import { canvasMenuContext, resolveNodeMenuGroups } from '../src/menu-target.js'
 import { attachDomTooltips, DOM_TOOLTIP_SESSION_GRACE_MS, TooltipController } from '../src/tooltips.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 
+beforeEach(() => {
+  // Immediate-dismiss checks exercise the reduced-motion path.
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)', addEventListener() {}, removeEventListener() {},
+  }))
+})
+
 afterEach(() => {
   document.body.replaceChildren()
   localStorage.clear()
   setLocale('en')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
 const click = (element: Element): void => {
   element.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+}
+
+const openSubmenu = (root: Element, id: string): void => {
+  root.querySelector(`[data-item-id="${id}"]`)!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 }
 
 function menuFixture(saveDisabled = false) {
@@ -69,12 +82,55 @@ function menuFixture(saveDisabled = false) {
   return { root, save, keybindings, dispose }
 }
 
-function canvasViewControlsFixture(appViewEnabled = true) {
+it('dismisses menus immediately while retaining inert exit paint, and cancels that paint on reopen or reduced motion', async () => {
+  vi.useFakeTimers()
+  let reduced = false
+  const changes = new EventTarget()
+  vi.stubGlobal('matchMedia', () => ({
+    get matches() { return reduced },
+    addEventListener: changes.addEventListener.bind(changes),
+    removeEventListener: changes.removeEventListener.bind(changes),
+  }))
+  const view = menuFixture()
+  try {
+    const trigger = view.root.querySelector<HTMLButtonElement>('[data-testid="dinkster-menu-button"]')!
+    click(trigger)
+    await Promise.resolve()
+    const menu = view.root.querySelector<HTMLElement>('[role="menu"]')!
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await Promise.resolve()
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(trigger)
+    expect(menu.hasAttribute('inert')).toBe(true)
+    expect(menu.getAttribute('aria-hidden')).toBe('true')
+    expect(view.root.contains(menu)).toBe(true)
+    click(trigger)
+    await Promise.resolve()
+    vi.advanceTimersByTime(80)
+    const reopened = view.root.querySelector<HTMLElement>('[role="menu"]')!
+    expect(reopened.hasAttribute('inert')).toBe(false)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    reopened.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    vi.advanceTimersByTime(80)
+    expect(view.root.querySelector('[role="menu"]')).toBeNull()
+    click(trigger)
+    await Promise.resolve()
+    view.root.querySelector<HTMLElement>('[role="menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    reduced = true
+    changes.dispatchEvent(new Event('change'))
+    expect(view.root.querySelector('[role="menu"]')).toBeNull()
+  } finally {
+    view.dispose()
+  }
+})
+
+function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard', label: 'Standard' }) {
   const root = document.createElement('div')
   document.body.append(root)
   const [activeView, setActiveView] = createSignal<string>(GRAPH_EDITOR_KIND)
   const [viewMenuOpen, setViewMenuOpen] = createSignal(false)
   const [lensMenuOpen, setLensMenuOpen] = createSignal(false)
+  const [disabled, setDisabled] = createSignal(false)
   const selectView = vi.fn((kind: string) => {
     setActiveView(kind)
     setViewMenuOpen(false)
@@ -86,15 +142,11 @@ function canvasViewControlsFixture(appViewEnabled = true) {
   const dispose = render(() => (
     <CanvasViewControls
       drilled={false}
-      disabled={false}
+      disabled={disabled()}
       activeView={activeView()}
       appViewEnabled={appViewEnabled}
-      activeLens={{ id: 'standard', label: 'Standard' }}
-      lenses={[
-        { id: 'standard', label: 'Standard', description: 'Default graph presentation.' },
-        { id: 'types', label: 'Types', description: 'Show type details.' },
-        { id: 'data', label: 'Data', description: 'Show recorded execution data.' },
-      ]}
+      activeLens={lens}
+      lenses={createCoreLensRegistry().list()}
       viewMenuOpen={viewMenuOpen()}
       lensMenuOpen={lensMenuOpen()}
       onToggleViewMenu={() => setViewMenuOpen((open) => !open)}
@@ -104,7 +156,7 @@ function canvasViewControlsFixture(appViewEnabled = true) {
       onSetAllNetsDisplay={setAllNetsDisplay}
     />
   ), root)
-  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, dispose }
+  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, setDisabled, dispose }
 }
 
 describe('icon bar', () => {
@@ -131,7 +183,7 @@ describe('icon bar', () => {
     expect(bar.querySelector('.sidebar-account > [data-testid="account"]')).not.toBeNull()
     const settingsButton = bar.querySelector<HTMLButtonElement>('[data-testid="settings-button"]')!
     expect(settingsButton.classList.contains('sidebar-settings-button')).toBe(true)
-    expect(settingsButton.dataset['tooltipDetail']).toBe('Ctrl+,')
+    expect(settingsButton.dataset['tooltipShortcut']).toBe('Ctrl+,')
     click(settingsButton)
     expect(settings).toHaveBeenCalledTimes(1)
     expect(place).not.toHaveBeenCalled()
@@ -145,6 +197,29 @@ describe('icon bar', () => {
 })
 
 describe('canvas view controls', () => {
+  it('hides unavailable view controls and their open menu without changing the lens control', () => {
+    const { root, setDisabled, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
+    const lens = root.querySelector('[data-testid="lens-switcher"]')!
+    setViewMenuOpen(true)
+    expect(root.querySelector('.view-menu')).not.toBeNull()
+    setDisabled(true)
+    expect(root.querySelector('[data-testid="views-switcher"]')).toBeNull()
+    expect(root.querySelector('.view-menu')).toBeNull()
+    expect(root.querySelector('.canvas-chrome-divider')).toBeNull()
+    expect(root.querySelector('[data-testid="lens-switcher"]')).toBe(lens)
+    click(lens)
+    expect(root.querySelector('.lens-menu')?.textContent).toContain('Lenses')
+    setLensMenuOpen(false)
+    setViewMenuOpen(false)
+    setDisabled(false)
+    const view = root.querySelector<HTMLButtonElement>('[data-testid="views-switcher"]')!
+    expect(view.disabled).toBe(false)
+    expect(root.querySelector('.canvas-chrome-divider')).not.toBeNull()
+    click(view)
+    expect(root.querySelector('[data-testid="net-display-all-tags"]')).not.toBeNull()
+    dispose()
+  })
+
   it('omits App View when its feature is disabled without hiding graph controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
@@ -153,13 +228,26 @@ describe('canvas view controls', () => {
     dispose()
   })
 
-  it('shows the active view name and lists both views', () => {
+  it('names the active view on its icon button and lists both views', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture()
-    expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toContain('Graph')
+    expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toBe('')
+    expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: Graph')
     setViewMenuOpen(true)
     const items = [...root.querySelectorAll('.view-menu [role="menuitemradio"]')]
-    expect(items.map((item) => item.textContent?.trim())).toEqual(['Graph', 'App view'])
+    expect(items.map((item) => item.textContent?.trim())).toEqual(['Graph', 'App'])
     dispose()
+  })
+
+  it('names the lens that is on, in the accent unless it is Standard', () => {
+    const standard = canvasViewControlsFixture()
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Standard')
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('aria-label')).toBe('Lens: Standard')
+    expect(standard.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-on')).toBeNull()
+    standard.dispose()
+    const results = canvasViewControlsFixture(true, { id: 'data', label: 'Results' })
+    expect(results.root.querySelector('[data-testid="lens-switcher"]')?.textContent).toBe('Results')
+    expect(results.root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-lens-on')).toBe('true')
+    results.dispose()
   })
 
   it('switches the editor kind and updates the active view name', () => {
@@ -167,7 +255,7 @@ describe('canvas view controls', () => {
     setViewMenuOpen(true)
     click([...root.querySelectorAll('.view-menu [role="menuitemradio"]')][1]!)
     expect(selectView).toHaveBeenCalledWith(APP_EDITOR_KIND)
-    expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toContain('App')
+    expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: App')
     dispose()
   })
 
@@ -196,7 +284,7 @@ describe('canvas view controls', () => {
 
     setLocale('de-DE')
 
-    expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toContain('[Diagrammansicht]')
+    expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toContain('[Diagrammansicht]')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
     expect(root.querySelector('.view-menu')).toBe(viewMenu)
     expect(document.activeElement).toBe(graphItem)
@@ -212,11 +300,81 @@ describe('canvas view controls', () => {
     setLensMenuOpen(true)
     const lensMenu = root.querySelector('.lens-menu')!
     expect(lensMenu.textContent).toContain('[Ansichtenlinsen]')
-    expect(lensMenu.textContent).toContain('StandardDefault graph presentation.')
+    expect([...lensMenu.querySelectorAll('[role="menuitemradio"]')].map((item) => item.textContent)).toEqual(['Standard', 'ResultsD', 'App inputs'])
     expect(root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
     setLensMenuOpen(false)
     expect(root.querySelector('[data-testid="lens-switcher"]')?.getAttribute('data-tooltip-label')).toBe('[Diagrammdarstellung wahlen]')
     dispose()
+  })
+})
+
+describe('canvas corner controls', () => {
+  it('steps the zoom with minus and plus or the Zoom in and Zoom out rows, leaving the menu open; types a percentage over the number; Reset closes it', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [menu, setMenu] = createSignal<CanvasCornerMenu | undefined>('zoom')
+    const [zoom, setZoom] = createSignal(0.374)
+    const zoomTo = vi.fn()
+    const zoomBy = vi.fn((factor: number) => setZoom((value) => value * factor))
+    const dispose = render(() => (
+      <CanvasCornerControls
+        size="small"
+        minimapVisible
+        settings={{}}
+        zoom={zoom()}
+        menu={menu()}
+        shortcuts={{ zoomIn: 'alt+=', zoomOut: 'alt+-' }}
+        onToggleMinimap={() => {}}
+        onToggleSetting={() => {}}
+        onOpenMenu={setMenu}
+        onCloseMenu={() => setMenu(undefined)}
+        onFit={() => {}}
+        onZoomBy={zoomBy}
+        onZoomTo={zoomTo}
+      />
+    ), root)
+    const row = () => root.querySelector('[data-testid="canvas-zoom-row"]')!
+    const zoomOut = row().querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!
+    expect(zoomOut.dataset['tooltipShortcut']).toBe('alt+-')
+    click(zoomOut)
+    click(row().querySelector('[aria-label="Zoom out"]')!)
+    expect(zoomBy).toHaveBeenCalledTimes(2)
+    expect(zoomBy).toHaveBeenLastCalledWith(1 / 1.2)
+    expect(menu()).toBe('zoom')
+    expect(row().querySelector('.dinkster-canvas-closed-row-value')?.textContent).toBe('26%')
+    const zoomInRow = root.querySelector('[data-testid="canvas-zoom-in"]')!
+    expect([...zoomInRow.querySelectorAll('kbd')].map((key) => key.textContent)).toEqual(['Alt+='])
+    click(zoomInRow)
+    expect(zoomBy).toHaveBeenLastCalledWith(1.2)
+    expect(menu()).toBe('zoom')
+    expect(row().querySelector('.dinkster-canvas-closed-row-value')?.textContent).toBe('31%')
+    expect(row().querySelector('.dinkster-canvas-closed-row-open')?.getAttribute('aria-label')).toBe('Zoom: 31%')
+    zoomInRow.dispatchEvent(new KeyboardEvent('keydown', { key: '6', bubbles: true }))
+    expect(root.querySelector<HTMLInputElement>('[data-testid="canvas-zoom-input"]')!.value).toBe('6')
+    setMenu(undefined)
+    setMenu('zoom')
+    expect(root.querySelector('[data-testid="canvas-zoom-input"]')).toBeNull()
+
+    click(row().querySelector('.dinkster-canvas-closed-row-open')!)
+    const field = root.querySelector<HTMLInputElement>('[data-testid="canvas-zoom-input"]')!
+    expect(field.value).toBe('31')
+    field.value = '150'
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    expect(zoomTo).toHaveBeenCalledWith(1.5)
+    expect(menu()).toBeUndefined()
+
+    setMenu('zoom')
+    expect(root.querySelector('[data-testid="canvas-zoom-input"]')).toBeNull()
+    row().querySelector('.dinkster-canvas-closed-row-open')!.dispatchEvent(new KeyboardEvent('keydown', { key: '8', bubbles: true }))
+    expect(root.querySelector<HTMLInputElement>('[data-testid="canvas-zoom-input"]')!.value).toBe('8')
+    setMenu(undefined)
+    setMenu('zoom')
+    click(root.querySelector('[data-testid="canvas-zoom-reset"]')!)
+    expect(zoomTo).toHaveBeenLastCalledWith(1)
+    expect(menu()).toBeUndefined()
+    dispose()
+    root.remove()
   })
 })
 
@@ -239,23 +397,28 @@ describe('Dinkster app menu', () => {
     app.dispose()
   })
 
-  it('shows current shortcut bindings, including overrides, and omits unbound hints', () => {
+  it('shows current shortcut bindings as keys, including overrides, and omits unbound shortcuts', () => {
     const { root, keybindings, dispose } = menuFixture()
     keybindings.set('edit.undo', 'Meta+U')
     keybindings.set('view.fitSelection', null)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
-    expect(root.querySelector('[data-item-id="workflow.open"] .menu-hint')?.textContent).toBe('ctrl+o')
-    expect(root.querySelector('[data-item-id="edit.undo"] .menu-hint')?.textContent).toBe('meta+u')
-    expect(root.querySelector('[data-item-id="view.fitSelection"] .menu-hint')).toBeNull()
+    openSubmenu(root, 'appMenu.file')
+    expect([...root.querySelectorAll('[data-item-id="workflow.open"] kbd')].map((key) => key.textContent)).toEqual(['Ctrl+O'])
+    openSubmenu(root, 'appMenu.edit')
+    expect([...root.querySelectorAll('[data-item-id="edit.undo"] kbd')].map((key) => key.textContent)).toEqual(['Cmd+U'])
+    openSubmenu(root, 'appMenu.view')
+    expect(root.querySelector('[data-item-id="view.fitSelection"] kbd')).toBeNull()
     dispose()
   })
 
-  it('dispatches the moved Save action through Arrow and Enter keyboard navigation', async () => {
+  it('dispatches Save from the File submenu through Arrow and Enter keyboard navigation', async () => {
     const { root, save, dispose } = menuFixture()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     const menu = root.querySelector('[data-testid="context-menu"]')!
+    expect([...menu.querySelectorAll('.menu-label')].map((label) => label.textContent)).toEqual(['File', 'Edit', 'View', 'Open settings'])
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
@@ -279,6 +442,55 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
+  it('hides menu-button help while open and restores hover and focus help after closing', async () => {
+    const { root, dispose } = menuFixture()
+    const button = root.querySelector('[data-testid="dinkster-menu-button"]') as HTMLButtonElement
+    const controller = new TooltipController(() => 0)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+    for (const opening of ['pointer', 'keyboard']) {
+      button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      button.focus()
+      await settle()
+      expect(controller.visible?.lines).toEqual(['Dinkster'])
+      if (opening === 'pointer') {
+        button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+        click(button)
+      } else button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      await settle()
+      expect(root.querySelector('[data-testid="context-menu"]')).not.toBeNull()
+      expect(controller.visible).toBeUndefined()
+
+      button.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))
+      button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }))
+      await settle()
+      expect(controller.visible).toBeUndefined()
+      button.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))
+      root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      await settle()
+      expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
+      expect(document.activeElement).toBe(button)
+      expect(controller.visible).toBeUndefined()
+      button.blur()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+      button.focus()
+      await settle()
+      expect(controller.visible?.lines).toEqual(['Dinkster'])
+
+      button.blur()
+      button.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      expect(controller.visible).toBeUndefined()
+      button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }))
+      await settle()
+      expect(controller.visible?.lines).toEqual(['Dinkster'])
+    }
+    detach()
+    dispose()
+  })
+
   it('closes on a second trigger click and on an outside pointer press', async () => {
     const { root, dispose } = menuFixture()
     const button = root.querySelector('[data-testid="dinkster-menu-button"]')!
@@ -294,41 +506,39 @@ describe('Dinkster app menu', () => {
     dispose()
   })
 
-  it('exposes disabled Save semantics without dispatching it', async () => {
+  it('omits unavailable Save without dispatching it', async () => {
     const { root, save, dispose } = menuFixture(true)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
-    const saveItem = root.querySelector('[data-item-id="workflow.save"]')!
-    expect(saveItem.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="workflow.save"]')).toBeNull()
     root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     root.querySelector('[data-testid="context-menu"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(save).not.toHaveBeenCalled()
     dispose()
   })
 
-  it('does not dispatch a disabled command row by mouse', () => {
+  it('does not open an application menu containing only unavailable commands', () => {
     const commands = new CommandRegistry()
     const settings = new SettingsRegistry(undefined)
     const keybindings = new KeybindingRegistry(settings)
-    const undo = vi.fn()
-    commands.register({ id: 'edit.undo', label: 'Undo', run: undo, enabled: () => false })
-    keybindings.register({ command: 'edit.undo', combo: 'Ctrl+Z' })
+    const save = vi.fn()
+    commands.register({ id: 'workflow.save', label: 'Save', run: save, enabled: () => false })
+    keybindings.register({ command: 'workflow.save', combo: 'Ctrl+S' })
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
       <DinksterAppMenu commands={commands} keybindings={keybindings} />
     ), root)
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    const item = root.querySelector('[data-item-id="edit.undo"]')!
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-    expect(undo).not.toHaveBeenCalled()
+    expect(root.querySelector('[role="menu"]')).toBeNull()
+    expect(root.querySelector('[data-testid="dinkster-menu-button"]')?.getAttribute('aria-expanded')).toBe('false')
+    expect(save).not.toHaveBeenCalled()
     dispose()
   })
 
   it('tracks undo and redo availability from the active document history', async () => {
     const app = prepareWorkflowApp(new AppState())
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const root = document.createElement('div')
     document.body.append(root)
     const dispose = render(() => (
@@ -340,7 +550,10 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
+    // Undo and Redo stay in place, dimmed, until there is something to undo.
     expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.undo"] kbd')?.textContent).toBe('Ctrl+Z')
     expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('true')
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
 
@@ -350,17 +563,19 @@ describe('Dinkster app menu', () => {
     })).ok).toBe(true)
     expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
     expect(root.querySelector('[data-item-id="edit.undo"]')?.getAttribute('aria-disabled')).toBe('false')
     root.querySelector('[data-item-id="edit.undo"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.edit')
     expect(root.querySelector('[data-item-id="edit.redo"]')?.getAttribute('aria-disabled')).toBe('false')
     dispose()
   })
 
-  it('disables canvas commands without a bridge and keeps fit enabled with an empty selection', () => {
+  it('omits canvas commands without a bridge and keeps fit available with an empty selection', async () => {
     const app = prepareWorkflowApp(new AppState())
-    app.createWorkflow()
+    await app.createWorkflow()
     const fitSelection = vi.fn()
     const root = document.createElement('div')
     document.body.append(root)
@@ -373,8 +588,8 @@ describe('Dinkster app menu', () => {
     ), root)
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
-    expect(root.querySelector('[data-item-id="edit.selectAll"]')?.getAttribute('aria-disabled')).toBe('true')
-    expect(root.querySelector('[data-item-id="view.fitSelection"]')?.getAttribute('aria-disabled')).toBe('true')
+    expect(root.querySelector('[data-item-id="edit.selectAll"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="view.fitSelection"]')).toBeNull()
     app.canvasBridge.set({
       selectedNodes: () => [],
       groupMembers: () => undefined,
@@ -389,6 +604,7 @@ describe('Dinkster app menu', () => {
     expect(root.querySelector('[data-testid="context-menu"]')).toBeNull()
 
     click(root.querySelector('[data-testid="dinkster-menu-button"]')!)
+    openSubmenu(root, 'appMenu.view')
     const fit = root.querySelector('[data-item-id="view.fitSelection"]')!
     expect(fit.getAttribute('aria-disabled')).toBe('false')
     fit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
@@ -399,7 +615,70 @@ describe('Dinkster app menu', () => {
 })
 
 describe('canvas context menu availability', () => {
-  it('marks create empty subgraph aria-disabled and refuses invocation for a frozen tab', () => {
+  it('omits unavailable actions and empty submenus without leaving empty sections or menus', () => {
+    const action = (id: string, disabled = false) => ({ id, label: id, disabled, action: { kind: 'host' as const, action: id } })
+    const [groups, setGroups] = createSignal<readonly ResolvedMenuGroup[]>([
+      { group: 'empty-first', items: [action('unavailable-first', true)] },
+      { group: 'first', items: [action('first')] },
+      { group: 'empty-middle', items: [{ id: 'empty-parent', label: 'Empty parent', children: [action('unavailable-child', true)] }] },
+      { group: 'last', items: [{ id: 'parent', label: 'Parent', children: [action('unavailable-nested', true), action('available-nested')] }] },
+      { group: 'empty-last', items: [action('unavailable-last', true)] },
+    ])
+    const root = document.createElement('div')
+    document.body.append(root)
+    const dispose = render(() => <ContextMenu
+      menu={{ x: 10, y: 20, worldX: 10, worldY: 20, get groups() { return groups() } }}
+      onInvoke={() => undefined} onClose={() => undefined}
+    />, root)
+    expect([...root.querySelectorAll('[data-item-id]')].map((item) => item.getAttribute('data-item-id'))).toEqual(['first', 'parent'])
+    expect(root.querySelectorAll('[role="separator"]')).toHaveLength(1)
+    root.querySelector('[data-item-id="parent"]')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="unavailable-nested"]')).toBeNull()
+    expect(root.querySelector('[data-item-id="available-nested"]')).not.toBeNull()
+    setGroups([{ group: 'empty', items: [action('unavailable', true)] }])
+    expect(root.querySelector('[role="menu"]')).toBeNull()
+    dispose()
+  })
+
+  it.each([
+    ['en', 'Clear unused slots', 'Clear unused slots on 2 nodes'],
+    ['zh', '\u6e05\u9664\u672a\u4f7f\u7528\u7684\u63d2\u69fd', '\u6e05\u9664 2 \u4e2a\u8282\u70b9\u4e0a\u672a\u4f7f\u7528\u7684\u63d2\u69fd'],
+  ])('renders clear-unused-slot labels for single and multiple eligible nodes in %s', (locale, single, multiple) => {
+    setLocale(locale)
+    const registry = createMenuRegistry()
+    for (const contribution of coreMenuContributions()) registry.register(contribution)
+    const doc = {
+      graphs: { g0: { id: 'g0', name: 'root', nodes: {
+        n1: { id: 'n1', type: 'Stack', values: {}, dynamic: { items: { members: ['m0'], seq: 1 } } },
+        n2: { id: 'n2', type: 'Stack', values: {}, dynamic: { items: { members: ['m4'], seq: 5 } } },
+        n3: { id: 'n3', type: 'Plain', values: {} },
+      }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: {} } } },
+    } as unknown as WorkflowDocument
+    for (const nodes of [['n1'], ['n1', 'n3'], ['n1', 'n2', 'n3']]) {
+      const groups = resolveNodeMenuGroups(registry, canvasMenuContext({
+        doc, namedNets: true, graphId: 'g0', target: { kind: 'node', nodeId: 'n1' },
+        selection: { nodes, links: [], reroutes: [] }, worldX: 10, worldY: 20,
+      }), false)
+      const root = document.createElement('div')
+      document.body.append(root)
+      const dispose = render(() => <ContextMenu
+        menu={{ x: 10, y: 20, worldX: 10, worldY: 20, groups }}
+        onInvoke={() => undefined} onClose={() => undefined}
+      />, root)
+      try {
+        const item = root.querySelector('[data-item-id="core.node.compactDynamic"]')!
+        expect(item.textContent?.trim()).toBe(nodes.includes('n2') ? multiple : single)
+        expect(item.getAttribute('aria-disabled')).toBe('false')
+        expect(root.textContent).not.toContain('Remove unused dynamic inputs')
+      } finally {
+        dispose()
+        root.remove()
+      }
+    }
+  })
+
+  it('omits create empty subgraph for a frozen tab', () => {
     const registry = createMenuRegistry()
     for (const contribution of coreMenuContributions()) registry.register(contribution)
     const doc = {
@@ -411,7 +690,7 @@ describe('canvas context menu availability', () => {
       namedNets: true,
       graphId: 'g0',
       target: { kind: 'canvas' },
-      selection: { nodes: [], links: [], reroutes: [], valueSources: [], selectors: [] },
+      selection: { nodes: [], links: [], reroutes: [] },
       worldX: 10,
       worldY: 20,
     }), false, false)
@@ -425,9 +704,7 @@ describe('canvas context menu availability', () => {
         onClose={() => undefined}
       />
     ), root)
-    const item = root.querySelector('[data-item-id="core.canvas.createSubgraph"]')!
-    expect(item.getAttribute('aria-disabled')).toBe('true')
-    item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    expect(root.querySelector('[data-item-id="core.canvas.createSubgraph"]')).toBeNull()
     expect(onInvoke).not.toHaveBeenCalled()
     expect(root.querySelector('[data-testid="context-menu"]')).not.toBeNull()
     dispose()
@@ -505,6 +782,36 @@ describe('cascading context menus', () => {
       .dispatchEvent(new MouseEvent('mouseenter'))
     expect(root.querySelector('[data-testid="context-submenu"]')).toBe(childPanel)
     dispose()
+  })
+
+  it('returns keyboard navigation to the parent while dismissed child paint is inert, and cancels removal on reopen', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    const { root, onInvoke, dispose } = fixture()
+    try {
+      const cascade = root.querySelector<HTMLElement>('.context-menu-cascade')!
+      const key = (key: string) => cascade.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+      key('ArrowRight')
+      await Promise.resolve()
+      const child = root.querySelector<HTMLElement>('[data-menu-depth="1"]')!
+      key('ArrowLeft')
+      expect(cascade.getAttribute('aria-activedescendant')).toBe('context-menu-item-0-0')
+      expect(child.hasAttribute('inert')).toBe(true)
+      expect(child.getAttribute('aria-hidden')).toBe('true')
+      key('ArrowRight')
+      vi.advanceTimersByTime(80)
+      const reopened = root.querySelector<HTMLElement>('[data-menu-depth="1"]')!
+      expect(reopened.hasAttribute('inert')).toBe(false)
+      expect(cascade.getAttribute('aria-activedescendant')).toBe('context-menu-item-1-0')
+      key('ArrowLeft')
+      key('ArrowDown')
+      key('Enter')
+      expect(onInvoke.mock.calls[0]![0]).toMatchObject({ id: 'test.root-sibling' })
+      vi.advanceTimersByTime(80)
+      expect(root.querySelector('[data-menu-depth="1"]')).toBeNull()
+    } finally {
+      dispose()
+    }
   })
 
   it('preserves an open panel node and scrollTop until its submenu path closes', async () => {
@@ -623,7 +930,7 @@ describe('workflow file commands', () => {
     prepareWorkflowApp(app)
     const schema: NodeSchema = {
       type: 'test.asset-download', displayName: 'Asset download', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'input', id: 'a', type: { kind: 'asset', element: { kind: 'concrete', name: 'DATA' } }, optional: false }],
+      body: [{ kind: 'input', id: 'a', type: { kind: 'asset', element: { kind: 'concrete', name: 'DATA' } }, optional: false }],
     }
     backend.registry.set({ connection: backend.id, schemas: new Map([[schema.type, schema]]),
       hash: 'asset-download', diagnostics: [], resolve: (type) => type === schema.type ? schema : undefined })
@@ -714,6 +1021,8 @@ describe('workflow file commands', () => {
     expect(createUrl).toHaveBeenCalledOnce()
     expect(clickAnchor).toHaveBeenCalledOnce()
     expect(download).toBe('fun-flow--01.json')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Download started')
+    expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('fun-flow--01.json')
     expect(exportedBlob?.type).toBe('application/x-dinkster-workflow+json')
     const text = await exportedBlob!.text()
     expect(text).toContain('\n  "format": "dinkster-workflow"')
@@ -739,7 +1048,10 @@ describe('workflow file commands', () => {
       expect(name).toBe(workflowExportFilename(tab.title))
       expect(new TextDecoder().decode(bytes)).toBe(`${JSON.stringify(expected, null, 2)}\n`)
       expect(createUrl).not.toHaveBeenCalled()
-      expect(app.transientStatus.get()).toContain(outcome === 'saved' ? 'Saved: chosen.json' : outcome === 'closed' ? 'Save closed:' : 'disk full')
+      if (outcome === 'closed') expect(app.toastNotifications.get()).toEqual([])
+      else expect(app.toastNotifications.get().at(-1)?.message).toContain(outcome === 'saved' ? 'Saved' : 'disk full')
+      if (outcome === 'saved') expect(app.toastNotifications.get().at(-1)?.subject?.name).toBe('chosen.json')
+      expect(app.toastNotifications.get().at(-1)?.persistent === true).toBe(outcome === 'failed')
       expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(outcome === 'failed')
     } finally {
       if (previous) window.dinksterDesktop = previous
@@ -754,7 +1066,7 @@ describe('workflow file commands', () => {
 
     expect(await app.exportWorkflow(app.activeTab()!.id)).toBe(false)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('snapshot unavailable')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('snapshot unavailable')
     expect(document.querySelector('a[download]')).toBeNull()
     app.dispose()
   })
@@ -768,7 +1080,7 @@ describe('workflow file commands', () => {
 
     expect(await app.exportWorkflow(app.activeTab()!.id)).toBe(false)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.exportFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('download blocked')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('download blocked')
     vi.runOnlyPendingTimers()
     expect(revokeUrl).toHaveBeenCalledWith('blob:failed-export')
     expect(document.querySelector('a[download]')).toBeNull()
@@ -799,7 +1111,6 @@ describe('workflow file commands', () => {
       ...source,
       lineage: expect.stringMatching(`${source.lineage}-import-`),
     })
-    expect(app.transientStatus.get()).toBe('Imported local-flow.json')
     app.dispose()
   })
 
@@ -827,7 +1138,7 @@ describe('workflow file commands', () => {
     })).toBe(false)
     expect(app.tabs.get()).toHaveLength(before)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.importFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('Could not import broken.json')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('Could not import broken.json')
   })
 
   it('reports parseable non-workflow JSON and opens no tab', async () => {
@@ -836,7 +1147,7 @@ describe('workflow file commands', () => {
     expect(await app.importWorkflowFile({ name: 'wrong.json', text: async () => '{"hello":"world"}' })).toBe(false)
     expect(app.tabs.get()).toHaveLength(before)
     expect(app.problems.get().length).toBeGreaterThan(0)
-    expect(app.transientStatus.get()).toContain('invalid workflow document')
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('invalid workflow document')
   })
 
   it('routes full LiteGraph JSON through the existing legacy importer', async () => {
@@ -847,7 +1158,7 @@ describe('workflow file commands', () => {
       category: 'test',
       source: 'v3',
       isOutputNode: false,
-      items: [],
+      body: [],
     }
     const backend = app.backends.get()[0]!
     backend.registry.set({
@@ -883,18 +1194,7 @@ describe('workflow file commands', () => {
     expect(document.querySelector('input[type="file"]')).toBeNull()
     expect(removeWindowListener).toHaveBeenCalledWith('focus', focusListener)
     expect(app.problems.get().some((problem) => problem.code === 'workflow.importFailed')).toBe(true)
-    expect(app.transientStatus.get()).toContain('picker blocked')
-  })
-
-  it('auto-clears transient operation feedback', () => {
-    vi.useFakeTimers()
-    const app = prepareWorkflowApp(new AppState())
-    app.showTransientStatus('Saved')
-    expect(app.transientStatus.get()).toBe('Saved')
-    vi.advanceTimersByTime(3_999)
-    expect(app.transientStatus.get()).toBe('Saved')
-    vi.advanceTimersByTime(1)
-    expect(app.transientStatus.get()).toBeUndefined()
+    expect(app.toastNotifications.get().at(-1)?.message).toContain('picker blocked')
   })
 
   it('consumes unavailable Ctrl+S and reports why the targeted snapshot cannot save', async () => {
@@ -904,7 +1204,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.transientStatus.get()).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('consumes unavailable Ctrl+S when it bubbles from an input', async () => {
@@ -919,7 +1219,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.transientStatus.get()).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('leaves unavailable Ctrl+S native inside a native text scope', async () => {
@@ -937,7 +1237,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(false)
-    expect(app.transientStatus.get()).toBeUndefined()
+    expect(app.toastNotifications.get()).toEqual([])
   })
 
   it('consumes unavailable Ctrl+S while an aria-modal surface is open', async () => {
@@ -951,7 +1251,7 @@ describe('workflow file commands', () => {
     await Promise.resolve()
     await Promise.resolve()
     expect(event.defaultPrevented).toBe(true)
-    expect(app.transientStatus.get()).toBe('Save is unavailable for an execution snapshot')
+    expect(app.toastNotifications.get().at(-1)?.message).toBe('Save is unavailable for an execution snapshot')
   })
 
   it('dispatches extract and flatten through their registered keyboard shortcuts', () => {
@@ -1029,11 +1329,11 @@ describe('shared shell panel chrome', () => {
     const { host, dispose } = floatingPanel({ panel: {
       indicator: () => count() === 0
         ? undefined
-        : { count: count(), severity: 'info', label: 'Queue ready' },
+        : { count: count(), severity: 'warning', label: '1 problem' },
     } })
     const badge = () => host.querySelector('[data-testid="panel-indicator"]')
-    expect(badge()?.getAttribute('data-severity')).toBe('info')
-    expect(badge()?.querySelector('.visually-hidden')?.textContent).toBe('Queue ready')
+    expect(badge()?.getAttribute('data-severity')).toBe('warning')
+    expect(badge()?.querySelector('.visually-hidden')?.textContent).toBe('1 problem')
     setCount(0)
     expect(badge()).toBeNull()
     dispose()
@@ -1542,8 +1842,8 @@ describe('DockZoneHost', () => {
   })
 
   // Clipping is measured from the tablist's real layout, which the DOM test
-  // environment does not compute; stub the strip's metrics and drive the
-  // panels-change re-measure path the component uses for content changes.
+  // environment does not compute; stub the strip's and tab titles' boxes and drive
+  // the panels-change re-measure path the component uses for content changes.
   function renderClippableZone(
     overrides: Partial<Parameters<typeof DockZoneHost>[0]> = {},
     initialPanels: PanelDescriptor[] = [zonePanel('one'), zonePanel('two')],
@@ -1565,8 +1865,17 @@ describe('DockZoneHost', () => {
       />
     ), root)
     const tablist = root.querySelector('[role="tablist"]')!
+    ;(tablist as HTMLElement).style.padding = '4px'
+    const tabs = root.querySelectorAll<HTMLElement>('[role="tab"]')
+    let left = 4
+    tabs.forEach((tab, index) => {
+      const width = 72 + index * 12
+      vi.spyOn(tab.querySelector('.tab-title')!, 'getBoundingClientRect').mockReturnValue(new DOMRect(left, 0, width, 32))
+      left += width + 4
+    })
     let clientWidth = 100
     Object.defineProperty(tablist, 'clientWidth', { configurable: true, get: () => clientWidth })
+    vi.spyOn(tablist, 'getBoundingClientRect').mockImplementation(() => new DOMRect(0, 0, clientWidth, 32))
     const remeasure = async (clipped: boolean): Promise<void> => {
       clientWidth = clipped ? 100 : 500
       setPanels((current) => [...current])
@@ -1596,11 +1905,11 @@ describe('DockZoneHost', () => {
     dispose()
   })
 
-  it('fully hides overflow tabs and makes a hidden menu selection the whole active tab', async () => {
+  it('keeps clipped tabs in the strip and activates a menu selection', async () => {
     const { root, activeId, remeasure, overflowButton, overflowMenu, dispose } = renderClippableZone()
     await remeasure(true)
     const tabs = [...root.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-    expect(tabs.map((tab) => tab.disabled)).toEqual([false, true])
+    expect(tabs.map((tab) => tab.disabled || tab.hidden)).toEqual([false, false])
 
     click(overflowButton()!)
     const items = [...overflowMenu()!.querySelectorAll('[role="menuitemradio"]')]
@@ -1609,7 +1918,7 @@ describe('DockZoneHost', () => {
     await new Promise<void>((done) => queueMicrotask(() => queueMicrotask(done)))
 
     expect(activeId()).toBe('two')
-    expect(tabs.map((tab) => tab.disabled)).toEqual([true, false])
+    expect(tabs.map((tab) => tab.getAttribute('aria-selected'))).toEqual(['false', 'true'])
     expect(root.querySelector('[data-testid="zone-body-two"]')!.closest('[role="tabpanel"]')!.hasAttribute('hidden')).toBe(false)
     dispose()
   })
@@ -1669,7 +1978,108 @@ describe('DockZoneHost', () => {
   })
 })
 
-describe('left rail tooltip hover session', () => {
+describe('tooltip hover sessions', () => {
+  it('swaps strip previews immediately and remembers only a visible, undismissed session during return grace', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    const strip = document.createElement('div')
+    strip.dataset['tooltipSession'] = 'tabs'
+    strip.setAttribute('data-tooltip-session-return', '')
+    const first = document.createElement('button')
+    first.dataset['tooltipLabel'] = 'Workflow'
+    const second = document.createElement('button')
+    second.dataset['tooltipLabel'] = 'Board'
+    const outside = document.createElement('button')
+    outside.dataset['tooltipLabel'] = 'Other help'
+    strip.append(first, second)
+    root.append(strip, outside)
+    document.body.append(root)
+    const controller = new TooltipController(() => 500)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+    const move = (from: HTMLElement, to: HTMLElement) => {
+      from.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: to }))
+      to.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: from }))
+    }
+    try {
+      move(document.body, first)
+      vi.advanceTimersByTime(250)
+      move(first, second)
+      vi.advanceTimersByTime(249)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(controller.visible?.lines).toEqual(['Board'])
+      move(second, first)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+      move(first, document.body)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(DOM_TOOLTIP_SESSION_GRACE_MS - 1)
+      move(document.body, second)
+      expect(controller.visible?.lines).toEqual(['Board'])
+      move(second, document.body)
+      vi.advanceTimersByTime(DOM_TOOLTIP_SESSION_GRACE_MS)
+      move(document.body, first)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(499)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+
+      // Empty strip space must not prevent immediate hiding at its outer edge.
+      move(first, strip)
+      move(strip, document.body)
+      expect(controller.visible).toBeUndefined()
+      move(document.body, first)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+      move(first, outside)
+      expect(controller.visible).toBeUndefined()
+      move(outside, second)
+      expect(controller.visible).toBeUndefined()
+      move(second, document.body)
+      move(document.body, first)
+      expect(controller.visible).toBeUndefined()
+      vi.advanceTimersByTime(500)
+      expect(controller.visible?.lines).toEqual(['Workflow'])
+
+      for (const dismiss of [
+        () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })),
+        () => first.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })),
+      ]) {
+        move(first, document.body)
+        dismiss()
+        move(document.body, second)
+        expect(controller.visible).toBeUndefined()
+        vi.advanceTimersByTime(500)
+        expect(controller.visible?.lines).toEqual(['Board'])
+        move(second, first)
+      }
+    } finally { detach() }
+  })
+
+  it('keeps keyboard help when the pointer leaves an unrelated canvas without a session', () => {
+    const root = document.createElement('div')
+    const target = document.createElement('button')
+    target.dataset['tooltipLabel'] = 'Search Dinkster'
+    const canvas = document.createElement('canvas')
+    root.append(target, canvas)
+    document.body.append(root)
+    const controller = new TooltipController(() => 500)
+    controller.register({ id: 'dom', resolve: (target) => ({ lines: [(target as { label: string }).label] }) })
+    const detach = attachDomTooltips(root, controller)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+    target.focus()
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Tab' }))
+    expect(controller.visible?.lines).toEqual(['Search Dinkster'])
+
+    canvas.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    expect(document.activeElement).toBe(target)
+    expect(controller.visible?.lines).toEqual(['Search Dinkster'])
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(controller.visible).toBeUndefined()
+    detach()
+  })
+
   it('keeps the original delay deadline while moving between adjacent pending targets', () => {
     vi.useFakeTimers()
     const controller = new TooltipController(() => 500)
@@ -1708,6 +2118,7 @@ describe('left rail tooltip hover session', () => {
     library!.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
     expect(controller.visible?.lines).toEqual(['Library\nBrowse saved workflows'])
     library!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
     pack!.focus()
     expect(controller.visible?.lines).toEqual(['Pack'])
     pack!.blur()
@@ -1859,6 +2270,66 @@ describe('stateful tooltip labels', () => {
     return controller
   }
 
+  it('shows nested chrome help once and restores outer ownership after detaching', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    const identity = document.createElement('div')
+    const target = document.createElement('button')
+    target.dataset['tooltipLabel'] = 'Unpublished project sources'
+    identity.append(target)
+    root.append(identity)
+    document.body.append(root)
+    const outer = labelController()
+    const inner = labelController()
+    const detachOuter = attachDomTooltips(root, outer)
+    const detachInner = attachDomTooltips(identity, inner)
+    try {
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      vi.runOnlyPendingTimers()
+      expect(inner.visible?.lines).toEqual(['Unpublished project sources'])
+      expect(outer.visible).toBeUndefined()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
+      target.focus()
+      expect(inner.visible?.lines).toEqual(['Unpublished project sources'])
+      expect(outer.visible).toBeUndefined()
+      detachInner()
+      expect(inner.visible).toBeUndefined()
+      target.blur()
+      target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      vi.runOnlyPendingTimers()
+      expect(outer.visible?.lines).toEqual(['Unpublished project sources'])
+    } finally { detachInner(); detachOuter(); vi.useRealTimers() }
+  })
+
+  it('shows hover-only help on rest, dismisses it on press, and never restores it from focus', () => {
+    vi.useFakeTimers()
+    const root = document.createElement('div')
+    const plot = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    plot.setAttribute('tabindex', '0')
+    plot.dataset['tooltipLabel'] = 'Double-click to add a point'
+    plot.dataset['tooltipTrigger'] = 'hover'
+    root.append(plot)
+    document.body.append(root)
+    const controller = labelController()
+    const detach = attachDomTooltips(root, controller)
+    try {
+      plot.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+      vi.runOnlyPendingTimers()
+      expect(controller.visible?.lines).toEqual(['Double-click to add a point'])
+      plot.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+      plot.focus()
+      plot.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      expect(controller.visible).toBeUndefined()
+      plot.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))
+      plot.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, relatedTarget: document.body }))
+      vi.runOnlyPendingTimers()
+      expect(controller.visible?.lines).toEqual(['Double-click to add a point'])
+      plot.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body }))
+      expect(controller.visible).toBeUndefined()
+    } finally { detach(); vi.useRealTimers() }
+  })
+
   it('re-reads the label when the shown control rewrites it after activation', async () => {
     const root = document.createElement('div')
     const toggle = document.createElement('button')
@@ -1868,8 +2339,8 @@ describe('stateful tooltip labels', () => {
     const controller = labelController()
     const detach = attachDomTooltips(root, controller)
 
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
     toggle.focus()
-    toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     expect(controller.visible?.lines).toEqual(['Hide minimap'])
     toggle.dataset['tooltipLabel'] = 'Show minimap'
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1886,8 +2357,8 @@ describe('stateful tooltip labels', () => {
     const controller = labelController()
     const detach = attachDomTooltips(root, controller)
 
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
     toggle.focus()
-    toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     expect(controller.visible?.lines).toEqual(['Assets'])
     delete toggle.dataset['tooltipLabel']
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1904,8 +2375,8 @@ describe('stateful tooltip labels', () => {
     const controller = labelController()
     const detach = attachDomTooltips(root, controller)
 
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
     toggle.focus()
-    toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     expect(controller.visible?.lines).toEqual(['Assets'])
     toggle.remove() // no attribute mutation: only the tree watch sees this
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -1922,8 +2393,8 @@ describe('stateful tooltip labels', () => {
     const controller = labelController()
     const detach = attachDomTooltips(root, controller)
 
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }))
     toggle.focus()
-    toggle.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
     expect(controller.visible?.lines).toEqual(['Hide minimap'])
     toggle.blur()
     toggle.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))

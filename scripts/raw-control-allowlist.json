@@ -1,8 +1,8 @@
 {
   "issue": 382,
   "ceilings": {
-    "rawControl": 153,
-    "inlineStyle": 64,
+    "rawControl": 147,
+    "inlineStyle": 65,
     "cssLiteral": 65
   },
   "entries": [
@@ -32,32 +32,26 @@
     },
     {
       "kind": "rawControl",
-      "path": "packages/app/src/AudioTransport.tsx",
+      "path": "packages/app/src/BadgePopover.tsx",
       "count": 4,
       "issue": 382
     },
     {
       "kind": "inlineStyle",
-      "path": "packages/app/src/AudioTransport.tsx",
+      "path": "packages/app/src/BadgePopover.tsx",
       "count": 1,
       "issue": 382
     },
     {
-      "kind": "rawControl",
-      "path": "packages/app/src/BadgePopover.tsx",
-      "count": 4,
-      "issue": 382
-    },
-    {
       "kind": "inlineStyle",
-      "path": "packages/app/src/BadgePopover.tsx",
+      "path": "packages/app/src/BoundaryPanel.tsx",
       "count": 1,
       "issue": 382
     },
     {
       "kind": "rawControl",
       "path": "packages/app/src/BoundaryPanel.tsx",
-      "count": 11,
+      "count": 7,
       "issue": 382
     },
     {
@@ -98,32 +92,14 @@
     },
     {
       "kind": "rawControl",
-      "path": "packages/app/src/CurveEditor.tsx",
-      "count": 4,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
       "path": "packages/app/src/CustomizeLayoutDialog.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/DesktopSetup.tsx",
       "count": 1,
       "issue": 382
     },
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/ExecutedImageViewer.tsx",
-      "count": 4,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/ExecutionActivityCard.tsx",
-      "count": 1,
+      "count": 5,
       "issue": 382
     },
     {
@@ -135,6 +111,12 @@
     {
       "kind": "rawControl",
       "path": "packages/app/src/ImportAssetResolutionDialog.tsx",
+      "count": 2,
+      "issue": 382
+    },
+    {
+      "kind": "inlineStyle",
+      "path": "packages/app/src/InNodeEditorSpaces.tsx",
       "count": 2,
       "issue": 382
     },
@@ -165,18 +147,6 @@
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/NamePrompt.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/NodePalette.tsx",
-      "count": 10,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/NodePalette.tsx",
       "count": 1,
       "issue": 382
     },
@@ -265,27 +235,15 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/VideoEditEditor.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/VideoPreview.tsx",
-      "count": 7,
+      "count": 5,
       "issue": 382
     },
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/WidgetEditorController.tsx",
       "count": 3,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/WorkflowQueueControl.tsx",
-      "count": 2,
       "issue": 382
     },
     {
@@ -346,12 +304,6 @@
       "kind": "inlineStyle",
       "path": "packages/app/src/editors/ScalarWidgetEditor.tsx",
       "count": 4,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/help/Markdown.tsx",
-      "count": 1,
       "issue": 382
     },
     {

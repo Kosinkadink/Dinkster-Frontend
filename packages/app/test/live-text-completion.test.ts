@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, type Backend, type Tab } from '../src/app-state.js'
+import { createWorkflowApp } from './fixtures/workflow-app.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -7,7 +8,7 @@ let app: AppState
 let tab: Tab
 
 beforeEach(() => {
-  app = new AppState()
+  app = createWorkflowApp()
   tab = app.tabs.get()[0]!
 })
 
@@ -29,12 +30,14 @@ describe('live prompt inventory scope', () => {
       text: '<lora:p', caret: 7, signal: controller.signal,
     })
 
-    expect(request?.loading.scopeId).toBe(JSON.stringify([tab.id, selected.id]))
+    expect(request?.loading.scopeId).toBe(JSON.stringify([tab.id, selected.id, selected.scopedClient.remoteChoiceAuthority()]))
     await expect(request?.settled).resolves.toMatchObject({ status: 'ready' })
     expect(selectedChoices).toHaveBeenCalledWith('/api/choices/comfy.files.loras', {
       signal: controller.signal,
     })
     expect(defaultChoices).not.toHaveBeenCalled()
+    selected.scopedClient.setRemoteChoicePartition({ principalGeneration: 1, schemaEpoch: 1 })
+    expect(app.liveEmbeddingAndLoraInventory.isScopeCurrent(request!.loading.scopeId)).toBe(false)
   })
 
   it('refuses a result after the active tab changes', async () => {
@@ -46,7 +49,7 @@ describe('live prompt inventory scope', () => {
       text: 'embedding:c', caret: 11, signal: new AbortController().signal,
     })!.settled
 
-    app.createWorkflow()
+    await app.createWorkflow()
     resolve(['cats'])
 
     await expect(settled).resolves.toBeUndefined()

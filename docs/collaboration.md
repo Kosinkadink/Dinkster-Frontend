@@ -311,12 +311,16 @@ While a shared tab is active on the canvas, every participant sees where
 the others are: a colored, labeled cursor per remote actor, colored rings
 around the nodes and reroute dots each has selected, a fainter ring on the
 node each is hovering, dashed ghost outlines where each is dragging nodes
-or reroutes mid-gesture, and a ghosted dashed noodle while each is pulling a
+or reroutes mid-gesture, and a faded solid noodle while each is pulling a
 link from a node socket or reroute,
 that actor's viewport rectangle on the minimap, and the participant list
 in the modal. Presence is ephemeral by contract (the platform pin: NEVER
 stored in shared document state) - the backend relays presence WS frames
-to other subscribers and never persists or echoes them.
+to other subscribers and never persists or echoes their cursor state. A
+server-owned `{v: 1, people: {actorId: identity}}` presence payload supplies
+names for the shared session, including the receiving actor. Guest identities
+carry `guestNumber` and the engine-wide `guestCount`; only session members'
+identities are disclosed, not the engine's other participants.
 
 - The payload schema is owned by the client transport
   (`client/src/presence-payload.ts`, `PRESENCE_VERSION = 1`) since the backend
@@ -370,7 +374,10 @@ to other subscribers and never persists or echoes them.
   Actor colors are a deterministic hash of the actor id, so every
   participant paints every actor the same color with no coordination.
   Participant rows and cursor labels prefer `identity.displayName`, with the
-  actor-id prefix as a fallback. Agents show a badge, owner, and harness.
+  localized Guest or Guest N as the unnamed human fallback. The engine assigns
+  one number across a guest's memberships, retains known numbers through
+  reconnects, and resets numbering only when no guest remains. Agents keep
+  their existing labels, badge, owner, and harness.
 - Agent setting proposals appear as cards in the collaboration panel. The
   browser resolves each proposal against its local settings registry and
   validates the proposed value before enabling Apply. Applying is an explicit
@@ -391,10 +398,10 @@ to other subscribers and never persists or echoes them.
   only when that remote actor's complete snapshot omits `drag`, the actor
   leaves, or the channel expires.
 - A remote noodle resolves its semantic origin against the receiving scene
-  and paints in that actor's deterministic color at reduced alpha with the
-  same short dash as other presence ghosts. It is paint-only: it never enters
-  the interaction overlay, hit testing, compatible-target calculation, or
-  drop handling. Missing scene origins are ignored.
+  and paints solid in that actor's deterministic color at reduced alpha; a
+  dashed wire means only that it may carry nothing. It is paint-only: it
+  never enters the interaction overlay, hit testing, compatible-target
+  calculation, or drop handling. Missing scene origins are ignored.
 - Remote viewports paint on the minimap only (each actor's `view` rect in
   their color, beneath the local viewport rectangle, never affecting fit
   bounds) - the main canvas stays uncluttered.

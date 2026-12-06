@@ -22,6 +22,8 @@
 
 import type { CommandInvocation } from '../commands/contract.js'
 import type { Json, WorkflowDocument } from '../format/document.js'
+import type { OccurrenceRef } from '../ids.js'
+import type { NodeSchema } from '../schema/model.js'
 
 // ---------------------------------------------------------------------------
 // Targets and context
@@ -30,6 +32,8 @@ import type { Json, WorkflowDocument } from '../format/document.js'
 /** What was right-clicked. Plain data mirroring the canvas hit kinds. */
 export type MenuTarget =
   | { readonly kind: 'canvas' }
+  | { readonly kind: 'regionControl'; readonly control: 'counter' | 'until' }
+  | { readonly kind: 'button'; readonly nodeId: string; readonly buttonId: string }
   | {
       readonly kind: 'node'
       readonly nodeId: string
@@ -39,23 +43,20 @@ export type MenuTarget =
   | {
       readonly kind: 'link'
       readonly linkId: string
+      readonly boundary?: true
+      readonly occurrenceOwner?: OccurrenceRef
       /** Set when the noodle renders a named-net fan-out (synthetic link id). */
       readonly netId?: string
-      /** Consumer end: a real input, a reroute junction, or a selector branch (nets are port-only). */
+      /** Consumer end: a real input or a reroute junction (nets are port-only). */
       readonly to:
-        | { readonly node: string; readonly port: string; readonly members?: readonly string[] }
+        | { readonly node: string; readonly port: string }
         | { readonly reroute: string }
-        | { readonly selector: string; readonly candidate: string }
     }
-  | { readonly kind: 'reroute'; readonly rerouteId: string }
-  | { readonly kind: 'valueSource'; readonly valueSourceId: string }
-  | { readonly kind: 'selector'; readonly selectorId: string }
+  | { readonly kind: 'reroute'; readonly rerouteId: string; readonly occurrenceOwner?: OccurrenceRef }
   | {
       readonly kind: 'pin'
       readonly nodeId: string
       readonly portId: string
-      /** Dynamic member-id path, when the pin is an elaborated member. */
-      readonly members?: readonly string[]
       readonly direction: 'in' | 'out'
     }
   | {
@@ -65,13 +66,13 @@ export type MenuTarget =
       readonly role: 'source' | 'sink'
       readonly nodeId: string
       readonly portId: string
-      /** Dynamic member-id path, when the endpoint is an elaborated member. */
-      readonly members?: readonly string[]
     }
   | {
       readonly kind: 'widget'
       readonly nodeId: string
       readonly inputId: string
+      /** Shared field line containing this row, keyed by its first input. */
+      readonly line?: { readonly key: string; readonly folded: boolean }
       /**
        * Canonical value owner when the row PRESENTS forwarded state (a
        * subgraph instance surfacing another node's family member). Items
@@ -79,14 +80,34 @@ export type MenuTarget =
        * must use this triple; nodeId/inputId stay the displayed identity.
        */
       readonly owner?: { readonly graphId: string; readonly nodeId: string; readonly inputId: string }
+      /** The field's structural input address, for items that bind the input itself. */
+      readonly address?: { readonly port: string; readonly members?: readonly string[] }
       /**
        * Unpersisted presentation row (ghost/materialize affordance): there
        * is no document value to address, so identity-recording items must
        * not offer themselves.
        */
       readonly synthetic?: true
+      /**
+       * The row picks a choice's option or a type choice's variant: it
+       * controls a construct rather than holding a stored field.
+       */
+      readonly construct?: true
+    }
+  | {
+      readonly kind: 'saveTarget'
+      readonly nodeId: string
+      readonly inputId: string
+      readonly part?: 'mount' | 'name'
     }
   | { readonly kind: 'group'; readonly groupId: string }
+  | { readonly kind: 'line'; readonly nodeId: string; readonly key: string; readonly folded: boolean }
+  | {
+      /** A group's add row, by the group's flattened id. */
+      readonly kind: 'growth'
+      readonly nodeId: string
+      readonly construct: string
+    }
   | {
       readonly kind: 'section'
       readonly nodeId: string
@@ -111,12 +132,12 @@ export interface MenuContext {
    */
   readonly previewCapable?: (nodeType: string) => boolean
   /**
-   * Mirror-estimate capability of a node type: whether its schema declares
-   * a mirror this frontend can evaluate locally. Omitted means unknown:
-   * the mirror-estimate override menu stays hidden (an override on a node
-   * that can never estimate would be dead state).
+   * Node schemas by type, subgraph types included. Omitted for headless
+   * consumers; items that need a node's rows then offer nothing.
    */
-  readonly mirrorCapable?: (nodeType: string) => boolean
+  readonly resolve?: (nodeType: string) => NodeSchema | undefined
+  /** Nodes whose current occurrence has wired outputs outside its count. */
+  readonly retainedOutputNodeIds?: readonly string[]
   /** Graph definition being edited (root or a drilled-in subgraph). */
   readonly graphId: string
   readonly target: MenuTarget
@@ -125,8 +146,6 @@ export interface MenuContext {
     readonly nodes: readonly string[]
     readonly links: readonly string[]
     readonly reroutes: readonly string[]
-    readonly valueSources: readonly string[]
-    readonly selectors: readonly string[]
   }
   /** Menu anchor in world coordinates (e.g. where 'Add Node' places a node). */
   readonly worldX: number
@@ -155,6 +174,10 @@ interface MenuItemBase {
   readonly hint?: string
   readonly checked?: boolean
   readonly disabled?: boolean
+  /** Why a disabled row is off, shown as its tooltip. */
+  readonly disabledReason?: string
+  /** Draw this row dimmed while disabled instead of leaving it out, for a row that will work later, such as Undo. */
+  readonly keepWhenDisabled?: boolean
 }
 
 /** A terminal row. Invoking it dispatches its command or named host action. */

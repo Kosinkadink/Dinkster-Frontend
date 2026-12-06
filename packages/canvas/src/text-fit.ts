@@ -26,16 +26,34 @@ export function multilineLineHeight(fontSize: number): number {
   return Math.ceil(fontSize * canvasPaintTokens.type.multilineLeadingNumerator / canvasPaintTokens.type.multilineLeadingDenominator)
 }
 
+/** Center Noto Sans capitals without moving the row's marks or geometry. */
+export function paintCenteredText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  centerY: number,
+  fontSize: number,
+  maxWidth?: number,
+): void {
+  const previous = ctx.textBaseline
+  ctx.textBaseline = 'alphabetic'
+  const baseline = centerY + fontSize * canvasPaintTokens.type.capHeight / 2
+  if (maxWidth === undefined) ctx.fillText(text, x, baseline)
+  else ctx.fillText(text, x, baseline, maxWidth)
+  ctx.textBaseline = previous
+}
+
 interface FontCache {
   readonly widths: Map<string, number>
   readonly fits: Map<string, string>
+  readonly wraps: Map<string, string[]>
 }
 
 const caches = new WeakMap<CanvasRenderingContext2D, FontCache>()
 
 function cacheFor(ctx: CanvasRenderingContext2D): FontCache {
   let c = caches.get(ctx)
-  if (!c) caches.set(ctx, (c = { widths: new Map(), fits: new Map() }))
+  if (!c) caches.set(ctx, (c = { widths: new Map(), fits: new Map(), wraps: new Map() }))
   return c
 }
 
@@ -46,22 +64,26 @@ export function resetTextMetrics(ctx: CanvasRenderingContext2D): void {
 
 /** FIFO-ish eviction: Map iteration order is insertion order; visible rows
  * re-insert every frame, so the oldest quarter is the least likely needed. */
-function evict(map: Map<string, unknown>): void {
-  if (map.size < MAX_ENTRIES) return
-  let drop = MAX_ENTRIES >> 2
+function evict(map: Map<string, unknown>, limit = MAX_ENTRIES): void {
+  if (map.size < limit) return
+  let drop = limit >> 2
   for (const key of map.keys()) {
     map.delete(key)
     if (--drop <= 0) break
   }
 }
 
-/** Memoized ctx.measureText(text).width for the context's CURRENT font. */
-export function measureWidth(ctx: CanvasRenderingContext2D, text: string): number {
+/** Memoized ctx.measureText(text).width for the context's CURRENT (or supplied) font. */
+export function measureWidth(ctx: CanvasRenderingContext2D, text: string, font?: string): number {
   const cache = cacheFor(ctx).widths
-  const key = `${ctx.font}\u0000${text}`
+  const activeFont = font ?? ctx.font
+  const key = `${activeFont}\u0000${text}`
   const hit = cache.get(key)
   if (hit !== undefined) return hit
+  const previous = font !== undefined && ctx.font !== font ? ctx.font : undefined
+  if (previous !== undefined) ctx.font = font!
   const w = ctx.measureText(text).width
+  if (previous !== undefined) ctx.font = previous
   evict(cache)
   cache.set(key, w)
   return w
@@ -100,21 +122,77 @@ function computeFit(ctx: CanvasRenderingContext2D, text: string, width: number):
     if (measureWidth(ctx, `${text.slice(0, mid)}${ELLIPSIS}`) <= width) lo = mid
     else hi = mid - 1
   }
-  return `${text.slice(0, lo)}${ELLIPSIS}`
+  return `${text.slice(0, lo).trimEnd()}${ELLIPSIS}`
+}
+
+/**
+ * Share the stem's room between its beginning and end, keeping the extension
+ * whole. A name too long for that is cut at its end instead, and is left out
+ * only when not even its first letter fits before the ellipsis.
+ */
+export function fitFileName(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string {
+  const width = Math.floor(maxWidth)
+  if (!Number.isFinite(width) || width <= 0) return ''
+  const cache = cacheFor(ctx).fits
+  const key = `file\u0000${ctx.font}\u0000${width}\u0000${text}`
+  const hit = cache.get(key)
+  if (hit !== undefined) return hit
+  let fitted = text
+  if (measureWidth(ctx, text) > width) {
+    const characters = Array.from(text)
+    const dot = characters.lastIndexOf('.')
+    const extension = dot > 0 ? characters.length - dot : 0
+    const candidate = (kept: number): string => {
+      const tail = extension + Math.floor((kept - extension) / 2)
+      return characters.slice(0, kept - tail).join('').trimEnd() + ELLIPSIS + characters.slice(-tail).join('')
+    }
+    let low = extension + 2
+    let high = characters.length - 1
+    fitted = ''
+    if (low <= high && measureWidth(ctx, candidate(low)) <= width) {
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2)
+        if (measureWidth(ctx, candidate(middle)) <= width) low = middle
+        else high = middle - 1
+      }
+      fitted = candidate(low)
+    } else {
+      const cut = fitText(ctx, text, width)
+      fitted = cut === ELLIPSIS ? '' : cut
+    }
+  }
+  evict(cache)
+  cache.set(key, fitted)
+  return fitted
 }
 
 /**
  * Wrap one canonical line into measured visual lines. Word boundaries are
  * preferred, while a single overlong token breaks at the widest fitting
- * character so canvas text can never create horizontal overflow.
+ * character so canvas text can never create horizontal overflow. A bounded
+ * preview requests only the lines it can show (plus one to detect overflow).
  */
-export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines = Infinity): string[] {
   const width = Math.floor(maxWidth)
+  if (maxLines <= 0) return []
   if (text === '') return ['']
   if (!Number.isFinite(width) || width <= 0) return ['']
+  const cache = cacheFor(ctx).wraps
+  const key = `${ctx.font}\u0000${width}\u0000${maxLines}\u0000${text}`
+  const hit = cache.get(key)
+  if (hit !== undefined) return [...hit]
+  const lines = computeWrap(ctx, text, width, maxLines)
+  evict(cache, 256)
+  cache.set(key, lines)
+  return [...lines]
+}
+
+function computeWrap(ctx: CanvasRenderingContext2D, text: string, width: number, maxLines: number): string[] {
   const lines: string[] = []
   let remaining = Array.from(text)
-  while (measureWidth(ctx, remaining.join('')) > width) {
+  while (lines.length < maxLines && measureWidth(ctx, remaining.join('')) > width) {
+    // Keep the same search interval: shaping mixed-direction text can make
+    // prefix widths non-monotonic, so a local search changes wrap decisions.
     let lo = 0
     let hi = remaining.length
     while (lo < hi) {
@@ -133,54 +211,27 @@ export function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
     while (remaining[next] === ' ' || remaining[next] === '\t') next += 1
     remaining = remaining.slice(next)
   }
-  if (remaining.length > 0) lines.push(remaining.join(''))
+  if (lines.length < maxLines && remaining.length > 0) lines.push(remaining.join(''))
   return lines
 }
 
-/** Readability floors: below these, a zone shows nothing useful. */
-const MIN_LABEL = canvasPaintTokens.widget.minLabelWidth
-const MIN_VALUE = canvasPaintTokens.widget.minValueWidth
-const LABEL_VALUE_GAP = canvasPaintTokens.widget.labelValueGap
-/** The label absorbs this multiple of its proportional deficit share: values
- * are what you read; full names live in the tooltip/editor. */
-const LABEL_BIAS = canvasPaintTokens.widget.labelWidthBias
+/** A shortened field name keeps three non-space characters before its dots. */
+export function rowLabelFloor(ctx: CanvasRenderingContext2D, label: string): number {
+  const letters = Array.from(label)
+  let count = 0
+  let end = 0
+  while (end < letters.length && count < 3) {
+    if (/\S/u.test(letters[end]!)) count++
+    end++
+  }
+  return Math.ceil(measureWidth(ctx, end < letters.length ? letters.slice(0, end).join('') + ELLIPSIS : label))
+}
 
-/**
- * Deficit-proportional label/value split for one widget row.
- *
- * When both natural widths fit, the label takes exactly what it needs and the
- * value gets the rest - no truncation. When they do not fit, each side gives
- * up space in proportion to its natural width (label biased to give up more),
- * clamped to readability floors. Pathologically narrow rows fall back to a
- * floor-proportional split so neither side vanishes entirely.
- *
- * With preserveValue enabled, a value that fits beside the label floor gets
- * its full natural width plus the label/value gap. The label gives up space
- * first, matching BaseWidget's default allocation policy. Values that cannot
- * fit keep the deficit-proportional behavior unchanged.
- *
- * Returns the label zone width; the value zone is usable minus label.
- */
-export function shareRowWidth(
-  usable: number,
-  naturalLabel: number,
-  naturalValue: number,
-  preserveValue = false,
-): number {
-  if (naturalLabel + naturalValue <= usable) return naturalLabel
-  if (preserveValue && naturalValue <= usable - MIN_LABEL - LABEL_VALUE_GAP) {
-    return Math.min(naturalLabel, usable - naturalValue - LABEL_VALUE_GAP)
-  }
-  const minLabel = Math.min(naturalLabel, MIN_LABEL)
-  const minValue = Math.min(naturalValue, MIN_VALUE)
-  if (usable <= minLabel + minValue) {
-    return usable * (minLabel / Math.max(1, minLabel + minValue))
-  }
-  const deficit = naturalLabel + naturalValue - usable
-  const labelShare = (naturalLabel * LABEL_BIAS) / (naturalLabel * LABEL_BIAS + naturalValue)
-  const label = naturalLabel - deficit * labelShare
-  const value = naturalValue - deficit * (1 - labelShare)
-  if (label < minLabel) return minLabel
-  if (value < minValue) return Math.min(naturalLabel, usable - minValue)
-  return label
+/** Do not cut a short name for a value that still cannot fit whole. */
+export function rowValueWidth(ctx: CanvasRenderingContext2D, label: string, value: string, available: number,
+  nameWidth = Math.ceil(measureWidth(ctx, label)), nameFloor = rowLabelFloor(ctx, label)): number {
+  const width = Math.max(0, available - nameFloor)
+  const besideName = Math.max(0, available - nameWidth)
+  return /^[\p{L}\p{N} ]{1,6}$/u.test(label) && measureWidth(ctx, value) > Math.floor(width)
+    && besideName >= rowLabelFloor(ctx, value) ? besideName : width
 }

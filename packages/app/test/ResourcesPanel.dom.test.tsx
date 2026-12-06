@@ -1,5 +1,6 @@
 import { createSignal as coreSignal } from '@dinkster/core'
 import type { ConnectionStatus, DinksterConnection, MemoryStatus } from '@dinkster/client'
+import { RequestFailure, RuntimeSettingsError } from '@dinkster/client'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -19,6 +20,131 @@ const payload: MemoryStatus = {
 
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
+
+const action = (root: HTMLElement, name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === name)!
+const editLimit = async (root: HTMLElement, name: string, value: string) => {
+  root.querySelector<HTMLButtonElement>(`[aria-label^="${name}:"]`)!.click()
+  await flush()
+  const input = root.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!
+  input.value = value
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  await flush()
+}
+
+it('publishes complete resources once and keeps live telemetry updating afterward', async () => {
+  let answerDetails!: (value: MemoryStatus) => void
+  let answerSettings!: (value: unknown) => void
+  let push!: (value: MemoryStatus) => void
+  const connection = {
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>((resolve) => { answerDetails = resolve }) : Promise.resolve(payload),
+    onMemoryStatus: (listener: (value: MemoryStatus) => void) => { push = listener; return () => {} },
+    fetchRuntimeSettings: () => new Promise((resolve) => { answerSettings = resolve }),
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  try {
+    expect.soft(root.textContent).not.toContain('Loading resources...')
+    await flush()
+    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    answerDetails(payload); await flush()
+    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    answerSettings({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } })
+    await flush()
+    expect(root.textContent).toContain('Flux model')
+    expect(root.textContent).toContain('Limits')
+    const first = root.textContent
+    await flush()
+    expect(root.textContent).toBe(first)
+    const card = root.querySelector('.dinkster-resource-card')
+    push({ ...payload, memoryGovernor: { 'vram:cuda:0': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: { freeBytes: 2e9, totalBytes: 12e9, gpuName: 'Measured GPU' } } } })
+    await flush()
+    expect(root.querySelector('.dinkster-resource-card')).toBe(card)
+    expect(root.textContent).toContain('9.3 of 11.2 GB')
+    expect(root.textContent).not.toContain('Loading resources...')
+  } finally { unmount() }
+})
+
+it('matches multi-card limit numbers to headings and applies edits to the matching device', async () => {
+  const card = payload.memoryGovernor!['vram:cuda:0']!
+  let push: ((next: MemoryStatus) => void) | undefined
+  const snapshot = (secondName: string): MemoryStatus => ({ ...payload, memoryGovernor: {
+    'vram:cuda:3': { ...card, measured: { ...card.measured!, gpuName: 'NVIDIA RTX PRO 6000' } },
+    'vram:cuda:0': { ...card, measured: { ...card.measured!, gpuName: secondName } },
+  } })
+  const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
+  const connection = {
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: async () => snapshot('NVIDIA RTX PRO 6000'),
+    onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
+    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: { 'vram:cuda:3': '7G' }, writable: true } } }),
+    updateRuntimeSetting,
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  await flush()
+  for (const secondName of ['NVIDIA RTX PRO 6000', 'Intel Arc B570 Graphics']) {
+    push!(snapshot(secondName)); await flush()
+    const headings = root.querySelectorAll('.dinkster-resource-card-heading')
+    expect(headings[0]!.textContent).toContain('NVIDIA RTX PRO 6000 Card 1 of 2')
+    expect(headings[1]!.textContent).toContain(`${secondName} Card 2 of 2`)
+    expect(root.querySelector('[aria-label="card 1: 7 GB"]')).not.toBeNull()
+    expect(root.querySelector('[aria-label="card 2: auto"]')).not.toBeNull()
+  }
+  await editLimit(root, 'card 2', '3 GB')
+  expect(action(root, 'Apply')).toBeDefined()
+  action(root, 'Reset').click(); await flush()
+  expect(root.querySelector('[aria-label="card 2: auto"]')).not.toBeNull()
+  await editLimit(root, 'card 2', '5 GB')
+  action(root, 'Apply').click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-budgets', { 'vram:cuda:3': '7G', 'vram:cuda:0': 5 * 1024 ** 3 })
+  expect(action(root, 'Apply')).toBeUndefined()
+  unmount()
+})
+
+it('stages typed limits until Apply, resets without writing and keeps a rejected edit retryable', async () => {
+  const section = (value: unknown) => ({ value, writable: true, source: 'persisted', mutability: 'on-worker-restart', persistence: { available: true, persisted: true } })
+  const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => section(value))
+  const connection = {
+    status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => payload,
+    onMemoryStatus: () => () => {},
+    fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': section(123456789) } }),
+    updateRuntimeSetting,
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  await flush()
+  const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === text)
+  const edit = async (value: string) => {
+    root.querySelector<HTMLButtonElement>('[aria-label^="always keep free:"]')!.click()
+    await flush()
+    const input = root.querySelector<HTMLInputElement>('input[aria-label="always keep free"]')!
+    expect(input.value).toBe('123456789 B')
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await flush()
+  }
+  expect(button('Apply')).toBeUndefined()
+  await edit('768 MB')
+  expect(updateRuntimeSetting).not.toHaveBeenCalled()
+  expect(button('Apply')).toBeDefined()
+  expect(root.textContent).not.toContain('Applies the next time the engine starts.')
+  button('Reset')!.click(); await flush()
+  expect(button('Apply')).toBeUndefined()
+  expect(updateRuntimeSetting).not.toHaveBeenCalled()
+  await edit('768 MB')
+  updateRuntimeSetting.mockRejectedValueOnce(new Error('Save refused.'))
+  button('Apply')!.click(); await flush()
+  expect(button('Apply')).toBeDefined()
+  expect(root.textContent).not.toContain('Applies the next time the engine starts.')
+  button('Apply')!.click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-headroom', 805306368)
+  expect(button('Apply')).toBeUndefined()
+  expect(root.textContent).toContain('Applies the next time the engine starts.')
+  unmount()
+})
 
 it('rejects a base response superseded by push and details invalidated by closing', async () => {
   const status = coreSignal<ConnectionStatus>('connected')
@@ -41,35 +167,40 @@ it('rejects a base response superseded by push and details invalidated by closin
   controller.dispose()
 })
 
-it('ends initial loading after a telemetry failure, including after dismissal and recovery', async () => {
+it('ends initial loading after a telemetry failure and retries before recovery', async () => {
   let reject: ((reason: Error) => void) | undefined
   let push: ((next: MemoryStatus) => void) | undefined
   const connection = {
     status: coreSignal<ConnectionStatus>('connected'),
-    fetchMemoryStatus: () => new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
+    fetchMemoryStatus: (details = false) => details ? Promise.resolve(payload) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
     fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
-  expect(root.textContent).toContain('Loading resources...')
-  reject!(new Error('Telemetry unavailable.')); await flush()
-  expect(root.textContent).toContain('Telemetry unavailable.')
+  expect(root.textContent).not.toContain('Loading resources...')
+  reject!(new RequestFailure('GET', '/memory/status', 503, 'Telemetry unavailable.')); await flush()
+  expect(root.textContent).toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(root.textContent).not.toContain('Telemetry unavailable.')
+  expect(root.textContent).not.toContain('Could not load resources')
   expect(root.textContent).not.toContain('Loading resources...')
-  push!(payload); await flush()
-  expect(root.textContent).toContain('Measured GPU')
+  const card = payload.memoryGovernor!['vram:cuda:0']!
+  const measured = { ...card.measured!, gpuName: 'Intel(R) Arc(TM) B570 Graphics' }
+  push!({ ...payload, memoryGovernor: { 'vram:cuda:0': { ...card, measured } } }); await flush()
+  expect(root.textContent).toContain('Intel Arc B570 Graphics')
+  expect(root.textContent).not.toContain('Intel(R)')
+  expect(measured.gpuName).toBe('Intel(R) Arc(TM) B570 Graphics')
+  expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.textContent).not.toContain('Loading resources...')
   unmount()
 })
 
 it.each([
-  { models: true, allocator: false, inconsistent: false, expected: 'Models: 3.0 GB, Other memory: 4.0 GB' },
-  { models: false, allocator: true, inconsistent: false, expected: 'Held, unused: 0.5 GB, Other memory: 6.5 GB' },
-  { models: false, allocator: false, inconsistent: false, expected: 'Used: 7.0 GB' },
-  { models: true, allocator: true, inconsistent: true, expected: 'Used: 7.0 GB' },
+  { models: true, allocator: false, inconsistent: false, expected: 'Models: 2.8 GB, Other memory: 3.7 GB' },
+  { models: false, allocator: true, inconsistent: false, expected: 'Held, unused: 477 MB, Other memory: 6.1 GB' },
+  { models: false, allocator: false, inconsistent: false, expected: 'Used: 6.5 GB' },
+  { models: true, allocator: true, inconsistent: true, expected: 'Used: 6.5 GB' },
 ])('draws only independently reported parts: $expected', async ({ models, allocator, inconsistent, expected }) => {
   const measured = { freeBytes: 5e9, totalBytes: 12e9, ...(allocator ? { torchReservedBytes: inconsistent ? 12e9 : 4e9, torchAllocatedBytes: 3.5e9 } : {}) }
   const { consumerDetails: _details, ...base } = payload
@@ -79,45 +210,52 @@ it.each([
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
   expect(root.querySelector('svg.dinkster-resource-bar')!.getAttribute('aria-label')).toBe(expected)
-  expect(root.querySelector('[role="slider"][aria-label="Always keep free"]')!.getAttribute('aria-valuenow')).toBe('1000000000')
+  expect(root.querySelector('[aria-label^="always keep free:"]')!.textContent).toContain('954 MB')
   unmount()
 })
 
-it('preserves non-card and unmeasured budgets with exact sizes and automatic removal', async () => {
-  const configured = { 'vram:cuda:0': 8e9, ram: 10e9, disk: 25e9, 'vram:cuda:1': 6e9, custom: 123456789 }
+it('preserves untouched sizes and unnamed budgets when applying a named budget', async () => {
+  const configured = { 'vram:cuda:0': '7G', ram: 123456789, disk: 25e9, 'vram:cuda:1': 6e9, custom: 987654321 }
   const status: MemoryStatus = { ...payload, memoryGovernor: { ...payload.memoryGovernor, ram: { ...payload.memoryGovernor!['vram:cuda:0']!, measured: null }, 'vram:cuda:1': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: null } } }
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
   const connection = { status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: configured, writable: true } } }), updateRuntimeSetting } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
-  const field = (name: string) => {
-    const label = [...root.querySelectorAll('label')].find((label) => label.textContent === name)!
-    return root.querySelector<HTMLInputElement>(`[id="${label.htmlFor}"]`)!
-  }
-  expect(field('System memory').value).toBe('10.0 GB')
-  expect(field('Disk').value).toBe('25.0 GB')
-  expect(field('vram:cuda:1').value).toBe('6.0 GB')
+  expect(root.querySelector('[aria-label="memory limit: 7 GB"]')).not.toBeNull()
+  expect(root.querySelector('[aria-label^="system memory:"]')).not.toBeNull()
+  expect(root.querySelector('[aria-label^="disk:"]')).not.toBeNull()
+  expect(root.textContent).not.toContain('custom')
+  expect(root.textContent).not.toContain('vram:cuda:1')
   expect(root.querySelectorAll('.dinkster-resource-card')).toHaveLength(1)
-  expect(field('custom').value).toBe('0.123456789 GB')
-  expect(root.querySelectorAll('[role="slider"]')).toHaveLength(1)
-  const input = (name: string, value: string) => { const element = field(name); element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })) }
-  const form = field('Disk').closest('form')!
-  const apply = form.querySelector<HTMLButtonElement>('button[type="submit"]')!
-  expect(apply.disabled).toBe(true)
-  input('System memory', '9.0 GB')
-  expect(apply.disabled).toBe(false)
-  input('System memory', '10.0 GB')
-  expect(apply.disabled).toBe(true)
-  input('System memory', '1.75 GB'); input('custom', '7G'); input('vram:cuda:1', '987654321')
-  field('Disk').parentElement!.querySelector('button')!.click()
-  form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush()
-  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-budgets', { 'vram:cuda:0': 8e9, ram: 1.75e9, 'vram:cuda:1': 987654321, custom: '7G' })
-  expect(field('System memory').value).toBe('1.75 GB')
-  updateRuntimeSetting.mockRejectedValueOnce(new Error('Exact budget rejected.'))
-  input('System memory', 'bad size'); form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await flush()
-  expect(root.textContent).toContain('Exact budget rejected.')
-  expect(field('System memory').value).toBe('bad size')
+  await editLimit(root, 'memory limit', '7 GB')
+  expect(action(root, 'Apply')).toBeUndefined()
+  await editLimit(root, 'memory limit', '8 GB')
+  expect(action(root, 'Apply')).toBeDefined()
+  await editLimit(root, 'memory limit', '7 GB')
+  expect(action(root, 'Apply')).toBeUndefined()
+  await editLimit(root, 'disk', '1.75 GB')
+  expect(updateRuntimeSetting).not.toHaveBeenCalled()
+  action(root, 'Apply').click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-budgets', { ...configured, disk: 1879048192 })
+  await editLimit(root, 'disk', '2 GB')
+  await editLimit(root, 'system memory', 'bad size')
+  const invalid = root.querySelector<HTMLInputElement>('input[aria-label="system memory"]')!
+  expect(invalid.getAttribute('aria-invalid')).toBe('true')
+  expect(root.querySelector(`[id="${invalid.getAttribute('aria-describedby')}"]`)!.textContent).toBe('Enter a size in B, KB, MB, GB or TB.')
+  action(root, 'Apply').click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenCalledTimes(1)
+  action(root, 'Reset').click(); await flush()
+  expect(root.querySelector('[aria-invalid="true"]')).toBeNull()
+  expect(action(root, 'Apply')).toBeUndefined()
+  await editLimit(root, 'system memory', '2G')
+  updateRuntimeSetting.mockRejectedValueOnce(new RuntimeSettingsError(400, { error: 'invalid-settings', category: 'memory-budgets', message: 'Exact budget rejected.' }))
+  action(root, 'Apply').click(); await flush()
+  expect(root.querySelector('.dinkster-field-error')!.textContent).toContain('Exact budget rejected.')
+  expect(root.querySelector('[aria-label="system memory: 2 GB"]')).not.toBeNull()
+  expect(action(root, 'Apply')).toBeDefined()
+  action(root, 'Reset').click(); await flush()
+  expect(action(root, 'Apply')).toBeUndefined()
   unmount()
 })
 
@@ -132,21 +270,41 @@ it('offers measured-card limits without inventing a reported budget and unloads 
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
-  const slider = root.querySelector('[role="slider"]')!
-  expect(slider.getAttribute('aria-valuemax')).toBe('12000000000')
-  expect(slider.getAttribute('aria-valuenow')).toBe('12000000000')
-  expect(slider.parentElement!.textContent).toContain('Automatic')
+  expect(root.querySelector('[aria-label="memory limit: auto"]')).not.toBeNull()
   expect(root.querySelector('.dinkster-resource-limit')).toBeNull()
   expect(updateRuntimeSetting).not.toHaveBeenCalled()
-  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-  await flush()
-  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-budgets', { 'vram:cuda:0': 11945377792 })
+  await editLimit(root, 'memory limit', '987654321 B')
+  expect(updateRuntimeSetting).not.toHaveBeenCalled()
+  action(root, 'Apply').click(); await flush()
+  expect(updateRuntimeSetting).toHaveBeenLastCalledWith('memory-budgets', { 'vram:cuda:0': 987654321 })
   const all = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Unload unused')!
   all.click(); await flush()
-  expect(unloadMemory).not.toHaveBeenCalled()
-  const confirm = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Unload').at(-1)!
-  confirm.click(); await flush()
   expect(unloadMemory.mock.calls).toEqual([['vram:cuda:0'], ['ram']])
+  unmount()
+})
+
+it('reports known card totals for closed engines without counting system memory', async () => {
+  const connection = (memoryGovernor: MemoryStatus['memoryGovernor']) => ({
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: async () => ({ ...payload, memoryGovernor }),
+    onMemoryStatus: () => () => {},
+    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
+  }) as unknown as DinksterConnection
+  const card = payload.memoryGovernor!['vram:cuda:0']!
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[
+    { id: 'local', label: 'Local', connection: connection(null) },
+    { id: 'studio', label: 'Studio', connection: connection({
+      'vram:cuda:0': card,
+      'vram:cuda:1': { ...card, measured: { totalBytes: 24e9, freeBytes: 20e9 } },
+      ram: { ...card, measured: { totalBytes: 64e9, freeBytes: 32e9 } },
+    }) },
+  ]} activeBackendId="local" />, root)
+  await flush()
+  const studio = root.querySelector('[data-backend="studio"] button')!
+  expect(studio.getAttribute('aria-expanded')).toBe('false')
+  expect(studio.textContent).toContain('10.2 of 33.5 GB')
+  expect(root.querySelector('[data-backend="local"] .dinkster-metadata')!.textContent).toBe('')
   unmount()
 })
 
@@ -206,7 +364,7 @@ it('replaces unload only for reported live use and restores it when use ends', a
   unmount()
 })
 
-it('preserves focused model rows across snapshots and confirms per-card unloads', async () => {
+it('preserves focused model rows across snapshots and immediately unloads the selected residency', async () => {
   let push: ((next: MemoryStatus) => void) | undefined
   const unloadMemory = vi.fn(async () => ({ requestedBytes: 3e9, freedBytes: 3e9 }))
   const connection = {
@@ -214,30 +372,26 @@ it('preserves focused model rows across snapshots and confirms per-card unloads'
     fetchMemoryStatus: async () => payload,
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
     fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }),
-    updateRuntimeSetting: async () => { throw new Error('Server refused the memory limit.') },
+    updateRuntimeSetting: async () => { throw new RequestFailure('PUT', '/api/settings', 400, 'Server refused the memory limit.') },
     unloadMemory,
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
-  expect(root.textContent).toContain('7.0 GB of 12.0 GB')
-  expect(root.querySelector('svg.dinkster-resource-bar')!.getAttribute('aria-label')).toBe('Models: 3.0 GB, Held, unused: 0.5 GB, Other memory: 3.5 GB')
-  expect(root.querySelector('.dinkster-resource-model')!.textContent).toContain('3.0 GB')
+  expect(root.textContent).toContain('6.5 of 11.2 GB')
+  expect(root.querySelector('svg.dinkster-resource-bar')!.getAttribute('aria-label')).toBe('Models: 2.8 GB, Held, unused: 477 MB, Other memory: 3.3 GB')
+  expect(root.querySelector('.dinkster-resource-model')!.textContent).toContain('2.8 GB')
   const unload = root.querySelector<HTMLButtonElement>('[aria-label="Unload Flux model"]')!
   unload.focus()
   push!({ ...payload }); await flush()
   expect(document.activeElement).toBe(unload)
   unload.click(); await flush()
-  expect(unloadMemory).not.toHaveBeenCalled()
-  const confirm = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Unload' && button !== unload)!
-  confirm.click(); await flush()
   expect(unloadMemory).toHaveBeenCalledWith('vram:cuda:0', 'models', 'm1')
-  expect(root.textContent).toContain('Resources updated.')
-  const slider = root.querySelector('[role="slider"]')!
-  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
-  await flush()
+  expect(root.textContent).not.toContain('Resources updated.')
+  await editLimit(root, 'memory limit', '7 GB')
+  action(root, 'Apply').click(); await flush()
   expect(root.textContent).toContain('Server refused the memory limit.')
-  expect(slider.getAttribute('aria-valuenow')).toBe('8000000000')
+  expect(root.querySelector('[aria-label="memory limit: 7 GB"]')).not.toBeNull()
   push!({ ...payload }); await flush()
   expect(root.textContent).toContain('Server refused the memory limit.')
   unmount()

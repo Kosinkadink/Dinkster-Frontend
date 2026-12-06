@@ -1,88 +1,379 @@
-import { Show, createUniqueId, onCleanup, onMount, type JSX } from 'solid-js'
-import { Check, CircleAlert, Info, X } from 'lucide-solid'
+import { For, Show, createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, splitProps, untrack, type JSX } from 'solid-js'
+import type { LucideIcon } from 'lucide-solid'
+import Check from 'lucide-solid/icons/check'
+import CircleAlert from 'lucide-solid/icons/circle-alert'
+import Info from 'lucide-solid/icons/info'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import X from 'lucide-solid/icons/x'
 import {
   ProductButton,
+  ProductFieldError,
   ProductIcon,
   ProductIconButton,
+  type ProductFill,
   type ProductRole,
 } from './controls.js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { useProductStrings } from './strings.js'
+import { ProductScrollbar } from './scroll.js'
+import ChevronDown from 'lucide-solid/icons/chevron-down'
+import ChevronUp from 'lucide-solid/icons/chevron-up'
+import ListX from 'lucide-solid/icons/list-x'
+
+/** A document-free editor surface; document controls belong to the mounted editor, not this view. */
+export function ProductNoDocument(props: {
+  title: string
+  actions: JSX.Element
+  hint: string
+  recentTitle: string
+  recent?: JSX.Element
+}) {
+  return <div class="dinkster-no-document" data-testid="no-document">
+    <div class="dinkster-no-document-content">
+      <h2>{props.title}</h2>
+      <div class="dinkster-no-document-actions">{props.actions}</div>
+      <p class="dinkster-description">{props.hint}</p>
+      <Show when={props.recent}>
+        <section class="dinkster-no-document-recent" aria-label={props.recentTitle}>
+          <h3>{props.recentTitle}</h3>
+          {props.recent}
+        </section>
+      </Show>
+    </div>
+  </div>
+}
+
+/** The quiet centered hint on an empty canvas: one line, then "or" and one small action. */
+export function ProductCanvasHint(props: {
+  hint: string
+  or: string
+  action?: { icon: LucideIcon; label: string; onClick: () => void } | undefined
+  testId?: string | undefined
+}) {
+  return <div class="dinkster-canvas-hint" data-testid={props.testId}>
+    <span>{props.hint}</span>
+    <Show when={props.action}>{(action) => <span>{props.or}{' '}
+      <ProductButton density="panel" icon={action().icon} onClick={() => action().onClick()}>{action().label}</ProductButton>
+    </span>}</Show>
+  </div>
+}
+
+/** The ordinary pointer refusal; the caller owns placement and lifetime. */
+export function ProductRefusal(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title'> & {
+  onDismiss?: () => void
+  compact?: boolean
+  balanced?: boolean
+  messageMaxHeight?: number
+  action?: JSX.Element
+}) {
+  const [local, attributes] = splitProps(props, ['children', 'onDismiss', 'compact', 'balanced', 'messageMaxHeight', 'action', 'ref'])
+  let element!: HTMLDivElement
+  let copy!: HTMLSpanElement
+  createEffect(() => { copy.style.maxHeight = local.messageMaxHeight === undefined ? '' : `${local.messageMaxHeight}px` })
+  onMount(() => { if (attributes.popover === 'manual') element.showPopover() })
+  return <div {...attributes} ref={(node) => {
+    element = node
+    ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
+  }} class="dinkster-refusal" role={attributes.role ?? 'alert'}
+    data-compact={local.compact ? '' : undefined} data-balanced={local.balanced ? '' : undefined}
+    data-action={local.action ? '' : undefined}>
+    <span ref={copy}><Show when={!local.compact}><ProductIcon icon={TriangleAlert} /></Show>{local.children}</span>
+    <ProductScrollbar target={() => copy} />
+    {local.action}
+    <Show when={local.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label="Dismiss refusal message" onClick={dismiss()} />}</Show>
+  </div>
+}
+
+/**
+ * A one-line question at the pointer with its answers. Escape or a press
+ * outside it dismisses it, choosing nothing; the caller owns placement.
+ */
+export function ProductPointerChoice(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'class' | 'className' | 'title' | 'children'> & {
+  message: JSX.Element
+  actions: readonly { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void }[]
+  onDismiss: () => void
+}) {
+  const [local, attributes] = splitProps(props, ['message', 'actions', 'onDismiss', 'ref'])
+  const id = createUniqueId()
+  let element!: HTMLDivElement
+  onMount(() => {
+    const press = (event: PointerEvent) => { if (!element.contains(event.target as Node)) local.onDismiss() }
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      local.onDismiss()
+    }
+    document.addEventListener('pointerdown', press, true)
+    document.addEventListener('keydown', key, true)
+    element.querySelector<HTMLButtonElement>('button')?.focus()
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', press, true)
+      document.removeEventListener('keydown', key, true)
+    })
+  })
+  return <div {...attributes} ref={(node) => {
+    element = node
+    ;(local.ref as ((element: HTMLDivElement) => void) | undefined)?.(node)
+  }} class="dinkster-pointer-choice" role={attributes.role ?? 'dialog'} aria-labelledby={id}>
+    <span class="dinkster-pointer-choice-message" id={id}>{local.message}</span>
+    <span class="dinkster-pointer-choice-actions">
+      <For each={local.actions}>{(action) => <ProductButton icon={action.icon} onClick={() => action.onSelect()}>{action.label}</ProductButton>}</For>
+    </span>
+  </div>
+}
+
+export function ProductPanelMessage(props: {
+  message: JSX.Element
+  tone?: 'info' | 'warning' | 'error' | 'loading' | undefined
+  action?: JSX.Element
+  testId?: string | undefined
+}) {
+  return <div class="dinkster-panel-message"
+    data-kind={props.tone} data-testid={props.testId}
+    aria-live={props.tone === 'loading' ? 'polite' : undefined}
+    role={props.tone === 'error' ? 'alert' : 'status'}>
+    <Show when={props.tone === 'info' || props.tone === 'warning' || props.tone === 'error'}>
+      <ProductIcon icon={props.tone === 'info' ? Info : props.tone === 'error' ? CircleAlert : TriangleAlert} />
+    </Show>
+    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
+  </div>
+}
+
+/**
+ * A failed late answer, shown in the place its value belongs: an error icon, a
+ * few words and an optional small Try again button. It is one text line tall,
+ * so it moves nothing around it. An undefined message keeps its place without
+ * exposing an error or retry control.
+ */
+export function ProductInlineProblem(props: {
+  message: string | undefined
+  onRetry?: (() => void) | undefined
+  retryDisabled?: boolean
+}) {
+  const strings = useProductStrings()
+  return (
+    <span class="dinkster-inline-problem" role={props.message ? 'alert' : undefined}
+      aria-hidden={props.message ? undefined : true} data-empty={props.message ? undefined : ''}>
+      <ProductIcon icon={CircleAlert} />
+      <span data-tooltip-label={props.message} data-tooltip-visible-label>{props.message}</span>
+      <Show when={props.onRetry}>
+        {(retry) => <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+          data-tooltip-label={props.message ? `${strings.tryAgain}: ${props.message}` : strings.tryAgain}
+          disabled={props.retryDisabled} onClick={() => retry()()} />}
+      </Show>
+    </span>
+  )
+}
 
 export function ProductNotice(props: {
   children: JSX.Element
-  tone?: 'info' | 'warning'
+  tone?: 'info' | 'warning' | 'error' | 'status'
+  detail?: JSX.Element
+  action?: JSX.Element
+  testId?: string
+  onDismiss?: (() => void) | undefined
+  dismissLabel?: string
 }) {
+  const strings = useProductStrings()
   return (
-    <div class="dinkster-message" data-kind={props.tone ?? 'info'} role="note">
-      <ProductIcon icon={Info} />
-      <span class="dinkster-message-copy">{props.children}</span>
+    <div class="dinkster-message" data-kind={props.tone ?? 'info'} data-action={props.action || props.onDismiss ? '' : undefined}
+      data-testid={props.testId} role={props.tone === 'error' ? 'alert' : props.tone === 'status' ? 'status' : 'note'}
+      aria-live={props.tone === 'status' ? 'polite' : undefined}>
+      <Show when={props.tone !== 'status'}>
+        <ProductIcon icon={props.tone === 'error' ? CircleAlert : props.tone === 'warning' ? TriangleAlert : Info} />
+      </Show>
+      <span class="dinkster-message-copy">{props.children}<Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show><Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
+      <Show when={props.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label={props.dismissLabel ?? strings.dismissError} onClick={dismiss()} />}</Show>
+    </div>
+  )
+}
+
+export function ProductRecoveryNotice(props: {
+  message: string
+  action?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly onSelect: () => void; readonly pending?: boolean }
+  error?: string
+}) {
+  return <div class="dinkster-message" data-recovery role="note">
+    <span class="dinkster-recovery-copy"><ProductIcon icon={Info} />{props.message}</span>
+    <Show when={props.action}>{(action) =>
+      <ProductButton icon={action().icon} pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
+    }</Show>
+    <Show when={props.error}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
+  </div>
+}
+
+export function ProductProgress(props: Omit<JSX.HTMLAttributes<HTMLDivElement>, 'children' | 'role' | 'aria-label' | 'class' | 'className'> & { label: string; value?: number | undefined }) {
+  const [local, attributes] = splitProps(props, ['label', 'value'])
+  return (
+    <div
+      {...attributes}
+      class="dinkster-product-progress"
+      role="progressbar"
+      aria-label={local.label}
+      aria-valuemin={0}
+      aria-valuemax={1}
+      aria-valuenow={local.value}
+      data-indeterminate={local.value === undefined ? '' : undefined}
+    >
+      <svg viewBox="0 0 100 1" preserveAspectRatio="none" aria-hidden="true">
+        <rect width={local.value === undefined ? 100 : local.value * 100} height="1" />
+      </svg>
     </div>
   )
 }
 
 export function ProductErrorBanner(props: {
   children: JSX.Element
-  onDismiss: () => void
+  action?: JSX.Element
+  onDismiss?: (() => void) | undefined
 }) {
-  const strings = useProductStrings()
-  return (
-    <div class="dinkster-message" data-kind="error" role="alert">
-      <ProductIcon icon={CircleAlert} />
-      <span class="dinkster-message-copy">{props.children}</span>
-      <ProductIconButton
-        icon={X}
-        label={strings.dismissError}
-        onClick={props.onDismiss}
-      />
-    </div>
-  )
+  return <ProductNotice tone="error" action={props.action} onDismiss={props.onDismiss}>{props.children}</ProductNotice>
 }
 
-/** The corner region for success feedback. Keep it mounted and pass each
- * success as a new object: the region exists before its text, which is what
- * lets assistive technology announce it, and a new object restarts the
- * lifetime even when the text repeats. */
+export interface ProductToastNotification {
+  readonly message: string
+  readonly detail?: string
+  /** Put the detail on its own line under the message, for a detail known to be long. */
+  readonly detailBelow?: boolean
+  readonly tone?: 'success' | 'info' | 'error'
+  readonly subject?: { readonly icon: LucideIcon; readonly name: string }
+  readonly action?: { readonly label: string; readonly icon: LucideIcon; readonly onSelect: () => void; readonly pending?: boolean; readonly retain?: boolean }
+  /** Persistent notices have no deadline or draining line. */
+  readonly persistent?: boolean
+}
+
+/** Keep the live region mounted; a new notification object announces even repeated text. */
 export function ProductToast(props: {
-  notification: { readonly message: string } | undefined
+  notification: ProductToastNotification | undefined
   onDismiss: () => void
 }) {
   return (
     <div class="dinkster-toast" role="status">
       <Show when={props.notification} keyed>
         {(notification) => (
-          <ToastMessage onDismiss={props.onDismiss}>
-            {notification.message}
-          </ToastMessage>
+          <ToastMessage notification={notification} onDismiss={props.onDismiss} />
         )}
       </Show>
     </div>
   )
 }
 
-function ToastMessage(props: { children: JSX.Element; onDismiss: () => void }) {
+export interface ProductToastItem extends ProductToastNotification {
+  readonly id: string
+}
+
+/** Arrival order runs down toward the corner. Persistent notices take priority over timed ones when folded. */
+export function ProductToastStack(props: {
+  notifications: readonly ProductToastItem[]
+  onDismiss: (id: string) => void
+  /** The adjusted notice stays below the ordinary toast list. */
+  adjusted?: JSX.Element
+  onDismissAdjusted?: () => void
+  placement?: 'page' | 'canvas'
+}) {
+  const strings = useProductStrings()
+  const [expanded, setExpanded] = createSignal(false)
+  const [clearing, setClearing] = createSignal(false)
+  const [clearSnapshot, setClearSnapshot] = createSignal<readonly ProductToastItem[]>()
+  const items = () => clearSnapshot() ?? props.notifications
+  createEffect(() => { if (props.notifications.length === 0 && !clearing()) setExpanded(false) })
+  let clearTimer: number | undefined
+  onCleanup(() => window.clearTimeout(clearTimer))
+  const preferred = createMemo(() => {
+    const staying = items().filter((item) => item.persistent)
+    const slots = Math.max(0, 3 - staying.length)
+    const timed = slots === 0 ? [] : items().filter((item) => !item.persistent).slice(-slots)
+    return new Set([...staying.slice(-3), ...timed].map((item) => item.id))
+  })
+  const folded = () => items().length - preferred().size
+  const shown = (item: ProductToastItem) => expanded() || preferred().has(item.id)
+  const clear = () => {
+    if (clearing()) return
+    // Keep the current rows and their geometry until the fade completes; folded rows never enter layout.
+    const ids = props.notifications.map((item) => item.id)
+    const dismissAdjusted = props.onDismissAdjusted
+    setClearSnapshot([...props.notifications])
+    setClearing(true)
+    clearTimer = window.setTimeout(() => {
+      for (const id of ids) props.onDismiss(id)
+      dismissAdjusted?.()
+      setExpanded(false)
+      setClearing(false)
+      setClearSnapshot(undefined)
+    }, 200)
+  }
+  let toastList!: HTMLDivElement
+  return <div class="dinkster-toast-stack" aria-live="polite" data-placement={props.placement ?? 'page'} data-clearing={clearing() ? '' : undefined}>
+    <Show when={folded() > 0}>
+      <div class="dinkster-toast-fold" data-hidden={clearing() ? '' : undefined}>
+        <ProductButton density="panel" icon={expanded() ? ChevronUp : ChevronDown}
+          aria-expanded={expanded()} onClick={() => setExpanded(!expanded())}>{expanded() ? strings.showFewerNotifications : strings.moreNotifications.replace('{count}', String(folded()))}</ProductButton>
+        <ProductButton density="panel" icon={ListX} onClick={clear}>{strings.clearNotifications}</ProductButton>
+      </div>
+    </Show>
+    <div ref={toastList} class="dinkster-toast-list" data-expanded={expanded() ? '' : undefined}>
+      <For each={items().map((item) => item.id)}>{(id) => {
+        const item = createMemo(() => items().find((notification) => notification.id === id)!)
+        return <div class="dinkster-toast-row" data-folded={!shown(item()) ? '' : undefined} aria-hidden={!shown(item()) ? 'true' : undefined} inert={!shown(item())}>
+          <ToastMessage notification={item()} onDismiss={() => props.onDismiss(id)} suspended={clearing()} />
+        </div>
+      }}</For>
+    </div>
+    <ProductScrollbar target={() => toastList} />
+    {props.adjusted}
+  </div>
+}
+
+function ToastMessage(props: { notification: ProductToastNotification; onDismiss: () => void; suspended?: boolean }) {
   const strings = useProductStrings()
   let toast!: HTMLDivElement
   let timer: number | undefined
   let hovered = false
   let focused = false
-  // The lifetime restarts when the pointer and keyboard focus have both left,
-  // so the toast never disappears from under either.
+  const [paused, setPaused] = createSignal(false)
+  let remaining = rules.messages.success.timeoutMs
+  let started: number | undefined
+  const [leaving, setLeaving] = createSignal(false)
+  let exitTimer: number | undefined
+  const dismiss = () => {
+    if (leaving() || props.suspended) return
+    window.clearTimeout(timer)
+    setLeaving(true)
+    exitTimer = window.setTimeout(() => { if (!props.suspended) props.onDismiss() }, 200)
+  }
   const schedule = () => {
     window.clearTimeout(timer)
+    if (started !== undefined) remaining -= Date.now() - started
+    started = undefined
+    setPaused(hovered || focused)
+    if (props.notification.persistent || leaving()) return
     if (hovered || focused) return
-    timer = window.setTimeout(
-      () => props.onDismiss(),
-      rules.messages.success.timeoutMs,
-    )
+    started = Date.now()
+    timer = window.setTimeout(dismiss, remaining)
   }
-  onMount(schedule)
-  onCleanup(() => window.clearTimeout(timer))
+  createEffect(() => {
+    props.notification
+    untrack(() => {
+      // Refreshing a notification must not undo its pending dismissal.
+      if (leaving()) return
+      window.clearTimeout(timer)
+      window.clearTimeout(exitTimer)
+      remaining = rules.messages.success.timeoutMs
+      started = undefined
+      setLeaving(false)
+      schedule()
+    })
+  })
+  onCleanup(() => { window.clearTimeout(timer); window.clearTimeout(exitTimer) })
   return (
     <div
       ref={toast}
-      class="dinkster-message"
-      data-kind="success"
+      class="dinkster-toast-message"
+      data-kind={props.notification.tone ?? 'success'}
+      data-leaving={leaving() ? '' : undefined}
+      data-paused={paused() ? '' : undefined}
+      role={props.notification.tone === 'error' ? 'alert' : undefined}
       onPointerEnter={() => {
         hovered = true
         schedule()
@@ -100,37 +391,69 @@ function ToastMessage(props: { children: JSX.Element; onDismiss: () => void }) {
         schedule()
       }}
     >
-      <ProductIcon icon={Check} />
-      <span class="dinkster-message-copy">{props.children}</span>
       <ProductIconButton
         icon={X}
         label={strings.dismissNotification}
-        onClick={props.onDismiss}
+        onClick={dismiss}
       />
+      <ProductIcon icon={props.notification.tone === 'error' ? CircleAlert : props.notification.tone === 'info' ? Info : Check} />
+      <span class="dinkster-message-copy" data-detail-below={props.notification.detailBelow ? '' : undefined}><span>{props.notification.message}</span>
+        <Show when={props.notification.detail}>{(detail) => <span class="dinkster-toast-detail">{detail()}</span>}</Show>
+        <Show when={props.notification.subject}>{(subject) => <span class="dinkster-toast-subject">
+          <ProductIcon icon={subject().icon} />{subject().name}
+        </span>}</Show>
+      </span>
+      <Show when={props.notification.action}>{(action) => <ProductButton density="panel" icon={action().pending ? undefined : action().icon} pending={action().pending === true} onClick={() => { action().onSelect(); if (!action().retain) dismiss() }}>{action().label}</ProductButton>}</Show>
+      <Show when={!props.notification.persistent}><span class="dinkster-toast-lifetime" aria-hidden="true" /></Show>
     </div>
   )
 }
 
-export function ProductConfirmation(props: {
+export interface ProductConfirmationProps {
   title?: string
-  consequence: string
+  consequence: JSX.Element
   actionLabel: string
+  actionIcon?: LucideIcon | undefined
+  actionFill?: ProductFill
   intent: ProductRole
+  items?: readonly { readonly name: string; readonly detail?: string; readonly outcome: string }[] | undefined
+  children?: JSX.Element
+  error?: string | undefined
   pending?: boolean
+  pendingMessage?: string | undefined
   disabled?: boolean
   onConfirm: () => void
   onCancel: () => void
-}) {
+}
+
+function ConfirmationBody(props: ProductConfirmationProps) {
   const strings = useProductStrings()
+  let cancel!: HTMLButtonElement
+  onMount(() => queueMicrotask(() => {
+    if (props.intent === 'remove' && !props.pending && cancel?.isConnected) cancel.focus({ preventScroll: true })
+  }))
   return (
-    <section class="dinkster-stack">
-      <Show when={props.title}>
-        <h2 class="dinkster-heading">{props.title}</h2>
+    <>
+      <Show when={props.consequence}><p class="dinkster-description">{props.consequence}</p></Show>
+      <Show when={props.items?.length}>
+        <ul class="dinkster-confirmation-items">
+          <For each={props.items}>{(item) => <li>
+            <span>{item.name}</span>
+            <Show when={item.detail}><span class="dinkster-metadata">{item.detail}</span></Show>
+            <span class="dinkster-confirmation-outcome">{item.outcome}</span>
+          </li>}</For>
+        </ul>
       </Show>
-      <p class="dinkster-description">{props.consequence}</p>
-      <div class="dinkster-actions">
+      {props.children}
+      <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
+      <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}>
+        <Show when={props.pending && props.pendingMessage} fallback={<>
+        <ProductButton icon={X} ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
+          {strings.cancel}
+        </ProductButton>
         <ProductButton
-          fill="solid"
+          icon={props.actionIcon}
+          fill={props.actionFill ?? 'solid'}
           intent={props.intent}
           disabled={props.disabled === true}
           pending={props.pending === true}
@@ -138,19 +461,56 @@ export function ProductConfirmation(props: {
         >
           {props.actionLabel}
         </ProductButton>
-        <ProductButton disabled={props.pending} onClick={props.onCancel}>
-          {strings.cancel}
-        </ProductButton>
+        </>}>
+          <span class="dinkster-description" role="status">{props.pendingMessage}</span>
+        </Show>
       </div>
+    </>
+  )
+}
+
+export function ProductConfirmation(props: ProductConfirmationProps & { surface?: 'filled' | 'inherit' }) {
+  return (
+    <section class="dinkster-confirmation" data-surface={props.surface ?? 'filled'} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!props.pending) props.onCancel()
+      }
+    }}>
+      <Show when={props.title}><h2 class="dinkster-heading">{props.title}</h2></Show>
+      <ConfirmationBody {...props} />
     </section>
   )
+}
+
+export function ProductConfirmationDialog(props: ProductConfirmationProps & {
+  title: string
+  testId?: string | undefined
+  modalId?: string | undefined
+}) {
+  return <ProductDialog title={props.title} pending={props.pending === true} onDismiss={props.onCancel}
+    size="confirmation" testId={props.testId} modalId={props.modalId}>
+    <ConfirmationBody {...props} />
+  </ProductDialog>
 }
 
 export function ProductDialog(props: {
   title: string
   children: JSX.Element
+  /** The footer action; the dialog owns its preceding Cancel and alignment. */
+  action?: JSX.Element
+  secondaryAction?: JSX.Element
+  dismissLabel?: string | undefined
   onDismiss: () => void
   pending?: boolean
+  /** Keep dismissal controls drawn while a caller's capture guard holds them. */
+  holdDismissal?: boolean
+  size?: 'default' | 'wide' | 'confirmation'
+  /** Content that arrives after the dialog opens extends it downward; its top edge stays put. */
+  growth?: 'down'
+  testId?: string | undefined
+  modalId?: string | undefined
 }) {
   const strings = useProductStrings()
   let dialog!: HTMLDialogElement
@@ -165,7 +525,20 @@ export function ProductDialog(props: {
     <dialog
       ref={dialog}
       class="dinkster-dialog"
+      data-size={props.size ?? 'default'}
+      data-growth={props.growth}
+      data-testid={props.testId}
+      data-modal={props.modalId}
       aria-labelledby={id}
+      onPointerDown={(event) => {
+        if (props.size !== 'confirmation') return
+        const rect = dialog.getBoundingClientRect()
+        if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right ||
+          event.clientY < rect.top || event.clientY > rect.bottom)) {
+          event.preventDefault()
+          if (!props.pending) dialog.close()
+        }
+      }}
       onKeyDown={(event) => {
         // Browsers stop honoring a cancelled `cancel` event after repeated
         // presses, so Escape itself is cancelled while an operation is pending.
@@ -205,14 +578,25 @@ export function ProductDialog(props: {
           <h2 id={id} class="dinkster-heading">
             {props.title}
           </h2>
-          <ProductIconButton
-            icon={X}
-            label={strings.close}
-            disabled={props.pending === true}
-            onClick={() => dialog.close()}
-          />
+          <Show when={!props.pending || props.holdDismissal}>
+            <ProductIconButton
+              icon={X}
+              label={strings.close}
+              tabIndex={props.pending ? -1 : undefined}
+              onClick={() => { if (!props.pending) dialog.close() }}
+            />
+          </Show>
         </header>
         {props.children}
+        <Show when={props.action}>{(action) => (
+          <footer class="dinkster-dialog-actions">
+            <Show when={props.secondaryAction}>{(secondary) => <div class="dinkster-dialog-secondary-action">{secondary()}</div>}</Show>
+            <div class="dinkster-dialog-primary-actions">
+              <ProductButton icon={X} tabIndex={props.pending && props.holdDismissal ? -1 : undefined} disabled={props.pending === true && !props.holdDismissal} onClick={() => { if (!props.pending) props.onDismiss() }}>{props.dismissLabel ?? strings.cancel}</ProductButton>
+              {action()}
+            </div>
+          </footer>
+        )}</Show>
       </div>
     </dialog>
   )

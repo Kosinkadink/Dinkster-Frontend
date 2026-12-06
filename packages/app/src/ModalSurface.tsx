@@ -1,6 +1,17 @@
-import { onCleanup, onMount, type JSX } from 'solid-js'
-import { X } from 'lucide-solid'
+import { onCleanup, onMount, Show, type JSX } from 'solid-js'
+import X from 'lucide-solid/icons/x'
 import { Icon } from './Icon.js'
+
+/**
+ * Focus a control that mounts after its ModalSurface opened, unless the user
+ * already moved focus. Native autofocus applies only when the dialog opens.
+ */
+export function focusOnArrival(control: HTMLElement): void {
+  queueMicrotask(() => {
+    const active = document.activeElement
+    if (active === document.body || active === control.closest('dialog')) control.focus()
+  })
+}
 
 /**
  * Product modal primitive. Native showModal supplies focus containment,
@@ -18,11 +29,19 @@ export function ModalSurface(props: {
   readonly onRequestClose: () => void
   readonly onBackdropPointerDown?: (event: PointerEvent) => void
   readonly onKeyDown?: JSX.EventHandler<HTMLDialogElement, KeyboardEvent>
+  readonly headerActions?: JSX.Element
+  /** The body draws its own top row and close button. */
+  readonly bare?: boolean
+  /** Open with the dialog itself focused because its first control arrives later; see focusOnArrival. */
+  readonly focusArrives?: boolean
   readonly children: JSX.Element
 }) {
   let dialogEl!: HTMLDialogElement
   let closeRequested = false
-  onMount(() => dialogEl.showModal())
+  onMount(() => {
+    dialogEl.showModal()
+    if (props.focusArrives) dialogEl.focus()
+  })
   onCleanup(() => {
     // Native close dispatches a close event. Retiring this instance must not
     // route that event through its stale callback after a successor mounts.
@@ -49,12 +68,14 @@ export function ModalSurface(props: {
       data-modal={props.modalId}
       data-testid={props.testId ?? 'modal-surface'}
       style={props.style}
+      tabIndex={props.focusArrives ? -1 : undefined}
       onKeyDown={props.onKeyDown}
       onClose={requestClose}
       onCancel={(event) => {
         if (props.dismissBlocked) event.preventDefault()
       }}
       onPointerDown={(event) => {
+        if (event.target !== dialogEl) return
         const rect = dialogEl.getBoundingClientRect()
         if (
           event.clientX < rect.left || event.clientX > rect.right ||
@@ -66,8 +87,9 @@ export function ModalSurface(props: {
         }
       }}
     >
-      <header class="dock-header">
+      <Show when={!props.bare}><header class="dock-header">
         <span class="dock-title">{props.title}</span>
+        {props.headerActions}
         <button
           class="dock-close"
           data-testid="modal-close"
@@ -77,7 +99,7 @@ export function ModalSurface(props: {
         >
           <Icon icon={X} />
         </button>
-      </header>
+      </header></Show>
       <div class="modal-content">{props.children}</div>
     </dialog>
   )

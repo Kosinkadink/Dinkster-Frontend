@@ -30,11 +30,13 @@
  */
 
 import { asPromptId, type ConnectionId, type ExecutionRef } from '../ids.js'
-import type { RuntimeErrorDetail, RuntimeErrorHint } from '../diagnostics.js'
-import { isValueDiagnostic, type EventNormalizer, type NodeActivity, type NodeExpansion, type NodeOutputSummary, type NodeProgress, type NormalizedEvent, type OnMalformedEvent, type ValueDiagnostic } from './contract.js'
+import { diag, type RuntimeErrorDetail, type RuntimeErrorHint } from '../diagnostics.js'
+import type { Json } from '../format/document.js'
+import { isValueDiagnostic, type EventNormalizer, type NodeActivity, type NodeExpansion, type NodeOutputSummary, type NodeProgress, type NormalizedEvent, type OnMalformedEvent, type RegionOutputMetadata, type ValueDiagnostic } from './contract.js'
 import { COMPOSITOR_STATE_PREVIEW_CHANNEL, COMPOSITOR_STATE_PREVIEW_STREAM, compositorStateOf } from '../compositor.js'
 import { GLSL_STATE_PREVIEW_CHANNEL, GLSL_STATE_PREVIEW_STREAM, glslShaderStateOf } from '../glsl-shader.js'
 import { isPackJsonObject, type EffectiveExtensionSnapshot } from '../extensions/manifest.js'
+import { parseDecimalIntegerWire } from '../compile/dinkster-graph.js'
 
 /** Raw JSON WS message: a flat record keyed by `type`. */
 export type DinksterRawJson = Readonly<Record<string, unknown>> & { readonly type: string }
@@ -43,6 +45,9 @@ export type DinksterRawJson = Readonly<Record<string, unknown>> & { readonly typ
 export type DinksterRawMessage = DinksterRawJson | ArrayBuffer
 
 export const CURVE_HISTOGRAM_PREVIEW_CHANNEL = 'application/vnd.dinkster.curve-histogram+json'
+
+/** The preview stream of one curve's histogram, by the curve input's flattened id. */
+export const curveHistogramStream = (curve: string): string => `curve-histogram:${curve}`
 
 /**
  * Split one self-describing binary frame: 4-byte big-endian JSON-header
@@ -93,40 +98,56 @@ const activityStrings = (v: unknown): readonly string[] | undefined => {
   return v.slice(0, ACTIVITY_LIST_CAP).map((value) => value.slice(0, ACTIVITY_STRING_CAP))
 }
 
-/**
- * Inline scalar: the backend only inlines JSON-native scalars (never lists,
- * objects, or null - omission means "not inline", never absence). Anything
- * else here is a smuggled wire; drop the field, keep the summary.
- */
-const scalar = (v: unknown): string | number | boolean | undefined =>
-  typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))
-    ? v
-    : undefined
+/** Omission means not inline, never absence; reject partial or oversized lists. */
+const inlineValue = (value: unknown): NodeOutputSummary['value'] => {
+  let remaining = 256
+  const read = (v: unknown, depth: number): NodeOutputSummary['value'] => {
+    if (--remaining < 0 || depth > 16) return undefined
+    if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) return v
+    if (!Array.isArray(v) || v.length > remaining) return undefined
+    const items = v.map((item) => read(item, depth + 1))
+    return items.includes(undefined) ? undefined : items as readonly Json[]
+  }
+  const result = read(value, 0)
+  return result !== undefined && (!Array.isArray(result) || JSON.stringify(result).length <= 16384) ? result : undefined
+}
 
-/**
- * Parse a Dinkster per-output summary map ({outputId: {typeId, length?,
- * value?}} - node_finished/node_cached detail.outputs, and the same fields
- * inside job result output descriptors). Returns a spreadable {outputs}
- * fragment, or {} when absent/malformed - a bad summary never blocks the
- * state transition.
- */
-function outputSummariesOf(v: unknown): { outputs?: Readonly<Record<string, NodeOutputSummary>> } {
-  const raw = rec(v)
-  if (raw === undefined) return {}
+export function regionOutputMetadataOf(value: unknown): RegionOutputMetadata | undefined {
+  const meta = rec(value)
+  const count = num(meta?.['region_count'])
+  const frames = num(meta?.['region_frames'])
+  const fields = meta?.['region_fields']
+  if (count === undefined || frames === undefined || !Number.isSafeInteger(count) || count < 0 ||
+      !Number.isSafeInteger(frames) || frames < 0 || !Array.isArray(fields) ||
+      !fields.every((field): field is string => typeof field === 'string')) return undefined
+  return { region_count: count, region_frames: frames, region_fields: [...new Set(fields)].sort() }
+}
+
+/** Parse recorded output summaries without letting malformed metadata block progress. */
+function outputSummariesOf(v: unknown, unmade?: unknown): Pick<NodeProgress, 'outputs' | 'unmadeOutputs'> {
+  const raw = rec(v) ?? {}
   const out: Record<string, NodeOutputSummary> = {}
   for (const [outputId, entry] of Object.entries(raw)) {
     const e = rec(entry)
     const typeId = str(e?.['typeId'])
     if (typeId === undefined) continue
     const length = num(e?.['length'])
-    const value = scalar(e?.['value'])
+    const value = inlineValue(e?.['value'])
+    const meta = typeId === 'REGION' ? regionOutputMetadataOf(e?.['meta']) : undefined
     out[outputId] = {
       typeId,
       ...(length !== undefined ? { length } : {}),
       ...(value !== undefined ? { value } : {}),
+      ...(meta === undefined ? {} : { meta }),
     }
   }
-  return Object.keys(out).length > 0 ? { outputs: out } : {}
+  const unmadeOutputs = Array.isArray(unmade) && unmade.every((id) => typeof id === 'string' && id !== '')
+    ? [...new Set(unmade)].filter((id) => out[id] === undefined)
+    : undefined
+  return {
+    ...(Object.keys(out).length > 0 || unmadeOutputs !== undefined ? { outputs: out } : {}),
+    ...(unmadeOutputs === undefined ? {} : { unmadeOutputs }),
+  }
 }
 
 type Clock = () => number
@@ -174,6 +195,12 @@ export class DinksterNormalizer implements EventNormalizer {
     private readonly onMalformed?: OnMalformedEvent,
     private readonly extensionSnapshot?: (digest: string) => EffectiveExtensionSnapshot | undefined,
   ) {}
+
+  /** Account changes retire correlations learned under the previous principal. */
+  reset(): void {
+    this.jobOfRun.clear()
+    this.terminalJobs.clear()
+  }
 
   private exec(jobId: string): ExecutionRef {
     return { connection: this.connection, prompt: asPromptId(jobId) }
@@ -316,10 +343,10 @@ export class DinksterNormalizer implements EventNormalizer {
         const iterations = rawIterations === null ? null : num(rawIterations)
         if (
           nodeId === undefined ||
-          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while') ||
+          (regionKind !== 'map' && regionKind !== 'fold' && regionKind !== 'while' && regionKind !== 'repeat') ||
           (binding !== 'zip' && binding !== 'cross' && binding !== 'broadcast') ||
           iterations === undefined ||
-          ((regionKind === 'while') !== (iterations === null)) ||
+          (regionKind !== 'repeat' && ((regionKind === 'while') !== (iterations === null))) ||
           (iterations !== null && (!Number.isInteger(iterations) || iterations < 0))
         ) return this.malformed('region_expanded with malformed detail')
         return [{
@@ -337,7 +364,14 @@ export class DinksterNormalizer implements EventNormalizer {
         if (nodeId === undefined || iterations === undefined || !Number.isInteger(iterations) || iterations < 0) {
           return this.malformed('region_finished with malformed detail')
         }
-        return [{ kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations }]
+        return [
+          { kind: 'regionFinished', execution, timestamp, runtimeNodeId: nodeId, iterations,
+            ...(typeof detail?.['stoppedAtLimit'] === 'boolean' ? { stoppedAtLimit: detail['stoppedAtLimit'] } : {}),
+          },
+          ...(detail?.['unmadeOutputs'] === undefined ? [] : nodeState({
+            state: 'done', ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']),
+          })),
+        ]
       }
       case 'region_iteration_started':
       case 'region_iteration_finished': {
@@ -345,23 +379,27 @@ export class DinksterNormalizer implements EventNormalizer {
         if (nodeId === undefined || iteration === undefined || !Number.isInteger(iteration) || iteration < 0) {
           return this.malformed(`${msg.type} with malformed detail`)
         }
+        const status = detail?.['status'] ?? 'completed'
+        if (msg.type === 'region_iteration_finished' && status !== 'completed' && status !== 'failed' && status !== 'cancelled') {
+          return this.malformed('region_iteration_finished with malformed status')
+        }
         return [{
           kind: 'regionIteration',
           execution,
           timestamp,
           runtimeNodeId: nodeId,
           iteration,
-          state: msg.type === 'region_iteration_started' ? 'running' : 'completed',
+          state: msg.type === 'region_iteration_started' ? 'running' : status as 'completed' | 'failed' | 'cancelled',
         }]
       }
       case 'node_started':
         return nodeState({ state: 'running', ...executionLocation })
       case 'node_cached':
-        return nodeState({ state: 'cached', ...executionLocation, ...outputSummariesOf(detail?.['outputs']) })
+        return nodeState({ state: 'cached', ...executionLocation, ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']) })
       case 'cache_miss':
         return this.normalizeCacheMiss(execution, timestamp, msg['nodeId'], detail)
       case 'node_finished':
-        return nodeState({ state: 'done', ...executionLocation, ...outputSummariesOf(detail?.['outputs']) })
+        return nodeState({ state: 'done', ...executionLocation, ...outputSummariesOf(detail?.['outputs'], detail?.['unmadeOutputs']) })
       case 'node_failed':
         return nodeState({ state: 'error', ...executionLocation })
       case 'node_skipped': {
@@ -467,6 +505,7 @@ export class DinksterNormalizer implements EventNormalizer {
       if (nodeId === undefined) return this.malformed('node_event progress without a nodeId')
       const step = num(data['step'])
       const total = num(data['total'])
+      const text = str(data['text'])
       const executionArm = msg['executionArm'] === 'native' || msg['executionArm'] === 'comfyui'
         ? msg['executionArm']
         : undefined
@@ -475,6 +514,11 @@ export class DinksterNormalizer implements EventNormalizer {
       const worker = str(msg['worker'])
       const progress: NodeProgress = {
         state: 'running',
+        report: {
+          ...(step !== undefined ? { step } : {}),
+          ...(total !== undefined ? { total } : {}),
+          ...(text !== undefined ? { text } : {}),
+        },
         ...(executionArm !== undefined ? { executionArm } : {}),
         ...(provider !== undefined ? { provider } : {}),
         ...(pack !== undefined ? { pack } : {}),
@@ -516,9 +560,11 @@ export class DinksterNormalizer implements EventNormalizer {
       ]
     }
     if (name === 'dinkster.curve.histogram') {
+      // The engine sends each curve the histogram at the input its widget names.
+      const curve = data['curve']
       const histogram = data['histogram']
-      if (nodeId === undefined || Object.keys(data).length !== 1 || !Array.isArray(histogram) ||
-        histogram.length !== 256 || histogram.some((value) =>
+      if (nodeId === undefined || Object.keys(data).length !== 2 || typeof curve !== 'string' || curve === '' ||
+        !Array.isArray(histogram) || histogram.length !== 256 || histogram.some((value) =>
           typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)) {
         return this.malformed('node_event dinkster.curve.histogram with malformed data')
       }
@@ -528,8 +574,8 @@ export class DinksterNormalizer implements EventNormalizer {
         timestamp,
         runtimeNodeId: nodeId,
         channel: CURVE_HISTOGRAM_PREVIEW_CHANNEL,
-        payload: { histogram: [...histogram] },
-        stream: 'curve-histogram',
+        payload: { curve, histogram: [...histogram] },
+        stream: curveHistogramStream(curve),
       }]
     }
     if (name === 'dinkster.compositor.state') {
@@ -626,12 +672,18 @@ export class DinksterNormalizer implements EventNormalizer {
       : undefined
     const logger = activityString(data['logger'])
     const pythonLevel = activityString(data['pythonLevel'])
+    const code = activityString(data['code'])
+    const rawRewriteId = str(data['rewriteId'])
+    const rewriteId = nodeId !== undefined && (origin === 'stdout' || origin === 'stderr') &&
+      rawRewriteId !== undefined && rawRewriteId.length <= ACTIVITY_STRING_CAP ? rawRewriteId : undefined
     return [{
       kind: 'log',
       execution,
       timestamp,
       level,
       message: message.slice(0, LOG_MESSAGE_CAP),
+      ...(code === undefined ? {} : { code }),
+      ...(rewriteId === undefined ? {} : { rewriteId }),
       seq,
       ...(nodeId !== undefined ? { runtimeNodeId: nodeId } : {}),
       ...(ts !== undefined ? { emittedAt: ts * 1000 } : {}),
@@ -730,6 +782,22 @@ export class DinksterNormalizer implements EventNormalizer {
         const error = rec(msg['error'])
         const detail = errorDetail(error)
         const failedNode = str(error?.['nodeId'])
+        const diagnostics = error?.['kind'] === 'validation' && Array.isArray(error['diagnostics'])
+          ? error['diagnostics'].flatMap((raw: unknown) => {
+            const entry = rec(raw)
+            const code = str(entry?.['code'])
+            const message = str(entry?.['message'])
+            if (code === undefined || message === undefined) return []
+            const runtimeId = str(entry?.['nodeId'])
+            const inputId = str(entry?.['inputId'])
+            return [diag(entry?.['severity'] === 'warning' ? 'warning' : 'error', 'validation', `validation.${code}`, message, {
+              anchor: { execution },
+              data: {
+                ...(runtimeId === undefined ? {} : { runtimeId }),
+                ...(inputId === undefined ? {} : { inputId }),
+              },
+            })]
+          }) : []
         const events: NormalizedEvent[] = []
         if (failedNode !== undefined) {
           // Fail-policy absences and validation errors carry the node on the
@@ -742,6 +810,7 @@ export class DinksterNormalizer implements EventNormalizer {
           timestamp,
           ...(failedNode !== undefined ? { runtimeNodeId: failedNode } : {}),
           detail,
+          ...(diagnostics.length === 0 ? {} : { diagnostics }),
         })
         return events
       }
@@ -797,6 +866,7 @@ function errorHints(value: unknown): readonly RuntimeErrorHint[] {
       code,
       message,
       ...(typeof suggestion === 'string' ? { suggestion } : {}),
+      ...(typeof hint['inputId'] === 'string' ? { inputId: hint['inputId'] } : {}),
     })
   }
   return hints
@@ -810,6 +880,7 @@ function errorHints(value: unknown): readonly RuntimeErrorHint[] {
 export interface DinksterJobWire {
   readonly state?: unknown
   readonly nodeStates?: unknown
+  readonly unmadeOutputs?: unknown
   readonly executed?: unknown
   readonly cached?: unknown
   readonly skipped?: unknown
@@ -823,6 +894,45 @@ export interface DinksterJobWire {
   readonly scope?: unknown
   /** Content digest of the workflow document uploaded at submission. */
   readonly sourceDocument?: unknown
+  /** What each automatic field of the run used: [{nodeId, inputId, value, source, reason?}]. */
+  readonly automaticValues?: unknown
+}
+
+/** What one automatic field of a run used, as the run record holds it. */
+export type AutomaticValueRecord = {
+  /** The node's runtime id in the run. */
+  readonly runtimeNodeId: string
+  /** The field's flattened id, the node.values key. */
+  readonly inputId: string
+  readonly value: Json
+} & (
+  | { readonly source?: never; readonly workedOut: boolean }
+  | { readonly source: 'round-seed'; readonly roundNumbers: readonly number[]; readonly workedOut?: never }
+)
+
+/** The automatic values a job record holds; malformed entries are dropped. */
+export function automaticValuesOfJob(job: DinksterJobWire): readonly AutomaticValueRecord[] {
+  if (!Array.isArray(job.automaticValues)) return []
+  const out: AutomaticValueRecord[] = []
+  for (const entry of job.automaticValues as readonly unknown[]) {
+    const item = rec(entry)
+    const runtimeNodeId = str(item?.['nodeId'])
+    const inputId = str(item?.['inputId'])
+    const source = item?.['source']
+    if (item === undefined || runtimeNodeId === undefined || inputId === undefined || !Object.hasOwn(item, 'value')) continue
+    if (source === 'round-seed') {
+      const value = item['value'] as Json
+      const roundNumbers = item['roundNumbers']
+      if (!Array.isArray(roundNumbers) || roundNumbers.length === 0 ||
+          !roundNumbers.every((round) => Number.isSafeInteger(round) && round >= 0) ||
+          !(typeof value === 'number' && Number.isSafeInteger(value)) && parseDecimalIntegerWire(value) === undefined) continue
+      out.push({ runtimeNodeId, inputId, value, source, roundNumbers })
+      continue
+    }
+    if (source !== 'worked-out' && source !== 'default') continue
+    out.push({ runtimeNodeId, inputId, value: item['value'] as Json, workedOut: source === 'worked-out' })
+  }
+  return out
 }
 
 const JOB_NODE_STATES: Readonly<Record<string, NodeProgress['state']>> = {
@@ -875,6 +985,12 @@ export function nodeStatesFromDinksterJob(job: DinksterJobWire): Record<string, 
       const summary = outputSummariesOf(perOutput)
       if (summary.outputs !== undefined) out[nodeId] = { ...existing, ...summary }
     }
+  }
+  const unmade = rec(job.unmadeOutputs)
+  for (const [nodeId, ids] of Object.entries(unmade ?? {})) {
+    const existing = out[nodeId]
+    if (existing === undefined || (existing.state !== 'done' && existing.state !== 'cached')) continue
+    out[nodeId] = { ...existing, ...outputSummariesOf(existing.outputs, ids) }
   }
   return out
 }

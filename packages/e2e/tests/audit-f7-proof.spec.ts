@@ -3,7 +3,7 @@ import { expect, mockProjectPacks, nativeAppViewTest as test, type Page } from '
 const catalog = {
   schemaVersion: 1,
   epoch: 1,
-  dinkster: { version: 'audit-f7-proof', schemaWire: 1 },
+  dinkster: { version: 'audit-f7-proof', schemaWire: 2 },
   packs: {},
   nodes: {},
 }
@@ -12,14 +12,18 @@ async function prepare(page: Page): Promise<void> {
   await page.route(/\/api\/.*/, (route) => { throw new Error(`unexpected unmocked API request: ${route.request().url()}`) })
   await page.route('/api/account', (route) => route.fulfill({ json: { available: false, canStartSignIn: false, signInUnavailableReason: 'account-unavailable', signedIn: false, profile: null, signIn: { state: 'idle' } } }))
   await mockProjectPacks(page)
+  await page.route('/api/library?scope=local&label=blueprint&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f7-proof', jobs: [] } })
   })
-  await page.route('/api/workflows/plan', (route) => route.fulfill({ json: { packs: [], assets: [], errors: [] } }))
   await page.route('/api/settings', (route) => route.fulfill({ json: { categories: { granted: [], available: [] }, settings: {} } }))
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: catalog }))
+  await page.route('/api/nodes/provisional?project=default', (route) => route.fulfill({ status: 404 }))
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'proof' }, devices: [] } }))
   await page.route('/api/diagnostics', (route) => route.fulfill({ json: {} }))
   await page.route('/api/composition', (route) => route.fulfill({ json: { packs: {} } }))
@@ -53,7 +57,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
   })
   const dirty = await activeSnapshot(page)
   const close = tabClose(page, dirty.id)
-  const dialogName = `Close "${dirty.title}" and discard unsaved changes?`
+  const dialogName = `Close "${dirty.title}"?`
   const dirtyGeometry = await page.locator(`.tab[data-tab-id="${dirty.id}"]`).evaluate((tab) => {
     const affordance = tab.querySelector('.tab-affordance')!.getBoundingClientRect()
     const dot = tab.querySelector('.tab-dirty')!.getBoundingClientRect()
@@ -65,13 +69,13 @@ test('product close confirmation preserves every decision boundary and keyboard 
   await close.press('Enter')
   const dialog = page.getByRole('dialog', { name: dialogName, exact: true })
   await expect(dialog).toBeVisible()
-  await expect(dialog.locator('.dock-title')).toHaveText(`Close "${dirty.title}"?`)
-  await expect(dialog.locator('.close-tab-confirm > p')).toHaveText(`Close "${dirty.title}" and discard unsaved changes?`)
+  await expect(dialog.getByRole('heading')).toHaveText(`Close "${dirty.title}"?`)
+  await expect(dialog.locator('.dinkster-description')).toHaveText('Its unsaved changes will be lost.')
   const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true })
   const confirm = dialog.getByRole('button', { name: 'Close and discard', exact: true })
   await expect(cancel).toBeFocused()
   for (const button of [cancel, confirm]) {
-    expect(await button.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(32)
+    expect(await button.evaluate((element) => element.getBoundingClientRect().height)).toBe(28)
   }
   await expect(cancel).toHaveCSS('outline-style', 'solid')
   await cancel.press('Enter')
@@ -88,7 +92,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
 
   await close.click()
   await expect(dialog).toBeVisible()
-  await dialog.getByTestId('modal-close').click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(close).toBeFocused()
   expect(await activeSnapshot(page)).toEqual(dirty)
@@ -106,9 +110,9 @@ test('product close confirmation preserves every decision boundary and keyboard 
   await expect(dialog).toHaveCount(0)
   await expect(page.locator(`.tab[data-tab-id="${dirty.id}"]`)).toHaveCount(0)
 
-  const confirmTarget = await page.evaluate(() => {
+  const confirmTarget = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     const original = app.requestCloseTab.bind(app)
     ;(window as unknown as { __closeRequests?: number }).__closeRequests = 0
     app.requestCloseTab = (id: string, decide: () => boolean) => {
@@ -125,7 +129,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
   await confirmClose.focus()
   await confirmClose.press('Enter')
   const confirmDialog = page.getByRole('dialog', {
-    name: `Close "${confirmTarget.title}" and discard unsaved changes?`, exact: true,
+    name: `Close "${confirmTarget.title}"?`, exact: true,
   })
   await expect(confirmDialog.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
   await page.keyboard.press('Tab')
@@ -134,9 +138,9 @@ test('product close confirmation preserves every decision boundary and keyboard 
   await expect(page.locator(`.tab[data-tab-id="${confirmTarget.id}"]`)).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { __closeRequests?: number }).__closeRequests)).toBe(1)
 
-  const cleanId = await page.evaluate(() => {
+  const cleanId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app as any
-    const tab = app.createWorkflow()
+    const tab = await app.createWorkflow()
     return tab.id
   })
   await page.waitForFunction((tabId) => {
@@ -169,7 +173,7 @@ test('a pending close decision does not transfer to a same-id replacement docume
   const close = tabClose(page, first.id)
   await close.focus()
   await close.press('Enter')
-  const dialog = page.getByRole('dialog', { name: `Close "${first.title}" and discard unsaved changes?`, exact: true })
+  const dialog = page.getByRole('dialog', { name: `Close "${first.title}"?`, exact: true })
   await expect(dialog).toBeVisible()
 
   // An editor-kind switch replaces the Tab object but keeps the same

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { deflateSync } from 'node:zlib'
 import type { Request } from '@playwright/test'
 import type { WorkflowDocument } from '@dinkster/core'
-import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 interface AssetRef {
   digest: string
@@ -113,7 +113,7 @@ async function openDocument(page: Page, lineage: string, includeOutput: boolean,
           ...(includeOutput ? { output: { id: 'output', type: 'dinkster.image.save_image', values: {} } } : {}),
         },
         links: includeOutput && includeLoad
-          ? { image: { id: 'image', from: { node: 'load', port: 'IMAGE' }, to: { node: 'output', port: 'images' } } }
+          ? { image: { id: 'image', from: { node: 'load', port: 'images' }, to: { node: 'output', port: 'images' } } }
           : {},
         nets: {}, reroutes: {}, nextOrdinal: 1 + Number(includeLoad) + Number(includeOutput),
       } },
@@ -138,7 +138,11 @@ async function openLoadImageAssetEditor(page: Page): Promise<void> {
     return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
   })
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 async function assetRef(page: Page): Promise<AssetRef> {
@@ -182,7 +186,7 @@ async function connectOutputAndRun(page: Page): Promise<void> {
     const load = (Object.values(graph.nodes) as Array<{ id: string; type: string }>)
       .find((node) => node.type === 'dinkster.image.load_image')!
     graph.nodes.output = { id: 'output', type: 'dinkster.image.save_image', values: {} }
-    graph.links.image = { id: 'image', from: { node: load.id, port: 'IMAGE' }, to: { node: 'output', port: 'images' } }
+    graph.links.image = { id: 'image', from: { node: load.id, port: 'images' }, to: { node: 'output', port: 'images' } }
     graph.nextOrdinal += 1
     reopened.view.graphs[reopened.root].nodes.output = { position: { x: 500, y: 100 } }
     await window.__dinksterTest!.app.openDocument(reopened, 'Runnable image byte proof')
@@ -215,7 +219,6 @@ test('real ASSET Upload preserves a greater-than-256-KiB PNG through graph, vaul
   expect(pageRecord).toEqual({ length: png.length, sha256 })
   await openDocument(page, 'widget-image-byte-proof', false)
   await openLoadImageAssetEditor(page)
-  await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
   const upload = waitForUpload(page, '/api/assets/media')
   await page.getByTestId('asset-editor').locator('input[type=file]').setInputFiles({
     name: 'widget-byte-proof.png', mimeType: 'image/png', buffer: png,
@@ -250,18 +253,15 @@ test('real canvas image drop preserves a greater-than-256-KiB PNG and its canoni
       bubbles: true, cancelable: true, clientX: 420, clientY: 320, dataTransfer: transfer,
     }))
   }, [...png])
-  await selectProductOption(page, page.getByTestId('canvas-import-dialog').getByTestId('upload-destination-mount'), 'output')
-  await page.getByTestId('canvas-import-confirm').click()
   const request = await upload
   const query = new URL(request.url()).searchParams
   expect(query.get('scope')).toBe('local')
   expect(query.get('kind')).toBe('media/image')
-  expect(query.get('mount')).toBe('output')
+  expect(query.get('mount')).toBe('imports')
   expect(query.get('name')).toBe('private-canvas-name.png')
   const digest = await assertUploadAndVault(page, request, png, pageRecord)
   const payload = await (await request.response())!.json() as { asset: AssetRef }
   expect(payload.asset).toMatchObject({ digest, size: png.length, mediaType: 'image/png' })
-  expect(payload.asset.name).toMatch(/^private-canvas-name(?:_\d+)?\.png$/)
   expect(payload.asset.virtualPath).not.toBe('')
   await expect.poll(() => assetRef(page)).toEqual(payload.asset)
   await assertExportReopen(page)

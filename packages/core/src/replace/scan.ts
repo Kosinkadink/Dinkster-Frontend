@@ -28,7 +28,7 @@ import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import type { Diagnostic } from '../diagnostics.js'
 import type { Json, WorkflowDocument } from '../format/document.js'
 import type { NodeSchema } from '../schema/model.js'
-import type { ReplacementRule } from './model.js'
+import { isSameTypeMigration, type ReplacementRule } from './model.js'
 import { planReplacement, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
 import type { ReplacementRegistry } from './registry.js'
 
@@ -124,6 +124,7 @@ function planChain(
   sourceType: string,
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
+  schemas: readonly NodeSchema[],
 ): ReplacementScanItem {
   const hops: ReplacementChainHop[] = []
   const diagnostics: Diagnostic[] = []
@@ -143,12 +144,12 @@ function planChain(
     const failures: Diagnostic[] = []
     let hop: ReplacementChainHop | undefined
     for (const rule of rules) {
-      const out = planReplacement(scratch, graphId, nodeId, rule, resolve)
+      const out = planReplacement(scratch, graphId, nodeId, rule, resolve, schemas)
       if (out.plan) {
         hop = { rule, plan: out.plan, diagnostics: out.diagnostics }
         break
       }
-      if (rule.migration !== undefined) {
+      if (isSameTypeMigration(rule)) {
         if (out.diagnostics.length === 0) continue
         failures.push(...out.diagnostics)
         break
@@ -177,7 +178,8 @@ function planChain(
       })
       break
     }
-    const sameTypeMigration = hop.rule.migration !== undefined && hop.plan.to === currentType
+    const sameTypeMigration = hop.plan.to === currentType &&
+      (isSameTypeMigration(hop.rule) || hop.plan.targetSignature !== undefined)
     if (seen.has(hop.plan.to) && !sameTypeMigration) {
       // The looping hop is dropped, not applied: migrating back to a
       // visited type is churn, never progress.
@@ -190,7 +192,7 @@ function planChain(
       scratch,
       { plan: hop.plan } as unknown as Json,
       tx,
-      { kind: 'initial', schemaResolverFor: () => (type) => resolve(type, 'target') },
+      { kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve) },
     )
     if (applyDiags.some((d) => d.severity === 'error')) {
       // Defensive: the plan was computed against this exact scratch state,
@@ -248,13 +250,17 @@ export function scanReplacements(
   document: WorkflowDocument,
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
+  schemas: Iterable<NodeSchema> = [],
 ): readonly ReplacementScanItem[] {
+  const available = [...schemas]
   const items: ReplacementScanItem[] = []
   const sourceTypes = registry.sourceTypes()
   for (const [graphId, def] of Object.entries(document.graphs)) {
     for (const node of Object.values(def.nodes)) {
       if (node.type.startsWith('#') || !sourceTypes.has(node.type)) continue
-      const item = planChain(document, graphId, node.id, node.type, registry, resolve)
+      // Undecoded positional widgets cannot safely become replacement defaults.
+      if (node.ext?.['importer.unmarkedWidgets'] === true) continue
+      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }
   }
