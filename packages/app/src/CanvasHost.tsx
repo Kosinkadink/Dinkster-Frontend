@@ -8545,8 +8545,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     function rowIsDriven(nodeId: string, row: WidgetLayoutRow): boolean {
-      // Selector choices have a separate stored value even when their parent input is wired.
-      return row.selector === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
+      // Selectors and Repeat modes control the wire rather than editing its value.
+      return row.selector === undefined && row.repeatPin === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
         scene.links.some((link) => link.drivesValue !== false && link.to.kind === 'port' &&
           link.to.node === nodeId && link.to.port === row.address.port) ||
         Object.hasOwn(rowNodeOf(nodeId)?.wired ?? {}, row.valueKey))
