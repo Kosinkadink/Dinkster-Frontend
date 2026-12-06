@@ -5932,7 +5932,7 @@ export class InteractionController {
             (sink) =>
               ({
                 command: 'boundary.unbind',
-                params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink) },
+                params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
               }) as CommandInvocation,
           ),
           ...bms.sinks.map(
@@ -6010,7 +6010,7 @@ export class InteractionController {
           composeBatch(graphId, [g.fixedMaterialize, dropMaterialize], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev) },
+              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev), keepItem: true },
             } as CommandInvocation,
             {
               command: 'link.connect',
@@ -6037,7 +6037,7 @@ export class InteractionController {
           composeBatch(graphId, [g.fixedMaterialize], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev) },
+              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev), keepItem: true },
             } as CommandInvocation,
             bind,
           ]),

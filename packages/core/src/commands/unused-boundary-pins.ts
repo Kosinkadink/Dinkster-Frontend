@@ -1,7 +1,7 @@
 import { resolveOwner } from '../compile/effective-topology.js'
 import { boundaryItems, isDisconnectedBoundaryItem, mapBoundaryItems, type BoundaryBinding, type BoundaryItem, type BoundaryRouteLeg, type BoundarySide, type GraphDef, type Json, type OccurrenceLinkEndpoint, type WorkflowDocument } from '../format/document.js'
 import type { LinkEndpoint } from '../ids.js'
-import type { TransactionBuilder } from './contract.js'
+import type { CommandInvocation, TransactionBuilder } from './contract.js'
 import { pruneNetDisplayState, removeAuthoredNetViews, removeDefinitionLink, removeDriver, removeNetDeliverySuppressions } from './occurrence-cleanup.js'
 
 const sides = ['inputs', 'outputs'] as const
@@ -126,7 +126,18 @@ export function disconnectUses(tx: TransactionBuilder, def: GraphDef, removed: R
 }
 
 /** Compare completed edits, never the temporarily detached end of a rewire or move. */
-export function pruneUnusedBoundaryPins(before: WorkflowDocument, tx: TransactionBuilder): void {
+export function pruneUnusedBoundaryPins(before: WorkflowDocument, tx: TransactionBuilder, invocation: CommandInvocation): void {
+  const retained = new Set<string>()
+  const visit = ({ command, params }: CommandInvocation): void => {
+    if (typeof params !== 'object' || params === null || Array.isArray(params)) return
+    if (command === 'batch' && Array.isArray(params.invocations)) {
+      for (const child of params.invocations) visit(child as unknown as CommandInvocation)
+    } else if (command === 'boundary.unbind' && params.removeItem !== true &&
+        (params.keepItem === true || params.keepInput === true || params.retainType !== undefined)) {
+      retained.add(JSON.stringify([params.graphId, params.side, params.itemId]))
+    }
+  }
+  visit(invocation)
   let previous = before
   while (previous.graphs !== tx.current.graphs || previous.occurrenceTopologies !== tx.current.occurrenceTopologies) {
     const after = tx.current
@@ -148,6 +159,9 @@ export function pruneUnusedBoundaryPins(before: WorkflowDocument, tx: Transactio
       let changed = false
       const boundary = mapBoundaryItems(graph.boundary, (item, side) => {
         const priorItem = items[side].get(item.id)
+        if (retained.has(JSON.stringify([graph.id, side, item.id])) && priorItem &&
+            [priorItem.binds, ...priorItem.alsoBinds ?? []].some((binding) =>
+              binding.kind !== 'unbound' && graph.nodes[binding.node] !== undefined)) return item
         if (!isDisconnectedBoundaryItem(graph, item)) return item
         const lostInside = priorItem && !isDisconnectedBoundaryItem(old, priorItem)
         if (!old.keepUnusedPins && !lostInside && !(outsideEdit && priorItem && hasOutsideWire(previous, graph.id, side, priorItem) &&

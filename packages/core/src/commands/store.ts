@@ -550,7 +550,7 @@ export class DocumentStore implements DocumentStoreContract {
       const context = this.executionContext()
       commandDiags = executeCommand(def, this.doc, ownedInvocation.params, tx, context)
       if (!def.replaysHistory && !hasErrors(commandDiags)) {
-        pruneUnusedBoundaryPins(this.doc, tx)
+        pruneUnusedBoundaryPins(this.doc, tx, ownedInvocation)
         pruneDetachedBoundaryReroutes(this.doc, tx)
       }
       if (context.kind === 'initial' && !hasErrors(commandDiags) && !def.replaysHistory) pruneOccurrenceListCounts(tx)

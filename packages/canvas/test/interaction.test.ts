@@ -2658,7 +2658,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointerdown', frame.x + output.innerX!, frame.y + output.y)
     harness.fire('pointermove', 1400, 1000)
     harness.fire('pointerup', 1400, 1000)
-    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } })
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.body).toEqual(document.graphs.body)
     harness.controller.dispose()
@@ -3793,7 +3793,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
-  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
+  expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } })
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
   expect(store.doc).toEqual(exposed)
@@ -4210,7 +4210,7 @@ describe('modifier parity across link endpoint kinds', () => {
         invocations: [
           {
             command: 'boundary.unbind',
-            params: { graphId: 'g0', side: 'inputs', itemId: 'value', node: 'n2', port: 'in' },
+            params: { graphId: 'g0', side: 'inputs', itemId: 'value', node: 'n2', port: 'in', keepItem: true, pinHeight: 32 },
           },
           {
             command: 'link.connect',
@@ -4219,6 +4219,66 @@ describe('modifier parity across link endpoint kinds', () => {
         ],
       },
     }])
+  })
+
+  it('keeps shared pins and exterior wires when replacing an inner input or Shift-disconnecting an inner output', () => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'in', optional: true, type: FLOAT }, { kind: 'output', id: 'out', type: FLOAT }] }
+    for (const keep of [false, true]) for (const side of ['inputs', 'outputs'] as const) {
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-gestures', root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+            use: { id: 'use', type: '#body', values: {} }, peer: { id: 'peer', type: '#body', values: {} },
+            producer: { id: 'producer', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Pass', values: {} },
+          }, links: {
+            feed: { id: 'feed', from: { node: 'producer', port: 'out' }, to: { node: 'use', port: 'feed' } },
+            peerFeed: { id: 'peerFeed', from: { node: 'producer', port: 'out' }, to: { node: 'peer', port: 'feed' } },
+            result: { id: 'result', from: { node: 'use', port: 'result' }, to: { node: 'sink', port: 'in' } },
+          } },
+          body: { id: 'body', name: 'Body', nextOrdinal: 10, keepUnusedPins: keep, nets: {}, reroutes: {}, links: {}, nodes: {
+            work: { id: 'work', type: 'Pass', values: {} }, local: { id: 'local', type: 'Pass', values: {} },
+          }, boundary: { body: [
+            { kind: 'input', id: 'feed', displayName: 'Original value', binds: { kind: 'port', node: 'work', port: 'in' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'out' } },
+          ] } },
+        }, view: { graphs: { body: { nodes: {
+          work: { position: { x: 400, y: 100 } }, local: { position: { x: 0, y: 300 } },
+        } } } },
+      }).document!
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
+      const sceneOf = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
+        tokens: defaultTokens, measure: (text) => text.length * 6 })
+      const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+        const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+        expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+        return outcome
+      } })
+      const scene = sceneOf()
+      const work = scene.nodes.find((node) => node.id === 'work')!
+      const pin = work.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out'))!
+      const x = work.x + (pin.x ?? (pin.direction === 'in' ? 0 : work.layout.width))
+      const y = work.y + pin.y
+      const local = scene.nodes.find((node) => node.id === 'local')!
+      const output = local.layout.pins.find((pin) => pin.direction === 'out')!
+      const target = side === 'inputs' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
+      harness.fire('pointerdown', x, y, { shiftKey: true })
+      harness.fire('pointermove', target.x, target.y, { shiftKey: true })
+      harness.fire('pointerup', target.x, target.y, { shiftKey: true })
+      const retained = boundaryItems(store.doc.graphs.body!.boundary, side)[0]!
+      expect(retained.binds).toEqual({ kind: 'unbound', type: FLOAT })
+      expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+      if (side === 'inputs') expect(Object.values(store.doc.graphs.body!.links).map(({ from, to }) => ({ from, to })))
+        .toEqual([{ from: { node: 'local', port: 'out' }, to: { node: 'work', port: 'in' } }])
+      const changed = store.doc
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+      expect(store.doc.graphs.body!.links).toEqual(document.graphs.body!.links)
+      expect(store.doc.graphs.root).toEqual(document.graphs.root)
+      expect(store.redo()).toBe(true)
+      expect(store.doc).toEqual(changed)
+      harness.controller.dispose()
+    }
   })
 
   it('unbinds and compacts a boundary-driven destination in one batch', () => {
