@@ -1739,6 +1739,7 @@ test('numeric editors select all while native arrows collapse the selection', as
   await committed.pressSequentially('77')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await committed.press('Enter')
+  await expect(committed).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(75)
 })
