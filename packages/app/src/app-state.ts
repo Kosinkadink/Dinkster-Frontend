@@ -6757,7 +6757,16 @@ export class AppState {
    * notice, so the notice's Undo puts back only what it lists. A state the
    * editor cannot replace stays a problem.
    */
-  private async adjustRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> {
+  private adjustRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
+    const scan = this.scanRemovedPartsOnOpen(tab, yieldControl)
+    const advance = (): Promise<void> | undefined => {
+      const step = scan.next()
+      return step.done ? step.value : step.value.then(advance)
+    }
+    return advance()
+  }
+
+  private *scanRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Generator<Promise<void>, Promise<void> | undefined> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return
     const document = tab.store.doc
@@ -6780,7 +6789,7 @@ export class AppState {
     const what = { link: 'the wire', net: 'the named net', forward: 'the subgraph output' } as const
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
       if (yieldControl !== undefined && performance.now() >= deadline) {
-        await yieldControl()
+        yield yieldControl()
         if (!current()) return resume()
         deadline = performance.now() + 8
       }
@@ -6810,7 +6819,7 @@ export class AppState {
     const problems: Diagnostic[] = []
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
       if (yieldControl !== undefined && performance.now() >= deadline) {
-        await yieldControl()
+        yield yieldControl()
         if (!current()) return resume()
         deadline = performance.now() + 8
       }
@@ -7006,10 +7015,13 @@ export class AppState {
       this.schemaDiagnosticsPending.delete(tab.id)
       this.reportEnvironmentDrift(tab)
       const store = tab.store
-      const upgrade = this.adjustRemovedPartsOnOpen(tab, yieldControl).then(async () => {
-        if (yieldControl !== undefined) await yieldControl()
-        if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
-      })
+      const adjustment = this.adjustRemovedPartsOnOpen(tab, yieldControl)
+      const upgrade = adjustment === undefined && yieldControl === undefined
+        ? this.upgradeOnOpen(tab)
+        : Promise.resolve(adjustment).then(async () => {
+          if (yieldControl !== undefined) await yieldControl()
+          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
+        })
       const finish = async (): Promise<void> => {
         if (!this.tabs.get().includes(tab) || tab.store !== store) return
         this.reportUnresolvedTypes(tab)
@@ -7020,7 +7032,7 @@ export class AppState {
             await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
-      completions.push(upgrade.then(finish))
+      completions.push(upgrade === undefined ? finish() : upgrade.then(finish))
     }
     return Promise.all(completions).then(() => undefined)
   }
