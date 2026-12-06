@@ -8266,6 +8266,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       ])
       renderer.setToolbox(rows)
       refreshToolboxScopeHighlight()
+      if (hoveredToolboxButtonId !== undefined) untrack(() => controller.refreshHover())
     })
 
     // -- widget editor overlay ----------------------------------------------
