@@ -73,3 +73,60 @@ test('Crop shows the incoming run picture and region size without reviving a cha
     await expect(editor).not.toContainText('Last run: keeps')
   }
 })
+
+test('Crop previews its image result rather than its cropped selection mask', async ({ page }) => {
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const diagnostics = await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'crop-result-preview', root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'Crop result preview', nextOrdinal: 6, nets: {}, reroutes: {},
+        nodes: {
+          source: { id: 'source', type: 'dinkster.image.create_mask', values: {
+            'size.width': 10, 'size.height': 8, 'shape.start_x': 0, 'shape.start_y': 0,
+            'shape.end_x': 9, 'shape.end_y': 0,
+          }, dynamic: { size: { selected: 'typed' }, shape: { selected: 'gradient' } } },
+          image: { id: 'image', type: 'dinkster.image.mask_to_image', values: {} },
+          mask: { id: 'mask', type: 'dinkster.image.create_mask', values: {
+            'size.width': 10, 'size.height': 8, 'shape.x': 6, 'shape.y': 4,
+            'shape.shape_width': 3, 'shape.shape_height': 2, 'shape.origin': 'top left',
+          }, dynamic: { size: { selected: 'typed' }, shape: { selected: 'rectangle' } } },
+          crop: { id: 'crop', type: 'dinkster.image.crop', values: { 'set_by.box.smoothing': 0 },
+            dynamic: { input: { selected: 'image' }, set_by: { selected: 'mask' },
+              'set_by.box': { selected: 'follow' } } },
+          info: { id: 'info', type: 'dinkster.image.info', values: {} },
+        },
+        links: {
+          to_image: { id: 'to_image', from: { node: 'source', port: 'mask' }, to: { node: 'image', port: 'mask' } },
+          to_crop: { id: 'to_crop', from: { node: 'image', port: 'IMAGE' }, to: { node: 'crop', port: 'input' } },
+          to_mask: { id: 'to_mask', from: { node: 'mask', port: 'mask' }, to: { node: 'crop', port: 'set_by.mask' } },
+          result: { id: 'result', from: { node: 'crop', port: 'result_kind.result' }, to: { node: 'info', port: 'image' } },
+        },
+      } },
+      view: { graphs: {} },
+    } as never, 'Crop result preview')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+    await app.queue(app.activeTab()!, { kind: 'partial',
+      targets: ['source', 'image', 'mask', 'crop', 'info'].map((node) => ({ instancePath: [], node: node as never })) })
+  })
+  await expect(page.getByTestId('execution-row').first().locator('.execution-status'))
+    .toHaveText('Completed', { timeout: 30_000 })
+  const expected = [85, 85, 85, 255, 57, 57, 57, 255, 28, 28, 28, 255,
+    85, 85, 85, 255, 57, 57, 57, 255, 28, 28, 28, 255]
+  await expect.poll(() => page.evaluate(() => {
+    const previews = window.__dinksterTest!.renderer!.getNodePreviews()
+    return ['crop', 'info'].map((id) => {
+      const preview = previews[id]
+      if (preview?.image === undefined) return null
+      const canvas = document.createElement('canvas')
+      canvas.width = preview.width!
+      canvas.height = preview.height!
+      const context = canvas.getContext('2d')!
+      context.drawImage(preview.image, 0, 0)
+      return { width: canvas.width, height: canvas.height,
+        rgba: [...context.getImageData(0, 0, canvas.width, canvas.height).data] }
+    })
+  })).toEqual([{ width: 3, height: 2, rgba: expected }, { width: 3, height: 2, rgba: expected }])
+})

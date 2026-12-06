@@ -507,14 +507,8 @@ export function deriveNodePreviewSurface(args: {
       })).filter((candidate) =>
         exec.nodes[candidate.node]?.outputs?.[candidate.output] !== undefined ||
         exec.outputs[candidate.node]?.[candidate.output] !== undefined)
-      const candidates = images.map((image) => {
-        const intent = declared.find((candidate) => candidate.node === image.node && candidate.output === image.output)
-        return intent === undefined
-          ? image
-          : { ...image, declaredIntent: true as const, ...(intent.mediaKind === undefined ? {} : { mediaKind: intent.mediaKind }) }
-      })
-      candidates.push(...declared.filter((candidate) =>
-        !images.some((image) => image.node === candidate.node && image.output === candidate.output)))
+      const candidates = [...declared, ...images.filter((image) =>
+        !declared.some((candidate) => candidate.node === image.node && candidate.output === image.output))]
       if (candidates.length > 0) source = args.loader.peekSource(args.values, exec, candidates, args.nodeId, args.outputIndex?.(args.outputKey)) ?? source
     }
   }
