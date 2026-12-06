@@ -4272,7 +4272,7 @@ describe('modifier parity across link endpoint kinds', () => {
         invocations: [
           {
             command: 'boundary.unbind',
-            params: { graphId: 'g0', side: 'inputs', itemId: 'value', node: 'n2', port: 'in' },
+            params: { graphId: 'g0', side: 'inputs', itemId: 'value', node: 'n2', port: 'in', keepItem: true, pinHeight: 32 },
           },
           {
             command: 'link.connect',
@@ -4281,6 +4281,77 @@ describe('modifier parity across link endpoint kinds', () => {
         ],
       },
     }])
+  })
+
+  it('obeys Keep unused pins for inner replacement and output Shift-disconnect with shared feeds and one Undo', () => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'typeChoice', id: 'in', required: false, rows: [], default: 'number', variants: [
+        { key: 'number', type: FLOAT, rows: [] }, { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
+      ] }, { kind: 'output', id: 'out', type: FLOAT }] }
+    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'entered-local', 'entered-boundary', 'entered-fresh', 'entered-unplug']) {
+      const entered = route.startsWith('entered-')
+      const mode = route.replace('entered-', '')
+      const side = mode === 'output' ? 'outputs' : 'inputs'
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-gestures', root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+            use: { id: 'use', type: '#body', values: {} }, peer: { id: 'peer', type: '#body', values: {} },
+            producer: { id: 'producer', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Pass', values: {} },
+          }, links: {
+            feed: { id: 'feed', from: { node: 'producer', port: 'out' }, to: { node: 'use', port: 'feed' } },
+            peerFeed: { id: 'peerFeed', from: { node: 'producer', port: 'out' }, to: { node: 'peer', port: 'feed' } },
+            result: { id: 'result', from: { node: 'use', port: 'result' }, to: { node: 'sink', port: 'in' } },
+          } },
+          body: { id: 'body', name: 'Body', nextOrdinal: 10, keepUnusedPins: keep, nets: {}, reroutes: {}, links: {}, nodes: {
+            work: { id: 'work', type: 'Pass', values: {} }, local: { id: 'local', type: 'Pass', values: {} },
+          }, boundary: { body: [
+            { kind: 'input', id: 'feed', displayName: 'Original value', binds: { kind: 'port', node: 'work', port: 'in' } },
+            { kind: 'input', id: 'replacement', binds: { kind: 'port', node: 'local', port: 'in' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'out' } },
+          ] } },
+        }, view: { graphs: { body: { nodes: {
+          work: { position: { x: 400, y: 100 } }, local: { position: { x: 0, y: 300 } },
+        } } } },
+      }).document!
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
+      const sceneOf = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+        const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+        expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+        return outcome
+      } })
+      const scene = sceneOf(), work = scene.nodes.find((node) => node.id === 'work')!
+      const pin = work.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out'))!
+      const local = scene.nodes.find((node) => node.id === 'local')!
+      const output = local.layout.pins.find((pin) => pin.direction === 'out')!
+      const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+      const boundaryPoint = (id: string) => ({ x: panel.x + panel.layout.width,
+        y: panel.y + panel.layout.pins.find((pin) => pin.portId === id)!.y })
+      const workPoint = { x: work.x + (pin.x ?? (pin.direction === 'in' ? 0 : work.layout.width)), y: work.y + pin.y }
+      const from = mode === 'fresh' ? boundaryPoint('replacement') : mode === 'fanout' || mode === 'unplug' ? boundaryPoint('feed') : workPoint
+      const target = mode === 'fresh' ? workPoint : mode === 'boundary' ? boundaryPoint('replacement')
+        : side === 'inputs' && mode !== 'unplug' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
+      harness.fire('pointerdown', from.x, from.y, { shiftKey: mode !== 'fresh' })
+      harness.fire('pointermove', target.x, target.y, { shiftKey: mode !== 'fresh' })
+      harness.fire('pointerup', target.x, target.y, { shiftKey: mode !== 'fresh' })
+      expect(boundaryItems(store.doc.graphs.body!.boundary, side).filter((item) => item.id !== 'replacement').map((item) => item.binds))
+        .toEqual(keep ? [{ kind: 'unbound', type: FLOAT }] : [])
+      expect(Object.keys(store.doc.graphs.root!.links).sort())
+        .toEqual(keep ? ['feed', 'peerFeed', 'result'] : side === 'inputs' ? ['result'] : ['feed', 'peerFeed'])
+      if (mode === 'local' || mode === 'fanout') expect(Object.values(store.doc.graphs.body!.links).map(({ from, to }) => ({ from, to })))
+        .toEqual([{ from: { node: 'local', port: 'out' }, to: { node: 'work', port: 'in' } }])
+      const changed = store.doc
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+      expect(store.doc.graphs.body!.links).toEqual(document.graphs.body!.links)
+      expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+      expect(store.redo()).toBe(true)
+      expect(store.doc).toEqual(changed)
+      harness.controller.dispose()
+    }
   })
 
   it('unbinds and compacts a boundary-driven destination in one batch', () => {

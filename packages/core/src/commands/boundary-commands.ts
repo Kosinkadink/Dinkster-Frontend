@@ -929,7 +929,9 @@ function unbindParams(doc: WorkflowDocument, params: JsonObject, context: Comman
   const resolve = schemaResolverForCommand(doc, context)
   if (resolve === undefined) return params
   const schema = deriveBoundarySchema(def, documentResolver(doc, resolve), undefined, (node) => documentNodeResolver(doc, resolve)(def.id, node)).schema
-  const port = schema && (params.side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((port) => port.id === params.itemId)
+  const port = schema && ((params.side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((port) => port.id === params.itemId)
+    ?? (params.side === 'inputs' ? elabInputsOf(elaborateInterface(schema, { values: {} }))
+      .find((input) => input.address.port === params.itemId)?.spec : undefined))
   return port === undefined ? params : { ...params, retainType: ('isList' in port && port.isList === true ? { kind: 'list', element: port.type } : port.type) as unknown as Json,
     ...(port.displayName === undefined ? {} : { retainName: port.displayName }),
   }
