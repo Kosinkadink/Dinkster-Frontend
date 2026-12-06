@@ -1,0 +1,37 @@
+name: Measure boundary compilation
+on:
+  push:
+    branches: [measure-boundary-2275]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        revision:
+          - df3b51b5a6570fce9c524d7fb889889e20ac99a1
+          - da10b180c1fbea567e150405590e9cb83c90e5a9
+    env:
+      NODE_OPTIONS: --max-semi-space-size=64
+      CUDA_VISIBLE_DEVICES: ""
+      DINKSTER_ACCELERATOR: cpu
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.28.8
+          dest: ${{ runner.tool_cache }}/setup-pnpm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Measure every core scenario under the normal unit workload
+        run: pnpm --filter @dinkster/core exec vitest run --exclude test/perf.test.ts --reporter=verbose
