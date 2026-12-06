@@ -6127,8 +6127,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const before = m.tab.store.doc
         void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation,
           item.action.invocation.command === 'region.setPortRole' ? reportGestureRefusal : undefined)).then((outcome) => {
-          if (outcome.ok && activeTab() === m.tab)
+          if (outcome.ok && activeTab() === m.tab) {
             showUnusedPinNotices(props.app, m.tab, before, outcome.doc, m.editPath)
+            const resolve = props.app.registryForTab(m.tab)?.resolve
+            if (resolve !== undefined) showInactiveKindNotices(props.app, m.tab, before, outcome.doc, m.editPath, resolve)
+          }
         })
       } else {
         hostActions[item.action.action]?.(item.action.params, m)
