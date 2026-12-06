@@ -2014,6 +2014,7 @@ test('FLOAT commits fractions, Enter commits, Escape cancels, and typed commits 
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   // Typed commits clamp to schema bounds without applying step quantization.
   await input.fill('12.5'); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(10)
 })
 
