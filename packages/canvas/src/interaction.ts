@@ -6068,7 +6068,7 @@ export class InteractionController {
                   params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(end) },
                 } as CommandInvocation)
         const removeDrivers: CommandInvocation[] = []
-        if (bs.side === 'inputs' && 'port' in end && end.viaReroute === undefined) {
+        if (bs.side === 'inputs' && typeof end.port === 'string' && end.viaReroute === undefined) {
           const itemId = this.enteredInputBinding(scene, end.node, end.port)
           if (itemId !== undefined && itemId !== bs.item) removeDrivers.push({
             command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...endParams(end) },
