@@ -258,7 +258,9 @@ describe('authored workflows on a native backend', () => {
         to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
       }] }],
     }, {
-      ...tall, type: 'Final', body: [], replacements: [{ from: 'Intermediate', cases: [{
+      ...tall, type: 'Final', emitsPreviews: false,
+      body: [{ kind: 'input', id: 'mask', required: false, type: { kind: 'concrete', name: 'MASK' } }],
+      replacements: [{ from: 'Intermediate', cases: [{
         to: 'Final', nodes: { next: { type: 'TallHelper' } },
       }] }],
     }, {

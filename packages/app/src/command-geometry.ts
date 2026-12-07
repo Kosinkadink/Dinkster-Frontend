@@ -10,7 +10,7 @@ export function importedHelperGeometry(document: WorkflowDocument,
   // Preview captions expand after execution; keep that room without moving nodes during a run.
   const expanded = CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens,
     Object.fromEntries(scene.nodes.filter((node) => node.previewCapable || node.layout.pins.some((pin) =>
-      atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
+      pin.direction === 'out' && atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
       .map((node) => [node.id, { reservePanel: true as const }])))
   const nodes = expanded.nodes.filter((node) => node.source === undefined)
   const obstacles = nodes.filter((node) => !helpers.has(node.id))
