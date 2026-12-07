@@ -628,6 +628,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
   'boundary.branchInactive': 'problemBox.boundaryOptionInactive',
   'boundary.slotDisconnected': 'problemBox.boundaryTypeDisconnected',
+  'boundary.outputUnbound': 'problemBox.boundaryOutputUnbound',
   'compile.port.unknownOutput': 'problemBox.bypassOutputNotPassed',
   'compile.port.unwirable': 'problemBox.rowNotInRun',
   'compile.port.unmaterialized': 'problemBox.rowNotSetUp',
