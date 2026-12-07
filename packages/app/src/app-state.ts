@@ -9319,8 +9319,9 @@ export class AppState {
       await this.drainLegacyBooleans()
       const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
       if (legacy) await diagnostics
-      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
-      if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(tab, importBackend, digestHints)
+      const current = this.liveTabContinuing(tab.store)
+      if (this.disposed || current === undefined) return tab
+      if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(current, importBackend, digestHints)
       const needsBackend = importVia ?? this.backendForTab(tab)
       if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
         Object.values(tab.store.doc.graphs).some((graph) => Object.keys(graph.nodes).length > 0)) {
