@@ -3477,6 +3477,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         link.drivesValue !== false && link.to.kind === 'port' && link.to.node === node.id && link.to.port === item.id))
       .map((item) => item.id as string))
     const region = node.node.region
+    const bodyOutputs = body.boundaryNodes.find((panel) => panel.side === 'outputs')?.layout.pins
     const wallSockets = (pin: PinLayout): Pick<PinLayout, 'innerX' | 'innerType' | 'wallType'> => {
       const innerType = body.boundaryNodes.find((panel) => panel.side === (pin.direction === 'in' ? 'inputs' : 'outputs'))
         ?.layout.pins.find((inner) => inner.portId === pin.portId)?.type ?? pin.type
@@ -3502,6 +3503,9 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
         minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
+          ...(region === undefined && pin.direction === 'out' ? {
+            type: bodyOutputs?.find((output) => output.portId === pin.portId)?.type ?? pin.type,
+          } : {}),
           ...(wallWidth === 0 ? {} : {
             x: pin.direction === 'in' ? 0 : width,
             ...(pin.direction === 'in' && pin.portId === countPort ? {} : wallSockets(pin)),
