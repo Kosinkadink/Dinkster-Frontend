@@ -363,6 +363,36 @@ const nodeIds = (s: SharedDocumentSession): string[] => Object.keys(s.doc.graphs
 // ---------------------------------------------------------------------------
 
 describe('shared DocumentSession', () => {
+  it('undoes and redoes an edit that initializes an omitted required choice', async () => {
+    const schema: NodeSchema = {
+      type: 'X', displayName: 'X', category: '', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'choice', id: 'set_by', shared: [], required: true,
+        options: [{ key: 'edges', rows: [] }, { key: 'mask', rows: [] }] }],
+    }
+    const original = baseDoc()
+    const { session, conn, conflicts, errors } = await makeShared('actorA', original, () => () => schema, () => schema)
+    conn.emit({ kind: 'connected', descriptor: conn.descriptor() })
+    try {
+      expect(session.dispatch(setTitle('n1', 'Changed')).ok).toBe(true)
+      await session.settle()
+      const edited = session.doc
+      expect(edited.graphs.g0!.nodes.n1!.dynamic).toEqual({ set_by: { selected: 'edges' } })
+      expect(session.undo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1).toEqual(original.graphs.g0!.nodes.n1)
+      expect(session.redo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1).toEqual(edited.graphs.g0!.nodes.n1)
+      expect(session.undo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1).toEqual(original.graphs.g0!.nodes.n1)
+      expect(conflicts).toEqual([])
+      expect(errors).toEqual([])
+    } finally {
+      session.close()
+    }
+  })
+
   it('undoes an extracted subgraph after opening it while still refusing foreign layout edits', async () => {
     const base = baseDoc()
     const original: WorkflowDocument = { ...base, graphs: { ...base.graphs, g0: {
