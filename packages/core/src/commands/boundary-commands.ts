@@ -70,6 +70,13 @@ function findItem(
 
 const bindingTargetKey = (node: string, port: string): string => JSON.stringify([node, port])
 
+function inputWithLiveBinding(def: GraphDef, item: BoundaryItem, binding: BoundaryBinding): BoundaryItem {
+  const targets = [...[item.binds, ...(item.alsoBinds ?? [])].filter((target) =>
+    target.kind !== 'unbound' && (!isNodeBoundaryBinding(target) || def.nodes[target.node] !== undefined)), binding]
+  const { alsoBinds: _previous, ...rest } = item
+  return { ...rest, binds: targets[0]!, ...(targets.length > 1 ? { alsoBinds: targets.slice(1) } : {}) }
+}
+
 const boundaryAddBinding: CommandDefinition = {
   id: 'boundary.addBinding',
   validateDispatch(doc, params, context) {
@@ -81,6 +88,8 @@ const boundaryAddBinding: CommandDefinition = {
     const resolve = schemaResolverForCommand(doc, context)
     if (binding === undefined || resolve === undefined) return []
     const resolveNode = (node: typeof def.nodes[string]) => documentNodeResolver(doc, resolve)(def.id, node)
+    const withTarget = { ...def, boundary: withBoundaryItems(def.boundary, 'inputs', boundaryItems(def.boundary, 'inputs').map((item) =>
+      item.id === params.itemId ? inputWithLiveBinding(def, item, binding) : item)) }
     if ((found.item.binds.kind === 'port' || found.item.binds.kind === 'unbound') && binding.kind === 'port') {
       const resolver = documentResolver(doc, resolve)
       // Adding a branch checks the authored field contract, not requirements
@@ -111,8 +120,6 @@ const boundaryAddBinding: CommandDefinition = {
       }
       return []
     }
-    const withTarget = { ...def, boundary: withBoundaryItems(def.boundary, 'inputs', boundaryItems(def.boundary, 'inputs').map((item) =>
-      item.id === params.itemId ? { ...item, alsoBinds: [...(item.alsoBinds ?? []), binding] } : item)) }
     const errorsOf = (graph: GraphDef) => deriveBoundarySchema(graph, documentResolver(doc, resolve), undefined, resolveNode).diagnostics
       .filter((d) => d.severity === 'error')
     const before = new Set(errorsOf(def).map((d) => JSON.stringify([d.code, d.message])))
@@ -199,14 +206,7 @@ const boundaryAddBinding: CommandDefinition = {
     const conflict = itemConflict('boundary.addBinding', def, entry)
     if (conflict !== undefined) return [conflict]
     if (entry.kind === 'port') removeDriver(def, def.id, entry.viaReroute === undefined ? entry : { reroute: entry.viaReroute }, tx)
-    if (found.item.binds.kind === 'unbound') {
-      tx.set([...found.path, 'binds'], entry as unknown as Json)
-      return []
-    }
-    tx.set(
-      [...found.path, 'alsoBinds'],
-      [...(found.item.alsoBinds ?? []), entry] as unknown as Json,
-    )
+    tx.set(found.path, inputWithLiveBinding(def, found.item, entry) as unknown as Json)
     return []
   },
 }
@@ -541,8 +541,13 @@ function appendItem(
   let id = fields.itemId
   if (id === undefined) {
     const base = binding.kind === 'unbound' ? 'value' : binding.kind === 'widgetTap' ? binding.tap : binding.port
+    // Suffix the root, not the leaf: every child of an existing construct id
+    // is reserved, so changing only the leaf can never escape that namespace.
+    const dot = base.indexOf('.')
+    const root = dot === -1 ? base : base.slice(0, dot)
+    const path = dot === -1 ? '' : base.slice(dot)
     id = base
-    for (let suffix = 2; idTaken(def, binding, id); suffix++) id = `${base}_${suffix}`
+    for (let suffix = 2; idTaken(def, binding, id); suffix++) id = `${root}_${suffix}${path}`
   }
   const { itemId: _itemId, ...rest } = fields
   const item = { id, ...(rest.displayName !== undefined ? { displayName: rest.displayName } : {}), binds: binding,
@@ -924,7 +929,9 @@ function unbindParams(doc: WorkflowDocument, params: JsonObject, context: Comman
   const resolve = schemaResolverForCommand(doc, context)
   if (resolve === undefined) return params
   const schema = deriveBoundarySchema(def, documentResolver(doc, resolve), undefined, (node) => documentNodeResolver(doc, resolve)(def.id, node)).schema
-  const port = schema && (params.side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((port) => port.id === params.itemId)
+  const port = schema && ((params.side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((port) => port.id === params.itemId)
+    ?? (params.side === 'inputs' ? elabInputsOf(elaborateInterface(schema, { values: {} }))
+      .find((input) => input.address.port === params.itemId)?.spec : undefined))
   return port === undefined ? params : { ...params, retainType: ('isList' in port && port.isList === true ? { kind: 'list', element: port.type } : port.type) as unknown as Json,
     ...(port.displayName === undefined ? {} : { retainName: port.displayName }),
   }
@@ -986,6 +993,13 @@ const boundaryUnbind: CommandDefinition = {
           if (view?.boundaryPinHeights === undefined) tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights'], {})
           if (view?.boundaryPinHeights?.[side] === undefined) tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side], {})
           tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side, params.itemId], params.pinHeight)
+        }
+      }
+      for (const graph of Object.values(tx.current.graphs)) for (const node of Object.values(graph.nodes)) {
+        if (node.type !== `#${def.id}`) continue
+        for (const key of Object.keys(node.dynamic ?? {})) {
+          if (key === found.item.id || found.item.binds.kind === 'construct' && key.startsWith(`${found.item.id}.`))
+            tx.remove(['graphs', graph.id, 'nodes', node.id, 'dynamic', key])
         }
       }
       return []

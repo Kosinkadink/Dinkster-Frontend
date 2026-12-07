@@ -9,7 +9,8 @@ import chinese from './locales/zh.json'
 registerCatalog('en', english)
 registerCatalog('zh', chinese)
 
-const pending = new Map<number, { readonly input: WorkflowScenesInput; readonly answers: Map<string, unknown> }>()
+const pending = new Map<number, { readonly input: WorkflowScenesInput; readonly answers: Map<string, unknown>;
+  readonly facts: NonNullable<Parameters<typeof workflowScenes>[2]> }>()
 const measureAnswers = new Map<string, unknown>()
 const widgetMeasureAnswers = new Map<string, unknown>()
 let cachedWidgetMeasureKey: string | undefined
@@ -27,10 +28,11 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
         widgetMeasureAnswers.clear()
         cachedWidgetMeasureKey = input.widgetMeasureKey
       }
-      pending.set(data.id, { input, answers: new Map() })
+      pending.set(data.id, { input, answers: new Map(), facts: new Map() })
     }
     const task = pending.get(data.id)
     if (task === undefined) return
+    if ([...(data.answers?.keys() ?? [])].some((key) => key.startsWith('["file",'))) task.facts.clear()
     for (const [key, answer] of data.answers ?? []) {
       task.answers.set(key, answer)
       if (key.startsWith('["measure",')) {
@@ -50,7 +52,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       }
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
-    })
+    }, task.facts)
     const transferable = missing.size > 0 ? result : result.map((entry) => ({ ...entry, scene: withReplacementInputTypes(entry.scene) }))
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {

@@ -59,6 +59,8 @@ test('widget tap drag creates a tap-sourced link and undo removes it', async ({ 
   await page.mouse.move(points.hover.x, points.hover.y)
   await drag(page, points.tap, points.input)
 
+  await expect.poll(() => page.evaluate(() =>
+    Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links).length)).toBe(1)
   const links = await page.evaluate(() =>
     Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))
   expect(links).toHaveLength(1)

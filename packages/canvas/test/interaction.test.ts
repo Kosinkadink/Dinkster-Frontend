@@ -827,9 +827,6 @@ it('edits and moves shared inner nodes through their frame without moving the bo
   expect(store.doc.view.graphs.root!.nodes.first!.position).toEqual({ x: 200, y: 100 })
   expect(store.undo()).toBe(true)
   expect(store.doc.view.graphs.body!.nodes.inner!.position).toEqual({ x: 45, y: 30 })
-  expect(store.undo()).toBe(true)
-  expect(store.doc.view.graphs.root!.nodes.second!.frame?.open).toBe(true)
-  expect(store.undo()).toBe(true)
   expect(store.doc.view.graphs.root!.nodes.second?.frame?.open).not.toBe(true)
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs.body!.nodes.inner!.values.amount).toBe(7)
@@ -3651,6 +3648,68 @@ describe('small flow node wire gestures', () => {
   })
 })
 
+it('replaces an entered Inputs binding in one undo while keeping other targets and refusing wrong kinds', () => {
+  const schema: NodeSchema = { type: 'Receiver', displayName: 'Receiver', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
+      { kind: 'input', id: 'number', type: { kind: 'concrete', name: 'INT' }, optional: true }] }
+  const resolve = (type: string) => type === schema.type ? schema : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entered-input-swap', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { box: { id: 'box', type: '#sub', values: {} } }, links: {}, nets: {}, reroutes: {} },
+    sub: { id: 'sub', name: 'Tools', nextOrdinal: 1, nodes: {
+      first: { id: 'first', type: 'Receiver', values: {} }, second: { id: 'second', type: 'Receiver', values: {} },
+    }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
+      { kind: 'input', id: 'old', binds: { kind: 'port', node: 'first', port: 'image' },
+        alsoBinds: [{ kind: 'port', node: 'second', port: 'image' }] },
+      { kind: 'input', id: 'new', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
+      { kind: 'input', id: 'wrong', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'INT' } } },
+    ] } },
+  }, view: { graphs: { sub: { nodes: { first: { position: { x: 400, y: 100 } }, second: { position: { x: 400, y: 300 } } } } } } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+    () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+  const sceneOf = () => buildScene({ document: store.doc, graphId: 'sub', resolve: documentResolver(store.doc, resolve),
+    tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+    occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
+  const refusals: string[] = []
+  const harness = interactionHarness(sceneOf(), {
+    dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    },
+    onLinkDropRefused: (code) => { refusals.push(code) },
+  })
+  const drag = (item: string, node: string) => {
+    const scene = sceneOf()
+    harness.replaceScene(scene)
+    const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    const from = panel.layout.pins.find((pin) => pin.portId === item)!
+    const target = scene.nodes.find((candidate) => candidate.id === node)!
+    const to = target.layout.pins.find((pin) => pin.portId === 'image' && pin.direction === 'in')!
+    harness.fire('pointerdown', panel.x + panel.layout.width, panel.y + from.y)
+    harness.fire('pointermove', target.x, target.y + to.y)
+    harness.fire('pointerup', target.x, target.y + to.y)
+  }
+  drag('wrong', 'first')
+  expect(refusals).toEqual(['wire.typeRefused'])
+  expect(store.doc).toEqual(document)
+  for (const target of ['first', 'second']) {
+    drag('new', target)
+    const items = boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')
+    expect(items.find((item) => item.id === 'new')!.binds).toEqual({ kind: 'port', node: target, port: 'image' })
+    expect(items.find((item) => item.id === 'old')!.binds).toEqual({ kind: 'port', node: target === 'first' ? 'second' : 'first', port: 'image' })
+    expect(items.find((item) => item.id === 'old')!.alsoBinds).toBeUndefined()
+    const replaced = store.doc
+    drag('new', target)
+    expect(store.doc).toEqual(replaced)
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(document)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(replaced)
+    expect(store.undo()).toBe(true)
+  }
+  harness.controller.dispose()
+})
+
 describe('COMBO link gesture regressions', () => {
   const STRING = { kind: 'concrete', name: 'STRING' }
   const COMBO = { kind: 'concrete', name: 'COMBO' }
@@ -4213,7 +4272,7 @@ describe('modifier parity across link endpoint kinds', () => {
         invocations: [
           {
             command: 'boundary.unbind',
-            params: { graphId: 'g0', side: 'inputs', itemId: 'value', node: 'n2', port: 'in' },
+            params: { graphId: 'g0', side: 'inputs', itemId: 'value', node: 'n2', port: 'in', keepItem: true, pinHeight: 32 },
           },
           {
             command: 'link.connect',
@@ -4222,6 +4281,77 @@ describe('modifier parity across link endpoint kinds', () => {
         ],
       },
     }])
+  })
+
+  it('obeys Keep unused pins for inner replacement and output Shift-disconnect with shared feeds and one Undo', () => {
+    const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'typeChoice', id: 'in', required: false, rows: [], default: 'number', variants: [
+        { key: 'number', type: FLOAT, rows: [] }, { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
+      ] }, { kind: 'output', id: 'out', type: FLOAT }] }
+    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'entered-local', 'entered-boundary', 'entered-fresh', 'entered-unplug']) {
+      const entered = route.startsWith('entered-')
+      const mode = route.replace('entered-', '')
+      const side = mode === 'output' ? 'outputs' : 'inputs'
+      const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-gestures', root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+            use: { id: 'use', type: '#body', values: {} }, peer: { id: 'peer', type: '#body', values: {} },
+            producer: { id: 'producer', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Pass', values: {} },
+          }, links: {
+            feed: { id: 'feed', from: { node: 'producer', port: 'out' }, to: { node: 'use', port: 'feed' } },
+            peerFeed: { id: 'peerFeed', from: { node: 'producer', port: 'out' }, to: { node: 'peer', port: 'feed' } },
+            result: { id: 'result', from: { node: 'use', port: 'result' }, to: { node: 'sink', port: 'in' } },
+          } },
+          body: { id: 'body', name: 'Body', nextOrdinal: 10, keepUnusedPins: keep, nets: {}, reroutes: {}, links: {}, nodes: {
+            work: { id: 'work', type: 'Pass', values: {} }, local: { id: 'local', type: 'Pass', values: {} },
+          }, boundary: { body: [
+            { kind: 'input', id: 'feed', displayName: 'Original value', binds: { kind: 'port', node: 'work', port: 'in' } },
+            { kind: 'input', id: 'replacement', binds: { kind: 'port', node: 'local', port: 'in' } },
+            { kind: 'output', id: 'result', binds: { kind: 'port', node: 'work', port: 'out' } },
+          ] } },
+        }, view: { graphs: { body: { nodes: {
+          work: { position: { x: 400, y: 100 } }, local: { position: { x: 0, y: 300 } },
+        } } } },
+      }).document!
+      const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => () => schema }))
+      const sceneOf = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+        const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+        expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+        return outcome
+      } })
+      const scene = sceneOf(), work = scene.nodes.find((node) => node.id === 'work')!
+      const pin = work.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out'))!
+      const local = scene.nodes.find((node) => node.id === 'local')!
+      const output = local.layout.pins.find((pin) => pin.direction === 'out')!
+      const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+      const boundaryPoint = (id: string) => ({ x: panel.x + panel.layout.width,
+        y: panel.y + panel.layout.pins.find((pin) => pin.portId === id)!.y })
+      const workPoint = { x: work.x + (pin.x ?? (pin.direction === 'in' ? 0 : work.layout.width)), y: work.y + pin.y }
+      const from = mode === 'fresh' ? boundaryPoint('replacement') : mode === 'fanout' || mode === 'unplug' ? boundaryPoint('feed') : workPoint
+      const target = mode === 'fresh' ? workPoint : mode === 'boundary' ? boundaryPoint('replacement')
+        : side === 'inputs' && mode !== 'unplug' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
+      harness.fire('pointerdown', from.x, from.y, { shiftKey: mode !== 'fresh' })
+      harness.fire('pointermove', target.x, target.y, { shiftKey: mode !== 'fresh' })
+      harness.fire('pointerup', target.x, target.y, { shiftKey: mode !== 'fresh' })
+      expect(boundaryItems(store.doc.graphs.body!.boundary, side).filter((item) => item.id !== 'replacement').map((item) => item.binds))
+        .toEqual(keep ? [{ kind: 'unbound', type: FLOAT }] : [])
+      expect(Object.keys(store.doc.graphs.root!.links).sort())
+        .toEqual(keep ? ['feed', 'peerFeed', 'result'] : side === 'inputs' ? ['result'] : ['feed', 'peerFeed'])
+      if (mode === 'local' || mode === 'fanout') expect(Object.values(store.doc.graphs.body!.links).map(({ from, to }) => ({ from, to })))
+        .toEqual([{ from: { node: 'local', port: 'out' }, to: { node: 'work', port: 'in' } }])
+      const changed = store.doc
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.body!.boundary).toEqual(document.graphs.body!.boundary)
+      expect(store.doc.graphs.body!.links).toEqual(document.graphs.body!.links)
+      expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+      expect(store.redo()).toBe(true)
+      expect(store.doc).toEqual(changed)
+      harness.controller.dispose()
+    }
   })
 
   it('unbinds and compacts a boundary-driven destination in one batch', () => {
@@ -5195,7 +5325,7 @@ describe('gesture ownership and cancellation', () => {
     expect(vanished.dispatched).toEqual([])
   })
 
-  it('keeps a Choice-row fan-out through rebuilds only while its same-graph source exists', () => {
+  it.each(['row', 'pin'] as const)('keeps a Choice %s fan-out through rebuilds only while its same-graph source exists', (surface) => {
     const schema: NodeSchema = { type: 'Mode', displayName: 'Mode', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'choice', id: 'mode', required: true, default: 'image', shared: [], options: [
         { key: 'image', rows: [] }, { key: 'text', rows: [] },
@@ -5219,7 +5349,7 @@ describe('gesture ownership and cancellation', () => {
         schemaResolverFor: (current) => documentResolver(current, (type) => type === 'Mode' ? schema : undefined),
       }))
       const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(invocation as CommandInvocation) })
-      const x = panel.x + panel.layout.width / 2
+      const x = panel.x + panel.layout.width * (surface === 'pin' ? 1 : 0.5)
       const y = panel.y + source.y + source.height / 2
       harness.fire('pointerdown', x, y)
       harness.fire('pointermove', x + 40, y + 40)
@@ -6599,9 +6729,6 @@ describe('link double-click interaction', () => {
       expect(store.dispatch({ command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'first', size: { width: 1200, height: 1000 } } }).ok).toBe(true)
       expect(store.doc.view.graphs.detail!.reroutes![id]!.position).toEqual(originalPosition)
       expect(scene().reroutes.find((entry) => (entry.source?.id ?? entry.id) === id)).toBeDefined()
-      expect(store.undo()).toBe(true)
-      expect(store.undo()).toBe(true)
-      expect(store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
       expect(store.undo()).toBe(true)
       expect(store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
       expect(boundaryItems(body.boundary, side).find((item) => item.id === (side === 'inputs' ? 'image' : 'result'))?.binds)

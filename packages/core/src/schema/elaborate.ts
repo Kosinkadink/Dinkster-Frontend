@@ -2349,7 +2349,10 @@ function elaboratePass(
                   problems.add(entry.port)
                   diagnostics.push(diag('warning', 'schema', code, message, {
                     refs: [{ portId: entry.port, direction: entry.side }],
-                    ...(unavailable.source === undefined ? {} : { data: { boundarySource: unavailable.source } }),
+                    ...(unavailable.source === undefined && unavailable.choice === undefined ? {} : { data: {
+                      ...(unavailable.source === undefined ? {} : { boundarySource: unavailable.source }),
+                      ...(unavailable.choice === undefined ? {} : { boundaryChoice: unavailable.choice }),
+                    } }),
                   }))
                   const entryScope: Scope = {
                     ...raw,
@@ -2384,7 +2387,10 @@ function elaboratePass(
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],
-        ...(row.unavailable.source === undefined ? {} : { data: { boundarySource: row.unavailable.source } }),
+        ...(row.unavailable.source === undefined && row.unavailable.choice === undefined ? {} : { data: {
+          ...(row.unavailable.source === undefined ? {} : { boundarySource: row.unavailable.source }),
+          ...(row.unavailable.choice === undefined ? {} : { boundaryChoice: row.unavailable.choice }),
+        } }),
       }))
       if (row.kind === 'input') {
         // Inert rendering must not edit or evaluate the retained declaration.
@@ -3157,6 +3163,7 @@ function elaboratePass(
     if ((variant !== undefined && active) || row.required || view || census || linked(path)) {
       emitInput(
         { ...base, type: variant?.type ?? base.type,
+          ...(variant?.acceptsEdits ? { acceptsEdits: true as const } : {}),
           ...(variant === undefined && base.type.kind === 'concrete' && row.variants.some((item) => item.type.kind === 'list') ? { acceptsList: true } : {}),
           optional: variant === undefined || !active ? !row.required : false },
         path,

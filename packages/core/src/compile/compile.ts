@@ -68,7 +68,7 @@ import {
 } from '../ids.js'
 import { companionSourcesOf } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
-import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, type RerouteIndex, type TraceVia } from '../reroute.js'
+import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
 import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField } from '../primitive.js'
 import { buildBypassCandidates, matchBypassInput } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
@@ -308,23 +308,93 @@ export function documentNodeResolver(
 } {
   const definitionResolve = documentResolver(doc, base)
   const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
+  const checkingAbsence = new Set<string>()
+  const incomingOf = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined) => {
+    const graph = doc.graphs[graphId]
+    if (graph === undefined) return []
+    const owner = instancePath?.at(-1)
+    const topology = owner === undefined ? undefined : effectiveOccurrenceTopology(doc, definitionResolve, {
+      instancePath: instancePath!.slice(0, -1), node: owner,
+    })
+    return topology === undefined ? [
+      ...Object.values(graph.links).filter((link) => isPortEndpoint(link.to) && link.to.node === node.id)
+        .map((link) => ({ port: (link.to as PortRef).port, from: { graphId, instancePath, endpoint: link.from } })),
+      ...Object.values(graph.nets).flatMap((net) => net.sinks.filter((sink) => sink.node === node.id)
+        .map((sink) => ({ port: sink.port, from: { graphId, instancePath, endpoint: net.source as LinkEndpoint } }))),
+    ] : [...topology.links, ...topology.projectedParentLinks].flatMap((link) =>
+      link.to.graphId === graphId && isPortEndpoint(link.to.endpoint) && link.to.endpoint.node === node.id
+        ? [{ port: link.to.endpoint.port, from: link.from }] : [])
+  }
+  const inputMayBeAbsent = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, ports?: ReadonlySet<string>): boolean => {
+    const graph = doc.graphs[graphId]
+    const key = JSON.stringify([graphId, node.id, instancePath, ports === undefined ? undefined : [...ports]])
+    if (graph === undefined || checkingAbsence.has(key)) return false
+    checkingAbsence.add(key)
+    try {
+      const sources = incomingOf(graphId, node, instancePath).filter((link) => ports === undefined || ports.has(link.port)).map((link) => link.from)
+      return sources.some((source) => {
+        const sourceGraph = doc.graphs[source.graphId]
+        if (sourceGraph === undefined) return false
+        return traceEndpointAll(sourceGraph, source.endpoint, buildRerouteIndex(sourceGraph)).some((trace) => {
+          if (trace.kind !== 'output') return false
+          const producer = sourceGraph.nodes[trace.ref.node]
+          if (producer === undefined) return false
+          if (producer.mode === 'muted') return true
+          const schema = resolveNode(source.graphId, producer, source.instancePath)
+          if (schema === undefined) return false
+          const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
+          const outputs = elabOutputsOf(elaborated).filter((output) => output.wireable !== false)
+          const outputIndex = outputs.findIndex((output) => output.address.port === trace.ref.port)
+          const output = outputs[outputIndex]
+          if (output === undefined) return false
+          if (producer.mode === 'bypassed') {
+            const incoming = incomingOf(source.graphId, producer, source.instancePath)
+            const candidates = buildBypassCandidates(elabInputsOf(elaborated), (input) =>
+              incoming.some((link) => link.port === input.address.port) ? input.address.port : undefined)
+            const selected = matchBypassInput({ index: outputIndex, type: output.spec.type }, candidates)
+            return selected !== undefined && inputMayBeAbsent(source.graphId, producer, source.instancePath, new Set([selected.driver]))
+          }
+          if (output.spec.optional === true) return true
+          const skippedInputs = new Set(elabInputsOf(elaborated).filter((input) => effectiveAbsentPolicy(input.spec) === 'skip').map((input) => input.address.port))
+          return skippedInputs.size > 0 && inputMayBeAbsent(source.graphId, producer, source.instancePath, skippedInputs)
+        })
+      })
+    } finally {
+      checkingAbsence.delete(key)
+    }
+  }
   const derive = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, defId: string) => {
-    const key = JSON.stringify([graphId, node.id, instancePath])
+    const def = doc.graphs[defId]
+    const exposedKinds = Object.fromEntries(boundaryItems(def?.boundary, 'inputs').flatMap((item) => {
+      const selected = node.dynamic?.[item.id]?.selected
+      return item.binds.kind === 'port' && !item.alsoBinds?.length && selected !== undefined
+        ? [[item.id, { selected }]] : []
+    }))
+    const key = JSON.stringify([graphId, node.id, instancePath, exposedKinds])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
-    const def = doc.graphs[defId]
     if (!def) {
       const missing = { schema: undefined, displaySchema: undefined, diagnostics: [] }
       cache.set(key, missing)
       return missing
     }
     const childPath = instancePath === undefined ? undefined : [...instancePath, node.id]
+    const projected = Object.keys(exposedKinds).length === 0 ? undefined
+      : projectConstructs(def, { values: {}, dynamic: exposedKinds }, (inner) => resolveNode(def.id, inner, childPath))
+    const effectiveDef = projected === undefined || projected.dynamic.size === 0 ? def : {
+      ...def,
+      nodes: Object.fromEntries(Object.entries(def.nodes).map(([id, inner]) => [id, {
+        ...inner,
+        ...(projected.dynamic.has(inner.id) ? { dynamic: projected.dynamic.get(inner.id)! } : {}),
+      }])),
+    }
     const derived = deriveBoundarySchema(
-      def,
+      effectiveDef,
       definitionResolve,
       node.region,
       (inner) => resolveNode(def.id, inner, childPath),
       node.region?.kind === 'repeat' && regionUntilSource(doc, { instancePath: instancePath ?? [], node: node.id }) !== undefined,
+      node.region !== undefined && inputMayBeAbsent(graphId, node, instancePath),
     )
     const shape = resolvePrimitive && derived.schema && primitiveOf(derived.schema)
     const effective = shape && resolvePrimitive(graphId, node, instancePath)
@@ -1160,8 +1230,12 @@ function compileImpl(
   // main list). Note elabOf pushes to the main list directly by design:
   // elaboration facts are definition-level, not edge-level.
 
-  const boundaryProblem = (defId: string, node: NodeData, itemId: string): InputSpec['unavailable'] => {
-    const row = scopeRowsOf(resolveNode(defId, node)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
+  const boundaryProblem = (defId: string, node: NodeData, itemId: string, path: readonly NodeId[]): InputSpec['unavailable'] => {
+    const ctx = occCtxByPath.get(pathKey(path))
+    const state = ctx === undefined ? node : { ...node,
+      ...(ctx.overlays.has(node.id) ? { dynamic: ctx.overlays.get(node.id)! } : {}),
+    }
+    const row = scopeRowsOf(resolveNode(defId, state, path)?.body ?? []).find((row) => 'id' in row && row.id === itemId)
     return row?.kind === 'input' || row?.kind === 'output' ? row.unavailable : undefined
   }
 
@@ -1187,6 +1261,12 @@ function compileImpl(
     if (node.mode === 'bypassed' && !readField) return 'bypassed'
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
+      const child = graphOf(childId)
+      const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id, path) : undefined
+      // A missing retained target is absent for ordinary and repeating frames alike.
+      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && match.ok && match.item.alsoBinds === undefined
+      if (missingSingleTarget && match.item.binds.kind !== 'unbound' && child?.nodes[match.item.binds.node] === undefined) return []
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
         const schema = resolveNode(defId, node)
@@ -1204,9 +1284,7 @@ function compileImpl(
         if (routeIsSuppressed(path, delivery, boundaryRoute)) return []
         return [{ runtimeId: regionRuntimeId, occ: { instancePath: path, node: node.id }, graphId: asGraphDefId(defId), inputId: input.spec.id, input }]
       }
-      const child = graphOf(childId)
       // Boundary item selection goes through the ONE matcher (crossing.ts).
-      const match = matchBoundaryItem(boundaryItems(child?.boundary, 'inputs'), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1221,16 +1299,9 @@ function compileImpl(
         return undefined
       }
       const item = match.item
-      const problem = boundaryProblem(defId, node, item.id)
       // Follow single routes through nested walls; malformed fan-out still fails at its own wall.
-      const missingSingleTarget = problem?.code === 'boundary.danglingNode' && item.alsoBinds === undefined
-      if (missingSingleTarget && item.binds.kind !== 'unbound' && child.nodes[item.binds.node] === undefined) return []
       if (problem !== undefined && !missingSingleTarget) {
-        if (problem.inactive) {
-          markMuted(defId, node)
-          lastMutedReason = problem.message
-          return 'muted'
-        }
+        if (problem.inactive) return []
         sink.push(diag('error', 'compile', problem.code, problem.message, { anchor: anchorOf(path, node.id), refs: [{ graphId: defId, nodeId: node.id, portId: item.id, direction: 'input' }],
           ...(problem.source === undefined ? {} : { data: { boundarySource: problem.source } }),
         }))
@@ -1345,6 +1416,10 @@ function compileImpl(
     if (node.mode === 'bypassed') return { bypass: { path, defId, ref } }
     const childId = subgraphDefIdOf(node.type)
     if (childId !== undefined) {
+      const child = graphOf(childId)
+      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
+      const problem = match.ok ? boundaryProblem(defId, node, match.item.id, path) : undefined
+      if (problem?.code === 'boundary.danglingNode') return 'absent'
       const regionRuntimeId = occurrenceKey({ instancePath: path, node: node.id })
       if (node.region !== undefined && openRegion !== regionRuntimeId) {
         const schema = resolveNode(defId, node)
@@ -1362,8 +1437,6 @@ function compileImpl(
         }
         return { runtimeId: regionRuntimeId, outputIndex }
       }
-      const child = graphOf(childId)
-      const match = matchBoundaryItem(boundaryOutputCandidates(child?.boundary), ref)
       if (!child || !match.ok) {
         const ambiguous = child && !match.ok && match.code === 'ambiguous'
         sink.push(diag(
@@ -1378,9 +1451,7 @@ function compileImpl(
         return undefined
       }
       const item = match.item
-      const problem = boundaryProblem(defId, node, item.id)
       if (problem !== undefined) {
-        if (problem.code === 'boundary.danglingNode') return 'absent'
         if (problem.inactive) {
           markMuted(defId, node)
           lastMutedReason = problem.message
@@ -1958,7 +2029,7 @@ function compileImpl(
         for (const projected of connected) {
           const match = matchBoundaryItem(boundaryItems(child.boundary, 'inputs'), projected.address)
           if (!match.ok) continue
-          if (boundaryProblem(defId, node, match.item.id) !== undefined) continue
+          if (boundaryProblem(defId, node, match.item.id, path) !== undefined) continue
           if (match.item.binds.kind === 'construct') {
             for (const source of [match.item.binds, ...(match.item.alsoBinds ?? [])]) {
               if (source.kind !== 'construct') continue
@@ -2057,7 +2128,7 @@ function compileImpl(
         for (const input of parentElab?.inputs ?? []) {
           if (!valueKeyOf(input).startsWith(`${item.id}.`) || input.apiName === undefined ||
             input.spec.sent === false || input.spec.widget?.controller !== 'after_generate') continue
-          if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+          if (boundaryProblem(parentCtx.defId, node, item.id, parentCtx.path) !== undefined) continue
           let ownerPriority = 0
           for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
             if (binding.kind !== 'construct') continue
@@ -2074,7 +2145,7 @@ function compileImpl(
         continue
       }
       if (item.binds.kind !== 'port') continue
-      if (boundaryProblem(parentCtx.defId, node, item.id) !== undefined) continue
+      if (boundaryProblem(parentCtx.defId, node, item.id, parentCtx.path) !== undefined) continue
       const v = node.values[item.id]
       const ownerInput = item.promoted === true ? parentElab?.inputsByValueKey.get(item.id) : undefined
       if (v === undefined && ownerInput === undefined) continue
@@ -2985,6 +3056,12 @@ function compileImpl(
   // dinksterTargets is paired with dinksterGraph: an artifact whose regions are all
   // excluded from scope keeps the ordinary region-free shape.
   if (includedRegions.length === 0) dinksterTargets = undefined
+  for (const region of includedRegions) {
+    for (const problem of solvedTypesOf(region.parentDefId, region.occ.instancePath)?.diagnostics ?? []) {
+      if (problem.code === 'solve.region.unequalCounts' && problem.anchor?.port?.node === region.node.id)
+        diags.push({ ...problem, origin: 'compile', anchor: { ...problem.anchor, occurrence: region.occ } })
+    }
+  }
   if (!emitRegions) {
     for (const region of includedRegions) {
       diags.push(diag(
@@ -3340,6 +3417,8 @@ function compileImpl(
     outputId: string,
     endpoint?: LinkEndpoint,
   ): { readonly node: string; readonly output: string } | undefined => {
+    if (endpoint === undefined && outputId !== region.node.region?.continueOutput && outputId !== region.node.region?.untilOutput &&
+      boundaryProblem(region.parentDefId, region.node, outputId, region.occ.instancePath)?.code === 'boundary.danglingNode') return undefined
     const source = endpoint !== undefined
       ? { structuralSource: { path: region.childPath, defId: region.childId, endpoint } }
       : resolveOutputPort(

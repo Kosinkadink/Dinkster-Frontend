@@ -243,9 +243,10 @@ function slotTypeOf(choice: TypeChoiceSpec, selected?: string | null): TypeExpr 
 /**
  * Resolve a binding's flattened port id against a schema's body
  * STRUCTURALLY: each segment names a row of the current scope, a group's
- * member key, or a row inside a choice or a type choice. Ids never hold a
- * dot, so a path has exactly one reading; a member key is checked against
- * the group's naming rule. The `kind` fit (port vs family) is checked by the
+ * member key, or a row inside a choice or a type choice. A top-level port's
+ * exact id takes precedence: derived boundary ports can hold dots from their
+ * original inner address. A member key is checked against the group's
+ * naming rule. The `kind` fit (port vs family) is checked by the
  * CALLER so kind mismatches get precise diagnostics. `values` lets a route
  * reach the rows of a described row.
  */
@@ -262,6 +263,12 @@ export function resolveBoundaryRoute(
     return { ok: false, code: 'boundary.tapRoute', message: `widget tap '${binding.tap}' is not a port or family route` }
   }
   const path = binding.port as string
+  const directPorts = scopeRowsOf(schema.body).filter((row): row is InputSpec | OutputSpec =>
+    (row.kind === 'input' || row.kind === 'output') && row.id === path)
+  const direct = expectedSide === undefined ? directPorts[0] : directPorts.find((row) => row.kind === expectedSide)
+  if (binding.kind !== 'construct' && direct !== undefined) {
+    return { ok: true, route: { side: direct.kind, topItem: direct, hops: [], terminal: { kind: 'port', slot: direct } } }
+  }
   const segs = path.split('.')
   let found: BoundaryRoute | undefined
   let problem: { code: string; message: string } | undefined
@@ -292,13 +299,13 @@ export function resolveBoundaryRoute(
         case 'output':
           if (last || row.unavailable?.construct === true) {
             const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
-            // An input and an output may share an id; keep looking for the expected side.
-            if (expectedSide !== undefined && row.kind !== expectedSide) {
+            // A port and a construct may share an id, as can both port sides.
+            if (binding.kind === 'construct' || expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
               continue
             }
             found = route
-          }
+          } else continue
           break
         case 'group':
           if (last) {
@@ -351,6 +358,7 @@ export function resolveBoundaryRoute(
             found = binding.kind !== 'construct'
               ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row, choices?.[full] ?? _dynamic?.[full]?.selected), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
               : { side: 'input', topItem: top, hops, terminal: { kind: 'construct', row, constructPath: full } }
+            if (expectedSide === 'output' && binding.kind === 'port') continue
             break
           }
           walk(row.rows, index + 1, `${full}.`, [...hops, { kind: 'slot', constructPath: full, spec: row }], top)
@@ -387,6 +395,12 @@ export function resolveBoundaryRoute(
     }
   }
   walk(schema.body, 0, '', [], undefined)
+  // A type choice can supply the requested input even when a same-id output exists.
+  // Retain an opposite-side dotted port only after structural lookup, for diagnostics.
+  const opposite = directPorts[0]
+  if (found === undefined && opposite !== undefined) {
+    found = { side: opposite.kind, topItem: opposite, hops: [], terminal: { kind: 'port', slot: opposite } }
+  }
   if (found !== undefined) {
     if (expectedSide !== undefined && found.side !== expectedSide && found.terminal.kind === 'port' && found.terminal.slot.kind === expectedSide) return { ok: true, route: { ...found, side: expectedSide } }
     return { ok: true, route: found }
@@ -682,6 +696,7 @@ export function deriveBoundarySchema(
   region?: RegionContract,
   resolveInnerNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
   untilConnected = false,
+  regionInputMayBeAbsent = false,
 ): DeriveResult {
   const schemas = new WeakMap<NodeData, NodeSchema | undefined>()
   const resolveNode = (node: NodeData): NodeSchema | undefined => {
@@ -692,11 +707,12 @@ export function deriveBoundarySchema(
   const unavailable = new Map<string, NonNullable<InputSpec['unavailable']>>()
   const knownTypes = new Map<string, TypeExpr>()
   let currentItem: BoundaryItem | undefined
-  const fail = (code: string, msg: string, source?: NonNullable<InputSpec['unavailable']>['source']): void => {
+  const fail = (code: string, msg: string, source?: NonNullable<InputSpec['unavailable']>['source'], choice?: NonNullable<InputSpec['unavailable']>['choice']): void => {
     const inactive = code === 'boundary.branchInactive' || code === 'boundary.slotDisconnected'
     const message = `[${graph.id}] ${msg}`
     if (currentItem !== undefined && (unavailable.get(currentItem.id) === undefined || unavailable.get(currentItem.id)?.inactive === true)) {
-      unavailable.set(currentItem.id, { code, message, ...(inactive ? { inactive: true } : {}), ...(source === undefined ? {} : { source }) })
+      unavailable.set(currentItem.id, { code, message, ...(inactive ? { inactive: true } : {}), ...(source === undefined ? {} : { source }),
+        ...(choice === undefined || (currentItem.alsoBinds?.length ?? 0) > 0 ? {} : { choice }) })
     }
     diags.push(diag(inactive ? 'info' : 'error', 'schema', code, message,
       currentItem === undefined ? undefined : { refs: [{ graphId: graph.id, portId: currentItem.id }] }))
@@ -757,10 +773,12 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
-  // A choice forwarded whole is selected by each instance. Its stored
+  // An exposed choice is selected by each instance. Its stored
   // default is not a definition-wide constraint on the matching outputs.
   const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
-    .flatMap((binding) => binding.kind === 'construct' ? [JSON.stringify([binding.node, binding.port])] : [])))
+    .flatMap((binding) => binding.kind === 'construct' ||
+      (region === undefined && binding.kind === 'port' && !item.alsoBinds?.length)
+      ? [JSON.stringify([binding.node, binding.port])] : [])))
   const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
     resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph), unboundSlot: forwardedSlot,
@@ -886,7 +904,7 @@ export function deriveBoundarySchema(
     if (route.terminal.kind === 'port') {
       if (currentItem !== undefined && !knownTypes.has(currentItem.id)) knownTypes.set(currentItem.id, freshenType(route.terminal.slot.type, binds.node, typeBindingsFor(node, route)))
       if (route.terminal.slot.unavailable !== undefined) {
-        fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source)
+        fail(route.terminal.slot.unavailable.code, `${describe}: ${route.terminal.slot.unavailable.message}`, route.terminal.slot.unavailable.source, route.terminal.slot.unavailable.choice)
         if (!route.terminal.slot.unavailable.inactive || route.terminal.slot.unavailable.construct === true) return undefined
         inactiveBindings.add(binds)
       }
@@ -905,7 +923,13 @@ export function deriveBoundarySchema(
         const active = stored ?? hop.spec.default ?? (hop.spec.required ? hop.spec.options[0]?.key : undefined)
         if (active === undefined || !hop.options.includes(active)) {
           inactiveBindings.add(binds)
-          fail('boundary.branchInactive', `${describe}: '${binds.port}' is not a row of the chosen option of '${hop.constructPath}'; the chosen option is '${active ?? ''}'`)
+          const option = hop.spec.options.find((option) => option.key === active)
+          fail('boundary.branchInactive', `${describe}: '${binds.port}' is not a row of the chosen option of '${hop.constructPath}'; the chosen option is '${active ?? ''}'`, undefined,
+            option === undefined || typeof hop.spec.displayName === 'object' ? undefined : {
+              node: node.title ?? schema.displayName,
+              field: hop.spec.displayName ?? hop.spec.id.replaceAll('_', ' '),
+              option: option.label ?? option.key,
+            })
         }
       } else if (hop.kind === 'slotVariant') {
         const active = node.dynamic?.[hop.constructPath]?.selected
@@ -1193,6 +1217,23 @@ export function deriveBoundarySchema(
       continue
     }
     if (route.terminal.kind !== 'port') continue
+    const constructRoute = resolveBoundaryRoute(resolveNode(node)!, { kind: 'construct', node: item.binds.node, port: item.binds.port }, 'input', node.values, node.dynamic)
+    const slot = constructRoute.ok ? constructRowOf(constructRoute.route) : undefined
+    if (!item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined && slot.variants.length > 1) {
+      const selected = node.dynamic?.[item.binds.port]?.selected ?? slot.default
+      const fresh = freshenRow(slot, item.binds.node, typeBindingsFor(node, route))
+      // A region's outside list can differ from the type its body receives.
+      // Its outputs use the body's selected type, not the lifted input type.
+      const { typeVariable, ...pin } = fresh
+      items.push({
+        ...pin, ...(region === undefined && typeVariable !== undefined ? { typeVariable } : {}), id: item.id, rows: [],
+        variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
+        ...(selected !== undefined ? { default: selected } : {}),
+        ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
+        ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
+      })
+      continue
+    }
     const inner = route.terminal.slot as InputSpec
     const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
     const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
@@ -1464,6 +1505,12 @@ export function deriveBoundarySchema(
     )
     const projected: BodyRow[] = []
     for (const item of items) {
+      if (item.kind === 'typeChoice' && item.variants !== undefined && elements.has(item.id)) {
+        projected.push({ ...item, variants: item.variants.map((variant) => ({ ...variant,
+          type: { kind: 'list' as const, element: variant.type },
+        })) })
+        continue
+      }
       if (item.kind !== 'input' && item.kind !== 'output') {
         projected.push(item)
         continue
@@ -1503,8 +1550,11 @@ export function deriveBoundarySchema(
           const roleName = role?.kind ?? 'gather'
           diags.push(diag('warning', 'schema', 'doc.region.gatherNonConcrete', `[${def.id}] region ${roleName} output '${item.id}' is not statically runtime-resolvable`))
         }
-        const { isList: _isList, ...withoutLegacyList } = named
-        projected.push({ ...withoutLegacyList, type: { kind: 'list', element: sourceType } })
+        const { isList: _isList, optional, ...withoutLegacyList } = named
+        // Repeat keeps absent rounds inside the list; compact omits them.
+        projected.push({ ...withoutLegacyList, type: { kind: 'list', element: sourceType },
+          optional: regionInputMayBeAbsent || (region.kind !== 'repeat' && role?.kind !== 'compact' && optional === true),
+        })
       } else if (role.kind === 'flatten') {
         // A template's list shape is checked after incoming occurrence types resolve.
         if (sourceType.kind !== 'list' && sourceType.kind !== 'variable') {

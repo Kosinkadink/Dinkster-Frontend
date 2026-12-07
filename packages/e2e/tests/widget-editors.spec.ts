@@ -809,14 +809,16 @@ catalogTest('mixed scalar COMBO keeps typed native choices through list picks', 
   await expect(listOptions(page)).toHaveText(['auto', '8', '10'])
   await page.screenshot({ path: testInfo.outputPath('mixed-scalar-depth.png') })
   await listOptions(page).nth(1).click()
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.bit_depth)).toBe(8)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.bit_depth)).toBe(8)
+  await expect(listOptions(page)).toHaveCount(0)
   for (const [index, value] of [8, '8', true, 1].entries()) {
     const identity = await nodeRowPoint(page, 'n1', 'identity')
     await page.mouse.click(identity.x, identity.y)
     await expect(listOptions(page)).toHaveCount(4)
     if (index === 0) await page.screenshot({ path: testInfo.outputPath('mixed-scalar-identity.png') })
     await listOptions(page).nth(index).click()
-    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.identity)).toBe(value)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.identity)).toBe(value)
+    await expect(listOptions(page)).toHaveCount(0)
   }
 })
 
@@ -843,11 +845,15 @@ catalogTest('native integer RGB color edits retain numeric values without catalo
   const chooseDisplay = async (current: string, next: string): Promise<void> => {
     await page.getByRole('button', { name: `Display ${current}`, exact: true }).press('Enter')
     await page.getByRole('option', { name: next, exact: true }).click()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe(next.toLowerCase())
+    await expect(field).toHaveCount(0)
   }
   await expect(page.getByRole('button', { name: 'Display Color', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Display Color', exact: true }).click()
   await page.screenshot({ path: testInfo.outputPath('integer-color-display-list.png') })
   await page.getByRole('option', { name: 'Number', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe('number')
+  await expect(field).toHaveCount(0)
   await page.mouse.click(point.x, point.y)
   await expect(field).toHaveValue('66051')
   await page.screenshot({ path: testInfo.outputPath('integer-color-number.png') })
@@ -1086,6 +1092,8 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
     }, 'Repeat choices')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'loop' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === '$repeat:in:value')))
   const picker = page.getByTestId('combo-dropdown')
   const repeatRowPoint = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -1108,11 +1116,13 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
   await page.keyboard.press('Control+z')
   await open()
   await expect(picker).toHaveCSS('outline-style', 'none')
+  await page.screenshot({ path: testInfo.outputPath('repeat-mouse-opened.png'), animations: 'disabled' })
   await page.keyboard.press('ArrowDown')
   await expect(picker).toHaveCSS('outline-style', 'solid')
   await expect(picker).toHaveCSS('outline-width', '1px')
   await expect(picker).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
   await expect(picker).toHaveCSS('outline-offset', '2px')
+  await page.screenshot({ path: testInfo.outputPath('repeat-keyboard-focus.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const textPoint = await nodeRowPoint(page, 'texts', 'texts')
   await page.mouse.click(textPoint.x, textPoint.y)
@@ -1173,12 +1183,12 @@ test('MARKDOWN previews safely and edits one undoable source string', async ({ p
   await input.fill('## Saved\n\n**exact source**')
   await page.screenshot({ path: testInfo.outputPath('markdown-source-compact.png'), animations: 'disabled' })
   await input.press('Control+Enter')
-  expect(await value()).toBe('## Saved\n\n**exact source**')
+  await expect.poll(value).toBe('## Saved\n\n**exact source**')
   await page.getByTestId('graph-canvas').focus()
   await page.keyboard.press('Control+z')
-  expect(await value()).toBe(source)
+  await expect.poll(value).toBe(source)
   await page.keyboard.press('Control+Shift+z')
-  expect(await value()).toBe('## Saved\n\n**exact source**')
+  await expect.poll(value).toBe('## Saved\n\n**exact source**')
   await openEditor(page, 'notes')
   await editor.getByRole('button', { name: 'Edit source' }).click()
   await input.fill('discard on Escape')
@@ -1304,7 +1314,7 @@ test('FLOAT slider drafts support pointer, keyboard, Cancel and one undoable Com
   await openEditor(page, 'amount')
   await page.getByTestId('widget-editor').locator('input').fill('1.2346')
   await page.getByTestId('widget-editor').locator('input').press('Enter')
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(1.23)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(1.23)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBeUndefined()
   await openEditor(page, 'ordinary')
@@ -1729,6 +1739,7 @@ test('numeric editors select all while native arrows collapse the selection', as
   await committed.pressSequentially('77')
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   await committed.press('Enter')
+  await expect(committed).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(75)
 })
@@ -1945,8 +1956,8 @@ test('INT and single-line STRING popover blur does not commit while in-node mult
   await openEditor(page, 'notes')
   const textarea = page.getByTestId('widget-editor').locator('textarea')
   await textarea.fill('multi\nblur'); await textarea.blur()
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe('multi\nblur')
   await expect(page.getByTestId('widget-editor')).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.notes).toBe('multi\nblur')
 })
 
 test('FLOAT rejects non-finite input and applies commit precision including scientific notation', async ({ page }) => {
@@ -1969,6 +1980,7 @@ test('FLOAT rejects non-finite input and applies commit precision including scie
   // Scientific notation is ordinary Number syntax.
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill('1e-3'); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect(await value()).toBe(0.001)
 })
 
@@ -1977,6 +1989,7 @@ test('a very long STRING commits intact and its compact row truncates rather tha
   await openEditor(page, 'title')
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill(long); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe(long)
   // The node body must not balloon: the widget row keeps its one-row height.
   const row = await page.evaluate(() => {
@@ -2001,6 +2014,7 @@ test('FLOAT commits fractions, Enter commits, Escape cancels, and typed commits 
   await openEditor(page, 'amount'); input = page.getByTestId('widget-editor').locator('input')
   // Typed commits clamp to schema bounds without applying step quantization.
   await input.fill('12.5'); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount).toBe(10)
 })
 
@@ -2009,16 +2023,16 @@ test('numeric row edge steppers use schema defaults and bounds; each click is on
   const amount = async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.amount
 
   await page.mouse.click(...Object.values(await stepperPoint(page, 'count', 'right')) as [number, number])
-  expect(await count()).toBe(10)
+  await expect.poll(count).toBe(10)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.keyboard.press('Control+z')
-  expect(await count()).toBeUndefined()
+  await expect.poll(count).toBeUndefined()
 
   await page.mouse.click(...Object.values(await stepperPoint(page, 'amount', 'right')) as [number, number])
-  expect(await amount()).toBeCloseTo(1.6)
+  await expect.poll(amount).toBeCloseTo(1.6)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.mouse.click(...Object.values(await stepperPoint(page, 'amount', 'left')) as [number, number])
-  expect(await amount()).toBeCloseTo(1.5)
+  await expect.poll(amount).toBeCloseTo(1.5)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
 
   // A center click retains the text editor behavior.
@@ -2048,10 +2062,10 @@ test('numeric edge controls step an intrinsic default while body activation rema
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   await page.mouse.click(...Object.values(await stepperPoint(page, 'value', 'right')) as [number, number])
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2.5)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2.5)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await page.mouse.click(...Object.values(await stepperPoint(page, 'value', 'left')) as [number, number])
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.widgets!.values.value).toBe(2)
   await expect(page.getByTestId('widget-popover-layer')).toHaveCount(0)
   await openEditor(page, 'value')
   await expect(page.getByTestId('widget-editor').locator('input')).toBeVisible()
@@ -2345,6 +2359,7 @@ test('single-line STRING commits, cancels, and accepts empty string', async ({ p
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('new title')
   await openEditor(page, 'title'); input = page.getByTestId('widget-editor').locator('input')
   await input.fill(''); await input.press('Enter')
+  await expect(page.getByTestId('widget-editor')).toHaveCount(0)
   expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.title).toBe('')
 })
 

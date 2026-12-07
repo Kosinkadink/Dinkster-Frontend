@@ -61,6 +61,7 @@ import {
   regionBoundaryLabels,
   repeatPinChoices,
   resolveBoundaryRoute,
+  resolveOccurrenceLinkEndpoint,
   resolveWidgetRepresentation,
   rerouteInputTargets,
   outputsOf,
@@ -558,6 +559,8 @@ export interface SceneLink {
   readonly boundary?: true
   /** Authored attachment, retained when its visible anchor is a junction. */
   readonly boundaryBinding?: BoundaryItem['binds']
+  /** Whole boundary item owning a frame wire drawn at one of its member pins. */
+  readonly boundaryItem?: string
   /** Concrete target input -> Inputs panel row for this construct binding. */
   readonly boundaryFields?: Readonly<Record<string, string>>
   /** Effective owner identity used by drilled occurrence gestures. */
@@ -1422,7 +1425,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
   const scene = buildScene(input)
   const position = (side: 'inputs' | 'outputs') => {
     const panel = scene.boundaryNodes.find((node) => node.side === side)!
-    return { position: { x: panel.x, y: panel.y } }
+    return { position: { x: panel.x, y: panel.y }, width: panel.layout.width }
   }
   return { inputs: position('inputs'), outputs: position('outputs') }
 }
@@ -1942,6 +1945,14 @@ export function buildScene(input: BuildSceneInput): Scene {
     const rawLayout = schema && input.occurrenceView
       ? {
           ...baseLayout,
+          pins: baseLayout.pins.map((pin) => {
+            const slot = pin.dynamicSlot
+            const owner = slot && input.occurrenceView!.valueOwners?.get(node.id)?.get(slot.construct)
+            return owner === undefined ? pin : { ...pin, dynamicSlot: {
+              ...slot!, construct: owner.valueKey,
+              owner: { graphId: owner.graphId, nodeId: owner.nodeId },
+            } }
+          }),
           rows: baseLayout.rows.map((row) => {
             if (row.kind !== 'widget') return row
             const optionsOwner = optionsOwnerFor(row)
@@ -1969,11 +1980,30 @@ export function buildScene(input: BuildSceneInput): Scene {
               construct: row.recordSelection.inputId, valueKey: row.recordSelection.inputId } }),
           pins: rawLayout.pins.map((pin) => {
             const fileRow = elaborated && elabInputsOf(elaborated).find((item) => item.spec.fileReader !== undefined && item.address.port === pin.address.port)
-            const type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
+            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
             ) ?? pin.type
+            if (node.region?.kind === 'repeat' && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
+              const body = definitionId === undefined ? undefined : input.document.graphs[definitionId]
+              const item = boundaryItems(body?.boundary, 'outputs').find((item) => item.id === pin.portId)
+              const owner = { instancePath: sourcePath, node: asNodeId(node.id) }
+              const source = item === undefined || body === undefined ? undefined : resolveOccurrenceLinkEndpoint(input.document, input.resolve, owner, {
+                kind: 'boundary', occurrence: owner, address: { port: asPortId(item.id) },
+                route: [{ graph: body.id, boundaryId: item.id, binding: item.binds }],
+              }, 'from').endpoint
+              const solved = source === undefined ? undefined : typeSolver!.solve(source.graphId, source.instancePath)
+              const trace = source === undefined || solved === undefined ? undefined : traceEndpoint(solved.graph, source.endpoint, buildRerouteIndex(solved.graph))
+              const bodyType = trace?.kind === 'output' ? solved?.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
+                : trace?.kind === 'tapValue' ? solved?.result.portTypeOf(trace.node, 'input', trace.input) : undefined
+              const role = node.region.outputRoles?.[pin.portId]?.kind ?? 'gather'
+              // Definition inference cannot retain U = list<V>; occurrence inputs can resolve the body's output.
+              if (bodyType !== undefined && (canonicalTypeIdOf(bodyType) !== undefined || canonicalTypeIdOf(type) === undefined)) {
+                if (role === 'gather' || role === 'compact') type = { kind: 'list', element: bodyType }
+                else if (role === 'flatten' || role === 'last') type = bodyType
+              }
+            }
             const listCountFact = solvedTypes.listCountFactOf(asNodeId(node.id),
               pin.direction === 'in' || pin.widgetTap === true ? 'input' : 'output', pin.portId)
             const matchVariable = pin.type.kind === 'variable'
@@ -2907,6 +2937,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const viewBoundary = graphView?.boundary
     const inputsPos = { ...(viewBoundary?.inputs?.position ?? { x: minX - BOUNDARY_GAP - inputsLayout.width, y: minY }) }
     const outputsPos = { ...(viewBoundary?.outputs?.position ?? { x: maxX + BOUNDARY_GAP, y: minY }) }
+    if (viewBoundary?.inputs?.width !== undefined) inputsPos.x += viewBoundary.inputs.width - inputsLayout.width
     for (const [position, layout, side] of [[inputsPos, inputsLayout, 'inputs'], [outputsPos, outputsLayout, 'outputs']] as const) {
       const nearby = reroutes.filter((point) => point.y >= position.y - REROUTE_RADIUS &&
         point.y <= position.y + layout.height + REROUTE_RADIUS)
@@ -3555,6 +3586,8 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       const toPin = to.kind === 'boundary' ? layout.pins.find((pin) => pin.portId === to.item &&
         (pin.direction === 'out' || pin.repeatControl === 'until')) : undefined
       links.push({ ...link, id: scopedId('link', link.id), from: scopedEnd(link.from), to: scopedEnd(link.to),
+        // Keep ownership metadata, but never paint an entered-panel anchor where no frame socket exists.
+        ...(from.kind === 'boundary' && fromPin === undefined || to.kind === 'boundary' && toPin === undefined ? { hidden: true as const } : {}),
         source: { graphId: link.source?.graphId ?? graphId, id: link.source?.id ?? link.id,
           frameId: link.source === undefined ? node.id : scopedId('node', link.source.frameId),
           offsetX: (link.source?.offsetX ?? 0) + offsetX, offsetY: (link.source?.offsetY ?? 0) + offsetY },
@@ -3563,6 +3596,50 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
         x2: toPin ? frame.x + (toPin.innerX ?? toPin.x ?? width) : link.x2 + offsetX,
         y2: toPin ? frame.y + toPin.y : link.y2 + offsetY,
       })
+    }
+    for (const side of ['inputs', 'outputs'] as const) {
+      const direction = side === 'inputs' ? 'in' : 'out'
+      for (const item of boundaryItems(child.boundary, side)) {
+        for (const binding of [item.binds, ...(item.alsoBinds ?? [])]) {
+          if (binding.kind !== 'construct' || binding.viaReroute !== undefined) continue
+          const target = body.nodes.find((candidate) => candidate.id === binding.node)
+          const guide = body.links.find((link) => link.boundary &&
+            link.boundaryBinding !== undefined && boundaryBindingKey(link.boundaryBinding) === boundaryBindingKey(binding) &&
+            (side === 'inputs' ? link.from.kind === 'boundary' && link.from.item === item.id
+              : link.to.kind === 'boundary' && link.to.item === item.id))
+          if (target === undefined || guide === undefined || guide.hidden) continue
+          for (const wall of layout.pins) {
+            if (wall.direction !== direction || wall.portId === item.id) continue
+            const port = innerConstructAddress(child, binding, item.id, wall.portId, (inner) => input.resolve(inner.type))
+            const pin = port === undefined ? undefined : target.layout.pins.find((candidate) =>
+              candidate.direction === direction && !candidate.widgetTap && candidate.portId === port)
+            if (pin === undefined) continue
+            const innerEnd: SceneLinkEnd = { kind: 'port', node: scopedId('node', target.id), port: pin.portId }
+            const wallEnd: SceneLinkEnd = { kind: 'port', node: node.id, port: wall.portId }
+            if (links.some((link) => direction === 'in'
+              ? link.to.kind === 'port' && link.to.node === innerEnd.node && link.to.port === pin.portId
+              : link.from.kind === 'port' && link.from.node === innerEnd.node && link.from.port === pin.portId &&
+                link.to.kind === 'port' && link.to.node === node.id && link.to.port === wall.portId)) continue
+            const wallX = frame.x + (wall.innerX ?? wall.x ?? (direction === 'in' ? 0 : width))
+            const wallY = frame.y + wall.y
+            const innerX = target.x + offsetX + (pin.x ?? (direction === 'in' ? 0 : target.layout.width))
+            const innerY = target.y + offsetY + pin.y
+            const typeName = canonicalTypeIdOf(pin.type)
+            links.push({
+              id: scopedId('link', `${guide.id}:member:${wall.portId}`),
+              source: { graphId, id: guide.id, frameId: node.id, offsetX, offsetY },
+              from: direction === 'in' ? wallEnd : innerEnd,
+              to: direction === 'in' ? innerEnd : wallEnd,
+              x1: direction === 'in' ? wallX : innerX, y1: direction === 'in' ? wallY : innerY,
+              x2: direction === 'in' ? innerX : wallX, y2: direction === 'in' ? innerY : wallY,
+              fromType: pin.type, toType: pin.type,
+              ...(typeName === undefined ? {} : { typeName }),
+              boundary: true, boundaryBinding: binding, boundaryItem: item.id,
+              ...(pin.kept ? { dimmed: true as const, drivesValue: false as const } : {}),
+            })
+          }
+        }
+      }
     }
     reroutes.push(...body.reroutes.map((r) => ({ ...r, id: scopedId('reroute', r.id), x: r.x + offsetX, y: r.y + offsetY,
       source: { graphId: r.source?.graphId ?? graphId, id: r.source?.id ?? r.id,
@@ -3911,17 +3988,15 @@ export function nodeStatesForGraph(
  * hide tooltips - so hosts compare first and keep the installed scene when
  * nothing changed.
  *
- * Scenes are plain data (no functions, no cycles). Undefined-valued keys
- * compare as absent, matching how conditional spreads build them. Any
- * mismatch (including NaN, which never equals itself) reports "different",
- * which only costs an unnecessary replacement - today's behavior.
+ * Scenes contain acyclic data, including Maps and Sets in formula contexts.
+ * Undefined-valued keys compare as absent, matching conditional spreads.
  */
 export function scenesEqual(a: Scene, b: Scene): boolean {
   return structuralEqual(a, b)
 }
 
 export function structuralEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true
+  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
     for (let i = 0; i < a.length; i++) {
@@ -3930,10 +4005,20 @@ export function structuralEqual(a: unknown, b: unknown): boolean {
     return true
   }
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  // Widget specs carry unknown option/default values, which can hold Maps,
-  // Sets, Dates, or class instances with no enumerable own keys. Two such
-  // distinct objects must not compare equal, so only plain objects compare
-  // structurally; everything else already matched by reference or differs.
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false
+    for (const [key, value] of a) {
+      if (!b.has(key) || !structuralEqual(value, b.get(key))) return false
+    }
+    return true
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false
+    for (const value of a) if (!b.has(value)) return false
+    return true
+  }
+  // Unknown widget values can hold Dates or class instances without enumerable
+  // keys. Keep distinct instances unequal rather than overlooking their state.
   const protoA = Object.getPrototypeOf(a) as unknown
   const protoB = Object.getPrototypeOf(b) as unknown
   if ((protoA !== Object.prototype && protoA !== null) || (protoB !== Object.prototype && protoB !== null)) {

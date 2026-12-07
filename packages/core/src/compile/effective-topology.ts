@@ -302,6 +302,8 @@ function resolveOccurrenceEndpoint(
       continue
     }
     if (!isNodeBoundaryBinding(match.binding)) return undefined
+    // A retained row names the missing node; its old delivery is no longer live.
+    if (projected && at.bodyGraph.nodes[match.binding.node] === undefined) return undefined
     let ref: PortRef = match.binding
     if (match.binding.kind === 'construct') {
       const port = innerConstructAddress(at.bodyGraph, match.binding, item.id, address,

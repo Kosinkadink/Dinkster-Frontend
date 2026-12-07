@@ -257,7 +257,7 @@ import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layou
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { WorkflowProblemWorker } from './workflow-problem-worker.js'
-import { frameEditGeometry, commandGeometry } from './command-geometry.js'
+import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
@@ -301,7 +301,7 @@ import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
 import { PanelRegistry, type PanelDescriptor } from './panels.js'
-import { isObsoleteLayoutDiagnostic, resolveNodeOccurrence } from './problem-display.js'
+import { isObsoleteLayoutDiagnostic, isRepeatOutputTypeProblem, resolveNodeOccurrence } from './problem-display.js'
 import { problemWireRemoval } from './problem-box.js'
 import { listInputActions, listInputInsertion, listInputTarget, type ListInputRepair } from './list-input-repairs.js'
 import { extractInvocation, layoutImportedRepeat, layoutImportedRepeatHelpers, repeatExtractInvocation } from './subgraph-lifecycle.js'
@@ -1355,6 +1355,12 @@ interface TabViewUpdate {
 
 interface TabGraphViewport extends Viewport {
   readonly update: TabViewUpdate
+}
+
+interface SubmittedEditView {
+  readonly stack: readonly string[]
+  readonly path: readonly string[]
+  readonly companions: readonly ((tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined)[]
 }
 
 interface TabViewState {
@@ -2757,6 +2763,26 @@ export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
   readonly connection: Backend['connection']
   readonly store = new ExecutionStore()
+  readonly iterationSelections = createSignal<Readonly<Record<string, Readonly<Record<string, number>>>>>({})
+
+  selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
+    this.iterationSelections.update((runs) => {
+      const selected = { ...runs[execution.key] }
+      const parts = runtimeId.split('/')
+      for (const [depth, part] of parts.entries()) {
+        const match = /\[(\d+)\]$/.exec(part)
+        if (match === null) continue
+        const parent = [...parts.slice(0, depth), part.slice(0, match.index)].join('/')
+        selected[parent] = Number(match[1])
+      }
+      for (const id of Object.keys(selected)) {
+        if (id.startsWith(`${runtimeId}[`)) delete selected[id]
+      }
+      selected[runtimeId] = index
+      return { ...runs, [execution.key]: selected }
+    })
+  }
+
   /** Default backend's scoped client. */
   readonly scopedClient: RefreshableScopedClient
   /** UI-neutral live prompt inventory captured from the active tab's backend. */
@@ -3222,6 +3248,12 @@ export class AppState {
   readonly problemReveal = createSignal<Diagnostic | undefined>(undefined)
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
+  readonly conversionNotices = createSignal<readonly {
+    readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
+    readonly labels: readonly string[]
+    readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
+    readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
+  }[]>([])
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
   homeRecovery: HomeRecovery | undefined
   readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
@@ -5005,6 +5037,10 @@ export class AppState {
   /** Rebind document watchers when a tab id starts naming a different session. */
   private watchTabDocuments(): void {
     const live = new Map(this.tabs.get().filter((t) => !isReadOnlyTab(t)).map((t) => [t.id, t]))
+    this.conversionNotices.update((notices) => notices.flatMap((notice) => {
+      const tab = live.get(notice.tab.id)
+      return tab?.store.doc.lineage === notice.tab.store.doc.lineage ? [{ ...notice, tab }] : []
+    }))
     for (const [id, watcher] of this.persistWatchers) {
       if (live.get(id) === watcher.tab) continue // same session, still good
       watcher.unsubscribe()
@@ -5022,6 +5058,9 @@ export class AppState {
       if (this.persistWatchers.has(id)) continue
       const stopNoticeEdits = tab.store.onOp((op) => {
         if (this.tabs.get().find((candidate) => candidate.id === id) !== tab) return
+        // A shared acknowledgement repeats the stored edit, but is not another edit of the node.
+        this.conversionNotices.update((notices) => notices.filter((notice) => notice.tab.id !== id ||
+          !notice.owners.some(({ graphId, nodeId, value }) => JSON.stringify(tab.store.doc.graphs[graphId]?.nodes[nodeId]) !== value)))
         if (op.actorId !== tab.store.actorId) {
           // Returning a confirmed correction to its old value is an intentional
           // edit, even when this peer learns the limit only afterwards.
@@ -6718,10 +6757,25 @@ export class AppState {
    * notice, so the notice's Undo puts back only what it lists. A state the
    * editor cannot replace stays a problem.
    */
-  private adjustRemovedPartsOnOpen(tab: Tab): Promise<void> | undefined {
+  private adjustRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
+    const scan = this.scanRemovedPartsOnOpen(tab, yieldControl)
+    const advance = (): Promise<void> | undefined => {
+      const step = scan.next()
+      return step.done ? step.value : step.value.then(advance)
+    }
+    return advance()
+  }
+
+  private *scanRemovedPartsOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Generator<Promise<void>, Promise<void> | undefined> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return
     const document = tab.store.doc
+    const store = tab.store
+    const current = () => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
+      store.doc === document && this.registryForTab(tab) === registry
+    let deadline = performance.now() + 8
+    const resume = () => !this.disposed && this.tabs.get().includes(tab) && tab.store === store
+      ? this.adjustRemovedPartsOnOpen(tab, yieldControl) : undefined
     const resolve = documentNodeResolver(document, this.resolverWithVirtualNodes(registry.resolve))
     const paths = firstOccurrencePaths(document)
     const anchorOf = (graphId: string, nodeId: NodeId) => {
@@ -6734,6 +6788,11 @@ export class AppState {
     // wire, named net or subgraph output forward from any other member goes.
     const what = { link: 'the wire', net: 'the named net', forward: 'the subgraph output' } as const
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+      if (yieldControl !== undefined && performance.now() >= deadline) {
+        yield yieldControl()
+        if (!current()) return resume()
+        deadline = performance.now() + 8
+      }
       const wires = wiresFromNode(graph, node.id)
       const schema = wires.length === 0 ? undefined : resolve(graph.id, node)
       if (schema === undefined) continue
@@ -6759,6 +6818,11 @@ export class AppState {
     const adjustments: Adjustment[] = []
     const problems: Diagnostic[] = []
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+      if (yieldControl !== undefined && performance.now() >= deadline) {
+        yield yieldControl()
+        if (!current()) return resume()
+        deadline = performance.now() + 8
+      }
       const schema = resolve(graph.id, node)
       if (schema === undefined || node.dynamic === undefined) continue
       const connectivity = buildGraphConnectivity(graph)(node.id)
@@ -6802,7 +6866,6 @@ export class AppState {
     }
     if (problems.length > 0) this.reportProblems(tab.id, problems)
     if (wireInvocations.length === 0 && invocations.length === 0) return
-    const store = tab.store
     const batch = (list: readonly CommandInvocation[]) =>
       Promise.resolve(this.dispatchTo(tab, { command: 'batch', params: { invocations: list } as unknown as Json }))
     const wiresRemoved = wireInvocations.length === 0 ? Promise.resolve(true) : batch(wireInvocations).then((outcome) => {
@@ -6837,10 +6900,13 @@ export class AppState {
     const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
     return Promise.resolve(dispatched).then(async (outcome) => {
       if (yieldControl !== undefined) await yieldControl()
-      if (outcome !== undefined && !outcome.ok && outcome.diagnostics.length > 0 &&
-          outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale') &&
-          !this.disposed && this.tabs.get().includes(tab) && tab.store === store)
-        return this.upgradeOnOpen(tab, yieldControl)
+      if (!this.disposed && (outcome === undefined || !outcome.ok && outcome.diagnostics.length > 0 &&
+          outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale'))) {
+        const current = this.liveTabContinuing(store)
+        if (current !== undefined && (current.store === store ||
+          store.doc === document && canonicalJson(current.store.doc) === canonicalJson(document)))
+          return this.upgradeOnOpen(current, yieldControl)
+      }
       if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
       if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
       // A shared definition has one line; it goes to its first reachable
@@ -6938,6 +7004,8 @@ export class AppState {
     await Promise.all(completions)
   }
 
+  private readonly pendingSchemaProcessing = new Map<string, Promise<void>>()
+
   /** Report once when both the document and its target schemas are available. */
   private drainSchemaDiagnostics(yieldControl?: () => Promise<void>): Promise<void> {
     const completions: Promise<void>[] = []
@@ -6952,12 +7020,13 @@ export class AppState {
       this.schemaDiagnosticsPending.delete(tab.id)
       this.reportEnvironmentDrift(tab)
       const store = tab.store
-      const adjustment = this.adjustRemovedPartsOnOpen(tab)
+      const adjustment = this.adjustRemovedPartsOnOpen(tab, yieldControl)
       const upgrade = adjustment === undefined && yieldControl === undefined
         ? this.upgradeOnOpen(tab)
         : Promise.resolve(adjustment).then(async () => {
           if (yieldControl !== undefined) await yieldControl()
-          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
+          const current = this.liveTabContinuing(store)
+          if (current !== undefined) return this.upgradeOnOpen(current, yieldControl)
         })
       const finish = async (): Promise<void> => {
         if (!this.tabs.get().includes(tab) || tab.store !== store) return
@@ -6969,7 +7038,15 @@ export class AppState {
             await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
-      completions.push(upgrade === undefined ? finish() : upgrade.then(finish))
+      if (upgrade === undefined) {
+        completions.push(finish())
+        continue
+      }
+      const completion = upgrade.then(finish).finally(() => {
+        if (this.pendingSchemaProcessing.get(tab.id) === completion) this.pendingSchemaProcessing.delete(tab.id)
+      })
+      this.pendingSchemaProcessing.set(tab.id, completion)
+      completions.push(completion)
     }
     return Promise.all(completions).then(() => undefined)
   }
@@ -7511,7 +7588,8 @@ export class AppState {
   reportProblems(owner: ProblemOwner, diags: readonly Diagnostic[]): void {
     if (diags.length === 0) return
     this.problems.update((problems) => {
-      const additions = dedupedReportDiagnostics(owner, diags)
+      // These failures belong to the live occurrence check, not the Run log.
+      const additions = dedupedReportDiagnostics(owner, diags.filter((diagnostic) => !isRepeatOutputTypeProblem(diagnostic)))
         .filter((entry) => !problems.some((candidate) => sameProblemIdentity(candidate, entry)))
       return additions.length === 0 ? problems : [...problems, ...additions]
     })
@@ -7562,7 +7640,8 @@ export class AppState {
     }
     this.problems.update((p) => [
       ...p.filter((d) => d.owner !== owner),
-      ...diags.filter((d) => d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType'])))
+      ...diags.filter((d) => !isRepeatOutputTypeProblem(d) &&
+        (d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType']))))
         .map((d): OwnedDiagnostic => ({ ...d, owner })),
     ])
     if (tab !== undefined && unreadable?.size) this.reportUnresolvedTypes(tab)
@@ -7718,7 +7797,7 @@ export class AppState {
     origin: 'edit' | 'automatic' = 'edit', yieldControl?: () => Promise<void>): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab) && !this.frozenPresentationCommand(invocation)) return this.refuseFrozenEdit(tab)
     if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
-    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' ||
+    const editsFrame = (edit: CommandInvocation): boolean => edit.command.startsWith('boundary.') || edit.command === 'view.setSubgraphFrame' || edit.command === 'subgraph.extract' ||
       edit.command === 'batch' && Array.isArray((edit.params as JsonObject)?.invocations) &&
         ((edit.params as JsonObject).invocations as unknown as CommandInvocation[]).some(editsFrame)
     const before = tab.store.doc
@@ -7734,7 +7813,8 @@ export class AppState {
         if (growth.length > 0) {
           const leading = invocation.command === 'batch'
             ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
-          invocation = { ...invocation, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+          invocation = { ...invocation, command: invocation.command === 'view.setSubgraphFrame' ? 'view.navigate' : 'batch',
+            params: { invocations: [...leading, ...growth] as unknown as Json[] } }
         }
       }
     }
@@ -7761,7 +7841,7 @@ export class AppState {
    * the picture merely opens or its source changes. Each sees the document
    * the edit alone would make.
    */
-  readonly editCompanions = new Set<(tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined>()
+  readonly editCompanions = new Set<SubmittedEditView['companions'][number]>()
 
   private readonly workflowCommandWorker = new WorkflowCommandWorker()
   private readonly backgroundEdits = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
@@ -7769,6 +7849,7 @@ export class AppState {
   private readonly restoringPendingEdits = new WeakSet<CommandInvocation>()
   private readonly pendingEditAuthority = new WeakMap<CommandInvocation, {
     cancelled: boolean; readonly order: number; readonly current: () => boolean
+    readonly view: SubmittedEditView
   }>()
   private readonly undonePendingEdits = new WeakMap<DocumentSession, readonly (CommandInvocation | 'accepted')[]>()
   readonly pendingEdits = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
@@ -7795,6 +7876,7 @@ export class AppState {
   }
 
   private acceptPendingRedoBranch(tab: Tab, invocation: CommandInvocation, outcome: CommandOutcome): CommandOutcome {
+    if (outcome.ok) this.clearEditFailure(tab.id)
     if (outcome.ok && outcome.forward.length > 0 && this.undonePendingEdits.has(tab.store) &&
       coreCommandRegistry().get(invocation.command)?.history !== 'omit') this.undonePendingEdits.delete(tab.store)
     return outcome
@@ -7844,15 +7926,28 @@ export class AppState {
     return true
   }
 
+  readonly editFailure = createSignal<{ readonly tabId: string; readonly message: string } | undefined>(undefined)
+
+  private clearEditFailure(tabId: string): void {
+    if (this.editFailure.get()?.tabId === tabId) this.editFailure.set(undefined)
+    this.problems.update((problems) => problems.filter((problem) => problem.owner !== tabId || problem.code !== 'command.candidate.stale'))
+  }
+
   /** Prepare each input after its predecessor commits; pending input never enters session history or publication. */
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
-    reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): Promise<CommandOutcome> {
+    reportFailure = (diagnostics: readonly Diagnostic[]) => {
+      const failure = diagnostics[0]
+      if (failure !== undefined) this.editFailure.set({ tabId: tab.id, message: failure.message })
+    },
+    view: SubmittedEditView = { stack: tab.graphStack.get(), path: tab.instancePath.get(), companions: [...this.editCompanions] }): Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
-    const order = this.restoringPendingEdits.delete(invocation)
-      ? this.pendingEditAuthority.get(invocation)!.order : ++this.pendingEditOrder
+    const restored = this.restoringPendingEdits.delete(invocation) ? this.pendingEditAuthority.get(invocation)! : undefined
+    const order = restored?.order ?? ++this.pendingEditOrder
+    view = restored?.view ?? view
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) {
-      const diagnostics = [diag('error', 'command', 'command.params.notJson', `${invocation.command}: invocation is not JSON: ${owned.reason}`)]
+      this.recordHostLog('error', 'commands', `${invocation.command}: invocation is not JSON: ${owned.reason}`)
+      const diagnostics = [diag('error', 'command', 'command.edit.refused', t('workflow.editRefused'))]
       reportFailure(diagnostics)
       return Promise.resolve({ ok: false, diagnostics })
     }
@@ -7861,11 +7956,8 @@ export class AppState {
     const document = store.doc
     const revision = store.revision
     const backend = this.backendForTab(tab)
-    const stack = tab.graphStack.get()
-    const path = tab.instancePath.get()
-    const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store &&
-      tab.graphStack.get() === stack && tab.instancePath.get() === path
-    const authority = { cancelled: false, current, order }
+    const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store
+    const authority = { cancelled: false, current, order, view }
     this.pendingEditAuthority.set(invocation, authority)
     const run = async (): Promise<CommandOutcome> => {
       let outcome: CommandOutcome
@@ -7881,11 +7973,11 @@ export class AppState {
             outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
             break
           }
-          const prepared = await this.prepareEditInBackground(tab, invocation)
+          const prepared = await this.prepareEditInBackground(tab, invocation, 'edit', view)
           if (authority.cancelled) return { ok: false, diagnostics: [] }
           outcome = prepared.ok ? prepared.commit() : prepared
           // Fact, lookup, schema or document updates arriving mid-evaluation invalidate the
-          // staged candidate, not the person's active edit in the same tab and view.
+          // staged candidate, not the person's submitted edit in its original view.
           if (!outcome.ok && outcome.diagnostics.length > 0 &&
             outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale') && current()) continue
           if (outcome.ok && prepared.ok && (prepared.history.undo.length !== prepared.currentHistory.undo.length ||
@@ -7907,12 +7999,20 @@ export class AppState {
             diagnostic.code === 'command.candidate.stale' || diagnostic.code === 'command.threw')) {
         const promoted = this.liveTabContinuing(store)
         if (promoted !== undefined && promoted.store !== store && store.doc === document && store.revision === revision &&
-            this.backendForTab(promoted) === backend && promoted.graphStack.get() === stack && promoted.instancePath.get() === path &&
+            this.backendForTab(promoted) === backend &&
             canonicalJson(promoted.store.doc) === canonicalJson(document)) {
-          return this.dispatchEditInBackground(promoted, invocation, reportFailure)
+          return this.dispatchEditInBackground(promoted, invocation, reportFailure, view)
         }
       }
-      if (!outcome.ok) reportFailure(outcome.diagnostics)
+      if (outcome.ok) this.clearEditFailure(tab.id)
+      else {
+        if (outcome.diagnostics.some((diagnostic) => diagnostic.code.startsWith('command.'))) {
+          for (const diagnostic of outcome.diagnostics) this.recordHostLog('error', 'commands', `${diagnostic.code}: ${diagnostic.message}`)
+          outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused',
+            t('workflow.editRefused'))] }
+        }
+        reportFailure(outcome.diagnostics)
+      }
       return outcome
     }
     const previous = this.backgroundEdits.get(store)
@@ -7932,7 +8032,8 @@ export class AppState {
   }
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
-  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' = 'edit'): Promise<PreparedDocumentDispatch & {
+  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' = 'edit',
+    submittedView?: SubmittedEditView): Promise<PreparedDocumentDispatch & {
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
@@ -7943,7 +8044,7 @@ export class AppState {
     invocation = owned.value as unknown as CommandInvocation
     const store = tab.store
     const document = store.doc
-    const companions = [...this.editCompanions]
+    const companions = submittedView?.companions ?? [...this.editCompanions]
     const activeRegistry = this.registryForTab(tab)
     const registry = activeRegistry ?? this.keptRegistryForTab(tab)
     const extensionRevision = this.extensionRevision.get()
@@ -7955,10 +8056,15 @@ export class AppState {
     const lookupGeneration = backend.lookupGeneration.get()
     const fileGeneration = backend.fileFacts.generation.get()
     const kept = new Map(this.keptNumberFixes.get(store))
-    const stack = tab.graphStack.get()
-    const path = tab.instancePath.get()
+    const stack = submittedView?.stack ?? tab.graphStack.get()
+    const path = submittedView?.path ?? tab.instancePath.get()
+    if (submittedView !== undefined && (stack[0] !== document.root || stack.length !== path.length + 1 ||
+      path.some((nodeId, index) => !occurrenceReferencesDefinition(document.graphs[stack[index]!]?.nodes[nodeId], stack[index + 1]!) ||
+        document.graphs[stack[index + 1]!] === undefined))) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', t('workflow.editRefused'))] }
+    }
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store && store.doc === document &&
-      this.editCompanions.size === companions.length && companions.every((companion) => this.editCompanions.has(companion)) &&
+      (submittedView !== undefined || this.editCompanions.size === companions.length && companions.every((companion) => this.editCompanions.has(companion))) &&
       this.registryForTab(tab) === activeRegistry &&
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
@@ -7966,7 +8072,7 @@ export class AppState {
       this.settings.get<string>('automaticFixes.itemOutsideList') === itemPolicy &&
       backend.lookupGeneration.get() === lookupGeneration && backend.fileFacts.generation.get() === fileGeneration &&
       (this.keptNumberFixes.get(store)?.size ?? 0) === kept.size && [...kept].every(([key, cause]) => this.keptNumberFixes.get(store)?.get(key) === cause) &&
-      this.backendForTab(tab) === backend && tab.graphStack.get() === stack && tab.instancePath.get() === path
+      this.backendForTab(tab) === backend && (submittedView !== undefined || tab.graphStack.get() === stack && tab.instancePath.get() === path)
     const stale = (): Extract<CommandOutcome, { ok: false }> => ({ ok: false,
       diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared command is stale or already consumed')] })
     const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => backend.protocol !== 'dinkster')
@@ -8060,6 +8166,7 @@ export class AppState {
           this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
         const parts = editAnalysis?.parts ?? []
         const steps = editAnalysis?.edit?.stepsOutcome
+        this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path)
         const message = steps?.kind === 'failed'
           ? steps.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : steps?.message
         const diagnostics = message === undefined ? [] : parts.map((part) => diag('warning', 'command', 'onEdit.result', message,
@@ -8085,6 +8192,31 @@ export class AppState {
         reportFailure(diagnostics)
         return { ok: false as const, diagnostics }
       })
+  }
+
+  private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false): void {
+    tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
+    // After navigation, name the edited root use rather than an unrelated use now in view.
+    const graphId = leftView ? tab.store.doc.root : currentGraphId(tab)
+    const instancePath = leftView ? [] : viewInstancePath(tab) ?? []
+    const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
+    for (const { target, label, reason } of outcome?.unconverted ?? []) {
+      const path = target.instancePath ?? []
+      const nodeId = path[instancePath.length] ?? target.nodeId
+      const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
+      const labels = reason === undefined ? entry.labels : entry.kept.get(reason) ?? []
+      if (!labels.includes(label)) labels.push(label)
+      if (reason !== undefined) entry.kept.set(reason, labels)
+      entry.owners.push({ graphId: target.graphId, nodeId: target.nodeId })
+      grouped.set(nodeId, entry)
+    }
+    if (grouped.size > 0) this.conversionNotices.update((notices) => [
+      ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
+      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+        kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
+        owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
+      })),
+    ])
   }
 
   private dispatchEditorEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
@@ -8122,6 +8254,7 @@ export class AppState {
         if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
           result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
         }
+        if (result.ok) this.reportUnconvertedEdit(tab, outcome)
         const message = outcome.kind === 'failed' && result.ok
           ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
         const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(
@@ -8491,14 +8624,21 @@ export class AppState {
   }
 
   /** Joinable workflows and, when enabled, this project's Boards. */
-  async listCollabSessions(): Promise<readonly CollabSessionDescriptor[]> {
+  async listCollabSessions(kind?: 'workflow' | 'board'): Promise<readonly CollabSessionDescriptor[]> {
     const backend = this.collabBackend()
     if (backend === undefined) return []
+    if (kind === 'workflow') {
+      return (await this.collabTransport.list(backend.baseUrl, COLLAB_SCOPE))
+        .filter((descriptor) => (descriptor.documentKind ?? 'workflow') === 'workflow')
+    }
+    if (kind === 'board') {
+      return this.settings.get<boolean>('features.board.enabled') ? this.boards.discover() : []
+    }
     const [workflows, boards] = await Promise.all([
-      this.collabTransport.list(backend.baseUrl, COLLAB_SCOPE),
-      this.settings.get<boolean>('features.board.enabled') ? this.boards.discover() : [],
+      this.listCollabSessions('workflow'),
+      this.listCollabSessions('board'),
     ])
-    return [...workflows.filter((descriptor) => (descriptor.documentKind ?? 'workflow') === 'workflow'), ...boards]
+    return [...workflows, ...boards]
   }
 
   /**
@@ -10663,11 +10803,14 @@ export class AppState {
         for (const graphId of Object.keys(importedDocument.graphs)) {
           const boundary = importedDocument.view.graphs[graphId]?.boundary
           if (this.disposed) return result
-          if (!importedDocument.graphs[graphId]?.boundary || boundary?.inputs && boundary.outputs) continue
+          const needsBoundary = importedDocument.graphs[graphId]?.boundary && !(boundary?.inputs && boundary.outputs)
+          const hasHelpers = result.helperGroups?.some((group) => group.graphId === graphId)
+          if (!needsBoundary && !hasHelpers) continue
           const input: WorkflowScenesInput = {
             document: importedDocument, schemas,
             typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
             locale: activeLocale.get().tag, seedControllerEnabled, schemasPending: false, live: false, onlyCurrent: true,
+            ...(hasHelpers ? { importMirrorPreviews: mirrorPreviews } : {}),
             current: { graphId, path: [], presentation: {} },
           }
           const read = (query: ViewRead): unknown => {
@@ -10684,7 +10827,9 @@ export class AppState {
           if (this.disposed) return result
           const snapshot = this.importGeometryWorker.snapshot(key, input, '', read)
           const scene = snapshot.pending ? undefined : snapshot.result?.[0]?.scene
-          importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
+          if (hasHelpers && scene !== undefined) importedDocument = importedHelperGeometry(importedDocument, result.helperGroups!,
+            CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document?.createElement('canvas'), defaultTokens, {}, snapshot.result?.[0]?.outputTexts))
+          if (needsBoundary) importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
             Object.fromEntries(scene.boundaryNodes.map((node) => [node.side, { position: { x: node.x, y: node.y } }])) as ReturnType<typeof boundaryPositionsFor>, [graphId]).doc
           await new Promise<void>((resolve) => setTimeout(resolve, 0))
         }
@@ -11218,7 +11363,14 @@ export class AppState {
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
     const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
+    return this.recordedInputFactsForTab(tab, graphId, nodeId, path, chosen)
+  }
+
+  /** Supplement captured graph facts only with matching completed-run output. */
+  recordedInputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string,
+    chosen: ReturnType<NonNullable<ElaborateOptions['inputFacts']>>): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     if (chosen && !chosen.pending?.length) return chosen
+    const backend = this.backendForTab(tab)
     const execution = this.executionForTab(tab)
     if (execution?.status !== 'completed' || !execution.artifact) return chosen
     const recorded = execution.artifact
@@ -11380,7 +11532,7 @@ export class AppState {
     readonly diagnostics: readonly Diagnostic[]
   }>()
 
-  /** Availability anchors and reasons do not depend on node title overrides. */
+  /** Live occurrence diagnostics do not depend on node title overrides. */
   previewAvailabilityDiagnostics(tab: Tab): readonly Diagnostic[] | undefined {
     const registry = this.registryForTab(tab)
     if (!registry || this.disposed) return undefined
@@ -11399,7 +11551,8 @@ export class AppState {
     const result = this.previewComparisonCompile(tab)
     if (result === undefined) return undefined
     const diagnostics = result.ok ? [] : result.diagnostics.filter((diagnostic) =>
-      diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable')
+      diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable' ||
+      isRepeatOutputTypeProblem(diagnostic))
     this.availabilityPreviews.set(tab, { document, registry, connection, extensions, facts, execution, diagnostics })
     return diagnostics
   }
@@ -12810,12 +12963,22 @@ export class AppState {
   }
 
   private hasPendingQueueSettle(tab: Tab): boolean {
-    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store)
+    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
+      this.pendingSchemaProcessing.has(tab.id)
   }
 
-  /** Wait for workspace promotions and queued background canvas edits before compiling a run. */
+  /** Settle open-time schema processing, workspace promotion and background edits before compiling a run. */
   private async settleQueueTab(tab: Tab): Promise<Tab | undefined> {
     while (true) {
+      const schemas = this.pendingSchemaProcessing.get(tab.id)
+      if (schemas !== undefined) {
+        await schemas
+        if (this.disposed) return undefined
+        const current = this.liveTabContinuing(tab.store)
+        if (current === undefined) return undefined
+        tab = current
+        continue
+      }
       const promotion = this.workspacePromotions.get(tab.id)
       if (promotion?.tab === tab) {
         await promotion.promise

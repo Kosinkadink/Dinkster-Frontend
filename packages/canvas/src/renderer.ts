@@ -9,6 +9,7 @@
 import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
+  boundaryBadgeNode,
   LAST_RUN_BADGE,
   layoutNodeBadges,
   MUTED_BADGE,
@@ -1885,7 +1886,8 @@ export class CanvasRenderer {
     const ctx = this.canvas.getContext('2d')!
     const paint = { ...canvasPaintTokens.badge.tab, ...this.tokens.badgeTab }
     const width = entry.overflow ? entry.width : Math.max(0, entry.width - paint.padding * 2 -
-      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap))
+      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) -
+      (badge.iterationArrows === true && !entry.compact ? 2 * (paint.iconSize + paint.iconGap) : 0))
     ctx.save()
     ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${paint.fontSize}px ${this.tokens.fontFamily}`
     const text = fitText(ctx, badge.glyph, width)
@@ -2024,14 +2026,18 @@ export class CanvasRenderer {
     return CanvasRenderer.outputTextLineCount(layout, text, this.canvas, this.tokens)
   }
 
-  private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement, tokens: DesignTokens): number {
+  private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): number {
     const maxWidth = Math.max(0, layout.width - tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
     const canonical = text.replace(/\r\n?/g, '\n').split('\n')
-    const ctx = canvas.getContext('2d')
-    if (ctx === null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
+    const ctx = canvas?.getContext('2d')
+    if (ctx == null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
     ctx.save()
     ctx.font = `italic ${tokens.fontSize}px ${tokens.fontFamily}`
-    const count = canonical.reduce((total, line) => total + wrapText(ctx, line, maxWidth).length, 0)
+    let count = 0
+    for (const line of canonical) {
+      count += wrapText(ctx, line, maxWidth, canvasPaintTokens.node.textOutputMaxRows - count).length
+      if (count >= canvasPaintTokens.node.textOutputMaxRows) break
+    }
     ctx.restore()
     return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, count))
   }
@@ -2143,8 +2149,8 @@ export class CanvasRenderer {
     return CanvasRenderer.sceneWithBodyRegions(scene, this.canvas, this.tokens, previews, outputTexts, this.scene)
   }
 
-  /** Measure body regions before a renderer exists, including during workflow import. */
-  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
+  /** Measure body regions before a renderer exists, including in command workers. */
+  static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
@@ -3959,6 +3965,11 @@ export class CanvasRenderer {
         continue
       }
       this.drawBoundaryNode(ctx, bnode, detailLevel, o.dx, o.dy)
+      const face = boundaryBadgeNode(bnode)
+      ctx.save()
+      ctx.translate(o.dx, o.dy)
+      this.drawBadgeTabs(ctx, face, this.getNodeBadgeLayout(face))
+      ctx.restore()
     }
 
     if (layer === 'all') {
@@ -4699,6 +4710,20 @@ export class CanvasRenderer {
         ctx.fillText(this.getBadgeText(entry), x + width / 2, textY)
       } else {
         let textX = x + paint.padding
+        if (badge.iterationArrows === true && !entry.compact) {
+          ctx.save()
+          if (badge.interactive === false || badge.iteration?.index === 0) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          ctx.translate(textX + paint.iconSize, y + (height - paint.iconSize) / 2)
+          ctx.scale(-1, 1)
+          paintToolboxIcon(ctx, 'chevron-right', 0, 0, paint.iconSize, words)
+          ctx.restore()
+          textX += paint.iconSize + paint.iconGap
+          ctx.save()
+          if (badge.interactive === false || badge.iteration !== undefined && badge.iteration.index >= badge.iteration.count - 1) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          paintToolboxIcon(ctx, 'chevron-right', x + width - paint.padding - paint.iconSize,
+            y + (height - paint.iconSize) / 2, paint.iconSize, words)
+          ctx.restore()
+        }
         if (badge.icon !== undefined) {
           paintToolboxIcon(ctx, badge.icon, textX, y + (height - paint.iconSize) / 2, paint.iconSize, words)
           textX += paint.iconSize + paint.iconGap
@@ -4886,8 +4911,10 @@ export class CanvasRenderer {
     // Out-of-scope nodes dim during a partial-execution preview.
     const mode = node.node.mode ?? 'active'
     let alpha = mode === 'muted' || mode === 'bypassed' ? canvasPaintTokens.node.modeOpacity : 1
-    alpha *= this.nodePresentationForPaint(node.id).opacity
-    if ((this.scopeHighlight && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id)) alpha *= SCOPE_DIM
+    const presentationOpacity = this.nodePresentationForPaint(node.id).opacity
+    alpha *= presentationOpacity
+    const scopeDimmed = (this.scopeHighlight !== undefined && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id) === true
+    if (scopeDimmed) alpha *= SCOPE_DIM
     ctx.globalAlpha = alpha
 
     // Body/header colors are pre-mixed into one opaque color so mode alpha is
@@ -4896,6 +4923,13 @@ export class CanvasRenderer {
     const repeatFrame = node.frame !== undefined && node.regionKind === 'repeat'
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
+    if (scopeDimmed) {
+      // Dim against a solid canvas ground, not the wires behind the node.
+      ctx.globalAlpha = presentationOpacity
+      ctx.fillStyle = t.colors.canvasBackground
+      ctx.fill()
+      ctx.globalAlpha = alpha
+    }
     ctx.fillStyle = unrecognized || node.frame === undefined
       ? this.nodeBodyFill(sceneNode)
       : repeatFrame
@@ -5629,8 +5663,10 @@ export class CanvasRenderer {
           ctx.textBaseline = 'middle'
           const alpha = ctx.globalAlpha
           ctx.globalAlpha = alpha * canvasPaintTokens.preview.placeholderOpacity
-          ctx.fillText(fitText(ctx, statusLabel, Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)),
-            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
+          const width = Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)
+          const lines = preview.statusCaption === undefined ? [fitText(ctx, statusLabel, width)] : wrapText(ctx, statusLabel, width)
+          lines.forEach((line, index) => ctx.fillText(line,
+            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2 + (index - (lines.length - 1) / 2) * t.rowHeight))
           ctx.globalAlpha = alpha
         }
         // A ready video or audio player is DOM the host mounts over the media area.
@@ -5656,7 +5692,8 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: 'Preview',
-          detail: panel !== undefined && this.previewHeadingControls[node.id] === true
+          detail: preview.statusCaption !== undefined ? preview.statusCaption
+            : panel !== undefined && this.previewHeadingControls[node.id] === true
             ? ''
             : panel !== undefined || folded
             ? [stateLabel, countLabel, dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
@@ -5677,10 +5714,27 @@ export class CanvasRenderer {
       const { caption, media: body } = splitPreviewRect(rect, t.previewCaptionHeight)
       const padding = canvasPaintTokens.preview.outputPadding
       const maxWidth = Math.max(0, body.width - padding * 2)
+      const folded = l.textOutput.folded === true
+      const lineHeight = t.rowHeight - padding
+      const visibleLines = Math.max(1, Math.floor((body.height - padding * 2) / lineHeight))
       ctx.save()
       ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
       const sourceLines = outputText.text.replace(/\r\n?/g, '\n').split('\n')
-      const wrappedLines = sourceLines.map((line) => wrapText(ctx, line, maxWidth))
+      const wrappedLines: string[][] = []
+      let remainingRows = folded ? 1 : visibleLines + 1
+      if (contentDetail) {
+        for (const line of sourceLines) {
+          if (folded && line.trim().length === 0) continue
+          let wrapped = wrapText(ctx, line, maxWidth, remainingRows)
+          while (folded && wrapped.length === remainingRows && !wrapped.some((row) => row.trim().length > 0)) {
+            remainingRows *= 2
+            wrapped = wrapText(ctx, line, maxWidth, remainingRows)
+          }
+          wrappedLines.push(wrapped)
+          remainingRows -= wrapped.length
+          if (folded || remainingRows <= 0) break
+        }
+      }
       const lines = wrappedLines.flat()
       ctx.restore()
       const color = outputText.stale === true
@@ -5688,7 +5742,6 @@ export class CanvasRenderer {
         : outputText.error === true
           ? t.colors.error
           : t.colors.companionValue
-      const folded = l.textOutput.folded === true
       if (!folded) {
         ctx.save()
         ctx.fillStyle = t.colors.widgetBackground
@@ -5701,8 +5754,6 @@ export class CanvasRenderer {
         ctx.clip()
         if (contentDetail) {
           // Lines keep one rhythm, so a taller region only shows more of them.
-          const lineHeight = t.rowHeight - padding
-          const visibleLines = Math.max(1, Math.floor((body.height - padding * 2) / lineHeight))
           ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
           ctx.textAlign = 'left'
           ctx.textBaseline = 'middle'

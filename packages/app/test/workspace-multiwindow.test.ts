@@ -746,6 +746,48 @@ describe('AppState multi-window workspace', () => {
     expect(other.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
   })
 
+  it('queues upgraded nodes after workspace promotion interrupts their preparation', async () => {
+    const app = createEditableApp()
+    const backend = app.backends.get()[0]!
+    backend.registry.set(undefined)
+    await app.openDocument(workflow(), 'Historical workflow')
+    const local = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = app.prepareEditInBackground.bind(app)
+    let hold = true
+    vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+      const result = await prepare(...args)
+      if (hold && args[1].command !== 'dynamic.storeStartState') {
+        hold = false
+        began()
+        await held
+      }
+      return result
+    })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+        Current: { outputNode: true, body: [], replacements: [{ from: 'X', cases: [{ to: 'Current' }] }] },
+      },
+    }))
+    await started
+    const ref = { connection: backend.id, prompt: asPromptId('upgraded-workflow') }
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(`blake3:${'1'.repeat(64)}`)
+    vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: true, execution: ref })
+    const queued = app.queue(local)
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    expect(app.activeTab()!.store).not.toBe(local.store)
+    release()
+    await queued
+    expect(app.store.executions.get().values().next().value?.artifact?.prompt.n1?.class_type).toBe('Current')
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('Current')
+    expect(app.activeTab()!.store.undo()).toBe(true)
+    expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
+  })
+
   it('keeps background edits through unchanged promotion but refuses a changed or closed workflow', async () => {
     for (const change of ['none', 'during-edit', 'edit', 'close'] as const) {
       const authority = new SharedWorkerDocumentAuthority()

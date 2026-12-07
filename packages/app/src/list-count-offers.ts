@@ -1,5 +1,5 @@
 import {
-  asNodeId, buildGraphConnectivity, elabInputsOf, elaborateInterface, effectiveWidgetDefault,
+  allRowsOf, asNodeId, buildGraphConnectivity, elabInputsOf, elaborateInterface, effectiveWidgetDefault,
   listCountAnswerKey, occurrenceDynamicView, occurrenceKey, solveOccurrenceTypes, subgraphDefIdOf, valueKeyOf,
   type CommandInvocation, type FormulaContext, type Json, type OccurrenceSolveOptions,
   type SchemaResolver, type WorkflowDocument,
@@ -45,7 +45,7 @@ export function listCountStates(
   const offers: ListCountState[] = []
   for (const stored of Object.values(graph.nodes)) {
     const schema = resolve(stored.type)
-    if (schema === undefined) continue
+    if (schema === undefined || !allRowsOf(schema.body).some(row => row.kind === 'input' && row.listCountOf !== undefined)) continue
     const values = occurrence.values.get(stored.id)
     const dynamic = occurrence.dynamic.get(stored.id)
     const controllers = occurrence.controllers.get(stored.id)

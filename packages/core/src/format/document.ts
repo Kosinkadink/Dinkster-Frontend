@@ -788,6 +788,10 @@ export interface NodeViewState {
       readonly before?: { readonly x: number; readonly y: number }
       readonly after: { readonly x: number; readonly y: number }
     }>>
+    readonly boundaryNeighbours?: Readonly<Partial<Record<'inputs' | 'outputs', {
+      readonly before?: { readonly x: number; readonly y: number }
+      readonly after: { readonly x: number; readonly y: number }
+    }>>>
   }
   readonly collapsed?: boolean
   /** Playback presentation only; absent preferences default to true. */
@@ -864,6 +868,8 @@ export type BoundarySide = 'inputs' | 'outputs'
  */
 export interface BoundaryNodeViewState {
   readonly position: Vec2
+  /** Measured width at this position; Inputs keeps its pin-side edge as rows grow. */
+  readonly width?: number
   readonly ext?: ExtData
 }
 

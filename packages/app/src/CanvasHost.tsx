@@ -88,6 +88,7 @@ import {
   problemBoxPlacement,
 } from '@dinkster/canvas'
 import { resultBadge } from './data-lens.js'
+import { executionAtIterations } from './region-iteration.js'
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from './button-presses.js'
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
@@ -1858,6 +1859,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const activeTabId = (): string => props.host?.tabId() ?? globalActiveTabId()
   const hostFocused = (): boolean => props.host?.focused() ?? true
   const executions = useSignal(props.app.store.executions)
+  const iterationSelections = useSignal(props.app.iterationSelections)
   const overlayPins = useSignal(props.app.overlayPins)
   const lenses = useSignal(props.app.lenses)
   const backendsTick = useSignal(props.app.backendsTick)
@@ -1865,6 +1867,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
+  const conversionNotices = useSignal(props.app.conversionNotices)
   const pendingEdits = useSignal(props.app.pendingEdits)
   const [detailMinScale, setDetailMinScale] = createSolidSignal(defaultTokens.detailMinScale)
   const extensionRevision = useSignal(props.app.extensionRevision)
@@ -2669,10 +2672,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     if (lastEditor !== undefined && lastEditor !== current && lastEditor.target.kind === 'local') lastEditor.target.cancel()
     lastEditor = current
   })
+  let buttonSceneNodes = (): readonly SceneNode[] => []
   const buttonPlaceOf = (tab: Tab, nodeId: string, button: string, menu = false, label?: string): ButtonPlace => {
-    const instancePath = viewInstancePath(tab)
+    const source = buttonSceneNodes().find((node) => node.id === nodeId)?.source
+    const instancePath = source?.instancePath ?? viewInstancePath(tab)
     return {
-      tab, graphId: currentGraphId(tab), nodeId, button,
+      tab, graphId: source?.graphId ?? currentGraphId(tab), nodeId: source?.nodeId ?? nodeId, button,
       ...(label !== undefined ? { label } : {}),
       ...(menu ? { menu: true as const } : {}),
       ...(instancePath !== undefined && instancePath.length > 0 ? { instancePath } : {}),
@@ -2686,11 +2691,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const confirm = linkConfirm()
     if (confirm !== undefined && buttonScreenRect(confirm.place) === undefined) untrack(() => confirm.answer(false))
   })
-  const shownOnThisGraph = (place: ButtonPlace): boolean => {
+  const buttonNodeOf = (place: ButtonPlace): SceneNode | undefined => {
     const tab = activeTab()
-    return tab !== undefined && (place.tab === tab || props.app.liveTabContinuing(place.tab.store) === tab) && place.graphId === currentGraphId(tab) &&
-      JSON.stringify(place.instancePath ?? []) === JSON.stringify(viewInstancePath(tab) ?? [])
+    if (tab === undefined || (place.tab !== tab && props.app.liveTabContinuing(place.tab.store) !== tab)) return undefined
+    return buttonSceneNodes().find((node) => (node.source?.graphId ?? currentGraphId(tab)) === place.graphId &&
+      (node.source?.nodeId ?? node.id) === place.nodeId &&
+      JSON.stringify(node.source?.instancePath ?? viewInstancePath(tab) ?? []) === JSON.stringify(place.instancePath ?? []))
   }
+  const shownOnThisGraph = (place: ButtonPlace): boolean => buttonNodeOf(place) !== undefined
   const buttonBoxHeights = new WeakMap<ButtonBox, number>()
   const [buttonBoxMeasureVersion, setButtonBoxMeasureVersion] = createSolidSignal(0)
   const buttonNoticeHeights = createMemo(() => {
@@ -2698,9 +2706,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const heights: Record<string, Record<string, number>> = {}
     const scale = editorViewport().scale
     for (const state of buttonPresses.states().values()) {
-      if (state.box === undefined || state.place.menu || !shownOnThisGraph(state.place)) continue
+      const node = buttonNodeOf(state.place)
+      if (state.box === undefined || state.place.menu || node === undefined) continue
       const height = buttonBoxHeights.get(state.box)
-      if (height !== undefined) (heights[state.place.nodeId] ??= {})[state.place.button] = height / scale
+      if (height !== undefined) (heights[node.id] ??= {})[state.place.button] = height / scale
     }
     return heights
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
@@ -3973,8 +3982,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const from = oldLink?.from.kind === 'port' ? oldLink.from : connectParams['from']
       const producer = endpointPin(from, 'out')
       const target = endpointPin(to, 'in')
-      const slot = target?.pin.dynamicSlot
-      if (!producer || !slot) return invocation
+      let slot = target?.pin.dynamicSlot
+      if (!producer || !target || !slot) return invocation
+      const releasesBinding = invocations.slice(0, connectIndex).some((entry) => {
+        const params = entry['params'] as JsonObject
+        return entry['command'] === 'boundary.unbind' && params['side'] === 'inputs' &&
+          params['graphId'] === connectParams['graphId'] && params['node'] === to['node'] && params['port'] === to['port']
+      })
+      if (releasesBinding) {
+        // The boundary no longer owns the slot after this batch unbinds it.
+        const node = renderer.getScene().nodes.find((node) => node.id === target.nodeId)
+        const origin = node?.elaborated && elabInputsOf(node.elaborated)
+          .find((input) => input.address.port === target.pin.address.port)?.origin
+        if (origin?.kind === 'slot' && origin.variants !== undefined)
+          slot = { construct: origin.construct, variants: origin.variants }
+      }
       let type = frameCrossing(renderer.getScene(),
         { node: producer.nodeId, port: producer.pin.address.port },
         { node: target.nodeId, port: target.pin.address.port },
@@ -3987,8 +4009,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ? slot.variants.map((variant) => ({ ...variant,
           type: variant.type.kind === 'list' ? variant.type.element : variant.type,
         })) : slot.variants
-      const variant = autoSpecialization(type, variants, slot.selected)
-      if (variant === undefined || variant === slot.selected) return invocation
+      const variant = autoSpecialization(type, variants, undefined)
+      if (variant === undefined) return invocation
       const specialization = {
         command: 'dynamic.specializeSlot',
         params: {
@@ -4981,9 +5003,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           choice: isComboWidgetInput({ widget: hit.row.spec }),
         })
       },
-      onBadgeClick: (node, badge, rect) => {
+      onBadgeClick: (node, badge, rect, worldX) => {
         const tab = activeTab()
         if (!tab || badge.id === 'core.result') return
+        if (badge.id === 'core.region.iteration') {
+          const iteration = badge.iteration
+          const execution = props.app.executionForTab(tab)
+          if (iteration === undefined || execution === undefined || worldX === undefined) return
+          const edge = canvasPaintTokens.badge.tab.padding + canvasPaintTokens.badge.tab.iconSize + canvasPaintTokens.badge.tab.iconGap
+          const delta = worldX < rect.x + edge ? -1 : worldX > rect.x + rect.width - edge ? 1 : 0
+          const index = iteration.index + delta
+          if (delta !== 0 && index >= 0 && index < iteration.count) props.app.selectRegionIteration(execution, iteration.runtimeId, index)
+          return
+        }
         if (badge.id === 'core.repeat') {
           if (!isReadOnlyTab(tab)) void dispatchGesture(tab, repeatInvocation(node))
           return
@@ -5109,6 +5141,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (target.kind !== 'badge') {
           let tooltipTarget: unknown = target
           if (target.kind === 'header') tooltipTarget = { ...target, titleCut: renderer.isNodeTitleCut(target.hit.node) }
+          if (target.kind === 'preview-caption') {
+            const preview = renderer.getNodePreviews()[target.hit.node.id]
+            tooltipTarget = { ...target, message: preview?.statusCaption === undefined ? undefined : preview.statusMessage }
+          }
           if (target.kind === 'link') {
             const link = target.hit.link
             const source = link.to.kind === 'port' ? companionInputs.get(link.to.node)?.get(link.to.port) : undefined
@@ -5319,13 +5355,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             } },
           })) })
         }
-        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined && hit.pin.dynamicSlot.owner === undefined) {
+        if (hit.kind === 'pin' && hit.direction === 'in' && hit.pin.dynamicSlot !== undefined) {
           const slot = hit.pin.dynamicSlot
           const selectKind = (variant: string): CommandInvocation => ({
             command: 'dynamic.specializeSlot',
             params: {
-              graphId: currentGraphId(tab),
-              nodeId: hit.node.id,
+              graphId: slot.owner?.graphId ?? hit.node.source?.graphId ?? currentGraphId(tab),
+              nodeId: slot.owner?.nodeId ?? hit.node.source?.nodeId ?? hit.node.id,
               construct: slot.construct,
               variant,
             },
@@ -6104,8 +6140,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const before = m.tab.store.doc
         void Promise.resolve(props.app.dispatchTo(m.tab, item.action.invocation,
           item.action.invocation.command === 'region.setPortRole' ? reportGestureRefusal : undefined)).then((outcome) => {
-          if (outcome.ok && activeTab() === m.tab)
+          if (outcome.ok && activeTab() === m.tab) {
             showUnusedPinNotices(props.app, m.tab, before, outcome.doc, m.editPath)
+            const resolve = props.app.registryForTab(m.tab)?.resolve
+            if (resolve !== undefined) showInactiveKindNotices(props.app, m.tab, before, outcome.doc, m.editPath, resolve)
+          }
         })
       } else {
         hostActions[item.action.action]?.(item.action.params, m)
@@ -6452,6 +6491,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
+    buttonSceneNodes = () => scene.nodes
     createEffect(() => {
       pendingEdits(); docTick()
       const tab = activeTab()
@@ -6464,8 +6504,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return { x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y }
     }
     buttonWorldRect = (place, notice) => {
-      if (!shownOnThisGraph(place)) return undefined
-      const node = scene.nodes.find((candidate) => candidate.id === place.nodeId)
+      const node = buttonNodeOf(place)
       if (node === undefined) return undefined
       if (place.menu) return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
       const row = node.layout.rows.find((item) => item.kind === 'button' && item.buttonId === place.button)
@@ -6481,7 +6520,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return { x: node.x + left, y: node.y + row.y + before, width: right - left, height: notice ? Math.max(...line.map((item) => item.height)) : row.height }
     }
     buttonFieldBox = (place) => {
-      const node = shownOnThisGraph(place) ? scene.nodes.find((candidate) => candidate.id === place.nodeId) : undefined
+      const node = buttonNodeOf(place)
       if (node === undefined) return undefined
       const tokens = renderer.getDesignTokens()
       const { fieldInsetX, fieldInsetY, portRowHeight } = tokens.rowGeometry
@@ -6845,7 +6884,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const [instancePath, node, port] = args as [readonly import('@dinkster/core').NodeId[], import('@dinkster/core').NodeId, string]
           return countEstimates?.[occurrenceKey({ instancePath, node })]?.[port]
         }
-        if (method === 'input') return props.app.inputFactsForTab(tab, ...args as [string, string, string])
+        if (method === 'input') return props.app.recordedInputFactsForTab(tab,
+          ...args as [string, string, string, ReturnType<AppState['inputFactsForTab']>])
         if (method === 'virtual') {
           const [node] = args as [NodeData]
           return props.app.virtualNodeKinds.get(node.type)?.render(node)
@@ -6902,6 +6942,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
           keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
+        // Session promotion can replace the store with an identical document.
+        // Its pending picture remains valid only when every rendering input agrees.
+        if (displayedRequest !== undefined && tab.store !== displayedRequest.sources[0] &&
+          sources.every((source, index) => index < 2 || source === displayedRequest!.sources[index]) &&
+          jsonSameValue(doc as unknown as Json, displayedRequest.input.document as unknown as Json)) {
+          displayedRequest = { ...displayedRequest, sources }
+        }
         if (displayedRequest === undefined || sources.some((source, index) => source !== displayedRequest!.sources[index])) {
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
@@ -6964,7 +7011,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const side of ['inputs', 'outputs'] as const) {
               const pos = view.boundary?.[side]?.position
-              if (pos !== undefined) {
+              const previous = baseView?.boundary?.[side]?.position
+              if (pos !== undefined && (pos.x !== previous?.x || pos.y !== previous?.y)) {
                 out.push({ command: 'view.moveBoundaryNode', params: { graphId: viewGraphId, side, position: pos } as unknown as Json })
               }
             }
@@ -7622,7 +7670,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const retained = !frozen && boundExec && props.app.overlayModeForTab(tab) === 'latest'
         ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, viewedPath, reg?.resolve)
         : undefined
-      const exec = retained?.execution ?? boundExec
+      const selectedIterations = boundExec === undefined ? {} : iterationSelections()[boundExec.key] ?? {}
+      const unfilteredExecution = retained?.execution ?? boundExec
+      const exec = unfilteredExecution === undefined ? undefined : executionAtIterations(unfilteredExecution, selectedIterations)
       if (!frozen && exec?.artifact && liveArtifact?.connection === exec.ref.connection &&
           exec.artifact.connection === exec.ref.connection) exactProducer = liveExactnessFor(liveArtifact, exec.artifact)
       let runChanged: ((sceneNodeId: string, runtimeIds: readonly string[]) => boolean) | undefined
@@ -7711,6 +7761,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         },
         exec,
         graphId: gid,
+        iterationSelections: selectedIterations,
+        ...(() => {
+          if (exec === undefined || viewedPath === undefined || viewedPath.length === 0) return {}
+          const regions = occurrencesForView({ instancePath: viewedPath.slice(0, -1), runtimeIds: Object.keys(exec.regions),
+            toSource: exec.artifact?.provenance.toSource })
+          const id = regions.own.get(viewedPath.at(-1)!)?.[0]
+          return id === undefined ? {} : { enteredRegionRuntimeId: id }
+        })(),
         doc: tab.store.doc,
         // Inside an entered subgraph node a field fed by a primitive shows
         // the value that node's occurrence gives the primitive.
@@ -8061,6 +8119,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // directly, untracked, right after renderer.setScene.
     createEffect(() => {
       executions() // track execution state changes
+      iterationSelections()
       overlayPins() // pin switches which execution overlays this tab
       lenses() // switching the canvas lens re-derives node body overlays
       previewTick() // a finished async decode re-assembles the preview map
@@ -8228,6 +8287,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       ])
       renderer.setToolbox(rows)
       refreshToolboxScopeHighlight()
+      if (hoveredToolboxButtonId !== undefined) untrack(() => controller.refreshHover())
     })
 
     // -- widget editor overlay ----------------------------------------------
@@ -8507,8 +8567,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     function rowIsDriven(nodeId: string, row: WidgetLayoutRow): boolean {
-      // Selector choices have a separate stored value even when their parent input is wired.
-      return row.selector === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
+      // Selectors and Repeat modes control the wire rather than editing its value.
+      return row.selector === undefined && row.repeatPin === undefined && (companionInputs.get(nodeId)?.has(row.address.port) === true ||
         scene.links.some((link) => link.drivesValue !== false && link.to.kind === 'port' &&
           link.to.node === nodeId && link.to.port === row.address.port) ||
         Object.hasOwn(rowNodeOf(nodeId)?.wired ?? {}, row.valueKey))
@@ -11624,7 +11684,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <WidgetEditor
             app={props.app}
             ed={ed}
-            dispatchEdit={(invocation) => props.app.dispatchEditInBackground(ed.tab, invocation)}
+            dispatchEdit={(invocation, reportFailure) => props.app.dispatchEditInBackground(ed.tab, invocation, reportFailure)}
             boundary={canvasEl.parentElement!}
             viewport={editorViewport}
             previewValue={(value) => setWidgetDraft((current) => value === undefined
@@ -11645,6 +11705,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         )}
       </Show>
 
+      <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
+        {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
+          {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
+            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
+            ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
+              fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
+            })]),
+            ...notice.kept.map(({ labels, reason }) => message(labels.length === 1
+              ? 'canvas.conversion.kept.one' : 'canvas.conversion.kept.many', {
+                fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(labels), reason,
+              })),
+          ].join(' ') }}
+            under={rect()} testId="edit-conversion-note" />}
+        </Show>}
+      </For>
       <For each={[...buttonPresses.states().values()].filter((state) => state.box !== undefined && shownOnThisGraph(state.place))}>
         {(state) => (
           <Show when={buttonScreenRect(state.place, true)}>

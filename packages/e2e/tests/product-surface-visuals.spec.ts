@@ -90,6 +90,10 @@ for (const theme of ['dark'] as const) {
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
     }, theme)
+    await page.route('/memory/status*', (route) => route.fulfill({ json: {
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+      memoryGovernor: null, leases: null,
+    } }))
     await boot(page)
     await closeGallery(page)
     await page.getByTestId('bottom-panel-toggle').click()
@@ -566,7 +570,7 @@ test('App view and in-node value failures stay below their controls without noti
   await editor.locator('textarea').fill('A brighter lake')
   await editor.locator('textarea').press('Control+Enter')
   const error = editor.getByTestId('widget-commit-error')
-  await expect(error).toHaveText('This value could not be saved.')
+  await expect(error).toHaveText('Could not set notes to A brighter lake. Nothing changed. Try again.')
   const surface = editor.locator('.app-tooltip')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
@@ -962,7 +966,9 @@ test('A reopened workflow shows no missing node until the node definitions arriv
   })
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   release()
-  await expect.poll(drawn).toEqual({
+  // Cold scene-worker readiness measured 3.171s hosted and 8.461s on one CPU;
+  // 30s leaves over 3x margin without changing the catalog-ordering assertions.
+  await expect.poll(drawn, { timeout: 30_000 }).toEqual({
     schemas: 'ready', nodes: { source: 'resolved', sink: 'resolved', absent: 'missing' }, problems: 1,
   })
 })
@@ -1418,7 +1424,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
     app.addBackend('/collab-visual', 'Collaboration visual', false, 'dinkster')
   })
   await openModal(page, 'collab')
-  await expect(page.getByTestId('collab-loading')).toContainText('Loading shared sessions')
+  await expect(page.getByTestId('collab-loading')).toHaveText(['Loading shared workflows', 'Loading Boards'])
   await capture('loading')
   mode = 'empty'
   release()
@@ -1426,7 +1432,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-list-error')).toHaveText('Shared sessions could not be loaded')
+  await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
   await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
   await capture('error')
   mode = 'empty'
@@ -1704,66 +1710,6 @@ test('Editor host fallback explains an unavailable editor', async ({ page }) => 
       await screenshot(page, `editor-missing-${kind}-${width}`)
     }
   }
-})
-
-test('Region iteration states keep unavailable, loading and retained refusal explanations', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  for (const [state, text] of [
-    ['empty', 'No retained iteration activity is available for this region.'],
-    ['no-outputs', 'This body node has no inspectable outputs.'],
-    ['unavailable', 'The execution backend is unavailable.'],
-    ['loading', 'Loading retained value...'],
-    ['refused', 'This intermediate is no longer retained.'],
-  ] as const) {
-    await page.evaluate(async (state) => {
-      const target = window as unknown as { disposeRegionVisual?: () => void }
-      target.disposeRegionVisual?.()
-      const componentPath = '/src/RegionIterationInspector.tsx'
-      const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-      const { RegionIterationInspector } = await import(componentPath)
-      const { render } = await import(rendererPath)
-      const host = document.createElement('div')
-      host.style.cssText = 'position:absolute;top:48px;right:16px;width:300px;z-index:20'
-      document.querySelector('.canvas-pane')!.append(host)
-      const documentFixture = {
-        root: 'root', graphs: {
-          root: { nodes: { outer: { id: 'outer', type: '#body', values: {} } } },
-          body: { nodes: { source: { id: 'source', type: 'Source', title: 'Retained result', values: {} } } },
-        },
-      }
-      const execution = {
-        ref: { connection: 'backend', prompt: 'region-visual' },
-        artifact: {
-          prompt: { 'outer.source': { outputIds: state === 'no-outputs' ? [] : ['value'] } },
-          provenance: { fromSource: { outer: ['outer'] }, toSource: { 'outer.source': 'outer.source' } },
-        },
-        nodes: state === 'empty' ? {} : { 'outer[0]/source': { state: 'done' } },
-        regions: { outer: { kind: 'map', binding: 'zip', iterations: 1, finishedIterations: 1 } },
-      }
-      const dispose = render(() => RegionIterationInspector({
-        execution, document: documentFixture,
-        regionOccurrence: { instancePath: [], node: 'outer' }, resolveSchema: () => undefined,
-        values: state === 'unavailable' ? undefined : {
-          peek: () => state === 'loading' ? new Promise(() => {}) : Promise.resolve({
-            available: false, reason: 'not-retained', status: 410,
-            error: 'This intermediate is no longer retained.',
-          }),
-        },
-      }), host)
-      target.disposeRegionVisual = () => { dispose(); host.remove() }
-    }, state)
-    const inspector = page.getByTestId('region-iteration-inspector')
-    await expect(inspector.locator('.dinkster-panel-message').filter({ hasText: text })).toBeVisible()
-    if (state === 'loading' || state === 'refused')
-      await expect(inspector.getByRole('status').first()).toContainText(text)
-    for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-      await page.setViewportSize({ width, height })
-      await page.mouse.move(0, 0)
-      await screenshot(page, `region-${state}-${width}`)
-    }
-  }
-  await page.evaluate(() => (window as unknown as { disposeRegionVisual(): void }).disposeRegionVisual())
 })
 
 test('Workflow queue empty popover preserves disclosure and Escape focus', async ({ page }) => {

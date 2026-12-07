@@ -383,7 +383,7 @@ function routeCommandForScene(
     const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
     const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
       : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
-    const itemId = boundary?.item ?? frameEnd?.port
+    const itemId = link?.boundaryItem ?? boundary?.item ?? frameEnd?.port
     if (link?.boundary && binding !== undefined && itemId !== undefined) {
       const position = params.position
       return { command: 'boundary.insertReroute', params: {
@@ -432,7 +432,7 @@ function routeCommandForScene(
     const boundary = link?.to.kind === 'boundary' ? link.to : link?.from.kind === 'boundary' ? link.from : undefined
     const frameEnd = link?.to.kind === 'port' && link.to.node === link.source?.frameId ? link.to
       : link?.from.kind === 'port' && link.from.node === link.source?.frameId ? link.from : undefined
-    const item = boundary?.item ?? frameEnd?.port
+    const item = link?.boundaryItem ?? boundary?.item ?? frameEnd?.port
     const graphId = link?.source?.graphId ?? scene.graphId
     if (link?.boundary && (document !== undefined ||
         link.effectiveIdentity === undefined && link.effectiveIdentities === undefined) &&
@@ -1520,7 +1520,7 @@ export interface InteractionHost {
    * claim the pointerdown BEFORE any other gesture, so a badge click never
    * selects or drags. `rect` is the badge's world-space rect (popover anchor).
    */
-  onBadgeClick?(node: SceneNode, badge: NodeBadge, rect: BadgeRect): void
+  onBadgeClick?(node: SceneNode, badge: NodeBadge, rect: BadgeRect, worldX?: number): void
   /**
    * Click on a selection-toolbox button. The toolbox claims the pointerdown
    * BEFORE any other gesture (like badges), so a button click never starts
@@ -1571,6 +1571,7 @@ export type CanvasHoverTarget =
   | { readonly kind: 'controller'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'subgraphMark'; readonly mark: { readonly item: string; readonly label: string }; readonly x: number; readonly y: number }
   | { readonly kind: 'header'; readonly hit: Extract<Hit, { kind: 'header' }>; readonly x: number; readonly y: number }
+  | { readonly kind: 'preview-caption'; readonly hit: Extract<Hit, { kind: 'preview-caption' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'reroute'; readonly hit: Extract<Hit, { kind: 'reroute' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'link'; readonly hit: Extract<Hit, { kind: 'link' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'toolbox'; readonly button: ToolboxButtonRect; readonly x: number; readonly y: number }
@@ -2902,7 +2903,7 @@ export class InteractionController {
       // (focus change) can't blur a popover the host just opened and focused.
       e.preventDefault()
       this.gesture = { kind: 'idle' }
-      this.host.onBadgeClick?.(badgeHit.node, badgeHit.badge, badgeHit.rect)
+      this.host.onBadgeClick?.(badgeHit.node, badgeHit.badge, badgeHit.rect, w.x)
       return
     }
 
@@ -3386,6 +3387,11 @@ export class InteractionController {
         )
         return undefined
       }
+      // Replacing a direct boundary binding edits the shared interface, not
+      // the projected exterior delivery that happens to feed this occurrence.
+      if (existing?.boundary && existing.from.kind === 'boundary' && mode === 'replace-candidate' &&
+          (existing.effectiveIdentity === undefined || this.enteredInputBinding(scene, hit.node.id, hit.portId) === existing.from.item))
+        return this.beginBoundaryInputReplacement(scene, existing, hit, fixedMaterialize)
       if (existing?.effectiveIdentity !== undefined && mode !== 'rewire') {
         this.host.onOccurrenceMutationRefused?.(
           mode === 'fan-out' ? 'occurrence.link.fanOutUnsupported' : 'occurrence.link.replacementUnsupported',
@@ -3396,7 +3402,6 @@ export class InteractionController {
         return undefined
       }
       if (existing && existing.from.kind === 'boundary' && existing.effectiveIdentity === undefined && existing.effectiveIdentities === undefined) {
-        if (mode === 'replace-candidate') return this.beginBoundaryInputReplacement(scene, existing, hit, fixedMaterialize)
         return this.beginBoundaryRewire(scene, existing, hit)
       }
       // Alt-grab of a connected input: pull a NEW noodle from this input's
@@ -3504,6 +3509,13 @@ export class InteractionController {
     }
     const side = hit.bnode.side
     const item = hit.item === BOUNDARY_ADD_SLOT ? undefined : hit.item
+    if (side === 'inputs' && item !== undefined && hit.bnode.layout.rows.some((row) =>
+        row.kind === 'widget' && row.inputId === item && row.selector !== undefined)) {
+      return {
+        kind: 'link', anchor: { x: hit.x, y: hit.y }, seeking: 'in', anchorType: { kind: 'wildcard' },
+        boundarySource: { side, item, choice: true }, dropTargets: new Set(), moved: false,
+      }
+    }
     // Shift-grab of a bound inputs item: pick up the WHOLE binding fan-out
     // and seek a replacement source, exactly like Shift-grab of a real
     // output pin's fan-out. A legal drop on a real output unbinds every
@@ -4628,7 +4640,7 @@ export class InteractionController {
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
       : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
-        hit.kind === 'link')
+        hit.kind === 'link' || hit.kind === 'preview-caption')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)
   }
@@ -5924,7 +5936,7 @@ export class InteractionController {
             (sink) =>
               ({
                 command: 'boundary.unbind',
-                params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink) },
+                params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
               }) as CommandInvocation,
           ),
           ...bms.sinks.map(
@@ -6002,7 +6014,7 @@ export class InteractionController {
           composeBatch(graphId, [g.fixedMaterialize, dropMaterialize], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev) },
+              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev), keepItem: true },
             } as CommandInvocation,
             {
               command: 'link.connect',
@@ -6029,7 +6041,7 @@ export class InteractionController {
           composeBatch(graphId, [g.fixedMaterialize], [
             {
               command: 'boundary.unbind',
-              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev) },
+              params: { graphId, side: 'inputs', itemId: replacement.item, ...endParams(replacement.prev), keepItem: true },
             } as CommandInvocation,
             bind,
           ]),
@@ -6060,6 +6072,12 @@ export class InteractionController {
                   params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(end) },
                 } as CommandInvocation)
         const removeDrivers: CommandInvocation[] = []
+        if (bs.side === 'inputs' && typeof end.port === 'string' && end.viaReroute === undefined) {
+          const itemId = this.enteredInputBinding(scene, end.node, end.port)
+          if (itemId !== undefined && itemId !== bs.item) removeDrivers.push({
+            command: 'boundary.unbind', params: { graphId, side: 'inputs', itemId, ...endParams(end), keepItem: true },
+          })
+        }
         if (bs.side === 'inputs' && end.viaReroute !== undefined) {
           for (const link of scene.links) {
             if (link.to.kind !== 'reroute' || link.to.reroute !== end.viaReroute) continue
@@ -6069,6 +6087,7 @@ export class InteractionController {
               if (binding?.kind !== 'port') return
               removeDrivers.push({ command: 'boundary.unbind', params: {
                 graphId, side: 'inputs', itemId: link.from.item, node: binding.node, port: binding.port,
+                keepItem: true,
                 ...(binding.viaReroute === undefined ? {} : { viaReroute: binding.viaReroute }),
               } } as CommandInvocation)
             } else removeDrivers.push({ command: 'link.disconnect', params: { graphId, linkId: link.id } } as CommandInvocation)
@@ -6472,7 +6491,6 @@ export class InteractionController {
   }
 
   private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
-    if (scene.occurrence === undefined) return undefined
     const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
       link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
       link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)

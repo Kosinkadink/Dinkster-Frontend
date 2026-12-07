@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
-import { AppState } from '../src/app-state.js'
+import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -367,6 +367,8 @@ describe('native open-time replacement', () => {
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
     await started
+    const submittedCompanions = [...app.editCompanions]
+    app.editCompanions.clear()
     expect(values()).toEqual(original)
     expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
@@ -374,6 +376,7 @@ describe('native open-time replacement', () => {
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    for (const companion of submittedCompanions) app.editCompanions.add(companion)
     expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
@@ -459,8 +462,9 @@ describe('native open-time replacement', () => {
     tab.instancePath.set([...tab.instancePath.get()])
     expect(redo.enabled!()).toBe(true)
     redo.run()
-    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
     expect((await abandoned).ok).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
 
     const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     undo.run()
@@ -552,6 +556,140 @@ describe('native open-time replacement', () => {
         }
       }
     }
+  })
+
+  it('converts exposed choice edits in their occurrence and reports only unavailable conversions locally', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'state', id: 'last_width', type: { kind: 'concrete', types: ['INT'] }, partOfRun: false },
+      { kind: 'choice', id: 'mode', default: 'mask', shared: [], options: [
+        { key: 'mask', rows: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 } }] },
+        { key: 'edges', rows: [
+          { kind: 'input', id: 'remaining', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } },
+          { kind: 'input', id: 'copied', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } },
+        ] },
+        { key: 'other', rows: [{ kind: 'input', id: 'unavailable', type: { kind: 'concrete', types: ['INT'] } }] }],
+      onEdit: [
+        { step: 'set', field: 'mode.remaining', value: { formula: "last_width - mode.amount if previous(mode) == 'mask' and mode == 'edges' else mode.remaining" } },
+        { step: 'set', field: 'mode.copied', value: { formula: 'mode.amount + 2' } },
+        { step: 'set', field: 'mode.amount', value: { formula: "last_width - mode.remaining if previous(mode) == 'edges' and mode == 'mask' else mode.amount" } },
+        { step: 'keep', fields: ['mode.unavailable'], when: { formula: "mode == 'other'" }, reason: 'This mode has no box to convert.' },
+      ] },
+    ] } } }))
+    for (const background of [false, true]) {
+      for (const width of [320, undefined]) {
+        const source = document()
+        const inner = { ...source.graphs.g0, id: 'inner', links: {}, nodes: {
+          crop: { id: 'crop', type: 'Current', values: width === undefined ? {} : { last_width: width }, dynamic: { mode: { selected: 'mask' } } },
+        }, boundary: { body: [{ kind: 'input', id: 'renamed', binds: { kind: 'construct', node: 'crop', port: 'mode' } }] } }
+        await app.openDocument({ ...source, graphs: {
+          g0: { ...source.graphs.g0, links: {}, nodes: {
+            first: { id: 'first', type: '#outer', values: { 'choice.amount': 19, 'choice.remaining': 83 }, dynamic: { choice: { selected: 'mask' } } },
+            second: { id: 'second', type: '#outer', values: { 'choice.amount': 41 }, dynamic: { choice: { selected: 'mask' } } },
+          } },
+          outer: { ...inner, id: 'outer', nodes: { use: { id: 'use', type: '#inner', values: {} } },
+            boundary: { body: [{ kind: 'input', id: 'choice', binds: { kind: 'construct', node: 'use', port: 'renamed' } }] } },
+          inner,
+        } } as never, 'Shared choice action')
+        const tab = app.activeTab()!
+        const before = tab.store.doc
+        const edit = { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'edges' } }
+        let outcome: CommandOutcome
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+          let release!: () => void
+          let began!: () => void
+          const blocked = new Promise<void>((resolve) => { release = resolve })
+          const started = new Promise<void>((resolve) => { began = resolve })
+          let hold = true
+          const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+            prepare(invocation, async (...args) => {
+              if (hold) { hold = false; began(); await blocked }
+              return evaluate(...args)
+            }))
+          const pending = app.dispatchEditInBackground(tab, edit)
+          await started
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['second', 'use'])
+          expect(tab.store.doc).toEqual(before)
+          release()
+          outcome = await pending
+          gate.mockRestore()
+          restoreNavigation(tab, ['g0'], [])
+        } else outcome = await app.dispatchEditTo(tab, edit)
+        expect(outcome.ok).toBe(true)
+        expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
+        const after = tab.store.doc
+        expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
+        expect(after.graphs.g0!.nodes.first!.values['choice.amount']).toBe(19)
+        expect(after.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(width === undefined ? 83 : 301)
+        expect(after.graphs.g0!.nodes.first!.values['choice.copied']).toBe(21)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual(width === undefined
+          ? [expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: ['remaining'] })] : [])
+        expect(after.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
+        expect(after.graphs.outer).toEqual(before.graphs.outer)
+        expect(after.graphs.inner).toEqual(before.graphs.inner)
+        if (width === undefined) {
+          await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: 'choice.copied', value: 47,
+          } })
+          expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.doc).toEqual(after)
+        }
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(before)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+        expect(tab.store.canUndo).toBe(false)
+        expect(tab.store.redo()).toBe(true)
+        expect(tab.store.doc).toEqual(after)
+        await app.dispatchEditTo(tab, { command: 'dynamic.selectOption', params: {
+          graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'other',
+        } })
+        expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual(after.graphs.g0!.nodes.first!.values)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([
+          expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: [], kept: [
+            { labels: ['unavailable'], reason: 'This mode has no box to convert.' },
+          ] }),
+        ])
+        expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(after)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+        if (width !== undefined) {
+          await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: 'choice.remaining', value: 113,
+          } })
+          await app.dispatchEditTo(tab, { command: 'dynamic.selectOption', params: {
+            graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'mask',
+          } })
+          expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.amount']).toBe(207)
+          expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(113)
+        }
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const pending = app.dispatchEditInBackground(tab, edit)
+          expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['first'] } }).ok).toBe(true)
+          const removed = tab.store.doc
+          expect((await pending).ok).toBe(false)
+          expect(tab.store.doc).toBe(removed)
+          expect(app.editFailure.get()?.message).toBe('Could not apply that change. Nothing changed. Try again.')
+          expect(app.problems.get().some((problem) => problem.code === 'command.candidate.stale')).toBe(false)
+          restoreNavigation(tab, ['g0'], [])
+        }
+      }
+    }
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 },
+        onEdit: [{ step: 'set', field: 'amount', value: { formula: 'missing_name + 1' } }] },
+    ] } } }))
+    await app.openDocument({ ...document(), graphs: { g0: { ...document().graphs.g0, links: {}, nodes: {
+      first: { id: 'first', type: 'Current', values: { amount: 7 } },
+    } } } } as never, 'Bad formula')
+    const outcome = await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 11,
+    } })
+    expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'onEdit.result', message: expect.stringContaining('missing_name') })])
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {

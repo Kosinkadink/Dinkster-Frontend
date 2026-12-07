@@ -290,9 +290,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const containingGroup = groupId === undefined ? undefined : doc.view.graphs[group.graphId]?.groups?.[groupId]?.title
       // Subgraphs and the workflow are named; a group is plain text.
       const graphName = graph?.name ? messageName(group.graphId === doc.root ? 'workflow' : 'subgraph', graph.name) : undefined
-      const path: readonly (string | MessageName)[] = group.places === undefined
-        ? [...parents.map((parent) => messageName('subgraph', parent)), ...(containingGroup ? [containingGroup] : [])]
-        : graphName === undefined ? [] : [graphName]
+      const path: readonly (string | MessageName)[] =
+        [...parents.map((parent) => messageName('subgraph', parent)), ...(containingGroup ? [containingGroup] : [])]
       const where = path.length > 0 ? path : group.graphId === doc.root || graphName === undefined ? [] : [graphName]
       const context = where.length === 0 ? undefined : messageParts(...where.flatMap((part, index) => index === 0 ? [part] : [' / ', part]))
       const unreadable = node === undefined ? undefined : registry?.unreadableNodes?.get(node.type)

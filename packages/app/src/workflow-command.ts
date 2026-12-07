@@ -80,7 +80,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]
-        command = { ...command, command: 'batch', params: { invocations: [...leading, ...growth] as unknown as Json[] } }
+        command = { ...command, command: command.command === 'view.setSubgraphFrame' ? 'view.navigate' : 'batch',
+          params: { invocations: [...leading, ...growth] as unknown as Json[] } }
         result = createStore().dispatch(command)
       }
     }
@@ -93,7 +94,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   let analysis: WorkflowEditAnalysis | undefined
   if (input.analyzeEdit && result.forward.length > 0) {
     if (sameExecutionDocument(input.document, result.doc)) {
-      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [] }
+      analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [],
+        ...(invocation === requested ? {} : { edit: { invocation, numberFixes: [] } }) }
       return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
     }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
@@ -113,10 +115,16 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       editorFor: unavailable, pasteImage: unavailable, copy: unavailable, download: unavailable, queue: unavailable,
       interrupt: unavailable, openLink: unavailable, random: unavailable,
     }
+    const scanned = new WeakMap<WorkflowDocument, ReturnType<typeof scanWorkflowProblems>>()
+    const problems = (document: WorkflowDocument) => {
+      if (!scanned.has(document)) scanned.set(document, scanWorkflowProblems({ ...input, schemas, document,
+        numbersOnly: !input.checkItems }, reads))
+      return scanned.get(document)!
+    }
     const numbers = (document: WorkflowDocument): readonly StoredNumberFix[] => input.checkNumbers
-      ? scanWorkflowProblems({ ...input, schemas, document, numbersOnly: true }, reads).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
+      ? problems(document).fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number') : []
     const rules = (document: WorkflowDocument): readonly StoredRuleFix[] => input.checkItems
-      ? scanWorkflowProblems({ ...input, schemas, document }, reads).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
+      ? problems(document).fixes.filter((fix): fix is StoredRuleFix => fix.kind === 'rule' && fix.automaticFix === 'itemOutsideList') : []
     analysis = { parts: onEditParts(input.document, result.doc, invocation, host, input.path),
       beforeNumberFixes: numbers(input.document), afterNumberFixes: numbers(result.doc),
       beforeRuleFixes: rules(input.document), afterRuleFixes: rules(result.doc) }

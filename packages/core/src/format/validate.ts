@@ -640,9 +640,11 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
       c.num(v['frame']['header']['width'], `${path}.frame.header.width`)
       c.num(v['frame']['header']['stripWidth'], `${path}.frame.header.stripWidth`)
     }
-    if (v['frame']['neighbours'] !== undefined && c.obj(v['frame']['neighbours'], `${path}.frame.neighbours`)) {
-      for (const [id, entry] of Object.entries(v['frame']['neighbours'])) {
-        const entryPath = `${path}.frame.neighbours.${id}`
+    for (const key of ['neighbours', 'boundaryNeighbours']) {
+      if (v['frame'][key] === undefined || !c.obj(v['frame'][key], `${path}.frame.${key}`)) continue
+      for (const [id, entry] of Object.entries(v['frame'][key])) {
+        const entryPath = `${path}.frame.${key}.${id}`
+        if (key === 'boundaryNeighbours' && id !== 'inputs' && id !== 'outputs') c.fail(entryPath, 'expected inputs or outputs')
         if (!c.obj(entry, entryPath)) continue
         if (entry['before'] !== undefined) checkVec2(c, entry['before'], `${entryPath}.before`)
         checkVec2(c, entry['after'], `${entryPath}.after`)
@@ -735,6 +737,8 @@ function checkGraphView(c: ShapeChecker, v: unknown, path: string): void {
       }
       if (!c.obj(b, p)) continue
       checkVec2(c, b['position'], `${p}.position`)
+      if (b['width'] !== undefined && c.num(b['width'], `${p}.width`) && b['width'] <= 0)
+        c.fail(`${p}.width`, 'expected width > 0')
       c.optExt(b['ext'], `${p}.ext`)
     }
   }

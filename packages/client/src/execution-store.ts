@@ -12,6 +12,7 @@
 import {
   createSignal,
   diag,
+  documentIdentityOf,
   executionKey,
   isControlEvent,
   parseOccurrenceKey,
@@ -646,8 +647,19 @@ export class ExecutionStore {
       case 'regionIteration': {
         const region = state.regions[event.runtimeNodeId]
         if (region === undefined) return
+        const prefix = `${event.runtimeNodeId}[${event.iteration}]/`
+        const nodes = event.state !== 'cancelled' ? state.nodes
+          : Object.fromEntries(Object.entries(state.nodes).map(([id, node]) => [id,
+            id.startsWith(prefix) && node.state === 'running' ? { ...node, state: 'skipped' as const } : node,
+          ]))
+        const progressReports = event.state !== 'cancelled' ? state.progressReports
+          : Object.fromEntries(Object.entries(state.progressReports ?? {}).map(([id, report]) => [id,
+            id.startsWith(prefix) && report.endedAt === undefined ? { ...report, endedAt: event.timestamp } : report,
+          ]))
         this.put({
           ...state,
+          nodes,
+          ...(progressReports === undefined ? {} : { progressReports }),
           ...(event.state !== 'completed' ? {} : { roundFinishedAt: {
             ...state.roundFinishedAt,
             [`${event.runtimeNodeId}[${event.iteration}]`]: event.timestamp,
@@ -886,8 +898,8 @@ export class ExecutionStore {
       }
       case 'error': {
         if (this.isAuthoritativeTerminal(state)) return
-        const occKey = event.runtimeNodeId
-          ? state.artifact?.provenance.toSource[event.runtimeNodeId]
+        const occurrence = event.runtimeNodeId
+          ? documentIdentityOf(event.runtimeNodeId, state.artifact?.provenance.toSource)?.occurrence
           : undefined
         const nodes: Record<string, NodeProgress> = event.runtimeNodeId
           ? {
@@ -902,7 +914,7 @@ export class ExecutionStore {
           runtime: event.detail,
           anchor: {
             execution: event.execution,
-            ...(occKey ? { occurrence: parseOccurrenceKey(occKey) } : {}),
+            ...(occurrence === undefined ? {} : { occurrence }),
           },
           ...(event.runtimeNodeId ? { data: { runtimeId: event.runtimeNodeId } } : {}),
         })

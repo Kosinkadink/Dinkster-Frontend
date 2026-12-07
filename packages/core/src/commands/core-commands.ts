@@ -22,7 +22,7 @@ import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
-import { allRowsOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
+import { allRowsOf, canonicalTypeIdOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
@@ -30,7 +30,7 @@ import { groupAllocationFloor } from '../group-alloc.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
-import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
+import { buildRerouteIndex, rerouteBoundaryInput, rerouteDriverOf, traceEndpointAll, wouldCreateRerouteCycle, wouldCreateTapCycle } from '../reroute.js'
 import { createTransactionBuilder, executeCommand, type CommandDefinition, type CommandExecutionContext, type TransactionBuilder } from './contract.js'
 import { BOUNDARY_COMMANDS } from './boundary-commands.js'
 import { SUBGRAPH_COMMANDS } from './subgraph-commands.js'
@@ -57,9 +57,10 @@ import {
 } from './command-support.js'
 import { boundaryItems, listCountAnswerKey, mapBoundaryItems, withBoundaryItems, type BoundaryBinding } from '../format/document.js'
 import { documentNodeResolver, documentPrimitiveResolver } from '../compile/compile.js'
-import { solveOccurrenceTypes } from '../compile/occurrence-solve.js'
+import { occurrenceTypeSolver, solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import { primitiveOf } from '../primitive.js'
 import { solveGraphTypes } from '../schema/solve.js'
+import { typesCompatible } from '../schema/type-relations.js'
 
 // Finite only (CO2): NaN/Infinity are not JSON and would poison geometry.
 const isVec2 = (v: Json | undefined): v is JsonObject & { x: number; y: number } =>
@@ -396,6 +397,33 @@ const regionSetPortRole: CommandDefinition = {
       }
     }
     tx.set(['graphs', graphId, 'nodes', nodeId, 'region'], next as Json)
+    if (region.kind === 'repeat' && (params.role === 'element' || params.role === 'broadcast')) {
+      const resolve = schemaResolverForCommand(tx.current, context)
+      if (resolve !== undefined) {
+        const instancePath = Array.isArray(params.instancePath)
+          ? params.instancePath.filter((id): id is string => typeof id === 'string').map(asNodeId) : []
+        const solved = occurrenceTypeSolver(tx.current, resolve).solve(graphId, instancePath)
+        const node = tx.current.graphs[graphId]!.nodes[nodeId]!
+        const schema = documentNodeResolver(tx.current, resolve)(graphId, node, instancePath)
+        const slot = schema === undefined ? undefined : allRowsOf(schema.body).find((row) => row.kind === 'typeChoice' && row.id === params.portId)
+        if (solved !== undefined && slot?.kind === 'typeChoice' && slot.variants !== undefined) {
+          const incoming = traceEndpointAll(solved.graph, { node: asNodeId(nodeId), tap: asPortId(params.portId) }, buildRerouteIndex(solved.graph)).flatMap((trace) => {
+            const type = trace.kind === 'output' ? solved.result.portTypeOf(trace.ref.node, 'output', trace.ref.port)
+              : trace.kind === 'tapValue' && (trace.node !== nodeId || trace.input !== params.portId)
+                ? solved.result.portTypeOf(trace.node, 'input', trace.input) : undefined
+            return type === undefined ? [] : [type]
+          })
+          incoming.push(...solved.projectedInputs.filter((input) => input.to.node === nodeId && input.to.port === params.portId).map((input) => input.type))
+          if (incoming.length > 0 && incoming.every((type) => {
+            const id = canonicalTypeIdOf(type)
+            return id !== undefined && !id.includes('*')
+          })) {
+            const matches = slot.variants.filter((variant) => incoming.every((type) => typesCompatible(type, variant.type)))
+            if (matches.length === 1) tx.set(['graphs', graphId, 'nodes', nodeId, 'dynamic', params.portId, 'selected'], matches[0]!.key)
+          }
+        }
+      }
+    }
     if (region.kind === 'repeat' && params.role === 'broadcast' && region.elementPorts?.includes(params.portId)) {
       const resolve = schemaResolverForCommand(tx.current, context)
       if (resolve !== undefined) {
@@ -818,12 +846,14 @@ const graphDeleteItems: CommandDefinition = {
 // ---------------------------------------------------------------------------
 
 /** A deliberate move takes precedence over restoration when an open frame closes. */
-function keepMovedNeighbour(tx: TransactionBuilder, graphId: string, nodeId: string, position: { x: number; y: number }): void {
-  const current = tx.current.view.graphs[graphId]?.nodes[nodeId]?.position
+function keepMovedNeighbour(tx: TransactionBuilder, graphId: string, nodeId: string, position: { x: number; y: number }, boundary = false): void {
+  const current = boundary ? tx.current.view.graphs[graphId]?.boundary?.[nodeId as 'inputs' | 'outputs']?.position
+    : tx.current.view.graphs[graphId]?.nodes[nodeId]?.position
   if (current?.x === position.x && current.y === position.y) return
+  const key = boundary ? 'boundaryNeighbours' : 'neighbours'
   for (const [frameId, view] of Object.entries(tx.current.view.graphs[graphId]?.nodes ?? {})) {
-    if (view.frame?.neighbours?.[nodeId] !== undefined)
-      tx.remove(['view', 'graphs', graphId, 'nodes', frameId, 'frame', 'neighbours', nodeId])
+    if ((view.frame?.[key] as Readonly<Record<string, unknown>> | undefined)?.[nodeId] !== undefined)
+      tx.remove(['view', 'graphs', graphId, 'nodes', frameId, 'frame', key, nodeId])
   }
 }
 
@@ -948,6 +978,7 @@ const selectionMove: CommandDefinition = {
     }
     if (params.boundary !== undefined) {
       const entries = Object.entries(params.boundary as Record<string, { x: number; y: number }>)
+      for (const [side, pos] of entries) keepMovedNeighbour(tx, graphId, side, pos, true)
       if (!tx.current.view.graphs[graphId]?.boundary) {
         tx.set(['view', 'graphs', graphId, 'boundary'], Object.fromEntries(
           entries.map(([side, pos]) => [side, { position: { x: pos.x, y: pos.y } }]),
@@ -2010,6 +2041,7 @@ const viewSetAllNetsDisplay: CommandDefinition = {
 
 const viewSetSubgraphFrame: CommandDefinition = {
   id: 'view.setSubgraphFrame',
+  history: 'omit',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.graphId !== 'string' || typeof params.nodeId !== 'string' || typeof params.open !== 'boolean')
       return [err('params.invalid', 'view.setSubgraphFrame: expected graphId, nodeId and open')]
@@ -2021,16 +2053,35 @@ const viewSetSubgraphFrame: CommandDefinition = {
       Object.entries(params.neighbours).some(([id, position]) => id === params.nodeId ||
         !doc.graphs[params.graphId as string]?.nodes[id] || !isVec2(position))))
       return [err('params.invalid', 'view.setSubgraphFrame: neighbours must be node positions while opening')]
-    if ((view?.frame?.open === true) === params.open && params.neighbours === undefined) return []
+    if (params.boundaryNeighbours !== undefined && (!params.open || !isObj(params.boundaryNeighbours) ||
+      !doc.graphs[params.graphId]?.boundary || Object.entries(params.boundaryNeighbours).some(([side, position]) =>
+        (side !== 'inputs' && side !== 'outputs') || !isVec2(position))))
+      return [err('params.invalid', 'view.setSubgraphFrame: boundaryNeighbours must be panel positions while opening')]
+    if ((view?.frame?.open === true) === params.open && params.neighbours === undefined && params.boundaryNeighbours === undefined) return []
     ensureViewGraph(tx, params.graphId)
-    const { neighbours: previous, ...frame } = view?.frame ?? {}
-    const neighbours: Record<string, Json> = {}
+    const { neighbours: previous, boundaryNeighbours: previousBoundary, ...frame } = view?.frame ?? {}
+    const neighbours: Record<string, Json> = params.open ? { ...previous } : {}
+    const boundaryNeighbours: Record<string, Json> = params.open ? { ...previousBoundary } : {}
     if (params.open) {
-      for (const [id, position] of Object.entries(params.neighbours ?? {})) {
+      for (const [id, position] of Object.entries(params.neighbours as Record<string, { x: number; y: number }> ?? {})) {
         const current = tx.current.view.graphs[params.graphId]?.nodes[id]
-        neighbours[id] = { ...(current?.position === undefined ? {} : { before: { ...current.position } }), after: position }
+        const original = previous?.[id]?.before ?? (previous?.[id] === undefined ? current?.position : undefined)
+        // Further openings keep the original placement, not an intermediate displacement.
+        if (original !== undefined && original.x === position.x && original.y === position.y) delete neighbours[id]
+        else neighbours[id] = { ...(original === undefined ? {} : { before: { ...original } }), after: position }
         if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', id], { position })
         else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], position)
+      }
+      for (const [side, position] of Object.entries(params.boundaryNeighbours as Record<string, { x: number; y: number }> ?? {})) {
+        const boundary = tx.current.view.graphs[params.graphId]?.boundary
+        const current = boundary?.[side as 'inputs' | 'outputs']
+        const old = previousBoundary?.[side as 'inputs' | 'outputs']
+        const original = old?.before ?? (old === undefined ? current?.position : undefined)
+        if (original !== undefined && original.x === position.x && original.y === position.y) delete boundaryNeighbours[side]
+        else boundaryNeighbours[side] = { ...(original === undefined ? {} : { before: { ...original } }), after: position }
+        if (boundary === undefined) tx.set(['view', 'graphs', params.graphId, 'boundary'], { [side]: { position } })
+        else if (current === undefined) tx.set(['view', 'graphs', params.graphId, 'boundary', side], { position })
+        else tx.set(['view', 'graphs', params.graphId, 'boundary', side, 'position'], position)
       }
     } else {
       for (const [id, displaced] of Object.entries(previous ?? {})) {
@@ -2040,8 +2091,15 @@ const viewSetSubgraphFrame: CommandDefinition = {
         if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'nodes', id, 'position'])
         else tx.set(['view', 'graphs', params.graphId, 'nodes', id, 'position'], displaced.before)
       }
+      for (const [side, displaced] of Object.entries(previousBoundary ?? {})) {
+        const current = tx.current.view.graphs[params.graphId]?.boundary?.[side as 'inputs' | 'outputs']
+        if (current?.position?.x !== displaced.after.x || current.position.y !== displaced.after.y) continue
+        if (displaced.before === undefined) tx.remove(['view', 'graphs', params.graphId, 'boundary', side])
+        else tx.set(['view', 'graphs', params.graphId, 'boundary', side, 'position'], displaced.before)
+      }
     }
-    const next = { ...frame, open: params.open, ...(Object.keys(neighbours).length === 0 ? {} : { neighbours }) }
+    const next = { ...frame, open: params.open, ...(Object.keys(neighbours).length === 0 ? {} : { neighbours }),
+      ...(Object.keys(boundaryNeighbours).length === 0 ? {} : { boundaryNeighbours }) }
     if (view === undefined) tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId], { frame: next })
     else tx.set(['view', 'graphs', params.graphId, 'nodes', params.nodeId, 'frame'], next)
     return []
@@ -2424,6 +2482,7 @@ const viewMoveBoundaryNode: CommandDefinition = {
     const graphId = params.graphId as string
     ensureViewGraph(tx, graphId)
     const position = { x: params.position.x, y: params.position.y }
+    keepMovedNeighbour(tx, graphId, params.side, position, true)
     if (tx.current.view.graphs[graphId]?.boundary?.[params.side]) {
       tx.set(['view', 'graphs', graphId, 'boundary', params.side, 'position'], position)
     } else if (tx.current.view.graphs[graphId]?.boundary) {
@@ -2741,6 +2800,7 @@ const viewMoveGroup: CommandDefinition = {
       for (const [side, pos] of Object.entries(params.boundary)) {
         if ((side !== 'inputs' && side !== 'outputs') || !isVec2(pos))
           return [err('params.invalid', 'view.moveGroup: boundary positions must be inputs/outputs {x,y}')]
+        keepMovedNeighbour(tx, graphId, side, pos, true)
         tx.set(['view', 'graphs', graphId, 'boundary', side, 'position'], { x: pos.x, y: pos.y })
       }
     }
@@ -3261,9 +3321,10 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
 // in a log is always a flat, bounded list of primitive commands.
 // ---------------------------------------------------------------------------
 
-function batchCommand(registry: ReadonlyMap<string, CommandDefinition>): CommandDefinition {
+function batchCommand(registry: ReadonlyMap<string, CommandDefinition>, navigation = false): CommandDefinition {
   return {
-    id: 'batch',
+    id: navigation ? 'view.navigate' : 'batch',
+    ...(navigation ? { history: 'omit' as const } : {}),
     prepareForSharedReplay(doc, params, context, actor) {
       if (!isObj(params) || !Array.isArray(params.invocations)) return undefined
       const tx = createTransactionBuilder(doc, actor)
@@ -3275,12 +3336,14 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>): Command
             diagnostics: [err('params.invalid', 'batch: each invocation must be {command, params}')],
           }
         }
-        if (invocation.command === 'batch') {
+        if (invocation.command === 'batch' || invocation.command === 'view.navigate') {
           return {
             ok: false,
             diagnostics: [err('batch.nested', 'batch: nested batches are not allowed')],
           }
         }
+        if (navigation && !['view.setSubgraphFrame', 'node.move', 'view.moveBoundaryNode'].includes(invocation.command))
+          return { ok: false, diagnostics: [err('params.invalid', 'view.navigate: expected frame navigation geometry')] }
         const definition = registry.get(invocation.command)
         if (definition === undefined) {
           return {
@@ -3317,7 +3380,9 @@ function batchCommand(registry: ReadonlyMap<string, CommandDefinition>): Command
       for (const inv of params.invocations) {
         if (!isObj(inv) || typeof inv.command !== 'string')
           return [err('params.invalid', 'batch: each invocation must be {command, params}')]
-        if (inv.command === 'batch') return [err('batch.nested', 'batch: nested batches are not allowed')]
+        if (inv.command === 'batch' || inv.command === 'view.navigate') return [err('batch.nested', 'batch: nested batches are not allowed')]
+        if (navigation && !['view.setSubgraphFrame', 'node.move', 'view.moveBoundaryNode'].includes(inv.command))
+          return [err('params.invalid', 'view.navigate: expected frame navigation geometry')]
         const def = registry.get(inv.command)
         if (!def) return [err('command.unknown', `batch: unknown command '${inv.command}'`)]
         // Later sub-commands must see earlier writes: run against the
@@ -3357,5 +3422,6 @@ export function coreCommandRegistry(
     map.set(cmd.id, cmd)
   }
   map.set('batch', batchCommand(map))
+  map.set('view.navigate', batchCommand(map, true))
   return map
 }

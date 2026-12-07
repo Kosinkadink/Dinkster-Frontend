@@ -116,8 +116,8 @@ test('real video frame stepping follows playback and seeking and synchronizes th
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'trimmed-video-frame-stepping', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Trimmed video', nodes: {
         source: { id: 'source', type: 'dinkster.video.load_video', values: { file: asset } },
-        video: { id: 'video', type: 'dinkster.video.video_trim', values: { trim: { trim: { start_time: 0.15, duration: 0.5 } } } },
-      }, links: { l0: { id: 'l0', from: { node: 'source', port: 'VIDEO' }, to: { node: 'video', port: 'video' } } },
+        video: { id: 'video', type: 'dinkster.video.trim_video', values: { 'unit.start_time': 0.15, 'unit.duration': 0.5 }, dynamic: { unit: { selected: 'time' } } },
+      }, links: { l0: { id: 'l0', from: { node: 'source', port: 'video' }, to: { node: 'video', port: 'video' } } },
       nets: {}, reroutes: {}, nextOrdinal: 3 } },
       view: { graphs: { g0: { nodes: { video: {
         position: { x: 80, y: 80 }, size: { width: 640, height: 440 },
