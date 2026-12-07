@@ -259,7 +259,7 @@ describe('authored workflows on a native backend', () => {
       }] }],
     }, {
       ...tall, type: 'Final', emitsPreviews: false,
-      body: [{ kind: 'input', id: 'mask', type: { kind: 'concrete', name: 'MASK' } }],
+      body: [{ kind: 'input', id: 'mask', optional: true, type: { kind: 'concrete', name: 'MASK' } }],
       replacements: [{ from: 'Intermediate', cases: [{
         to: 'Final', nodes: { next: { type: 'TallHelper' } },
       }] }],
