@@ -6931,6 +6931,9 @@ export class AppState {
         this.reportProblems(GLOBAL_PROBLEMS_OWNER, result.diagnostics)
         if (invocation === undefined) return
         const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+        if (this.settings.get<boolean>('execution.reviewUpgrades')) return
+        if (this.extraRulesVersion !== rulesVersion) return { ok: false,
+          diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
         const outcome = prepared.ok ? prepared.commit() : prepared
         return this.acceptPendingRedoBranch(tab, invocation, outcome)
       }

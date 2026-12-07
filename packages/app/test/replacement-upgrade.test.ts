@@ -1238,16 +1238,34 @@ describe('native open-time replacement', () => {
     expect(sharedTab.store.doc.graphs.g1!.nodes.inner!.values.amount).toBe(29)
   })
 
-  it('rechecks upgrades after background planning without overwriting intervening edits or review settings', async () => {
+  it.each(['planning', 'preparation'] as const)('rechecks upgrades after background %s without overwriting intervening authority', async (boundary) => {
     loadSchemas(app)
-    for (const change of ['document', 'registry', 'review'] as const) {
+    for (const change of ['document', 'registry', 'rules', 'review'] as const) {
+      if (change === 'rules') {
+        const backend = app.backends.get()[0]!
+        backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+          Current: { ...(payload.nodes as Record<string, JsonObject>).Current!, replacements: [] },
+        } }))
+        expect(app.registerReplacementRule('core', { from: 'Previous', cases: [{
+          to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } },
+        }] })).toEqual([])
+      }
       let resume!: () => void
       let started!: () => void
       const gate = new Promise<void>((resolve) => { resume = resolve })
       const planning = new Promise<void>((resolve) => { started = resolve })
       const original = WorkflowViewWorker.prototype.snapshot
       let held = false
-      const spy = vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, key, input, signature, read) {
+      const prepare = app.prepareEditInBackground.bind(app)
+      const spy = boundary === 'preparation' ? vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+        const result = await prepare(...args)
+        if (!held && (args[1].command === 'node.replace' || args[1].command === 'batch')) {
+          held = true
+          started()
+          await gate
+        }
+        return result
+      }) : vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, key, input, signature, read) {
         const result = original.call(this, key, input, signature, read)
         if (held || !('extraRules' in input)) return result
         held = true
@@ -1266,6 +1284,9 @@ describe('native open-time replacement', () => {
           to: 'Current', inputs: { amount: { kind: 'constant', value: 83 } },
         }] }] } },
       }))
+      if (change === 'rules') expect(app.registerReplacementRule('pack', { from: 'Previous', cases: [{
+        to: 'Current', inputs: { amount: { kind: 'constant', value: 83 } },
+      }] })).toEqual([])
       if (change === 'review') app.settings.set('execution.reviewUpgrades', true)
       resume()
       await opened
