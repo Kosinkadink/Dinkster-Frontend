@@ -2219,13 +2219,22 @@ function planReplacementForCase(
   })
   const hasTargetChoiceState = dynamicStatesHaveSelection(dynamic) ||
     [...helperDynamic.values()].some(dynamicStatesHaveSelection)
+  const schemaHashes = new Map<NodeSchema, string>()
+  const schemaHash = (schema: NodeSchema): string => {
+    let hash = schemaHashes.get(schema)
+    if (hash === undefined) {
+      hash = fnv1a64(canonicalJson(schema))
+      schemaHashes.set(schema, hash)
+    }
+    return hash
+  }
   const targetSchemaGuards = [
     ...(dynamicStatesHaveSelection(dynamic)
-      ? [{ nodeId, type: target.type, schemaHash: fnv1a64(canonicalJson(target)) }]
+      ? [{ nodeId, type: target.type, schemaHash: schemaHash(target) }]
       : []),
     ...[...helperTargets.entries()].flatMap(([localId, helper]) =>
       dynamicStatesHaveSelection(helperDynamic.get(localId)!)
-        ? [{ nodeId: helper.nodeId, type: helper.type, schemaHash: fnv1a64(canonicalJson(helper.schema)) }]
+        ? [{ nodeId: helper.nodeId, type: helper.type, schemaHash: schemaHash(helper.schema) }]
         : []),
   ]
 
