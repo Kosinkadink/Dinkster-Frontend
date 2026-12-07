@@ -197,10 +197,11 @@ test('a node wired after the run renders its producer\'s output before ever exec
 
   // Wire grad.image -> invert.image with a real pin drag.
   await drag(page, await pinPoint(page, 'grad', 'image'), await pinPoint(page, invId, 'image'))
-  const doc = await activeDoc(page)
-  const linked = Object.values(doc.graphs['g0']!.links).some((l) =>
-    'node' in l.to && l.to.node === invId && l.to.port === 'image')
-  expect(linked).toBe(true)
+  await expect.poll(async () => {
+    const doc = await activeDoc(page)
+    return Object.values(doc.graphs['g0']!.links).some((l) =>
+      'node' in l.to && l.to.node === invId && l.to.port === 'image')
+  }).toBe(true)
 
   // Producer fallback: the never-ran node shows the producer's recorded
   // output without a second queue (still exactly one execution).
