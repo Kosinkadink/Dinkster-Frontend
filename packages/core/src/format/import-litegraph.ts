@@ -183,6 +183,8 @@ export interface ComfyTranslation {
   readonly source?: string
   readonly pack?: string
   readonly version?: string
+  /** The host records native upgrades after opening the decoded source document. */
+  readonly deferReplacement?: boolean
   readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
@@ -916,6 +918,7 @@ function* importLitegraphSteps(
         }))
         continue
       }
+      if (record.deferReplacement === true) continue
       // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
       if (sources.includes(node.type)) {
         diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`, {
@@ -1076,8 +1079,11 @@ function historicalSourcesOf(
           value: { ...group.value, id: name }, keys: { ...group.keys, prefix: name } })
       }
     }
-    if (rule.migration === undefined && groups.size === 0 &&
-      !rule.cases.some((branch) => Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members'))) continue
+    if (rule.migration === undefined && groups.size === 0 && !rule.cases.some((branch) =>
+      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members') ||
+      Object.entries(branch.inputs ?? {}).some(([id, mapping]) =>
+        (mapping.kind === 'copy' || mapping.kind === 'value') && mapping.input !== id) ||
+      Object.entries(branch.outputs ?? {}).some(([id, source]) => source !== id))) continue
     rules.set(source, rule)
     copiedInputs.set(source, fields)
     copiedGroups.set(source, [...groups.values()])
@@ -1107,9 +1113,11 @@ function historicalSourcesOf(
       const stored = node['widgets_values_named'] ?? node['widgets_values']
       const holdsValues = Array.isArray(stored) ? stored.length > 0 : object(stored) && Object.keys(stored).length > 0
       // An unknown historical input may be a widget, shifting every later
-      // position. Named values do not have that ambiguity.
-      const unknownPositions = Array.isArray(stored) && rule.migration?.historicalInputs.some((id) =>
-        !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)) === true
+      // position. Mapping order does not declare historical widget order.
+      // Named values do not have either ambiguity.
+      const unknownPositions = Array.isArray(stored) && (rule.migration === undefined
+        ? [...(copiedInputs.get(rule.from)?.values() ?? [])].filter((input) => input.widget !== undefined).length > 1
+        : rule.migration.historicalInputs.some((id) => !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)))
       if (holdsValues && (unknownPositions ||
         marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined)))
         unmarked.set(`${graphId}:n${String(node['id'])}`, stored!)

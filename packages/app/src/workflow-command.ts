@@ -1,4 +1,4 @@
-import { defaultTokens, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, defaultTokens, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
@@ -6,7 +6,7 @@ import {
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
-import { frameEditGeometry, commandGeometry } from './command-geometry.js'
+import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
 import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
 
@@ -76,7 +76,30 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   const dispatch = (command: CommandInvocation) => {
     let result = createStore().dispatch(command)
     if (result.ok) {
-      const growth = frameEditGeometry(input.document, result.doc, command, sceneInput)
+      const helpers = new Map<string, Set<string>>()
+      const visit = (edit: CommandInvocation): void => {
+        const params = edit.params as JsonObject | undefined
+        if (edit.command === 'batch' && Array.isArray(params?.invocations))
+          (params.invocations as unknown as CommandInvocation[]).forEach(visit)
+        const plan = params?.plan as JsonObject | undefined
+        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || !Array.isArray(plan.createdNodes)) return
+        const nodes = helpers.get(plan.graphId) ?? new Set<string>()
+        for (const created of plan.createdNodes as JsonObject[]) if (typeof created.nodeId === 'string') nodes.add(created.nodeId)
+        if (nodes.size > 0) helpers.set(plan.graphId, nodes)
+      }
+      visit(command)
+      const growth: CommandInvocation[] = []
+      let placed = result.doc
+      for (const [graphId, nodes] of helpers) {
+        const next = importedHelperGeometry(placed, [{ graphId, nodes: [...nodes] }], buildScene(sceneInput(placed, graphId)))
+        const positions = Object.fromEntries([...nodes].flatMap((id) => {
+          const position = next.view.graphs[graphId]?.nodes[id]?.position
+          return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []
+        }))
+        if (Object.keys(positions).length > 0) growth.push({ command: 'node.move', params: { graphId, positions } })
+        placed = next
+      }
+      growth.push(...frameEditGeometry(input.document, placed, command, sceneInput))
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]

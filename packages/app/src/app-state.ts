@@ -103,7 +103,6 @@ import {
   t,
   importLitegraphAsync,
   type ComfyTranslation,
-  isImportRule,
   isExecutionEvent,
   isIntegerWidgetValue,
   isValueDiagnostic,
@@ -122,6 +121,7 @@ import {
   projectWorkspaceCompileArtifact,
   randomNumericValue,
   registerSchemaRules,
+  isImportRule,
   isSameTypeMigration,
   replacementInvocation,
   scanReplacements,
@@ -10743,7 +10743,7 @@ export class AppState {
       const version = schema.pack === undefined ? undefined : registry.packs?.get(schema.pack)?.version
       return [...(schema.replacements ?? []).filter((rule) => !isSameTypeMigration(rule)),
         ...(schema.importRules ?? [])].map((rule) => ({
-        schema, rule,
+        schema, rule, deferReplacement: !isImportRule(rule),
         ...(schema.pack !== undefined ? { pack: schema.pack } : {}),
         ...(version !== undefined ? { version } : {}),
       }))
@@ -10776,11 +10776,7 @@ export class AppState {
       deadline = performance.now() + 8
     }, json as JsonObject, registry.resolve, undefined, [
       ...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)),
-      // A rule that renames inputs must name the source's inputs, so the saved
-      // node is not read through the target's interface.
-      ...installed.filter(({ rule }) => isImportRule(rule) || rule.sourceBody !== undefined || rule.migration !== undefined || rule.cases.every((branch) =>
-        Object.entries(branch.inputs ?? {}).every(([target, mapping]) =>
-          mapping.kind === 'constant' || mapping.input === target))),
+      ...installed,
     ], registry.schemas.values(), (before, after, graphId, pair) => {
       const original = sceneOf(before, graphId).nodes.filter((node) => node.source === undefined)
       const body = original.filter((node) => pair.nodes.includes(node.id))

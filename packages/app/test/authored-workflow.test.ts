@@ -301,6 +301,13 @@ describe('authored workflows on a native backend', () => {
       expect(helper.x >= other.x + other.layout.width || helper.x + helper.layout.width <= other.x ||
         helper.y >= other.y + other.layout.height || helper.y + helper.layout.height <= other.y).toBe(true)
     }
+    const store = app.activeTab()!.store
+    expect(app.undoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.n1!.type).toBe(chained ? 'ChainedRecipe' : 'OldRecipe')
+    expect(store.doc.graphs.g0!.nodes['n1:tall']).toBeUndefined()
+    expect(store.doc.graphs.g0!.nodes['n1:next']).toBeUndefined()
+    expect(app.redoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc).toEqual(document)
   })
 
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
@@ -331,12 +338,18 @@ describe('authored workflows on a native backend', () => {
     const tab = app.activeTab()!
     const graph = tab.store.doc.graphs.g0!
     expect(graph.nodes.n1).toMatchObject({ type, values: { string: 'Specific preserved text' } })
-    expect(graph.nodes.n1!.ext!['importer.comfyTranslation']).toEqual({ sourceClass: 'StringLength' })
     expect(graph.nodes.n2!.ext!['importer.rawWidgetValues']).toEqual([17, 'retain raw'])
     expect(Object.values(graph.links).map(({ from, to }) => [from, to])).toEqual([
       [{ node: 'n1', port: 'length' }, { node: 'n2', port: 'value' }],
     ])
     expect(resolveImportedNodePacks(tab.store.doc, backend.registry.get()!.resolve).map(({ status }) => status)).toEqual(['installed', 'unknown'])
+    const normalized = tab.store.doc
+    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['n1'])
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'StringLength', values: { string: 'Specific preserved text' } })
+    expect(tab.store.doc.graphs.g0!.links).toEqual(graph.links)
+    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc).toEqual(normalized)
     expect(tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n2', title: 'Still editable' } }).ok).toBe(true)
   })
 
