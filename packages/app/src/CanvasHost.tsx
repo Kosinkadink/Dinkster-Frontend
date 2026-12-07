@@ -3982,8 +3982,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const from = oldLink?.from.kind === 'port' ? oldLink.from : connectParams['from']
       const producer = endpointPin(from, 'out')
       const target = endpointPin(to, 'in')
-      const slot = target?.pin.dynamicSlot
-      if (!producer || !slot) return invocation
+      let slot = target?.pin.dynamicSlot
+      if (!producer || !target || !slot) return invocation
+      const releasesBinding = invocations.slice(0, connectIndex).some((entry) => {
+        const params = entry['params'] as JsonObject
+        return entry['command'] === 'boundary.unbind' && params['side'] === 'inputs' &&
+          params['graphId'] === connectParams['graphId'] && params['node'] === to['node'] && params['port'] === to['port']
+      })
+      if (releasesBinding) {
+        // The boundary no longer owns the slot after this batch unbinds it.
+        const node = renderer.getScene().nodes.find((node) => node.id === target.nodeId)
+        const origin = node?.elaborated && elabInputsOf(node.elaborated)
+          .find((input) => input.address.port === target.pin.address.port)?.origin
+        if (origin?.kind === 'slot' && origin.variants !== undefined)
+          slot = { construct: origin.construct, variants: origin.variants }
+      }
       let type = frameCrossing(renderer.getScene(),
         { node: producer.nodeId, port: producer.pin.address.port },
         { node: target.nodeId, port: target.pin.address.port },
