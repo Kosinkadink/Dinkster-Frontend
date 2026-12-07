@@ -515,7 +515,8 @@ it('imports historical widget mappings and renamed families without a retained s
   expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
 })
 
-it('imports bounded indexed batches with ordered inputs and final-output fanout', () => {
+it.each([2, 50, 51, 99, 100, 1000].flatMap((count) => [false, true].map((named) => ({ count, named }))))(
+  'imports $count indexed inputs with ordered fanout (named=$named)', ({ count, named }) => {
   const image = { kind: 'concrete', types: ['IMAGE'] }
   const inputIds = Array.from({ length: 1000 }, (_, i) => `image_${i + 1}`)
   const batch = parseDinksterSchema('native.batch', { body: [
@@ -537,7 +538,8 @@ it('imports bounded indexed batches with ordered inputs and final-output fanout'
   const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'image', type: image }] }).schema!
   const sink = parseDinksterSchema('Sink', { body: [{ kind: 'input', id: 'image', type: image }] }).schema!
   const localResolve = (type: string) => [batch, source, sink].find((schema) => schema.type === type)
-  for (const count of [2, 50, 51, 99, 100, 1000]) for (const widgets_values of [[count], { count }]) {
+  const widgets_values = named ? { count } : [count]
+  {
     const imported = importLitegraph({ nodes: [
       ...Array.from({ length: count }, (_, i) => ({ id: i + 1, type: 'Source', outputs: [{ name: 'image' }] })),
       { id: 1001, type: 'IndexedBatch', widgets_values,
