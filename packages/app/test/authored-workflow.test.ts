@@ -301,6 +301,13 @@ describe('authored workflows on a native backend', () => {
       expect(helper.x >= other.x + other.layout.width || helper.x + helper.layout.width <= other.x ||
         helper.y >= other.y + other.layout.height || helper.y + helper.layout.height <= other.y).toBe(true)
     }
+    const store = app.activeTab()!.store
+    expect(app.undoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.n1!.type).toBe(chained ? 'ChainedRecipe' : 'OldRecipe')
+    expect(store.doc.graphs.g0!.nodes['n1:tall']).toBeUndefined()
+    expect(store.doc.graphs.g0!.nodes['n1:next']).toBeUndefined()
+    expect(app.redoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc).toEqual(document)
   })
 
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
