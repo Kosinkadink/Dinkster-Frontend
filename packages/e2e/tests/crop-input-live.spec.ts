@@ -4,6 +4,10 @@ test('entered Crop replacement changes the inner kind and its exported result in
   for (const keepUnusedPins of [false, true]) {
     await page.goto('/?dinksterTheme=dark')
     await waitForWorkspaceReady(page)
+    await page.waitForFunction(() => {
+      const backend = window.__dinksterTest!.app.backends.get()[0]
+      return backend?.schemaState.get().status === 'ready' && backend.workerCatalog.get().status === 'ready'
+    })
     await page.evaluate(async (keepUnusedPins) => {
       const t = window.__dinksterTest!
       const diagnostics = await t.app.openDocument({
