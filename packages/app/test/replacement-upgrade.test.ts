@@ -117,6 +117,28 @@ describe('native open-time replacement', () => {
     resizeApp.dispose()
   })
 
+  it('keeps historical defaults and loss details when opening a deferred legacy replacement', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Current: {
+        body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 8, widget: { type: 'INT' } }],
+        replacements: [{ from: 'Previous', sourceBody: [
+          { kind: 'input', id: 'oldAmount', type: { kind: 'concrete', types: ['INT'] }, default: 6, widget: { type: 'INT' } },
+        ], cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } },
+          warning: 'The timing window is not preserved.' }] }],
+      },
+    } }))
+    expect(await app.openDocument({ nodes: [
+      { id: 1, type: 'Previous' },
+      { id: 2, type: 'Previous', widgets_values: { oldAmount: 29 } },
+    ], links: [] }, 'Historical defaults')).toEqual([])
+    const tab = app.activeTab()!
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.values.amount)).toEqual([6, 29])
+    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.details)).toEqual([
+      ['The timing window is not preserved.'], ['The timing window is not preserved.'],
+    ])
+  })
+
   it.each([false, true])('applies lossy plans together with schemas initially available=%s', async (available) => {
     expect(app.registry.get()).toBeUndefined()
     if (available) loadSchemas(app)

@@ -6931,7 +6931,10 @@ export class AppState {
             row: row?.spec.displayName ?? port,
           }))
         }
-        for (const { plan } of item.hops) {
+        for (const { plan, diagnostics } of item.hops) {
+          for (const entry of diagnostics) {
+            if (entry.code === 'replace.case.warning') details.add(entry.message)
+          }
           for (const id of plan.dropLinks) {
             const link = graph.links[id]
             if (link === undefined) continue

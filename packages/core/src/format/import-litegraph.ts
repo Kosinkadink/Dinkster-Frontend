@@ -918,6 +918,13 @@ function* importLitegraphSteps(
         }))
         continue
       }
+      const sourceSchema = record.rule.sourceBody === undefined ? undefined : resolveForImport(node.type)
+      if (sourceSchema !== undefined) {
+        // Missing historical widgets use their source defaults, not the replacement's defaults.
+        const tx = createTransactionBuilder(document)
+        tx.set(['graphs', graphId, 'nodes', nodeId, 'values'], { ...defaultValuesOf(sourceSchema), ...node.values } as JsonObject)
+        document = tx.result().doc
+      }
       if (record.deferReplacement === true) continue
       // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
       if (sources.includes(node.type)) {
@@ -925,13 +932,6 @@ function* importLitegraphSteps(
           refs: [{ graphId, nodeId }], data: { nodeName: node.title ?? record.schema.displayName },
         }))
         continue
-      }
-      const sourceSchema = record.rule.sourceBody === undefined ? undefined : resolveForImport(node.type)
-      if (sourceSchema !== undefined) {
-        // Missing historical widgets use their source defaults, not the replacement's defaults.
-        const tx = createTransactionBuilder(document)
-        tx.set(['graphs', graphId, 'nodes', nodeId, 'values'], { ...defaultValuesOf(sourceSchema), ...node.values } as JsonObject)
-        document = tx.result().doc
       }
       const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
       const planned = planReplacement(document, graphId, node.id, rule, resolveForImport, available)
