@@ -327,14 +327,23 @@ function routeCommandForScene(
     })
     return { command, params: { ...params, invocations } }
   }
-  if (command === 'boundary.unbind' && params.keepItem === true && params.pinHeight === undefined) {
+  if (command === 'boundary.unbind' && (params.keepItem === true || params.keepInput === true)) {
     const links = scene.links.filter((link) => link.boundary && !link.hidden &&
       (link.source?.graphId ?? scene.graphId) === params.graphId &&
       (params.side === 'outputs'
         ? (link.to.kind === 'boundary' ? link.to.item : link.to.kind === 'port' ? link.to.port : undefined) === params.itemId
         : (link.from.kind === 'boundary' ? link.from.item : link.from.kind === 'port' ? link.from.port : undefined) === params.itemId))
+    // Capture the occurrence's input type before unbinding changes its constraints.
+    const type = params.side === 'inputs' ? links[0]?.fromType : undefined
+    const panel = params.graphId === scene.graphId ? scene.boundaryNodes.find((node) => node.side === params.side)
+      : scene.nodes.find((node) => node.id === links[0]?.source?.frameId)
+    const name = panel?.layout.pins.find((pin) => pin.portId === params.itemId)?.label
     if (links.length > 0) return { ...invocation, params: { ...params,
-      pinHeight: Math.min(...links.map((link) => (params.side === 'outputs' ? link.y1 : link.y2) - (link.source?.offsetY ?? 0))),
+      ...(params.retainType !== undefined || type === undefined ? {} : { retainType: type as unknown as Json,
+        ...(params.retainName !== undefined || name === undefined ? {} : { retainName: name }),
+      }),
+      ...(params.pinHeight === undefined ? { pinHeight: Math.min(...links.map((link) =>
+        (params.side === 'outputs' ? link.y1 : link.y2) - (link.source?.offsetY ?? 0))) } : {}),
     } }
   }
   if (params.graphId !== scene.graphId) return invocation
