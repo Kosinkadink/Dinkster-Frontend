@@ -94,7 +94,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         const next = importedHelperGeometry(placed, [{ graphId, nodes: [...nodes] }], buildScene(sceneInput(placed, graphId)))
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
-          return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, position]] : []
+          return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []
         }))
         if (Object.keys(positions).length > 0) growth.push({ command: 'node.move', params: { graphId, positions } })
         placed = next
