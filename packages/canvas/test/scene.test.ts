@@ -2181,6 +2181,13 @@ describe('buildScene', () => {
     expect(reset.find((pin) => pin.portId === 'in')?.type).toEqual(variable)
     expect(reset.find((pin) => pin.portId === 'out')?.type).toEqual(variable)
     expectType(occurrencePins('second', detached), 'LATENT')
+    const open: WorkflowDocument = { ...detached, view: { graphs: { root: { nodes: {
+      first: { position: { x: 100, y: 100 }, frame: { open: true } },
+    } } } } }
+    const framePins = buildScene({ document: open, graphId: open.root, resolve: documentResolver(open, schema),
+      tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === 'first')!.layout.pins
+    expect(framePins.find((pin) => pin.portId === 'input')?.type).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    expect(framePins.find((pin) => pin.portId === 'output')?.type.kind).toBe('variable')
   })
 
   it('keeps independent member and inner-node types through renamed boundaries and history', () => {
