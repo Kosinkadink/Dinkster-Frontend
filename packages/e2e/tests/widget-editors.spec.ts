@@ -909,7 +909,7 @@ catalogTest('socketless native color keeps its editor and neighboring input sock
   await expect(field).toHaveValue('#abcdef')
   await field.fill('#123456')
   await field.press('Enter')
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values['padding.color'])).toBe('#123456')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values['padding.color'])).toBe('#123456')
   await page.setViewportSize({ width: 600, height: 700 })
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
   const narrow = await nodeRowPoint(page, 'n1', 'padding.color')
