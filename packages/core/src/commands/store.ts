@@ -559,7 +559,8 @@ export class DocumentStore implements DocumentStoreContract {
       // its minimum members, in the same undo step.
       const resolve = context.kind === 'initial' && !hasErrors(commandDiags) ? context.schemaResolverFor?.(tx.current) : undefined
       if (resolve !== undefined) {
-        storeStartState(tx, resolve, nodesChangedBy(tx.current, tx.forward))
+        // History restores recorded values, including an absent default.
+        if (!def.replaysHistory) storeStartState(tx, resolve, nodesChangedBy(tx.current, tx.forward))
         if (!def.replaysHistory && tx.forward.some((op) =>
           op.path[0] === 'graphs' || op.path[0] === 'occurrenceTopologies' || op.path[0] === 'occurrenceListCounts')) {
           storeKnownListCounts(tx, resolve)
