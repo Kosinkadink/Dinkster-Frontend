@@ -3590,7 +3590,7 @@ export class InteractionController {
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       boundarySource: { side, ...(item !== undefined ? { item } : {}) },
       ...(boundaryPrev !== undefined ? { boundaryPrev } : {}),
-      dropTargets: this.innerPinTargets(scene, hit.type, seeking, true),
+      dropTargets: this.innerPinTargets(scene, hit.type, seeking, true, true),
       moved: false,
     }
   }
@@ -3649,15 +3649,20 @@ export class InteractionController {
    * Node pins of `direction` compatible with `type`. Input boundaries land on
    * real inputs; output boundaries may also land on widget-output taps.
    */
-  private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes = false): Set<string> {
+  private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes = false, freshConnect = false): Set<string> {
     const keys = new Set<string>()
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
         if (pin.direction !== direction) continue
-        const ok = direction === 'in'
+        let ok = direction === 'in'
           ? pin.dynamicSlot === undefined ? linkTypesCompatible(scene, type, pin.type, pin.acceptsList)
             : pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, type, variant.type))
           : linkTypesCompatible(scene, pin.type, type)
+        if (!ok && freshConnect && direction === 'in' && pin.matchVariable !== undefined) {
+          const replacement = replacementInputType(node, pin.portId,
+            this.enteredInputBinding(scene, node.id, pin.portId) !== undefined)
+          ok = replacement !== undefined && linkTypesCompatible(scene, type, replacement, pin.acceptsList)
+        }
         if (ok) keys.add(dropTargetKey(node.id, pin.portId, pin.direction, pin.widgetTap === true))
       }
     }

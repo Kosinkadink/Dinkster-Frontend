@@ -3710,6 +3710,79 @@ it('replaces an entered Inputs binding in one undo while keeping other targets a
   harness.controller.dispose()
 })
 
+it('retypes an occupied entered Inputs route through a bend and restores it with one undo', () => {
+  const image = { kind: 'concrete', name: 'IMAGE' } as const
+  const latent = { kind: 'concrete', name: 'LATENT' } as const
+  const variable = { kind: 'variable', templateId: 'T' } as const
+  const schemas: Record<string, NodeSchema> = {
+    Source: { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'image', type: image }, { kind: 'output', id: 'latent', type: latent }] },
+    Gate: { type: 'Gate', displayName: 'Gate', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: variable, optional: false },
+        { kind: 'input', id: 'condition', type: { kind: 'concrete', name: 'BOOLEAN' }, optional: true },
+        { kind: 'output', id: 'value', type: variable }] },
+  }
+  const resolve = (type: string) => schemas[type]
+  for (const keepUnusedPins of [false, true]) {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'typed-input-swap', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        source: { id: 'source', type: 'Source', values: {} }, box: { id: 'box', type: '#sub', values: {} },
+      }, links: {
+        image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'box', port: 'image' } },
+        latent: { id: 'latent', from: { node: 'source', port: 'latent' }, to: { node: 'box', port: 'latent' } },
+      }, nets: {}, reroutes: {} },
+      sub: { id: 'sub', name: 'Tools', nextOrdinal: 1, keepUnusedPins, nodes: {
+        first: { id: 'first', type: 'Gate', values: {} }, second: { id: 'second', type: 'Gate', values: {} },
+      }, links: {
+        lead: { id: 'lead', from: { node: 'first', port: 'value' }, to: { reroute: 'bend' } },
+        tail: { id: 'tail', from: { reroute: 'bend' }, to: { node: 'second', port: 'value' } },
+      }, nets: {}, reroutes: { bend: { id: 'bend' } }, boundary: { body: [
+        { kind: 'input', id: 'image', binds: { kind: 'port', node: 'first', port: 'value' } },
+        { kind: 'input', id: 'latent', binds: { kind: 'unbound', type: latent } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'second', port: 'value' } },
+      ] } },
+    }, view: { graphs: { sub: { nodes: { first: { position: { x: 400, y: 100 } }, second: { position: { x: 900, y: 100 } } },
+      reroutes: { bend: { position: { x: 800, y: 150 } } } } } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: 'sub', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } })
+    const scene = sceneOf()
+    const refusals: string[] = []
+    const harness = interactionHarness(scene, {
+      dispatch: (invocation) => store.dispatch(commandForScene(sceneOf(), invocation, store.doc)),
+      onLinkDropRefused: (code) => { refusals.push(code) },
+    })
+    const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    const from = panel.layout.pins.find((pin) => pin.portId === 'latent')!
+    const target = scene.nodes.find((node) => node.id === 'first')!
+    const drag = (port: string) => {
+      const to = target.layout.pins.find((pin) => pin.portId === port && pin.direction === 'in')!
+      harness.fire('pointerdown', panel.x + panel.layout.width, panel.y + from.y)
+      harness.fire('pointermove', target.x, target.y + to.y)
+      harness.fire('pointerup', target.x, target.y + to.y)
+    }
+    drag('condition')
+    expect(refusals).toEqual(['wire.typeRefused'])
+    expect(store.doc).toEqual(document)
+    drag('value')
+    const items = boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')
+    expect(items.find((item) => item.id === 'latent')!.binds).toEqual({ kind: 'port', node: 'first', port: 'value' })
+    expect(items.some((item) => item.id === 'image')).toBe(keepUnusedPins)
+    expect(store.doc.graphs.root!.links.image !== undefined).toBe(keepUnusedPins)
+    const after = sceneOf()
+    for (const node of after.nodes) for (const pin of node.layout.pins.filter((pin) => pin.portId === 'value')) expect(pin.type).toEqual(latent)
+    expect(after.reroutes[0]!.typeName).toBe('LATENT')
+    expect(after.boundaryNodes.find((node) => node.side === 'outputs')!.layout.pins.find((pin) => pin.portId === 'result')!.type).toEqual(latent)
+    expect(refusals).toEqual(['wire.typeRefused'])
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(document)
+    expect(store.undo()).toBe(false)
+    harness.controller.dispose()
+  }
+})
+
 describe('COMBO link gesture regressions', () => {
   const STRING = { kind: 'concrete', name: 'STRING' }
   const COMBO = { kind: 'concrete', name: 'COMBO' }
