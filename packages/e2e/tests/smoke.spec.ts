@@ -36,6 +36,7 @@ test('queues the basic workflow and tracks it to completion with outputs', async
 test('subgraph tab queues its flattened prompt and routes state by lineage', async ({ page }) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
   await page.getByTestId('tab-bar').locator('.tab', { hasText: 'Subgraph' }).click()
+  await waitForWorkspaceReady(page)
   await page.getByTestId('queue-button').click()
 
   // Immediately switch BACK to the basic tab: the execution must keep
