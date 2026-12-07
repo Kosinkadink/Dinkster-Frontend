@@ -5589,6 +5589,7 @@ export class AppState {
       let connectedOnce = false
       let publishedBase: SchemaRegistry | undefined
       let publishedRegistry: SchemaRegistry | undefined
+      let publishedExtraSchemasRevision = -1
       let targetEpoch = 0
       let staleGen = 0 // bumped on every connected transition
       let freshGen = 0 // server life the held registry is known to satisfy
@@ -5658,10 +5659,12 @@ export class AppState {
               this.pruneExtensionWorlds()
               return targetEpoch
             }
-            const layered = fresh === publishedBase && publishedRegistry !== undefined
+            const layered = fresh === publishedBase && publishedRegistry !== undefined &&
+              publishedExtraSchemasRevision === this.extraSchemasRevision
               ? publishedRegistry : this.layerExtraSchemas(fresh)
             publishedBase = fresh
             publishedRegistry = layered
+            publishedExtraSchemasRevision = this.extraSchemasRevision
             registry.set(layered)
             base.invalidateRemoteChoices()
             this.refreshWorkerCatalog(nativeBackend, layered)
@@ -10851,6 +10854,7 @@ export class AppState {
    */
   registerSchemas(schemas: readonly NodeSchema[]): void {
     for (const s of schemas) this.extraSchemas.set(s.type, s)
+    this.extraSchemasRevision++
     // Extras layer over EVERY backend's registry: frontend-only node types
     // exist regardless of which server a tab targets.
     for (const backend of this.backends.get()) {
@@ -10864,6 +10868,7 @@ export class AppState {
   }
 
   private readonly extraSchemas = new Map<string, NodeSchema>()
+  private extraSchemasRevision = 0
 
   private layerExtraSchemas(reg: SchemaRegistry): SchemaRegistry {
     if (this.extraSchemas.size === 0) return reg
