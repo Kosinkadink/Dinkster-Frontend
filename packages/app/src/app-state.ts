@@ -7038,7 +7038,11 @@ export class AppState {
             await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
-      const completion = (upgrade === undefined ? finish() : upgrade.then(finish)).finally(() => {
+      if (upgrade === undefined) {
+        completions.push(finish())
+        continue
+      }
+      const completion = upgrade.then(finish).finally(() => {
         if (this.pendingSchemaProcessing.get(tab.id) === completion) this.pendingSchemaProcessing.delete(tab.id)
       })
       this.pendingSchemaProcessing.set(tab.id, completion)
