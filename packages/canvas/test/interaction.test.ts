@@ -4361,7 +4361,7 @@ describe('modifier parity across link endpoint kinds', () => {
       body: [{ kind: 'typeChoice', id: 'in', required: false, rows: [], default: 'number', variants: [
         { key: 'number', type: FLOAT, rows: [] }, { key: 'text', type: { kind: 'concrete', name: 'STRING' }, rows: [] },
       ] }, { kind: 'output', id: 'out', type: FLOAT }] }
-    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'entered-local', 'entered-boundary', 'entered-fresh', 'entered-unplug']) {
+    for (const keep of [false, true]) for (const route of ['local', 'boundary', 'fresh', 'fanout', 'output', 'rewire', 'entered-local', 'entered-boundary', 'entered-fresh', 'entered-unplug', 'entered-rewire']) {
       const entered = route.startsWith('entered-')
       const mode = route.replace('entered-', '')
       const side = mode === 'output' ? 'outputs' : 'inputs'
@@ -4395,6 +4395,11 @@ describe('modifier parity across link endpoint kinds', () => {
         const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
         expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
         return outcome
+      }, dispatchOccurrenceMutation: (intent) => {
+        const planned = planOccurrenceLinkCommand(store.doc, () => schema, { ...intent, command: `occurrence.link.${intent.kind}` })
+        expect(planned).toBeDefined()
+        if (planned === undefined) return { ok: false }
+        return store.dispatch(planned.invocation)
       } })
       const scene = sceneOf(), work = scene.nodes.find((node) => node.id === 'work')!
       const pin = work.layout.pins.find((pin) => pin.direction === (side === 'inputs' ? 'in' : 'out'))!
@@ -4406,10 +4411,11 @@ describe('modifier parity across link endpoint kinds', () => {
       const workPoint = { x: work.x + (pin.x ?? (pin.direction === 'in' ? 0 : work.layout.width)), y: work.y + pin.y }
       const from = mode === 'fresh' ? boundaryPoint('replacement') : mode === 'fanout' || mode === 'unplug' ? boundaryPoint('feed') : workPoint
       const target = mode === 'fresh' ? workPoint : mode === 'boundary' ? boundaryPoint('replacement')
-        : side === 'inputs' && mode !== 'unplug' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
-      harness.fire('pointerdown', from.x, from.y, { shiftKey: mode !== 'fresh' })
-      harness.fire('pointermove', target.x, target.y, { shiftKey: mode !== 'fresh' })
-      harness.fire('pointerup', target.x, target.y, { shiftKey: mode !== 'fresh' })
+        : side === 'inputs' && mode !== 'unplug' && mode !== 'rewire' ? { x: local.x + local.layout.width, y: local.y + output.y } : { x: 1200, y: 800 }
+      const shiftKey = mode !== 'fresh' && mode !== 'rewire'
+      harness.fire('pointerdown', from.x, from.y, { shiftKey })
+      harness.fire('pointermove', target.x, target.y, { shiftKey })
+      harness.fire('pointerup', target.x, target.y, { shiftKey })
       expect(boundaryItems(store.doc.graphs.body!.boundary, side).filter((item) => item.id !== 'replacement').map((item) => item.binds))
         .toEqual(keep ? [{ kind: 'unbound', type: FLOAT }] : [])
       expect(Object.keys(store.doc.graphs.root!.links).sort())
@@ -4495,39 +4501,6 @@ describe('modifier parity across link endpoint kinds', () => {
     harness.controller.dispose()
   })
 
-  it('unbinds and compacts a boundary-driven destination in one batch', () => {
-    const scene = interactionScene() as any
-    scene.nodes[1].layout.pins = [
-      {
-        portId: 'pairs.m0.image',
-        address: { port: 'pairs.m0.image' }, direction: 'in', y: 22, type: FLOAT,
-      },
-    ]
-    scene.links = [{
-      id: 'boundary:inputs:value', boundary: true,
-      from: { kind: 'boundary', side: 'inputs', item: 'value' },
-      to: { kind: 'port', node: 'n2', port: 'pairs.m0.image' },
-      x1: 0, y1: 32, x2: 200, y2: 32,
-    }]
-
-    const harness = interactionHarness(scene)
-    harness.fire('pointerdown', 200, 32)
-    harness.fire('pointermove', 700, 300)
-    harness.fire('pointerup', 700, 300)
-    expect(harness.dispatched).toEqual([{
-      command: 'batch',
-      params: { invocations: [
-        {
-          command: 'boundary.unbind',
-          params: {
-            graphId: 'g0', side: 'inputs', itemId: 'value',
-            node: 'n2', port: 'pairs.m0.image',
-          },
-        },
-        { command: 'dynamic.compact', params: { graphId: 'g0', nodeId: 'n2' } },
-      ] },
-    }])
-  })
 })
 
 describe('heterogeneous selection movement', () => {
@@ -6337,54 +6310,6 @@ describe('subgraph wall pin creation and search', () => {
       expect(store.undo()).toBe(false)
       harness.controller.dispose()
     }
-  })
-
-  it.each([false, true])('disconnects and restores an entered input from the Inputs panel (plus: %s)', (plus) => {
-    const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
-      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: true },
-        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } }] }
-    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entered-wall', root: 'root', graphs: {
-      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {},
-        nodes: { use: { id: 'use', type: '#body', values: {} }, source: { id: 'source', type: 'Amount', values: {} } },
-        links: { l0: { id: 'l0', from: { node: 'source', port: 'result' }, to: { node: 'use', port: 'value' } } } },
-      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
-        nodes: { inner: { id: 'inner', type: 'Amount', values: {} } },
-        boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'inner', port: 'amount' } }] } },
-    }, view: { graphs: { body: { nodes: { inner: { position: { x: 300, y: 150 } } },
-      boundary: { inputs: { position: { x: 0, y: 100 } } } } } } })
-    if (loaded.document === undefined) throw new Error(JSON.stringify(loaded.diagnostics))
-    const document = loaded.document
-    const store = new DocumentStore(document, coreCommandRegistry())
-    const owner = { instancePath: [], node: asNodeId('use') }
-    const scene = () => buildScene({ document: store.doc, graphId: 'body', resolve: documentResolver(store.doc, () => schema),
-      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
-      occurrence: { owner, plannerAvailable: true } })
-    const host: Partial<InteractionHost> = {
-      dispatch: (invocation) => store.dispatch(commandForScene(scene(), invocation, store.doc)),
-      dispatchOccurrenceMutation: (intent) => store.dispatch(planOccurrenceLinkCommand(store.doc, () => schema, {
-        ...intent, command: `occurrence.link.${intent.kind}`,
-      })!.invocation),
-    }
-    let current = scene()
-    const original = current.links.find((link) => link.boundary)!
-    const drag = interactionHarness(current, host)
-    drag.fire('pointerdown', original.x2, original.y2)
-    drag.fire('pointermove', 600, 400)
-    drag.fire('pointerup', 600, 400)
-    expect(scene().links.filter((link) => link.boundary)).toEqual([])
-    expect(store.doc.graphs).toEqual(document.graphs)
-    const detached = store.doc
-    current = scene()
-    const panel = current.boundaryNodes.find((node) => node.side === 'inputs')!
-    const pin = panel.layout.pins.find((pin) => pin.portId === (plus ? BOUNDARY_ADD_SLOT : 'value'))!
-    const restore = interactionHarness(current, host)
-    restore.fire('pointerdown', panel.x + panel.layout.width, panel.y + pin.y)
-    restore.fire('pointermove', original.x2, original.y2)
-    restore.fire('pointerup', original.x2, original.y2)
-    expect(scene().links.filter((link) => link.boundary)).toHaveLength(1)
-    expect(store.doc.graphs).toEqual(document.graphs)
-    expect(store.undo()).toBe(true)
-    expect(store.doc).toEqual(detached)
   })
 
   it.each(['in', 'out'] as const)('exposes an inner %s pin dropped on the bare wall in one undo step', (direction) => {

@@ -6007,7 +6007,7 @@ export class InteractionController {
             [
               {
                 command: 'boundary.unbind',
-                params: { graphId, side: 'inputs', itemId: br.item, ...endParams(br.prev) },
+                params: { graphId, side: 'inputs', itemId: br.item, ...endParams(br.prev), keepItem: true },
               } as CommandInvocation,
             ],
             [br.prev.node],
@@ -6234,12 +6234,19 @@ export class InteractionController {
       const oldLink = scene.links.find((link) => link.id === g.rewireLinkId)
       if (regionUntilLegal && oldLink?.to.kind === 'boundary' && oldLink.to.item === hit.item) return
       // A binding end edits the shared interface, even when a parent wire feeds it.
-      if (oldLink?.boundary && oldLink.boundaryBinding !== undefined && oldLink.to.kind === 'port' &&
-          pinLegal && hit.direction === 'in') {
+      if (oldLink?.boundary && oldLink.boundaryBinding !== undefined && oldLink.to.kind === 'port') {
         const frame = scene.nodes.find((node) => node.id === oldLink.source?.frameId && node.frame !== undefined)
         const item = oldLink.from.kind === 'boundary' && oldLink.from.side === 'inputs' ? oldLink.from.item
           : oldLink.from.kind === 'port' && oldLink.from.node === frame?.id ? oldLink.from.port : undefined
-        if (item !== undefined && (frame === undefined ? hit.node.source === undefined : hit.node.source?.frameId === frame.id)) {
+        if (item !== undefined && g.moved && dropEnd === undefined && hit.kind === 'empty') {
+          dispatch({ command: 'boundary.unbind', params: {
+            graphId: oldLink.source?.graphId ?? graphId, side: 'inputs', itemId: item,
+            ...oldLink.boundaryBinding, keepItem: true,
+          } })
+          return
+        }
+        if (item !== undefined && pinLegal && hit.direction === 'in' &&
+            (frame === undefined ? hit.node.source === undefined : hit.node.source?.frameId === frame.id)) {
           const end = pinEndpoint(hit.node.id, hit.pin)
           if (sameEnd(end, oldLink.to)) return
           const target = { ...endParams(end), node: hit.node.source?.nodeId ?? hit.node.id }
