@@ -1060,7 +1060,7 @@ export function CollectionPanel(props: {
             <Icon icon={Grid2X2} />
           </Show>
         </ProductButton></Show>
-        {props.toolbarActions?.(sourceId(), { items: visibleItems(), query: query() })}
+        {props.toolbarActions?.(sourceId(), { get items() { return visibleItems() }, get query() { return query() } })}
         </Show>
       </div>
       </Show>
