@@ -386,6 +386,7 @@ test('Delete removes a selected reroute and cascades its links; undo restores bo
   await page.mouse.click(...xy(await reroutePoint(page, 'r0')))
   await page.keyboard.press('Delete')
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).reroutes).length).toBe(0)
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toHaveLength(0)
   expect(Object.keys(g.links)).toHaveLength(0)
