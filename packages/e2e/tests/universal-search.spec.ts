@@ -267,7 +267,7 @@ test('search states, grouped overflow, and long results stay reachable and conta
   await capture(page, '04-after-no-matches-1600x950')
 
   await input.fill('% wait')
-  await expect(page.locator('[data-group="visual.loading"] .dinkster-search-note')).toHaveText('Searching streaming provider')
+  await expect(page.locator('[data-group="searching"]').getByRole('status')).toHaveText('Searching streaming provider')
   await expect(page.locator('[data-group="visual.sync"] [role="option"]')).toBeVisible()
   await capture(page, '05-after-streaming-loading-1600x950')
 
