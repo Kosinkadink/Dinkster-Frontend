@@ -46,6 +46,59 @@ describe('native open-time replacement', () => {
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+  it('imports dependent pass-through replacements together and restores their original wires with one undo', async () => {
+    const backend = app.backends.get()[0]!
+    const mask = { kind: 'concrete', types: ['MASK'] }
+    const integer = { kind: 'concrete', types: ['INT'] }
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Source: { body: [{ kind: 'output', id: 'mask', type: mask }], replacements: [{
+        from: 'OldSource', sourceBody: [{ kind: 'output', id: 'mask', type: mask }],
+        cases: [{ to: 'Source', outputs: { mask: 'mask' } }],
+      }] },
+      Info: { body: [{ kind: 'input', id: 'image', type: mask }, { kind: 'output', id: 'width', type: integer }],
+        replacements: [{ from: 'OldInfo', sourceBody: [
+          { kind: 'input', id: 'mask', type: mask }, { kind: 'output', id: 'mask', type: mask },
+          { kind: 'output', id: 'width', type: integer },
+        ], cases: [{ to: 'Info', inputs: { image: { kind: 'copy', input: 'mask' } },
+          outputs: { width: 'width' }, joins: [{ input: 'mask', output: 'mask' }],
+        }] }],
+      },
+      Sink: { outputNode: true, body: [{ kind: 'input', id: 'image', type: mask }], replacements: [{
+        from: 'OldSink', sourceBody: [{ kind: 'input', id: 'mask', type: mask }],
+        cases: [{ to: 'Sink', inputs: { image: { kind: 'copy', input: 'mask' } } }],
+      }] },
+      NumberSink: { outputNode: true, body: [{ kind: 'input', id: 'value', type: integer }] },
+    } }))
+    const source: JsonObject = { nodes: [
+      { id: 1, type: 'OldInfo', inputs: [{ name: 'mask', link: 1 }],
+        outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
+      { id: 2, type: 'OldSource', outputs: [{ name: 'mask', links: [1] }] },
+      { id: 3, type: 'OldSink', inputs: [{ name: 'mask', link: 2 }] },
+      { id: 4, type: 'OldSink', inputs: [{ name: 'mask', link: 3 }] },
+      { id: 5, type: 'NumberSink', inputs: [{ name: 'value', link: 4 }] },
+    ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
+    expect(await app.openDocument(source, 'Mask information')).toEqual([])
+    const tab = app.activeTab()!
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type), JSON.stringify(app.problems.get()))
+      .toEqual(['Info', 'Source', 'Sink', 'Sink', 'NumberSink'])
+    const compiled = app.compileTab(tab)!
+    expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+    if (compiled.ok) {
+      expect(compiled.artifact.prompt.n1!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n3!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n4!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n5!.inputs.value).toEqual(['n1', 0])
+    }
+    expect(tab.store.undo()).toBe(true)
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type))
+      .toEqual(['OldInfo', 'OldSource', 'OldSink', 'OldSink', 'NumberSink'])
+    expect(tab.store.doc.graphs.g0!.links.l2!.from).toEqual({ node: 'n1', port: 'mask' })
+    expect(tab.store.doc.graphs.g0!.links.l3!.from).toEqual({ node: 'n1', port: 'mask' })
+    expect(tab.store.canUndo).toBe(false)
+    expect(tab.store.redo()).toBe(true)
+    expect(app.compileTab(tab)!.ok).toBe(true)
+  })
+
   it.each([
     [false, false], [true, false], [false, true], [true, true],
   ])('imports the deprecated resize with size and image links intact, nested=%s, stale metadata=%s', async (nested, staleMetadata) => {
