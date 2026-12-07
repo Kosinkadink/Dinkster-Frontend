@@ -1,5 +1,5 @@
 import { boundaryPositions, buildScene, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput, type Scene } from '@dinkster/canvas'
-import { coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Import helpers keep their column, with clearance below each rendered body. */
 export function importedHelperGeometry(document: WorkflowDocument,
@@ -7,7 +7,12 @@ export function importedHelperGeometry(document: WorkflowDocument,
   const tx = createTransactionBuilder(document)
   const graphId = scene.graphId
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
-  const nodes = scene.nodes.filter((node) => node.source === undefined)
+  // Preview captions expand after execution; keep that room without moving nodes during a run.
+  const expanded = CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens,
+    Object.fromEntries(scene.nodes.filter((node) => node.previewCapable || node.layout.pins.some((pin) =>
+      pin.direction === 'out' && atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
+      .map((node) => [node.id, { reservePanel: true as const }])))
+  const nodes = expanded.nodes.filter((node) => node.source === undefined)
   const obstacles = nodes.filter((node) => !helpers.has(node.id))
   const gap = defaultTokens.padX * 3
   const bottoms = new Map<number, number>()

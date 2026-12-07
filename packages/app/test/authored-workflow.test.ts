@@ -1,7 +1,7 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
-import { buildScene, defaultTokens, planNodeDrop } from '@dinkster/canvas'
+import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
@@ -249,15 +249,18 @@ describe('authored workflows on a native backend', () => {
     loadNativeSchemas()
     const tall: NodeSchema = {
       type: 'TallHelper', displayName: 'Tall helper', category: 'test', source: 'v3', isOutputNode: false,
+      emitsPreviews: chained,
       body: Array.from({ length: 18 }, (_, index) => ({ kind: 'output', id: `out${index}`,
-        type: { kind: 'concrete', name: 'INT' } })),
+        type: { kind: 'concrete', name: index === 0 ? 'MASK' : 'INT' } })),
     }
     app.registerSchemas([tall, {
       ...tall, type: 'Intermediate', body: [], replacements: [{ from: 'ChainedRecipe', cases: [{
         to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
       }] }],
     }, {
-      ...tall, type: 'Final', body: [], replacements: [{ from: 'Intermediate', cases: [{
+      ...tall, type: 'Final', emitsPreviews: false,
+      body: [{ kind: 'input', id: 'mask', optional: true, type: { kind: 'concrete', name: 'MASK' } }],
+      replacements: [{ from: 'Intermediate', cases: [{
         to: 'Final', nodes: { next: { type: 'TallHelper' } },
       }] }],
     }, {
@@ -277,9 +280,12 @@ describe('authored workflows on a native backend', () => {
     expect(positions.n2!.position).toEqual({ x: 20, y: 800 })
     expect(positions.n3!.position).toEqual({ x: obstacles ? 500 : 1500, y: 125 })
     expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
-    const scene = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
+    const imported = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
       widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const scene = CanvasRenderer.sceneWithBodyRegions(imported, undefined, defaultTokens,
+      Object.fromEntries(imported.nodes.filter((node) => node.node.type === 'TallHelper' || node.previewCapable).map((node) =>
+        [node.id, { image: {} as CanvasImageSource, width: 320, height: 240 }])))
     const first = scene.nodes.find((node) => node.id === 'n1:tall')!
     const next = scene.nodes.find((node) => node.id === 'n1:next')!
     if (!chained) expect(first.layout.height).toBeGreaterThan(400)
