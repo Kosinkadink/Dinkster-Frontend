@@ -22,6 +22,12 @@ async function pinPoint(
   portId: string,
   direction: 'in' | 'out',
 ): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(
+    ({ nodeId, portId, direction }) => window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => node.id === nodeId)?.layout.pins
+      .some((pin) => pin.portId === portId && pin.direction === direction),
+    { nodeId, portId, direction },
+  )
   return page.evaluate(
     ({ nodeId, portId, direction }) => {
       const r = window.__dinksterTest!.renderer!
