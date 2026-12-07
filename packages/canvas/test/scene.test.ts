@@ -199,6 +199,24 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   expect(missingInput.artifact.prompt['receiver']!.inputs['image']).toEqual(['wired.image', 0])
   expect(store.undo()).toBe(true)
   expect(store.doc.graphs).toEqual(document.graphs)
+  expect(store.dispatch({ command: 'boundary.unbind', params: { graphId: 'body', side: 'outputs', itemId: 'result',
+    node: 'image', port: 'image', keepItem: true, retainType: image } }).ok).toBe(true)
+  const unbound = build()
+  expect(unbound.links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true, drivesValue: false })
+  expect(unbound.diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toMatchObject([
+    { severity: 'warning', anchor: { port: { node: 'wired', port: 'result' } }, message: expect.stringContaining('Result') },
+  ])
+  expect(unbound.diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toHaveLength(1)
+  expect(unbound.nodes.find((node) => node.id === 'peer')!.layout.pins.some((pin) => pin.portId === 'result')).toBe(true)
+  expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+  expect(store.undo()).toBe(true)
+  expect(build().links).toEqual(before.links)
+  expect(store.redo()).toBe(true)
+  expect(build().links).toEqual(unbound.links)
+  expect(store.dispatch({ command: 'boundary.setBinding', params: { graphId: 'body', side: 'outputs', itemId: 'result',
+    node: 'image', port: 'image' } }).ok).toBe(true)
+  expect(build().links).toEqual(before.links)
+  expect(build().diagnostics.some((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toBe(false)
 })
 
 it('colours projected wall wires from their solved producer without specializing Any', () => {

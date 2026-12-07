@@ -2383,7 +2383,10 @@ function elaboratePass(
           return
         }
       }
-      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
+      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) {
+        if (row.kind === 'output' && code === 'boundary.outputUnbound') emitOutput(row, path, raw)
+        return
+      }
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],
