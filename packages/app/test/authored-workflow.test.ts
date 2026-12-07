@@ -58,6 +58,28 @@ const loadNativeSchemas = (): void => {
   backend.registry.set(buildDinksterRegistry(backend.id, nativePayload))
 }
 
+it('restores the complete imported document after rebinding an input and restoring its target', async () => {
+  loadNativeSchemas()
+  expect(await app.openDocument({
+    nodes: [{ id: 1, type: 'images', inputs: [{ name: 'width', widget: { name: 'width' } }], widgets_values: [19] }], links: [],
+    definitions: { subgraphs: [{ id: 'images', name: 'Images', version: 1,
+      inputs: [{ id: 'width', name: 'width', type: 'INT', linkIds: [1] }], outputs: [],
+      nodes: [3, 4].map((id) => ({ id, type: 'EmptyImage', pos: [420, id * 100],
+        inputs: [{ name: 'width', widget: { name: 'width' }, ...(id === 3 ? { link: 1 } : {}) }],
+        outputs: [{ name: 'image' }], widgets_values: [id * 10, 384, 1, 0] })),
+      links: [[1, -10, 0, 3, 0, 'INT']],
+    }] },
+  }, 'Imported widths')).toEqual([])
+  const tab = app.activeTab()!
+  const before = app.exportDocument(tab.id)
+  for (const node of ['n4', 'n3']) {
+    expect((await app.dispatchTo(tab, { command: 'boundary.setBinding', params: {
+      graphId: 'images', side: 'inputs', itemId: 'width', node, port: 'width',
+    } })).ok).toBe(true)
+  }
+  expect(app.exportDocument(tab.id)).toEqual(before)
+})
+
 it.each([false, true])('keeps the empty Repeat walls fixed after its last node moves out, keep pins=%s', async (keep) => {
   loadNativeSchemas()
   await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-drop', root: 'root', graphs: {

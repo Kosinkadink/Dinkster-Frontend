@@ -10803,7 +10803,7 @@ export class AppState {
         for (const graphId of Object.keys(importedDocument.graphs)) {
           const boundary = importedDocument.view.graphs[graphId]?.boundary
           if (this.disposed) return result
-          const needsBoundary = importedDocument.graphs[graphId]?.boundary && !(boundary?.inputs && boundary.outputs)
+          const needsBoundary = importedDocument.graphs[graphId]?.boundary && !(boundary?.inputs?.width !== undefined && boundary.outputs)
           const hasHelpers = result.helperGroups?.some((group) => group.graphId === graphId)
           if (!needsBoundary && !hasHelpers) continue
           const input: WorkflowScenesInput = {
@@ -10830,7 +10830,7 @@ export class AppState {
           if (hasHelpers && scene !== undefined) importedDocument = importedHelperGeometry(importedDocument, result.helperGroups!,
             CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document?.createElement('canvas'), defaultTokens, {}, snapshot.result?.[0]?.outputTexts))
           if (needsBoundary) importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
-            Object.fromEntries(scene.boundaryNodes.map((node) => [node.side, { position: { x: node.x, y: node.y } }])) as ReturnType<typeof boundaryPositionsFor>, [graphId]).doc
+            Object.fromEntries(scene.boundaryNodes.map((node) => [node.side, { position: { x: node.x, y: node.y }, width: node.layout.width }])) as ReturnType<typeof boundaryPositionsFor>, [graphId]).doc
           await new Promise<void>((resolve) => setTimeout(resolve, 0))
         }
       } finally {
