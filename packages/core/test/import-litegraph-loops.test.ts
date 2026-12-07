@@ -13,6 +13,14 @@ import type {
 } from '../src/schema/model.js'
 import { historicalSchemas } from './fixtures/historical-schemas.js'
 import { boundaryItems } from '../src/format/document.js'
+import { isImportRule } from '../src/replace/import-model.js'
+
+it('rejects unreadable import rule kinds without throwing', () => {
+  const accessor = Object.defineProperty({}, 'kind', { enumerable: true, get() { throw Error('accessor') } })
+  const proxy = new Proxy({}, { getOwnPropertyDescriptor() { throw Error('reflection') } })
+  expect(isImportRule(accessor)).toBe(false)
+  expect(isImportRule(proxy)).toBe(false)
+})
 
 it('selects a Repeat import recipe only for a proven concrete source kind', () => {
   const input = (id: string, type: unknown = { kind: 'wildcard' }) => ({ kind: 'input', id, type, required: true })
