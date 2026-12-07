@@ -54,6 +54,14 @@ test('entered Crop replacement changes the inner kind and its exported result in
     }, { id, direction, port })
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
       .find((node) => node.id === 'crop')?.layout.pins.find((pin) => pin.portId === 'input')?.type)).toEqual({ kind: 'concrete', name: 'MASK' })
+    await page.waitForFunction(() => {
+      const editor = document.querySelector('[data-node-id="crop"] .dinkster-canvas-editor-controls')
+      const space = editor?.parentElement
+      if (!editor || !space) return false
+      const scale = window.__dinksterTest!.renderer!.getViewport().scale
+      return Math.abs(space.getBoundingClientRect().bottom - editor.getBoundingClientRect().bottom -
+        parseFloat(getComputedStyle(space).paddingBottom) * scale) < 1
+    })
     await page.evaluate(async () => {
       window.__dinksterTest!.renderer!.setViewport({ x: 350, y: 60, scale: 0.65 })
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
