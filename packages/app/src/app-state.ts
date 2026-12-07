@@ -6900,10 +6900,13 @@ export class AppState {
     const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
     return Promise.resolve(dispatched).then(async (outcome) => {
       if (yieldControl !== undefined) await yieldControl()
-      if (outcome !== undefined && !outcome.ok && outcome.diagnostics.length > 0 &&
-          outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale') &&
-          !this.disposed && this.tabs.get().includes(tab) && tab.store === store)
-        return this.upgradeOnOpen(tab, yieldControl)
+      if (!this.disposed && (outcome === undefined || !outcome.ok && outcome.diagnostics.length > 0 &&
+          outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale'))) {
+        const current = this.liveTabContinuing(store)
+        if (current !== undefined && (current.store === store ||
+          store.doc === document && canonicalJson(current.store.doc) === canonicalJson(document)))
+          return this.upgradeOnOpen(current, yieldControl)
+      }
       if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
       if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
       // A shared definition has one line; it goes to its first reachable
@@ -7001,6 +7004,8 @@ export class AppState {
     await Promise.all(completions)
   }
 
+  private readonly pendingSchemaProcessing = new Map<string, Promise<void>>()
+
   /** Report once when both the document and its target schemas are available. */
   private drainSchemaDiagnostics(yieldControl?: () => Promise<void>): Promise<void> {
     const completions: Promise<void>[] = []
@@ -7020,7 +7025,8 @@ export class AppState {
         ? this.upgradeOnOpen(tab)
         : Promise.resolve(adjustment).then(async () => {
           if (yieldControl !== undefined) await yieldControl()
-          if (this.tabs.get().includes(tab) && tab.store === store) return this.upgradeOnOpen(tab, yieldControl)
+          const current = this.liveTabContinuing(store)
+          if (current !== undefined) return this.upgradeOnOpen(current, yieldControl)
         })
       const finish = async (): Promise<void> => {
         if (!this.tabs.get().includes(tab) || tab.store !== store) return
@@ -7032,7 +7038,11 @@ export class AppState {
             await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
-      completions.push(upgrade === undefined ? finish() : upgrade.then(finish))
+      const completion = (upgrade === undefined ? finish() : upgrade.then(finish)).finally(() => {
+        if (this.pendingSchemaProcessing.get(tab.id) === completion) this.pendingSchemaProcessing.delete(tab.id)
+      })
+      this.pendingSchemaProcessing.set(tab.id, completion)
+      completions.push(completion)
     }
     return Promise.all(completions).then(() => undefined)
   }
@@ -12953,12 +12963,22 @@ export class AppState {
   }
 
   private hasPendingQueueSettle(tab: Tab): boolean {
-    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store)
+    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
+      this.pendingSchemaProcessing.has(tab.id)
   }
 
-  /** Wait for workspace promotions and queued background canvas edits before compiling a run. */
+  /** Settle open-time schema processing, workspace promotion and background edits before compiling a run. */
   private async settleQueueTab(tab: Tab): Promise<Tab | undefined> {
     while (true) {
+      const schemas = this.pendingSchemaProcessing.get(tab.id)
+      if (schemas !== undefined) {
+        await schemas
+        if (this.disposed) return undefined
+        const current = this.liveTabContinuing(tab.store)
+        if (current === undefined) return undefined
+        tab = current
+        continue
+      }
       const promotion = this.workspacePromotions.get(tab.id)
       if (promotion?.tab === tab) {
         await promotion.promise
