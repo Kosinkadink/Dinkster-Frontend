@@ -177,7 +177,7 @@ jobs:
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_USE_NATIVE: "1"
       - name: Retain browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-ci
@@ -273,7 +273,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Retain browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-${{ strategy.job-index }}
