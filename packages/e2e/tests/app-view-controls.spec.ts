@@ -36,7 +36,7 @@ async function controls(page: Page, width: number) {
     app.setTabEditorKind(app.activeTab()!.id, 'app')
   })
   if (width === 390) await page.getByRole('button', { name: 'Close Inspector panels', exact: true }).click()
-  await expect(page.getByTestId('app-view-row')).toHaveCount(14)
+  await expect(page.getByTestId('app-view-row')).toHaveCount(12)
   return (label: string) => page.getByTestId('app-view-row').filter({ has: page.getByTestId('app-view-label').filter({ hasText: label }) })
 }
 
