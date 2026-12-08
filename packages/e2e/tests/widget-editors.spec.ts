@@ -273,6 +273,14 @@ catalogTest('secret rows save and remove through the selected connection without
   await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
   await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'caption')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector<HTMLElement>('[data-testid=graph-canvas]')!
+    return viewport.x === canvas.clientWidth / 2 - (node.x + node.layout.width / 2) * viewport.scale &&
+      viewport.y === canvas.clientHeight / 2 - (node.y + node.layout.height / 2) * viewport.scale
+  })).toBe(true)
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
   dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
