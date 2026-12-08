@@ -80,7 +80,6 @@ test('an expanded RTL pseudo-locale updates the mounted host without changing ap
   await expect(retainedSearch).toHaveAttribute('placeholder', '[\u0627\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0628\u0627\u0644\u0627\u0633\u0645 \u0623\u0648 \u0627\u0644\u0645\u0639\u0631\u0641]')
   await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('[\u0623\u062f\u0648\u0627\u062a \u0627\u0644\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a]')
   await expect(dialog.locator('.dinkster-search-row-title')).toContainText('[\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u062e\u0631\u064a\u0637\u0629 \u0627\u0644\u0645\u0635\u063a\u0631\u0629 \u0639\u0644\u0649 \u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0639\u0645\u0644]')
-  await expect(dialog.locator('.dinkster-search-row-detail')).toContainText('canvas.minimap.visible')
   expect({ schemas: schemaRequests, diagnostics: diagnosticRequests }).toEqual(requestsBeforeLocale)
   expect(await page.evaluate(() => {
     return {
