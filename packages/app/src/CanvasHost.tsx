@@ -709,7 +709,7 @@ export function linkDropInvocations(
   }
   const from = drop.seeking === 'in' ? drop.fixedFrom : newEnd
   const to = drop.seeking === 'in' ? newEnd : drop.fixedInto
-  if (from === undefined || to === undefined) return []
+  if (drop.boundarySource === undefined && (from === undefined || to === undefined)) return []
   const out: CommandInvocation[] = []
   const materializeOf = (owner: string, frames: readonly { construct: string; members: readonly string[]; seq?: number }[]): CommandInvocation => ({
     command: 'dynamic.materialize',
@@ -726,7 +726,13 @@ export function linkDropInvocations(
   if (target.materialize !== undefined) {
     out.push(materializeOf(nodeId, target.materialize))
   }
-  out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from, to } })
+  if (drop.boundarySource !== undefined) {
+    const { side, item } = drop.boundarySource
+    out.push({ command: side === 'inputs' ? 'boundary.addBinding' : 'boundary.setBinding',
+      params: { graphId, side, itemId: item, ...newEnd } })
+  } else {
+    out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from: from!, to: to! } })
+  }
   if (scene === undefined || document === undefined) return out
   const addedSources = frame?.frame === undefined ? new Map() : new Map([[sceneNodeId, {
     graphId, nodeId, frameId: frame.id, instancePath: frame.frame.instancePath,

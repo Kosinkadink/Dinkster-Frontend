@@ -2697,7 +2697,8 @@ describe('occurrence region index pins', () => {
       ...(entered ? { occurrence: { owner: { instancePath: parentGraph === 'root' ? [] : [asNodeId('outer')],
         node: asNodeId('loop') }, plannerAvailable: true } } : {}),
     })
-    const harness = interactionHarness(sceneOf(), { dispatch: (invocation) => {
+    const search = vi.fn()
+    const harness = interactionHarness(sceneOf(), { onLinkDropOnEmpty: search, dispatch: (invocation) => {
       const outcome = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
       expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
       return outcome
@@ -2728,6 +2729,13 @@ describe('occurrence region index pins', () => {
     harness.fire('pointerdown', x, y)
     harness.fire('pointermove', -500, 800)
     harness.fire('pointerup', -500, 800)
+    if (entered) {
+      expect(search).toHaveBeenCalledWith(expect.objectContaining({ boundarySource: { side: 'outputs', item: 'result' } }), -500, 800)
+      expect(store.doc).toEqual(paired)
+      expect(store.dispatch({ command: 'boundary.unbind', params: {
+        graphId: 'body', side: 'outputs', itemId: 'result', node: 'work', port: 'result', keepItem: true,
+      } }).ok).toBe(true)
+    }
     expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
       { kind: 'output', id: 'result', displayName: 'Updated value', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
     ])
@@ -3924,10 +3932,16 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   const exposedScene = scene()
   const exposedOutputs = exposedScene.boundaryNodes.find((node) => node.side === 'outputs')!
   const exposedPin = exposedOutputs.layout.pins.find((pin) => pin.portId === item!.id)!
-  const disconnect = interactionHarness(exposedScene, { dispatch: (invocation) => store.dispatch(invocation) })
+  const search = vi.fn()
+  const disconnect = interactionHarness(exposedScene, { onLinkDropOnEmpty: search, dispatch: (invocation) => store.dispatch(invocation) })
   disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
+  expect(search).toHaveBeenCalledWith(expect.objectContaining({ boundarySource: { side: 'outputs', item: item!.id } }), 950, 500)
+  expect(store.doc).toEqual(exposed)
+  expect(store.dispatch({ command: 'boundary.unbind', params: {
+    graphId: 'body', side: 'outputs', itemId: item!.id, node: 'source', port: 'amount', viaReroute: 'last',
+  } }).ok).toBe(true)
   expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
@@ -5058,19 +5072,21 @@ describe('gesture ownership and cancellation', () => {
     })
 
     it(`${terminalEvent} away from a target does not unbind an exposed output`, () => {
-      const control = interactionHarness(boundOutputScene())
+      const search = vi.fn()
+      const control = interactionHarness(boundOutputScene(), { onLinkDropOnEmpty: search })
       control.fire('pointerdown', 300, 130)
       control.fire('pointermove', 700, 300)
       control.fire('pointerup', 700, 300)
-      expect(control.dispatched).toEqual([expect.objectContaining({
-        command: 'boundary.unbind',
-      })])
+      expect(control.dispatched).toEqual([])
+      expect(search).toHaveBeenCalledOnce()
 
-      const harness = interactionHarness(boundOutputScene())
+      search.mockClear()
+      const harness = interactionHarness(boundOutputScene(), { onLinkDropOnEmpty: search })
       harness.fire('pointerdown', 300, 130)
       harness.fire('pointermove', 700, 300)
       harness.fire(terminalEvent, 0, 0, { pointerType: 'touch' })
       expect(harness.dispatched).toEqual([])
+      expect(search).not.toHaveBeenCalled()
     })
   }
 
