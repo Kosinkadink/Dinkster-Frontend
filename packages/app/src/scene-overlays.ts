@@ -1373,7 +1373,7 @@ export function deriveSceneOverlays(args: {
       const exact = runtimeId !== undefined && regionExact(runtimeId)
       const iteration = !terminal || runtimeId === undefined || index === undefined || region === undefined
         ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
-      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed', exact))
+      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed', exact, n.frame !== undefined))
       if (region?.stoppedAtLimit === true && region.finishedIterations !== undefined) list.push(regionLimitBadge(region.finishedIterations))
     }
     if (list.length > 0) badges[n.id] = list

@@ -222,6 +222,17 @@ describe('badge layout', () => {
       expect(nodeBadgeBounds(node, list, options).height).toBe(entries[2]!.y + entries[2]!.height - node.y)
     }
   })
+
+  it('reserves the same chip space with hidden arrows, including the adjacent limit mark', () => {
+    const iteration = { runtimeId: 'r', index: 1, count: 3 }
+    for (const width of [240, 600]) {
+      const node = { ...original, layout: { ...original.layout, width } }
+      const entries = (open: boolean) => layoutNodeBadges(node, [
+        regionIterationBadge('iteration 2 of 3', iteration, false, true, open), regionLimitBadge(3),
+      ], { tokens, measureLabel }).map(({ x, y, width, height, compact }) => ({ x, y, width, height, compact }))
+      expect(entries(false)).toEqual(entries(true))
+    }
+  })
 })
 
 describe('hitTestBadge', () => {
