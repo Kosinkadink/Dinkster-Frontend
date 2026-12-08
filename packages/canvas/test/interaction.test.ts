@@ -3712,7 +3712,7 @@ it('replaces an entered Inputs binding in one undo while keeping other targets a
   harness.controller.dispose()
 })
 
-it('retypes an occupied entered Inputs route through a bend and restores it with one undo', () => {
+it('retypes a boundary-driven input through a bend in the frame and entered views with one undo', () => {
   const image = { kind: 'concrete', name: 'IMAGE' } as const
   const latent = { kind: 'concrete', name: 'LATENT' } as const
   const variable = { kind: 'variable', templateId: 'T' } as const
@@ -3743,7 +3743,8 @@ it('retypes an occupied entered Inputs route through a bend and restores it with
         { kind: 'input', id: 'latent', binds: { kind: 'unbound', type: latent } },
         { kind: 'output', id: 'result', binds: { kind: 'port', node: 'second', port: 'value' } },
       ] } },
-    }, view: { graphs: { sub: { nodes: { first: { position: { x: 400, y: 100 } }, second: { position: { x: 900, y: 100 } } },
+    }, view: { graphs: { root: { nodes: { box: { position: { x: 400, y: 0 }, frame: { open: true } },
+      source: { position: { x: 0, y: 0 } } } }, sub: { nodes: { first: { position: { x: 400, y: 100 } }, second: { position: { x: 900, y: 100 } } },
       reroutes: { bend: { position: { x: 800, y: 150 } } } } } } }).document!
     const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
       () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
@@ -3782,6 +3783,23 @@ it('retypes an occupied entered Inputs route through a bend and restores it with
     expect(store.doc).toEqual(document)
     expect(store.undo()).toBe(false)
     harness.controller.dispose()
+
+    const frameScene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const frameDrag = interactionHarness(frameScene, { dispatch: (op) => store.dispatch(commandForScene(frameScene, op, store.doc)) })
+    const source = frameScene.nodes.find((node) => node.id === 'source')!
+    const receiver = frameScene.nodes.find((node) => node.source?.nodeId === 'first')!
+    const y = receiver.y + receiver.layout.pins.find((pin) => pin.portId === 'value' && pin.direction === 'in')!.y
+    frameDrag.fire('pointerdown', source.x + source.layout.width, source.y + source.layout.pins.find((pin) => pin.portId === 'latent')!.y)
+    frameDrag.fire('pointermove', receiver.x, y)
+    frameDrag.fire('pointerup', receiver.x, y)
+    expect(Object.values(store.doc.graphs.root!.links).find(({ to }) => 'port' in to && to.port === 'image')?.from)
+      .toEqual({ node: 'source', port: 'latent' })
+    expect(sceneOf().reroutes[0]!.typeName).toBe('LATENT')
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+    expect(sceneOf().reroutes[0]!.typeName).toBe('IMAGE')
+    frameDrag.controller.dispose()
   }
 })
 
