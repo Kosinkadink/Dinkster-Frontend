@@ -192,7 +192,7 @@ test('frozen snapshot survives live edits and reports the divergence', async ({ 
   await editor.fill('128')
   await editor.press('Enter')
 
-  expect((await rootValues(page))['n0']!['width']).toBe(128)
+  await expect.poll(async () => (await rootValues(page))['n0']!['width']).toBe(128)
   // The frozen document is the compile-time snapshot: untouched by the edit.
   expect((await rootValues(page, frozenTabId))['n0']!['width']).toBe(64)
 
