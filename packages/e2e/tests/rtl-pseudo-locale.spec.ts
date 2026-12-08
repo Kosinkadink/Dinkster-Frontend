@@ -44,7 +44,7 @@ test('an expanded RTL pseudo-locale updates the mounted host without changing ap
   await page.screenshot({ path: evidencePath('issue-457', 'rtl-pseudo-locale-en.png'), fullPage: true })
 
   const localeSource = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeSource.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeSource.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nUrl, localeUrl }) => {
     const { registerCatalog } = await import(i18nUrl)
