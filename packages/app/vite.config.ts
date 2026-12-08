@@ -33,7 +33,14 @@ const nativeHttp = { target: NATIVE, changeOrigin: false }
 export default defineConfig(({ mode }) => ({
   // Tests do not edit linked core source. Bundle its module graph once instead
   // of fetching every module again for each startup worker.
-  optimizeDeps: { include: mode === 'test' ? ['@dinkster/core'] : [] },
+  optimizeDeps: { include: mode === 'test' ? ['@dinkster/core', 'lucide-solid'] : [] },
+  resolve: {
+    // The Solid source entry fans out to every icon. Tests can use the same
+    // library's published, precompiled ESM entry without transforming JSX.
+    alias: mode === 'test' ? [
+      { find: /^lucide-solid$/, replacement: fileURLToPath(import.meta.resolve('lucide-solid')) },
+    ] : [],
+  },
   plugins: [
     {
       name: 'dinkster-brand-assets',
