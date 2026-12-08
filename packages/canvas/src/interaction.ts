@@ -3568,6 +3568,20 @@ export class InteractionController {
       }
     }
     const seeking = side === 'inputs' ? 'in' : 'out'
+    // A wired Outputs pin picks up its existing wire, including on a blank drop.
+    let boundaryPrev: BoundaryEndpointJson | undefined
+    if (side === 'outputs' && item !== undefined) {
+      const bound = scene.links.find((l) => l.id === `boundary:outputs:${item}`)
+      if (bound) {
+        if (bound.from.kind === 'port') {
+          boundaryPrev = { node: bound.from.node, port: bound.from.port }
+        } else if (bound.from.kind === 'widgetTap') {
+          boundaryPrev = { node: bound.from.node, tap: bound.from.input }
+        } else if (bound.from.kind === 'reroute') {
+          boundaryPrev = this.rerouteOutputEndpoint(scene, bound.from.reroute)
+        }
+      }
+    }
     return {
       kind: 'link',
       anchor: { x: hit.x, y: hit.y },
@@ -3575,6 +3589,7 @@ export class InteractionController {
       anchorType: hit.type,
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       boundarySource: { side, ...(item !== undefined ? { item } : {}) },
+      ...(boundaryPrev !== undefined ? { boundaryPrev } : {}),
       dropTargets: this.innerPinTargets(scene, hit.type, seeking, true, true),
       moved: false,
     }
@@ -6108,6 +6123,15 @@ export class InteractionController {
         }
         const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
         dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, ...specialize, op]))
+        return
+      }
+      if (bs.side === 'outputs' && g.boundaryPrev !== undefined) {
+        if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty' && bs.item !== undefined) {
+          dispatch(composeBatch(graphId, [], [{
+            command: 'boundary.unbind',
+            params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(g.boundaryPrev), keepItem: true },
+          } as CommandInvocation]))
+        }
         return
       }
       if (!g.moved || hit.kind !== 'empty' || bs.item === undefined) return

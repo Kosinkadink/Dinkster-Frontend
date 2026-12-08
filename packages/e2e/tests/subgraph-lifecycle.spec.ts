@@ -18,8 +18,14 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     ])
     const diagnostics = await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'panel-search', root: 'root',
       graphs: {
-        root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { box: { id: 'box', type: '#sub', values: {} } }, links: {}, nets: {}, reroutes: {} },
-        sub: { id: 'sub', name: 'Amounts', nextOrdinal: 1, nodes: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+          box: { id: 'box', type: '#sub', values: {} }, receiver: { id: 'receiver', type: 'Consumer', values: {} },
+          emptyReceiver: { id: 'emptyReceiver', type: 'Consumer', values: {} },
+        }, links: {
+          outside: { id: 'outside', from: { node: 'box', port: 'result' }, to: { node: 'receiver', port: 'amount' } },
+          emptyOutside: { id: 'emptyOutside', from: { node: 'box', port: 'empty' }, to: { node: 'emptyReceiver', port: 'amount' } },
+        }, nets: {}, reroutes: {} },
+        sub: { id: 'sub', name: 'Amounts', keepUnusedPins: false, nextOrdinal: 1, nodes: {
           consumer: { id: 'consumer', type: 'Consumer', values: {} }, producer: { id: 'producer', type: 'Producer', values: {} },
         }, links: {}, nets: {}, reroutes: {}, boundary: { body: [
           { kind: 'input', id: 'bound', binds: { kind: 'port', node: 'consumer', port: 'amount' } },
@@ -56,6 +62,23 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     await page.mouse.up()
     await page.screenshot({ path: testInfo.outputPath(`${side}-${item}-drop.png`) })
     const palette = page.getByTestId('node-palette')
+    if (side === 'outputs' && item === 'result') {
+      await expect(palette).not.toBeVisible()
+      await expect.poll(async () => (await graphs()).sub!.boundary!.body.find((row) => 'id' in row && row.id === item))
+        .toBeUndefined()
+      const detached = await graphs()
+      expect(detached.root).toEqual({ ...before.root, links: { emptyOutside: before.root!.links.emptyOutside } })
+      expect(detached.sub!.nodes).toEqual(before.sub!.nodes)
+      await page.screenshot({ path: testInfo.outputPath('outputs-bound-detached.png') })
+      await page.keyboard.press('Control+z')
+      await expect.poll(graphs).toEqual(before)
+      await page.screenshot({ path: testInfo.outputPath('outputs-bound-restored.png') })
+      await page.keyboard.press('Control+Shift+z')
+      await expect.poll(graphs).toEqual(detached)
+      await page.keyboard.press('Control+z')
+      await expect.poll(graphs).toEqual(before)
+      continue
+    }
     await expect(palette).toBeVisible()
     await expect(palette).toHaveAttribute('data-link-drop', side === 'inputs' ? 'in' : 'out')
     const picked = side === 'inputs' ? 'Consumer' : 'Producer'
@@ -76,6 +99,7 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     const binding = { kind: 'port', node: added, port: side === 'inputs' ? 'amount' : 'result' }
     if (side === 'inputs' && item === 'bound') expect(boundary).toMatchObject({ binds: { kind: 'port', node: 'consumer', port: 'amount' }, alsoBinds: [binding] })
     else expect(boundary).toMatchObject({ binds: binding })
+    await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.nodePresentationForPaint(id).opacity, added)).toBe(1)
     await page.screenshot({ path: testInfo.outputPath(`${side}-${item}-placed.png`) })
     await page.keyboard.press('Control+z')
     await expect.poll(graphs).toEqual(before)

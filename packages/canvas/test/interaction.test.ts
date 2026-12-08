@@ -2729,13 +2729,7 @@ describe('occurrence region index pins', () => {
     harness.fire('pointerdown', x, y)
     harness.fire('pointermove', -500, 800)
     harness.fire('pointerup', -500, 800)
-    if (entered) {
-      expect(search).toHaveBeenCalledWith(expect.objectContaining({ boundarySource: { side: 'outputs', item: 'result' } }), -500, 800)
-      expect(store.doc).toEqual(paired)
-      expect(store.dispatch({ command: 'boundary.unbind', params: {
-        graphId: 'body', side: 'outputs', itemId: 'result', node: 'work', port: 'result', keepItem: true,
-      } }).ok).toBe(true)
-    }
+    expect(search).not.toHaveBeenCalled()
     expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([
       { kind: 'output', id: 'result', displayName: 'Updated value', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'FLOAT' } } },
     ])
@@ -3937,11 +3931,7 @@ it('keeps a subgraph output on its fed reroute through compilation, reopen, and 
   disconnect.fire('pointerdown', exposedOutputs.x, exposedOutputs.y + exposedPin.y)
   disconnect.fire('pointermove', 950, 500)
   disconnect.fire('pointerup', 950, 500)
-  expect(search).toHaveBeenCalledWith(expect.objectContaining({ boundarySource: { side: 'outputs', item: item!.id } }), 950, 500)
-  expect(store.doc).toEqual(exposed)
-  expect(store.dispatch({ command: 'boundary.unbind', params: {
-    graphId: 'body', side: 'outputs', itemId: item!.id, node: 'source', port: 'amount', viaReroute: 'last',
-  } }).ok).toBe(true)
+  expect(search).not.toHaveBeenCalled()
   expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
   expect(store.doc.graphs.body!.links).toEqual(before.graphs.body!.links)
   expect(store.undo()).toBe(true)
@@ -5077,8 +5067,8 @@ describe('gesture ownership and cancellation', () => {
       control.fire('pointerdown', 300, 130)
       control.fire('pointermove', 700, 300)
       control.fire('pointerup', 700, 300)
-      expect(control.dispatched).toEqual([])
-      expect(search).toHaveBeenCalledOnce()
+      expect(control.dispatched).toEqual([expect.objectContaining({ command: 'boundary.unbind' })])
+      expect(search).not.toHaveBeenCalled()
 
       search.mockClear()
       const harness = interactionHarness(boundOutputScene(), { onLinkDropOnEmpty: search })
