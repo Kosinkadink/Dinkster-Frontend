@@ -245,6 +245,7 @@ interface SourceState {
   readonly node: NodeData
   /** Exposed inputs can be driven by an occurrence outside this definition. */
   readonly boundaryInputs: ReadonlySet<string>
+  readonly connectedOutputs: ReadonlySet<string>
   /** Source input path -> link ids feeding its memberless endpoint. */
   readonly linksIn: ReadonlyMap<string, readonly string[]>
   /** Source input path -> nets with a memberless sink on it. */
@@ -285,6 +286,8 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
     .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
     .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
+  const connectedOutputs = new Set<string>((boundaryItems(def.boundary, 'outputs') ?? [])
+    .flatMap((item) => item.binds.kind === 'port' && item.binds.node === node.id ? [item.binds.port] : []))
   const linksIn = new Map<string, string[]>()
   const linksOut = new Map<string, string[]>()
   const tapLinksOut = new Map<string, string[]>()
@@ -303,6 +306,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   for (const link of Object.values(def.links)) {
     if (isPortEndpoint(link.to) && link.to.node === node.id) push(linksIn, link.to.port, link.id)
     if (isPortEndpoint(link.from) && link.from.node === node.id) {
+      connectedOutputs.add(link.from.port)
       const flat = flatMemberOutput(link.from.port)
       if (flat !== undefined) {
         memberLinks.push(link.id)
@@ -316,6 +320,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   }
   for (const net of Object.values(def.nets)) {
     if (net.source.node === node.id) {
+      if (net.sinks.length > 0) connectedOutputs.add(net.source.port)
       const flat = flatMemberOutput(net.source.port)
       if (flat !== undefined) {
         memberNets.push(net.id)
@@ -331,6 +336,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   return {
     node,
     boundaryInputs,
+    connectedOutputs,
     linksIn,
     netsIn,
     linksOut,
@@ -358,6 +364,8 @@ export const evaluatePredicate = (p: ReplacementPredicate, s: SourceState): bool
       return true
     case 'inputConnected':
       return isConnected(s, p.input)
+    case 'outputConnected':
+      return s.connectedOutputs.has(p.output)
     case 'valuePresent':
       return storedSourceValue(s, p.input) !== undefined
     case 'valueEquals':
@@ -384,6 +392,7 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
     case 'valuePresent':
     case 'always':
     case 'inputConnected':
+    case 'outputConnected':
       return []
   }
 }

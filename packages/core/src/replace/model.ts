@@ -29,6 +29,8 @@ export type ReplacementPredicate =
   | { readonly kind: 'always' }
   /** A link or net sink targets this source input. */
   | { readonly kind: 'inputConnected'; readonly input: string }
+  /** A link, net sink or exposed graph output consumes this source output. */
+  | { readonly kind: 'outputConnected'; readonly output: string }
   /** A stored value exists for this source input id. */
   | { readonly kind: 'valuePresent'; readonly input: string }
   /** Stored value deep-equals `value` (absent key never matches). */
@@ -233,6 +235,8 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
     case 'inputConnected':
     case 'valuePresent':
       return typeof v.input === 'string' && v.input.length > 0
+    case 'outputConnected':
+      return typeof v.output === 'string' && v.output.length > 0
     case 'valueEquals':
       return typeof v.input === 'string' && v.input.length > 0 && 'value' in v
     case 'not':
