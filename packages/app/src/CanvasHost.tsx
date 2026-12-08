@@ -78,6 +78,8 @@ import {
   type WheelNavigationMode,
   type WidgetMeasure,
   type NodePreview,
+  type NodeValueContent,
+  type NodeValueRegion,
   type OccurrenceLinkIntention,
   type OccurrenceMutationPlanner,
   type ButtonPaint,
@@ -93,14 +95,14 @@ import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type 
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
 import { VideoPreview } from './VideoPreview.js'
-import type { VideoPreferences } from './video-preview.js'
+import { videoInspectionOf, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -198,7 +200,7 @@ import {
   type TypeAcceptance,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Plus, Rotate3d, Workflow } from 'lucide-solid'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Pause, Play, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
@@ -215,7 +217,9 @@ import { liveExactnessFor } from './companion-display.js'
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-problem-standing.js'
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
-import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type PreviewSource } from './node-previews.js'
+import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
+import { anyKindPreviewOutput, copyTextOf, regionMaskPicture } from './value-preview.js'
+import { ProductSlider } from './ProductSlider.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
 import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
@@ -268,6 +272,7 @@ import { desktopFileBridge, FileImportError, resolveDroppedAsset } from './deskt
 import { activeProjectId } from './projects.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
 import { ProductButton } from './ProductControls.js'
+import { ProductNumberInput } from './ProductNumberInput.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import {
   CanvasSemanticNavigator,
@@ -704,7 +709,7 @@ export function linkDropInvocations(
   }
   const from = drop.seeking === 'in' ? drop.fixedFrom : newEnd
   const to = drop.seeking === 'in' ? newEnd : drop.fixedInto
-  if (from === undefined || to === undefined) return []
+  if (drop.boundarySource === undefined && (from === undefined || to === undefined)) return []
   const out: CommandInvocation[] = []
   const materializeOf = (owner: string, frames: readonly { construct: string; members: readonly string[]; seq?: number }[]): CommandInvocation => ({
     command: 'dynamic.materialize',
@@ -721,7 +726,13 @@ export function linkDropInvocations(
   if (target.materialize !== undefined) {
     out.push(materializeOf(nodeId, target.materialize))
   }
-  out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from, to } })
+  if (drop.boundarySource !== undefined) {
+    const { side, item } = drop.boundarySource
+    out.push({ command: side === 'inputs' ? 'boundary.addBinding' : 'boundary.setBinding',
+      params: { graphId, side, itemId: item, ...newEnd } })
+  } else {
+    out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from: from!, to: to! } })
+  }
   if (scene === undefined || document === undefined) return out
   const addedSources = frame?.frame === undefined ? new Map() : new Map([[sceneNodeId, {
     graphId, nodeId, frameId: frame.id, instancePath: frame.frame.instancePath,
@@ -1116,12 +1127,35 @@ export function selectionDeleteInvocation(args: {
     : { command: 'batch', params: { invocations } } as unknown as CommandInvocation
 }
 
-function NodeMediaWorld(props: { readonly rect: EditorWorldRect; readonly scale: number; readonly children: JSX.Element }) {
+function NodeMediaWorld(props: {
+  readonly rect: EditorWorldRect
+  readonly scale: number
+  /** CSS variables for what is drawn inside, such as the heading row's place. */
+  readonly vars?: Readonly<Record<`--${string}`, string>>
+  readonly children: JSX.Element
+}) {
   return <div class="node-media-world" style={{
     width: `${props.rect.width / props.scale}px`,
     height: `${props.rect.height / props.scale}px`,
     transform: `scale(${props.scale})`,
+    ...props.vars,
   }}>{props.children}</div>
+}
+
+/** An overlay clipped to the canvas, over a node's preview. */
+function NodeOverlayRoot(props: {
+  readonly class: string
+  readonly ownerId?: string | undefined
+  readonly kind: { readonly media?: string; readonly value?: string }
+  readonly rect: EditorWorldRect
+  readonly canvas: HTMLCanvasElement
+  readonly opacity?: number | undefined
+  /** Nodes drawn in front, whose boxes the overlay leaves uncovered. */
+  readonly covers?: readonly EditorWorldRect[] | undefined
+  readonly children: JSX.Element
+}) {
+  return <div class={props.class} data-node-id={props.ownerId} data-media-kind={props.kind.media} data-value-kind={props.kind.value}
+    style={{ ...overlayClipStyle(props.rect, props.canvas, props.covers), opacity: props.opacity ?? 1 }}>{props.children}</div>
 }
 
 export function NodeMediaOverlay(props: {
@@ -1147,6 +1181,8 @@ export function NodeMediaOverlay(props: {
   readonly pointer?: { readonly x: number; readonly y: number } | undefined
   /** Opens the video or sound in the viewer, from Open in the heading. */
   readonly onOpen?: () => void
+  /** A list of videos shows a strip of them to choose from, as the Preview node shows a list. */
+  readonly strip?: boolean
 }) {
   const message = useAppMessage()
   const caption = () => props.heading === undefined ? 0 : defaultTokens.previewCaptionHeight
@@ -1166,7 +1202,10 @@ export function NodeMediaOverlay(props: {
   const download = () => props.media.kind === 'video' ? videoDownload() : props.media.download
   const facts = (): string | undefined => {
     if (props.media.kind === 'audio') return length() > 0 || props.media.audio?.meta['duration'] === 0 ? mediaClock(length()) : undefined
-    return videoFacts()
+    // Preview names a list of videos as it names a list of pictures: "list of 2 videos, 128 x 120, 8 fps".
+    const count = props.strip === true ? videoInspectionOf(props.media)?.count ?? 1 : 1
+    const list = count > 1 ? message('preview.value.listOf.video', { count, amount: String(count) }) : undefined
+    return list === undefined ? videoFacts() : videoFacts() === undefined ? list : `${list}, ${videoFacts()}`
   }
   const hovered = () => {
     const pointer = props.pointer
@@ -1217,11 +1256,187 @@ export function NodeMediaOverlay(props: {
             <AudioTransport media={props.media} interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
             <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
-              autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload}
+              autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload} strip={props.strip}
               onActiveChange={props.onActiveChange} />
           </Show>
         </div>
       </NodeMediaWorld>
+    </div>
+  )
+}
+
+/** One json member: a branch opens and closes, a leaf shows its value. */
+function JsonTreeNode(props: { readonly name: string; readonly value: unknown; readonly open?: boolean }) {
+  const message = useAppMessage()
+  const branch = () => props.value !== null && typeof props.value === 'object'
+  const entries = (): readonly (readonly [string, unknown])[] => Array.isArray(props.value)
+    ? props.value.map((item, index) => [String(index + 1), item] as const)
+    : Object.entries(props.value as Record<string, unknown>)
+  const leafText = (value: unknown): string => typeof value === 'string' ? JSON.stringify(value) : String(value)
+  // A closed branch states what it holds: a count for an array, its first
+  // two plain values for an object.
+  const summary = (): string => Array.isArray(props.value)
+    ? message('preview.value.items', { count: props.value.length, amount: String(props.value.length) })
+    : entries().map(([, value]) => value).filter((value) => value === null || typeof value !== 'object').slice(0, 2).map(leafText).join(', ')
+  return (
+    <Show when={branch()} fallback={
+      <div class="node-value-json-leaf"><span class="node-value-json-key">{props.name}</span><span class="node-value-json-value">{leafText(props.value)}</span></div>
+    }>
+      <ProductDisclosure surface="node-value-json" open={props.open === true}
+        title={<><span class="node-value-json-key">{props.name}</span><span class="node-value-json-value">{summary()}</span></>}>
+        <For each={entries()}>{([name, value]) => <JsonTreeNode name={name} value={value} />}</For>
+      </ProductDisclosure>
+    </Show>
+  )
+}
+
+/**
+ * A value drawn by its kind in the preview area: selectable text, numbers, a
+ * json tree, the facts of a kind with no picture, or a short message. Its
+ * facts line sits on the "Preview" heading row, with "Copy as text" at its
+ * right end for text and json.
+ */
+export function NodeValueOverlay(props: {
+  readonly ownerId?: string
+  readonly content: NodeValueContent
+  readonly caption?: string | undefined
+  readonly state?: string | undefined
+  readonly rect: EditorWorldRect
+  readonly scale: number
+  readonly opacity?: number
+  readonly canvas: HTMLCanvasElement
+  readonly covers?: readonly EditorWorldRect[]
+}) {
+  const message = useAppMessage()
+  const caption = defaultTokens.previewCaptionHeight
+  const area = (): EditorWorldRect => ({
+    x: props.rect.x, y: props.rect.y - caption * props.scale,
+    width: props.rect.width, height: props.rect.height + caption * props.scale,
+  })
+  const headingLeft = () => pictureCaptionControls(caption,
+    previewHeadingTextWidth('Preview', previewHeadingFonts().label), { download: false, open: false }).start
+  const copy = () => copyTextOf(props.content)
+  const content = () => props.content
+  return (
+    <NodeOverlayRoot class="node-media-overlay node-value-overlay" ownerId={props.ownerId} kind={{ value: props.content.kind }}
+      rect={area()} canvas={props.canvas} opacity={props.opacity} covers={props.covers}>
+      <NodeMediaWorld rect={area()} scale={props.scale} vars={{
+        '--node-output-caption-height': `${caption}px`,
+        '--node-value-heading-left': `${headingLeft()}px`,
+        '--node-value-heading-font': previewHeadingFonts().detail,
+      }}>
+        <div class="node-output-heading" role="group" aria-label={message('mediaPlayer.heading')}>
+          <Show when={props.state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
+          <Show when={props.caption}>{(text) => <span class="node-output-heading-detail" data-testid="value-heading-facts">{text()}</span>}</Show>
+          <Show when={copy()}>{(text) =>
+            <ProductButton icon={Copy} size="compact" type="button" class="node-value-copy"
+              data-tooltip-label={message('preview.value.copy')} aria-label={message('preview.value.copy')}
+              onClick={() => { void copyText(text()) }} />
+          }</Show>
+        </div>
+        <div class="node-media-body node-value-body">
+          <Switch>
+            <Match when={content().kind === 'text' && content() as Extract<NodeValueContent, { kind: 'text' }>}>{(text) =>
+              <div class="node-value-text" data-testid="value-text">{text().text}</div>
+            }</Match>
+            <Match when={content().kind === 'lines' && content() as Extract<NodeValueContent, { kind: 'lines' }>}>{(lines) =>
+              <div class="node-value-lines" data-testid="value-lines"><For each={lines().lines}>{(line) => <div>{line}</div>}</For></div>
+            }</Match>
+            <Match when={content().kind === 'json' && content() as Extract<NodeValueContent, { kind: 'json' }>}>{(json) =>
+              <div class="node-value-json" data-testid="value-json">
+                <Show when={json().json !== null && typeof json().json === 'object'} fallback={<JsonTreeNode name="" value={json().json} />}>
+                  <For each={Array.isArray(json().json) ? (json().json as unknown[]).map((item, index) => [String(index + 1), item] as const)
+                    : Object.entries(json().json as Record<string, unknown>)}>
+                    {([name, value]) => <JsonTreeNode name={name} value={value} open />}
+                  </For>
+                </Show>
+              </div>
+            }</Match>
+            <Match when={content().kind === 'facts' && content() as Extract<NodeValueContent, { kind: 'facts' }>}>{(facts) =>
+              <div class="node-value-facts" data-testid="value-facts">
+                <For each={facts().rows}>{([label, value]) =>
+                  <div class="node-value-fact"><span class="node-value-fact-label">{label}</span><span>{value}</span></div>
+                }</For>
+                <div class="node-value-message">{facts().message}</div>
+              </div>
+            }</Match>
+            <Match when={(content().kind === 'regions' || content().kind === 'points') && content() as Extract<NodeValueContent, { kind: 'regions' | 'points' }>}>{(drawn) =>
+              <NodeRegionsValue content={drawn()} />
+            }</Match>
+            <Match when={content().kind === 'message' && content() as Extract<NodeValueContent, { kind: 'message' }>}>{(note) =>
+              <Show when={note().empty} fallback={<div class="node-value-message" data-testid="value-message">{note().message}</div>}>
+                <ProductPanelMessage message={note().message} testId="value-message" />
+              </Show>
+            }</Match>
+          </Switch>
+        </div>
+      </NodeMediaWorld>
+    </NodeOverlayRoot>
+  )
+}
+
+/** The fastest a batch of pictures plays in Preview, in frames per second. */
+const FRAME_RATE_MAX = 240
+
+/** Regions on their picture, one frame at a time, with one line per region under them. */
+function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, { kind: 'regions' | 'points' }> }) {
+  const message = useAppMessage()
+  const [index, setIndex] = createSolidSignal(0)
+  const shown = () => props.content.frames[Math.min(index(), props.content.frames.length - 1)] ?? []
+  const regions = () => props.content.kind === 'regions' ? shown() as readonly NodeValueRegion[] : []
+  const points = () => props.content.kind === 'points' ? shown() as readonly ({ x: number; y: number } | undefined)[] : undefined
+  const kindName = () => props.content.kind === 'regions' ? 'REGION' : 'POINTS'
+  // Masks become pictures only for the frame shown, so a long clip stays cheap.
+  const drawnRegions = createMemo(() => regions().map((region) => {
+    const mask = region.mask === undefined ? undefined : regionMaskPicture(region.mask)
+    return { box: region.box, label: region.label, ...(mask === undefined ? {} : { mask }) }
+  }))
+  const [background, setBackground] = createSolidSignal<string>()
+  createEffect(() => {
+    const picture = props.content.background
+    const frame = index()
+    if (picture === undefined) { setBackground(undefined); return }
+    const controller = new AbortController()
+    let url: string | undefined
+    void picture(frame, controller.signal).then((next) => {
+      if (controller.signal.aborted) { if (next !== undefined) URL.revokeObjectURL(next); return }
+      url = next
+      setBackground(next)
+    }, () => undefined)
+    // The previous frame's picture stays until the next one arrives.
+    onCleanup(() => { controller.abort(); if (url !== undefined) queueMicrotask(() => URL.revokeObjectURL(url!)) })
+  })
+  return (
+    <div class="node-value-regions" data-testid="value-regions">
+      <div class="node-value-regions-picture">
+        <CanvasRegionsPicture frame={props.content.frame} regions={drawnRegions()} points={points()} background={background()}
+          color={presentedType(defaultTokens, { kind: 'concrete', name: kindName() }).color}
+          label={message(props.content.kind === 'regions' ? 'preview.value.regionsPicture' : 'preview.value.pointsPicture')} />
+      </div>
+      <Show when={props.content.frames.length > 1}>
+        <div class="node-value-regions-frames">
+          <ProductSlider ariaLabel={message('preview.value.regionsFrame')} min={0} max={props.content.frames.length - 1} step={1}
+            value={index()} onInput={setIndex} />
+          <span class="node-value-regions-frame">{`${index() + 1} / ${props.content.frames.length}`}</span>
+        </div>
+      </Show>
+      <Show when={regions().length > 0}>
+        <div class="node-value-region-rows">
+          <For each={regions()}>{(region, number) =>
+            <div class="node-value-region-row">
+              <span class="node-value-region-number">{number() + 1}</span>
+              <Show when={region.label}>{(label) => <span class="node-value-region-label">{label()}</span>}</Show>
+              <Show when={region.score !== undefined}><span class="node-value-region-fact">{message('preview.value.score', { score: String(region.score) })}</span></Show>
+              <For each={region.properties}>{([name, value]) =>
+                <span class="node-value-region-fact">{name}{' '}{typeof value === 'string' ? value
+                  : <For each={value.colors}>{(color) =>
+                    <svg class="node-value-swatch" viewBox="0 0 10 10" role="img" aria-label={color}><rect width="10" height="10" rx="2" fill={color} /></svg>
+                  }</For>}</span>
+              }</For>
+            </div>
+          }</For>
+        </div>
+      </Show>
     </div>
   )
 }
@@ -1297,12 +1512,8 @@ export function NodeModel3dOverlay(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div
-      class="node-media-overlay"
-      data-node-id={props.ownerId}
-      data-media-kind="model3d"
-      style={{ ...overlayClipStyle(props.rect, props.canvas, props.covers), opacity: props.opacity ?? 1 }}
-    >
+    <NodeOverlayRoot class="node-media-overlay" ownerId={props.ownerId} kind={{ media: 'model3d' }}
+      rect={props.rect} canvas={props.canvas} opacity={props.opacity} covers={props.covers}>
       <NodeMediaWorld rect={props.rect} scale={props.scale}>
         <Show when={active()} fallback={
           <div class="node-model3d-actions">
@@ -1333,7 +1544,7 @@ export function NodeModel3dOverlay(props: {
           </div>
         </Show>
       </NodeMediaWorld>
-    </div>
+    </NodeOverlayRoot>
   )
 }
 
@@ -1380,6 +1591,9 @@ function EditorSpaceOverlay(props: {
   </div>
 }
 
+/** Height of the strip of a list's items under its picture. */
+const PREVIEW_STRIP_HEIGHT = defaultTokens.previewCaptionHeight * 2
+
 export function NodeOutputPager(props: {
   readonly title: string
   readonly index: number
@@ -1389,6 +1603,11 @@ export function NodeOutputPager(props: {
   readonly refusal?: string | undefined
   readonly download?: NonNullable<NodePreview['download']> | undefined
   readonly savedPaths?: readonly string[] | undefined
+  /** A list's items under the picture, to jump to one. */
+  readonly strip?: readonly NodePreviewStripItem[] | undefined
+  readonly onPick?: ((index: number) => void) | undefined
+  /** A batch of pictures plays in order at this many frames per second, looping. */
+  readonly play?: { readonly frameRate: number; readonly onFrameRate: (rate: number) => void } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly rect: EditorWorldRect
   readonly scale: number
@@ -1429,8 +1648,21 @@ export function NodeOutputPager(props: {
     opacity: props.opacity ?? 1,
     '--node-output-caption-inset': `${canvasPaintTokens.preview.caption.padLeft}px`,
     '--node-output-caption-height': `${defaultTokens.previewCaptionHeight}px`,
+    '--node-output-strip-height': `${PREVIEW_STRIP_HEIGHT}px`,
   })
   let root!: HTMLDivElement
+  const [playing, setPlaying] = createSolidSignal(false)
+  createEffect(() => {
+    const play = props.play
+    if (!playing() || play === undefined) return
+    const timer = setInterval(() => props.onNext(), 1000 / play.frameRate)
+    onCleanup(() => clearInterval(timer))
+  })
+  // Stepping by hand stops playback.
+  const step = (action: () => void): void => {
+    setPlaying(false)
+    page(action)
+  }
   const page = (action: () => void): void => {
     const focusedLabel = root.contains(document.activeElement)
       ? document.activeElement?.getAttribute('aria-label')
@@ -1479,8 +1711,8 @@ export function NodeOutputPager(props: {
         if (mediaKind() !== 'image' || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return
         event.preventDefault()
         event.stopPropagation()
-        if (event.key === 'ArrowLeft') page(props.onPrevious)
-        if (event.key === 'ArrowRight') page(props.onNext)
+        if (event.key === 'ArrowLeft') step(props.onPrevious)
+        if (event.key === 'ArrowRight') step(props.onNext)
       }}
       onFocusIn={() => props.onActiveChange?.(true)}
       onFocusOut={(event) => {
@@ -1509,11 +1741,24 @@ export function NodeOutputPager(props: {
               aria-label={props.count > 1 ? `Open image ${props.index + 1} of ${props.count} for ${props.title}` : `Open image for ${props.title}`}
               onClick={() => props.onOpen?.()} />
           </Show>
+          <Show when={props.count > 1 && props.play}>{(play) =>
+            <ProductButton icon={playing() ? Pause : Play} size="compact" type="button" class="node-output-play"
+              aria-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')} data-tooltip-label={message(playing() ? 'preview.value.pause' : 'preview.value.play')}
+              aria-pressed={playing()} onClick={() => { if (play().frameRate > 0) setPlaying(!playing()) }} />
+          }</Show>
           <Show when={props.count > 1}>
-            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => page(props.onPrevious)} />
+            <ProductButton icon={ChevronLeft} size="compact" type="button" class="node-output-page-previous" aria-label={`Previous image for ${props.title}`} onClick={() => step(props.onPrevious)} />
             <span class="node-output-count" aria-live="polite" aria-label={`Image ${props.index + 1} of ${props.count} for ${props.title}`}>{props.index + 1}/{props.count}</span>
-            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => page(props.onNext)} />
+            <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => step(props.onNext)} />
           </Show>
+          <Show when={props.count > 1 && props.play}>{(play) =>
+            <ProductNumberInput class="node-output-frame-rate" value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
+              inputMode="decimal" ariaLabel={message('preview.value.frameRate')}
+              onCommit={(raw) => {
+                const rate = Number(raw)
+                if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate(rate)
+              }} />
+          }</Show>
           <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
         </div>
       </Show>
@@ -1529,6 +1774,13 @@ export function NodeOutputPager(props: {
           <Show when={props.onReveal}><ProductButton icon={ExternalLink} size="compact" type="button" class="node-output-reveal" onClick={() => props.onReveal?.()}>{message('outputFile.showInFolder')}</ProductButton></Show>
         </div>
       </Show>
+      <Show when={props.refusal === undefined && props.strip !== undefined && props.strip.length > 1 && props.strip}>{(strip) =>
+        <div class="node-output-strip">
+          <CanvasItemStrip label={message('preview.value.strip')} items={strip()} index={props.index}
+            itemLabel={(index) => message('preview.value.stripItem', { index: index + 1, count: props.count })}
+            onPick={(index) => step(() => props.onPick?.(index))} />
+        </div>
+      }</Show>
       <Show when={props.refusal === undefined}>
         <Show when={savedPaths().length > 0}>
           <div class="node-output-path" data-tooltip-label={savedPaths().length > 1 ? savedPaths().map(filename).join('\n') : undefined} data-tooltip-path="">
@@ -2114,6 +2366,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly preview: EditorWorldRect
     readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string }
   }[]>([])
+  const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
+    readonly id: string
+    readonly node: EditorWorldRect
+    readonly preview: EditorWorldRect
+    readonly value: NodePreview & { readonly value: NodeValueContent }
+  }[]>([])
   const [activeCanvasMedia, setActiveCanvasMedia] = createSolidSignal<ReadonlySet<string>>(new Set())
   const [editorSpaces, setEditorSpaces] = createSolidSignal<readonly EditorSpaceItem[]>([])
   const [editorSummaries, setEditorSummaries] = createSolidSignal<EditorSummaryMap>({})
@@ -2328,6 +2586,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       (item) => item.id,
       (item) => mediaScreenRect(dragged(item.node, item.id), item.preview, viewport, canvas) !== undefined,
       (item) => active.has(`media:${item.id}`) || selected.has(item.id),
+    )
+  }, [], { equals: sameStringKeys })
+  const valuePreviewById = createMemo(() => new Map(valuePreviews().map((item) => [item.id, livePreview(item)])))
+  const visibleValuePreviewIds = createMemo((): readonly string[] => {
+    const viewport = settledEditorViewport()
+    if (viewport.scale < detailMinScale()) return []
+    const canvas = canvasClientRect()
+    const selected = selectedNodeIds()
+    return boundedVisibleOverlayKeys(
+      [...valuePreviewById().values()],
+      (item) => item.id,
+      (item) => mediaScreenRect(dragged(item.node, item.id), item.preview, viewport, canvas) !== undefined,
+      (item) => selected.has(item.id),
     )
   }, [], { equals: sameStringKeys })
   const visibleOutputPreviewKeys = createMemo((): readonly string[] => {
@@ -3762,6 +4033,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return item?.heading === undefined ? [] : [[item.id, true as const]]
       }),
       ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
+      ...visibleValuePreviewIds().map((id) => [id, true as const]),
     ])))
     createEffect(() => {
       const summaries = { ...editorSummaries() }
@@ -7613,6 +7885,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setPreviewA11yTargets([])
         setSemanticSource(undefined)
         setMediaPreviews([])
+        setValuePreviews([])
         setEditorSpaces([])
         setNodeBoxes([])
         setOutputImagePreviews([])
@@ -7799,6 +8072,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         outputPreviewKeyPrefix: `${tab.id}\u0000${outputPreviewDocumentToken(tab.graphStack)}`,
         outputPreviewIndex: (key) => outputPages().get(key) ?? 0,
         values,
+        typeDisplayNames: reg?.typeDisplayNames,
       })
 
       nodeProblems = model.nodeProblems
@@ -7978,7 +8252,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const output = model.executedImages[id]
         return [id, {
           ...preview,
-          ...(output?.images.some((image) => image.virtualPath !== undefined) ? { savedCaptionHeight: defaultTokens.previewCaptionHeight } : {}),
+          ...(output?.images.some((image) => image.virtualPath !== undefined) || (output?.strip?.length ?? 0) > 1
+            ? { savedCaptionHeight: (output!.images.some((image) => image.virtualPath !== undefined) ? defaultTokens.previewCaptionHeight : 0) +
+                ((output!.strip?.length ?? 0) > 1 ? PREVIEW_STRIP_HEIGHT : 0) }
+            : {}),
           ...(output !== undefined && output.refusal === undefined && (output.mediaKind === undefined || output.mediaKind === 'image')
             ? { captionControls: true as const }
             : {}),
@@ -8054,6 +8331,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setNodeBoxes(renderer.getScene().nodes.map((node) => ({ id: node.id, box: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height } })))
       setEditorSummaries(wiredEditorSummaries(renderer.getScene().nodes, editorWires, message('inNodeEditor.notKnown'),
         (value, width) => assetRowThumbnails(value, previewLoader, widgetRegistry(), width)))
+      setValuePreviews(renderer.getScene().nodes.flatMap((node) => {
+        const value = previews[node.id]
+        const preview = node.layout.preview
+        if (node.layout.minimized || value?.value === undefined || preview === undefined || preview.compact === true) return []
+        return [{
+          id: node.id,
+          node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+          preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media,
+          value: value as NodePreview & { readonly value: NodeValueContent },
+        }]
+      }))
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
         const media = previews[node.id]
@@ -8089,7 +8377,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : preview.compact === true
             ? output?.refusal === undefined ? undefined : preview
             : heading ? preview : splitPreviewRect(preview, defaultTokens.previewCaptionHeight).media
-        const size = content !== undefined && content.status === undefined && Number.isFinite(content.width) && (content.width ?? 0) > 0 &&
+        const size = content?.caption !== undefined && content.status === undefined ? content.caption
+          : content !== undefined && content.status === undefined && Number.isFinite(content.width) && (content.width ?? 0) > 0 &&
           Number.isFinite(content.height) && (content.height ?? 0) > 0
           ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
           : undefined
@@ -9994,6 +10283,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setSemanticSource(undefined)
       setSemanticFocused(false)
       setMediaPreviews([])
+      setValuePreviews([])
       setEditorSpaces([])
       setNodeBoxes([])
       setActiveCanvasMedia(new Set<string>())
@@ -10336,6 +10626,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   count: (currentItem().media.count ?? 0) > 1 ? `${(currentItem().media.index ?? 0) + 1}/${currentItem().media.count}` : undefined,
                 }}
                 pointer={previewPointer()}
+                strip={(() => {
+                  const tab = activeTab()
+                  const type = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[id]?.type
+                  return type !== undefined && anyKindPreviewOutput(registry()?.resolve(type)) !== undefined
+                })()}
                 onOpen={() => setMediaViewerId(id)}
                 onVideoPreferences={(video) => {
                   const tab = activeTab()
@@ -10355,6 +10650,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
             </Show>
+          </Show>
+        )
+      }}</For>
+      <For each={visibleValuePreviewIds()}>{(id) => {
+        const item = () => valuePreviewById().get(id)
+        const projected = () => {
+          const current = item()
+          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+        }
+        return (
+          <Show when={item() !== undefined && projected() !== undefined}>
+            <NodeValueOverlay
+              ownerId={id}
+              content={item()!.value.value}
+              caption={item()!.value.caption}
+              state={item()!.value.state === 'cached' ? 'last resolved' : item()!.value.state === 'estimate' ? '\u2248 before running' : undefined}
+              rect={projected()!}
+              scale={editorViewport().scale * item()!.paintScale}
+              opacity={item()!.opacity}
+              canvas={canvasEl}
+              covers={nodeCovers(id)}
+            />
           </Show>
         )
       }}</For>
@@ -11105,6 +11422,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     {...(current().output.mediaKind === undefined ? {} : { mediaKind: current().output.mediaKind })}
                     {...(current().download === undefined ? {} : { download: current().download })}
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
+                    strip={current().output.strip}
+                    onPick={page}
+                    play={current().output.playable === true ? {
+                      // Preview stores its rate in "frame_rate", a row the run never receives, so typing it is an undoable edit.
+                      frameRate: (() => {
+                        docTick()
+                        const tab = activeTab()
+                        const rate = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[current().id]?.values['frame_rate']
+                        return typeof rate === 'number' && rate > 0 ? rate : 24
+                      })(),
+                      onFrameRate: (frameRate: number) => {
+                        const tab = activeTab()
+                        if (tab) void props.app.dispatchEditTo(tab, { command: 'node.setValue',
+                          params: { graphId: currentGraphId(tab), nodeId: current().id, inputId: 'frame_rate', value: frameRate } })
+                      },
+                    } : undefined}
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}

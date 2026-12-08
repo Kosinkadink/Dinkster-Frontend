@@ -17,7 +17,8 @@ test('queues the basic workflow and tracks it to completion with outputs', async
     const app = window.__dinksterTest!.app
     const document = structuredClone(app.activeTab()!.store.doc)
     document.graphs.g0!.nodes.n0!.type = 'dinkster.image.empty_image'
-    document.graphs.g0!.nodes.n1!.type = 'dinkster.image.preview_image'
+    document.graphs.g0!.nodes.n1!.type = 'dinkster.utilities.preview'
+    document.graphs.g0!.links.l2!.to = { node: 'n1', port: 'input' }
     return app.openDocument(document, 'Basic')
   })).toEqual([])
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })

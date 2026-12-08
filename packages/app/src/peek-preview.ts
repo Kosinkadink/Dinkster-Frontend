@@ -121,6 +121,35 @@ export interface PeekImageBatch {
   readonly rendition: RenditionInfo
   readonly count: number
   readonly items?: readonly PeekImageBatch[]
+  /** Present for a list of lists of pictures. */
+  readonly nesting?: ListNesting
+}
+
+/**
+ * A list of lists: the fewest and most items of the lists at each depth,
+ * outermost first, the kind of the innermost items, and the steps at which
+ * a new innermost list starts.
+ */
+export interface ListNesting {
+  readonly levels: readonly (readonly [number, number])[]
+  readonly typeId: string
+  readonly starts: readonly number[]
+}
+
+/** The fewest and most items of the lists at each level, outermost first. */
+const levelRanges = (lengths: readonly (readonly number[])[]): (readonly [number, number])[] =>
+  lengths.map((level) => [Math.min(...level), Math.max(...level)] as const)
+
+/** Steps of a list of items at which a new inner list starts; each item spans `count` steps. */
+export function listStartsOf(items: readonly { readonly element: readonly number[]; readonly count: number }[]): number[] {
+  const parent = (element: readonly number[]) => JSON.stringify(element.slice(0, -1))
+  const starts: number[] = []
+  let offset = 0
+  items.forEach((item, index) => {
+    if (index > 0 && parent(item.element) !== parent(items[index - 1]!.element)) starts.push(offset)
+    offset += item.count
+  })
+  return starts
 }
 
 export class ImageBatchUnsupportedError extends Error {
@@ -162,6 +191,7 @@ export async function fetchPeekRendition(
   readonly node: string
   readonly output: string
   readonly count?: number
+  readonly nesting?: ListNesting
   readonly colorTransform?: string
   readonly previewOnly?: true
   readonly imageBatch?: PeekImageBatch
@@ -207,26 +237,84 @@ export async function fetchPeekRendition(
     }
     const rootQuery = query
     const rootPeek = peeked
-    const count = peeked.descriptor.length
-    let depth = 0
-    while (peeked.available && peeked.descriptor.length !== undefined && depth < 32) {
-      if (peeked.descriptor.length === 0) {
-        negativeCache = false
-        break
+    let count = peeked.descriptor.length
+    // The first item of a list, searching every inner list in order, so an
+    // empty inner list does not hide the items after it.
+    let visited = 0
+    const firstItem = async (element: readonly number[], peek: ValuePeekResult): Promise<{ element: readonly number[]; peek: ValuePeekResult } | undefined> => {
+      if (!peek.available || peek.descriptor.length === undefined) return { element, peek }
+      if (element.length >= 32) return undefined
+      for (let index = 0; index < peek.descriptor.length; index++) {
+        if (++visited > 4096) throw Object.assign(new Error('List preview has too many items'), { negativeCache: true })
+        const child = [...element, index]
+        const found = await firstItem(child, await published(() => values.peek({ ...rootQuery, element: child }, options)))
+        if (found !== undefined) return found
       }
-      query = { ...query, element: [...(query.element ?? []), depth === 0 ? options?.elementIndex ?? 0 : 0] }
-      peeked = await published(() => values.peek(query, options))
-      depth++
+      return undefined
     }
+    const first = await firstItem([], rootPeek)
+    if (first === undefined) {
+      negativeCache = false
+      continue
+    }
+    const depth = first.element.length
+    if (depth > 0) query = { ...rootQuery, element: [...first.element] }
+    peeked = first.peek
     if (!peeked.available) {
       if (!definitiveStatus(peeked.status)) negativeCache = false
       continue
     }
-    if (peeked.descriptor.length !== undefined) continue
+    // A list of lists steps over every innermost item in order, outer
+    // items first. Only lists are peeked to learn their lengths; the items
+    // themselves are read when shown.
+    let listItem = false
+    let nesting: ListNesting | undefined
+    if (count !== undefined && imageBatchCount(peeked.descriptor) === undefined) {
+      const listLengths: number[][] = Array.from({ length: depth }, () => [])
+      const lengths = async (element: readonly number[], level: number): Promise<number[][]> => {
+        if (level === depth) return [[...element]]
+        let length = rootPeek.descriptor.length!
+        if (level > 0) {
+          const peek = await published(() => values.peek({ ...rootQuery, element: [...element] }, options))
+          if (!peek.available || peek.descriptor.length === undefined) {
+            throw Object.assign(new Error('List preview unavailable'), { negativeCache: !peek.available && definitiveStatus(peek.status) })
+          }
+          length = peek.descriptor.length
+        }
+        listLengths[level]!.push(length)
+        const items: number[][] = []
+        for (let index = 0; index < length; index++) {
+          items.push(...await lengths([...element, index], level + 1))
+          if (items.length > 4096) throw Object.assign(new Error('List preview has too many items'), { negativeCache: true })
+        }
+        return items
+      }
+      const items = depth > 1 ? await lengths([], 0) : Array.from({ length: count }, (_, index) => [index])
+      if (depth > 1) {
+        nesting = {
+          levels: levelRanges(listLengths),
+          typeId: peeked.descriptor.typeId,
+          starts: listStartsOf(items.map((element) => ({ element, count: 1 }))),
+        }
+      }
+      count = items.length
+      const selected = items[Math.max(0, Math.min(options?.elementIndex ?? options?.batchIndex ?? 0, count - 1))]
+      if (selected !== undefined && JSON.stringify(selected) !== JSON.stringify(first.element)) {
+        query = { ...rootQuery, element: selected }
+        peeked = await published(() => values.peek(query, options))
+        if (!peeked.available) {
+          if (!definitiveStatus(peeked.status)) negativeCache = false
+          continue
+        }
+      }
+      listItem = true
+    }
     let imageItems: PeekImageBatch[] | undefined
-    let selectedBatchIndex = options?.batchIndex ?? 0
+    let imageNesting: ListNesting | undefined
+    let selectedBatchIndex = listItem ? 0 : options?.batchIndex ?? 0
     if (count !== undefined && imageBatchCount(peeked.descriptor) !== undefined) {
       imageItems = []
+      const listLengths: number[][] = []
       const pending: { query: ValueQuery; peek?: ValuePeekResult; depth: number }[] = [{ query: rootQuery, peek: rootPeek, depth: 0 }]
       while (pending.length > 0) {
         options?.signal?.throwIfAborted()
@@ -236,6 +324,7 @@ export async function fetchPeekRendition(
         const descriptor = peek.descriptor
         if (descriptor.length !== undefined) {
           if (entry.depth >= 32) throw Object.assign(new Error('Image list nesting exceeds preview limit'), { negativeCache: true })
+          ;(listLengths[entry.depth] ??= []).push(descriptor.length)
           for (let index = descriptor.length - 1; index >= 0; index--) {
             const childQuery = { ...entry.query, element: [...(entry.query.element ?? []), index] }
             pending.push({ query: childQuery, depth: entry.depth + 1 })
@@ -247,6 +336,14 @@ export async function fetchPeekRendition(
           info.kind === 'png' && info.mime === 'image/png' && (imageCount === 1 || info.parameters?.includes('batch'))))
         if (imageCount === undefined || rendition === undefined) throw new ImageBatchUnsupportedError()
         imageItems.push({ query: entry.query, descriptor, rendition, count: imageCount })
+      }
+      const itemDepth = imageItems[0]?.query.element?.length ?? 0
+      if (itemDepth > 1) {
+        imageNesting = {
+          levels: levelRanges(listLengths.slice(0, itemDepth)),
+          typeId: imageItems[0]!.descriptor.typeId,
+          starts: listStartsOf(imageItems.map((item) => ({ element: item.query.element ?? [], count: item.count }))),
+        }
       }
       const total = imageItems.reduce((sum, item) => sum + item.count, 0)
       selectedBatchIndex = Math.max(0, Math.min(selectedBatchIndex, total - 1))
@@ -372,8 +469,10 @@ export async function fetchPeekRendition(
         ...(imageItems !== undefined ? {
           count: imageItems.reduce((sum, item) => sum + item.count, 0),
           imageBatch: { descriptor: peeked.descriptor, query: batchQuery, rendition: info,
-            count: imageItems.reduce((sum, item) => sum + item.count, 0), items: imageItems },
-        } : batchCount !== undefined ? { count: batchCount, imageBatch: { descriptor: peeked.descriptor, query: batchQuery, rendition: info, count: batchCount } } : count !== undefined ? { count } : {}),
+            count: imageItems.reduce((sum, item) => sum + item.count, 0), items: imageItems,
+            ...(imageNesting === undefined ? {} : { nesting: imageNesting }) },
+          ...(imageNesting === undefined ? {} : { nesting: imageNesting }),
+        } : listItem && count !== undefined ? { count, ...(nesting === undefined ? {} : { nesting }) } : batchCount !== undefined ? { count: batchCount, imageBatch: { descriptor: peeked.descriptor, query: batchQuery, rendition: info, count: batchCount } } : count !== undefined ? { count } : {}),
         ...(rendition.colorTransform !== undefined ? { colorTransform: rendition.colorTransform } : {}),
         ...(video ? { previewOnly: true as const } : {}),
         ...(video ? { video: { query, descriptor: peeked.descriptor, renditions: peeked.renditions, ...(notice === undefined ? {} : { notice }) } } : {}),

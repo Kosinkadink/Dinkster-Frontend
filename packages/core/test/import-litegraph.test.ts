@@ -17,7 +17,7 @@ import type { Json, JsonObject } from '../src/format/document.js'
 import { boundaryItems } from '../src/format/document.js'
 import { importLitegraph, importLitegraphAsync, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
 import { loadDocument } from '../src/format/migrate.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asNodeId, isPortEndpoint } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import type { ChoiceSpec, GroupSpec, InputSpec, NodeSchema, NoteSpec, OutputSpec } from '../src/schema/model.js'
@@ -513,6 +513,67 @@ it('imports historical widget mappings and renamed families without a retained s
   const keyed = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: { unmapped_widget: 91, amount: 7 } }], links: [] },
     (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
   expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
+})
+
+it.each([2, 50, 51, 99, 100, 1000].flatMap((count) => [false, true].map((named) => ({ count, named }))))(
+  'imports $count indexed inputs with ordered fanout (named=$named)', ({ count, named }) => {
+  const image = { kind: 'concrete', types: ['IMAGE'] }
+  const inputIds = Array.from({ length: 1000 }, (_, i) => `image_${i + 1}`)
+  const batch = parseDinksterSchema('native.batch', { body: [
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: image } },
+    { kind: 'output', id: 'batch', type: image },
+  ], replacements: [{ from: 'IndexedBatch', migration: { historicalInputs: ['count', ...inputIds] },
+    sourceBody: [
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: 2,
+        widget: { type: 'NUMBER', min: 2, max: 1000, step: 1 } },
+      ...inputIds.map((id) => ({ kind: 'input', id, type: image })),
+      { kind: 'output', id: 'images', type: image },
+    ], cases: [{ to: 'native.batch', outputs: { batch: 'images' }, indexedInputs: {
+      countInput: 'count', minCount: 2, maxCount: 1000, sourcePrefix: 'image',
+      targetFamily: 'items', targetMember: 'item', memberPrefix: 'item', capacity: 50,
+    } }],
+  }] }).schema!
+  const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'image', type: image }] }).schema!
+  const sink = parseDinksterSchema('Sink', { body: [{ kind: 'input', id: 'image', type: image }] }).schema!
+  const localResolve = (type: string) => [batch, source, sink].find((schema) => schema.type === type)
+  const widgets_values = named ? { count } : [count]
+  {
+    const imported = importLitegraph({ nodes: [
+      ...Array.from({ length: count }, (_, i) => ({ id: i + 1, type: 'Source', outputs: [{ name: 'image' }] })),
+      { id: 1001, type: 'IndexedBatch', widgets_values,
+        inputs: inputIds.slice(0, count).map((name, i) => ({ name, link: i + 1 })).reverse(),
+        outputs: [{ name: 'images', links: [1001, 1002] }] },
+      ...[1002, 1003].map((id) => ({ id, type: 'Sink', inputs: [{ name: 'image', link: id - 1 }] })),
+    ], links: [
+      ...Array.from({ length: count }, (_, i) => [i + 1, i + 1, 0, 1001, count - 1 - i, 'IMAGE']),
+      [1001, 1001, 0, 1002, 0, 'IMAGE'], [1002, 1001, 0, 1003, 0, 'IMAGE'],
+    ] }, localResolve, undefined, batch.replacements!.map((rule) => ({ schema: batch, rule })))
+    expect(imported.diagnostics).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    const links = Object.values(graph.links)
+    const orderedSources = (nodeId: string): string[] => {
+      const node = graph.nodes[nodeId]!
+      if (node.type === source.type) return [nodeId]
+      return (node.dynamic?.items?.members ?? []).flatMap((member) => {
+        const link = links.find((link) => isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === `items.${member}`)!
+        if (!isPortEndpoint(link.from)) throw new Error('Expected an input source')
+        return orderedSources(link.from.node)
+      })
+    }
+    for (const sinkId of ['n1002', 'n1003']) {
+      const last = links.find((link) => isPortEndpoint(link.to) && link.to.node === sinkId)!
+      if (!isPortEndpoint(last.from)) throw new Error('Expected the final output')
+      expect(orderedSources(last.from.node)).toEqual(Array.from({ length: count }, (_, i) => `n${i + 1}`))
+    }
+  }
+  for (const count of [1, 1001, 2.5, 'bad', null, true]) {
+    const imported = importLitegraph({ nodes: [{ id: 1, type: 'IndexedBatch', widgets_values: { count } }], links: [] },
+      localResolve, undefined, batch.replacements!.map((rule) => ({ schema: batch, rule })))
+    expect(imported.document!.graphs.g0!.nodes.n1!.type, JSON.stringify({ count, diagnostics: imported.diagnostics })).toBe('IndexedBatch')
+    expect(imported.diagnostics.some((diagnostic) => diagnostic.code === 'replace.count.invalid')).toBe(true)
+  }
 })
 
 it('preserves ImageBatch wires into imported Pick and Edit nodes', () => {

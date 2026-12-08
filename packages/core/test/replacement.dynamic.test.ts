@@ -186,6 +186,27 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 
 describe('wire-28 dynamic replacement targets', () => {
 
+  it('rechecks target and helper schemas on each application', () => {
+    for (const type of ['fixture.dynamic-modern', 'fixture.dynamic-helper']) {
+      const before = sourceDocument()
+      const schema = structuredClone(resolve(type)!)
+      const localResolve = (id: string) => id === type ? schema : resolve(id)
+      const planned = planReplacement(before, 'g0', 'old', rule, localResolve)
+      expect(planned.diagnostics).toEqual([])
+      expect(planned.plan).toBeDefined()
+      const makeStore = () => new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => localResolve }))
+      const invocation = { command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }
+      expect(makeStore().dispatch(invocation).ok).toBe(true)
+      Object.assign(schema, { body: [] })
+      const stale = makeStore()
+      const result = stale.dispatch(invocation)
+      expect(result.ok).toBe(false)
+      expect(result.diagnostics).toContainEqual(expect.objectContaining({ code: 'replace.stale' }))
+      expect(stale.doc).toEqual(before)
+    }
+  })
+
   it('keeps formula-led replacement outputs automatic after saving and changing their inputs', () => {
     const wire = fixture.schemas.find((schema) => schema.nodeType === 'fixture.dynamic-modern')!
     const outputChoice = {

@@ -224,7 +224,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   expect(reopened.exported).toEqual(exported)
 })
 
-for (const name of templates) test(`imports and drills into official nested subgraphs: ${name}`, async ({ page }, testInfo) => {
+for (const name of templates) nativeTest(`imports and drills into official nested subgraphs: ${name}`, async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Local asset inventory must not rewrite or interrupt structural navigation.

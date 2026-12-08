@@ -70,7 +70,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   const requestsBeforeLocale = { schemas: schemaRequests, diagnostics: diagnosticRequests }
 
   const localeSource = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeSource.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeSource.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   const unresolved = await page.evaluate(async ({ catalog, i18nUrl, localeUrl }) => {
     const { registerCatalog, setLocale, t } = await import(i18nUrl)

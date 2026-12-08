@@ -1,10 +1,14 @@
 import { defaultRenditionOf, type ExecutionState, type RenditionResult, type ValueDescriptor } from '@dinkster/client'
 import { parseAssetTypeId } from '@dinkster/core'
 import type { NodePreview } from '@dinkster/canvas'
-import { imageBatchCount, type PeekValues } from './peek-preview.js'
+import { imageBatchCount, type ListNesting, type PeekValues } from './peek-preview.js'
 
 export interface ExecutedImageBatch {
   readonly count: number
+  /** Present for a list of pictures: the steps at which a new inner list starts. */
+  readonly listStarts?: readonly number[]
+  /** Present for a list of lists of pictures: its shape. */
+  readonly nesting?: ListNesting
   imageAt(index: number): ExecutedImage
 }
 

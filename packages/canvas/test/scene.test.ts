@@ -112,6 +112,76 @@ it('draws open-frame bindings only between visible sockets while retaining const
   }
 })
 
+it('draws supplied growing frame bindings without connecting the hollow spare', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const schema: NodeSchema = { type: 'Growing', displayName: 'Growing', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'group', id: 'items', grows: 'link', minMembers: 1,
+      keys: { kind: 'numbered', prefix: 'input', start: 0, pad: 0 },
+      value: { kind: 'input', id: 'value', type: image, optional: false } }] }
+  const source: NodeSchema = { ...schema, type: 'Source', body: [{ kind: 'output', id: 'image', type: image }] }
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'growing-frame', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, nodes: {
+      use: { id: 'use', type: '#detail', values: {}, dynamic: { items: { members: ['input0'], seq: 1 } } },
+      source: { id: 'source', type: 'Source', values: {} },
+    }, links: { image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'use', port: 'items.input0' } } } },
+    detail: { id: 'detail', name: 'Detail', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      inner: { id: 'inner', type: 'Growing', values: {} },
+    }, boundary: { body: [{ kind: 'input', id: 'items', binds: { kind: 'construct', node: 'inner', port: 'items' } }] } },
+  }, view: { graphs: { root: { nodes: { use: { position: { x: 400, y: 100 }, frame: { open: true } } } } } } })
+  if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+  const document = loaded.document
+  const scene = buildScene({ document, graphId: 'root', tokens: defaultTokens, measure, widgetMeasure,
+    resolve: documentResolver(document, (type) => type === schema.type ? schema : type === source.type ? source : undefined) })
+  const frame = scene.nodes.find((node) => node.id === 'use')!
+  const spare = frame.layout.pins.find((pin) => pin.ghost)!
+  expect(spare.portId).toBe('items.input1')
+  const bindings = scene.links.filter((link) => !link.hidden && link.boundary && link.from.kind === 'port' && link.from.node === frame.id)
+  expect(bindings.map((link) => link.from.kind === 'port' ? link.from.port : undefined)).toEqual(['items.input0'])
+})
+
+it('shows only outside members on an entered growing wall with a definition-owned prefix', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const growing: NodeSchema = { type: 'Growing', displayName: 'Growing', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'group', id: 'items', grows: 'link', minMembers: 1,
+      keys: { kind: 'numbered', prefix: 'input', start: 0, pad: 0 },
+      value: { kind: 'input', id: 'value', type: image, optional: false } }] }
+  const source: NodeSchema = { ...growing, type: 'Source', body: [{ kind: 'output', id: 'image', type: image }] }
+  for (const count of [2, 4]) {
+    const members = Array.from({ length: count }, (_, i) => `input${i}`)
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'prefix-wall', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+        use: { id: 'use', type: '#detail', values: {}, dynamic: { items: { members, seq: count } } },
+        source: { id: 'source', type: 'Source', values: {} },
+      }, links: Object.fromEntries(members.map((member) => [member, {
+        id: member, from: { node: 'source', port: 'image' }, to: { node: 'use', port: `items.${member}` },
+      }])) },
+      detail: { id: 'detail', name: 'Detail', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+        inner: { id: 'inner', type: 'Growing', values: {}, dynamic: { items: { members: ['input0'], seq: 1 } } },
+        local: { id: 'local', type: 'Source', values: {} },
+      }, links: { localWire: { id: 'localWire', from: { node: 'local', port: 'image' }, to: { node: 'inner', port: 'items.input0' } } },
+      boundary: { body: [{ kind: 'input', id: 'items', binds: { kind: 'construct', node: 'inner', port: 'items' } }] } },
+    }, view: { graphs: {} } })
+    if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+    const document = loaded.document
+    const resolve = documentResolver(document, (type) => type === growing.type ? growing : type === source.type ? source : undefined)
+    const scene = buildScene({ document, graphId: 'detail', resolve, tokens: defaultTokens, measure, widgetMeasure,
+      occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true },
+      occurrenceView: occurrenceDynamicView(document, resolve, [asNodeId('use')]),
+    })
+    const wall = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+    expect(wall.layout.pins.filter((pin) => pin.familyMember && !pin.ghost).map((pin) => pin.address.port))
+      .toEqual(members.map((member) => `items.${member}`))
+    expect(wall.layout.pins.filter((pin) => pin.familyMember && pin.ghost).map((pin) => pin.address.port)).toEqual([`items.input${count}`])
+    expect(wall.layout.rows.find((row) => row.kind === 'section' && row.sectionId === 'group:items'))
+      .toMatchObject({ count })
+    expect(wall.layout.pins.filter((pin) => pin.familyMember).map((pin) => pin.label))
+      .toEqual(Array.from({ length: count + 1 }, (_, i) => `input ${i + 1}`))
+    expect(scene.links.filter((link) => link.boundary).map((link) => link.to))
+      .toEqual(members.map((_, i) => ({ kind: 'port', node: 'inner', port: `items.input${i + 1}` })))
+    expect(scene.links.find((link) => link.id === 'localWire')?.to).toMatchObject({ node: 'inner', port: 'items.input0' })
+  }
+})
+
 it('keeps inactive wall connections dimmed and warns only the wired use until Undo restores them', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
@@ -2181,6 +2251,13 @@ describe('buildScene', () => {
     expect(reset.find((pin) => pin.portId === 'in')?.type).toEqual(variable)
     expect(reset.find((pin) => pin.portId === 'out')?.type).toEqual(variable)
     expectType(occurrencePins('second', detached), 'LATENT')
+    const open: WorkflowDocument = { ...detached, view: { graphs: { root: { nodes: {
+      first: { position: { x: 100, y: 100 }, frame: { open: true } },
+    } } } } }
+    const framePins = buildScene({ document: open, graphId: open.root, resolve: documentResolver(open, schema),
+      tokens: defaultTokens, measure, widgetMeasure }).nodes.find((node) => node.id === 'first')!.layout.pins
+    expect(framePins.find((pin) => pin.portId === 'input')?.type).toEqual({ kind: 'concrete', name: 'IMAGE' })
+    expect(framePins.find((pin) => pin.portId === 'output')?.type.kind).toBe('variable')
   })
 
   it('keeps independent member and inner-node types through renamed boundaries and history', () => {

@@ -273,6 +273,14 @@ catalogTest('secret rows save and remove through the selected connection without
   await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
   await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
+  await expect.poll(() => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'caption')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector<HTMLElement>('[data-testid=graph-canvas]')!
+    return viewport.x === canvas.clientWidth / 2 - (node.x + node.layout.width / 2) * viewport.scale &&
+      viewport.y === canvas.clientHeight / 2 - (node.y + node.layout.height / 2) * viewport.scale
+  })).toBe(true)
   const unnamedPoint = await nodeRowPoint(page, 'caption', 'credential')
   await page.mouse.click(unnamedPoint.x, unnamedPoint.y)
   dialog = page.getByRole('dialog', { name: 'Set secret', exact: true })
@@ -909,7 +917,7 @@ catalogTest('socketless native color keeps its editor and neighboring input sock
   await expect(field).toHaveValue('#abcdef')
   await field.fill('#123456')
   await field.press('Enter')
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values['padding.color'])).toBe('#123456')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values['padding.color'])).toBe('#123456')
   await page.setViewportSize({ width: 600, height: 700 })
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
   const narrow = await nodeRowPoint(page, 'n1', 'padding.color')

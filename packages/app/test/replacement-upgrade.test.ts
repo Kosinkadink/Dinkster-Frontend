@@ -6,6 +6,7 @@ import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -44,6 +45,59 @@ describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('imports dependent pass-through replacements together and restores their original wires with one undo', async () => {
+    const backend = app.backends.get()[0]!
+    const mask = { kind: 'concrete', types: ['MASK'] }
+    const integer = { kind: 'concrete', types: ['INT'] }
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Source: { body: [{ kind: 'output', id: 'mask', type: mask }], replacements: [{
+        from: 'OldSource', sourceBody: [{ kind: 'output', id: 'mask', type: mask }],
+        cases: [{ to: 'Source', outputs: { mask: 'mask' } }],
+      }] },
+      Info: { body: [{ kind: 'input', id: 'image', type: mask }, { kind: 'output', id: 'width', type: integer }],
+        replacements: [{ from: 'OldInfo', sourceBody: [
+          { kind: 'input', id: 'mask', type: mask }, { kind: 'output', id: 'mask', type: mask },
+          { kind: 'output', id: 'width', type: integer },
+        ], cases: [{ to: 'Info', inputs: { image: { kind: 'copy', input: 'mask' } },
+          outputs: { width: 'width' }, joins: [{ input: 'mask', output: 'mask' }],
+        }] }],
+      },
+      Sink: { outputNode: true, body: [{ kind: 'input', id: 'image', type: mask }], replacements: [{
+        from: 'OldSink', sourceBody: [{ kind: 'input', id: 'mask', type: mask }],
+        cases: [{ to: 'Sink', inputs: { image: { kind: 'copy', input: 'mask' } } }],
+      }] },
+      NumberSink: { outputNode: true, body: [{ kind: 'input', id: 'value', type: integer }] },
+    } }))
+    const source: JsonObject = { nodes: [
+      { id: 1, type: 'OldInfo', inputs: [{ name: 'mask', link: 1 }],
+        outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
+      { id: 2, type: 'OldSource', outputs: [{ name: 'mask', links: [1] }] },
+      { id: 3, type: 'OldSink', inputs: [{ name: 'mask', link: 2 }] },
+      { id: 4, type: 'OldSink', inputs: [{ name: 'mask', link: 3 }] },
+      { id: 5, type: 'NumberSink', inputs: [{ name: 'value', link: 4 }] },
+    ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
+    expect(await app.openDocument(source, 'Mask information')).toEqual([])
+    const tab = app.activeTab()!
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type), JSON.stringify(app.problems.get()))
+      .toEqual(['Info', 'Source', 'Sink', 'Sink', 'NumberSink'])
+    const compiled = app.compileTab(tab)!
+    expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+    if (compiled.ok) {
+      expect(compiled.artifact.prompt.n1!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n3!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n4!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n5!.inputs.value).toEqual(['n1', 0])
+    }
+    expect(tab.store.undo()).toBe(true)
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type))
+      .toEqual(['OldInfo', 'OldSource', 'OldSink', 'OldSink', 'NumberSink'])
+    expect(tab.store.doc.graphs.g0!.links.l2!.from).toEqual({ node: 'n1', port: 'mask' })
+    expect(tab.store.doc.graphs.g0!.links.l3!.from).toEqual({ node: 'n1', port: 'mask' })
+    expect(tab.store.canUndo).toBe(false)
+    expect(tab.store.redo()).toBe(true)
+    expect(app.compileTab(tab)!.ok).toBe(true)
+  })
 
   it.each([
     [false, false], [true, false], [false, true], [true, true],
@@ -1257,6 +1311,75 @@ describe('native open-time replacement', () => {
     expect(await app.applyProblemFixes(sharedTab, sharedOffers)).toMatchObject({ kind: 'failed', message: 'Could not apply this fix. The workflow changed.' })
     expect(await app.applyProblemFixes(sharedTab, app.scanTabNumberFixes(sharedTab))).toMatchObject({ kind: 'failed' })
     expect(sharedTab.store.doc.graphs.g1!.nodes.inner!.values.amount).toBe(29)
+  })
+
+  it.each(['planning', 'preparation'] as const)('rechecks upgrades after background %s without overwriting intervening authority', async (boundary) => {
+    loadSchemas(app)
+    for (const change of ['document', 'registry', 'rules', 'review'] as const) {
+      if (change === 'rules') {
+        const backend = app.backends.get()[0]!
+        backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+          Current: { ...(payload.nodes as Record<string, JsonObject>).Current!, replacements: [] },
+        } }))
+        expect(app.registerReplacementRule('core', { from: 'Previous', cases: [{
+          to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } },
+        }] })).toEqual([])
+      }
+      let resume!: () => void
+      let started!: () => void
+      const gate = new Promise<void>((resolve) => { resume = resolve })
+      const planning = new Promise<void>((resolve) => { started = resolve })
+      const original = WorkflowViewWorker.prototype.snapshot
+      let held = false
+      const prepare = app.prepareEditInBackground.bind(app)
+      const spy = boundary === 'preparation' ? vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+        const result = await prepare(...args)
+        if (!held && (args[1].command === 'node.replace' || args[1].command === 'batch')) {
+          held = true
+          started()
+          await gate
+        }
+        return result
+      }) : vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, key, input, signature, read) {
+        const result = original.call(this, key, input, signature, read)
+        if (held || !('extraRules' in input)) return result
+        held = true
+        started()
+        return { ...result, completion: gate }
+      })
+      const opened = app.openDocument({ ...document(), lineage: `pending-${change}` }, 'Pending upgrade')
+      await planning
+      const tab = app.activeTab()!
+      expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
+      if (change === 'document') expect(tab.store.dispatch({ command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'first', inputId: 'oldAmount', value: 71,
+      } }).ok).toBe(true)
+      if (change === 'registry') app.backends.get()[0]!.registry.set(buildDinksterRegistry(app.backends.get()[0]!.id, {
+        ...payload, nodes: { Current: { ...(payload.nodes as Record<string, JsonObject>).Current!, replacements: [{ from: 'Previous', cases: [{
+          to: 'Current', inputs: { amount: { kind: 'constant', value: 83 } },
+        }] }] } },
+      }))
+      if (change === 'rules') expect(app.registerReplacementRule('pack', { from: 'Previous', cases: [{
+        to: 'Current', inputs: { amount: { kind: 'constant', value: 83 } },
+      }] })).toEqual([])
+      if (change === 'review') app.settings.set('execution.reviewUpgrades', true)
+      resume()
+      await opened
+      if (change === 'review') {
+        await expect.poll(() => app.problems.get().some((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')).toBe(true)
+        expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
+        expect(tab.store.canUndo).toBe(false)
+        expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+      } else {
+        await expect.poll(() => tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: change === 'document' ? 71 : 83 })
+        expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: change === 'document' ? 29 : 83 })
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ oldAmount: change === 'document' ? 71 : 11 })
+        expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ oldAmount: 29 })
+      }
+      spy.mockRestore()
+      loadSchemas(app)
+    }
   })
 
   it('holds migrations only in opt-in review and applies through the existing command', async () => {

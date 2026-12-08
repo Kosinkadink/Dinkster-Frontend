@@ -261,6 +261,7 @@ import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './co
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
+import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
@@ -4097,6 +4098,7 @@ export class AppState {
     this.comparisonCompileWorker.dispose()
     this.scopeClosureWorker.dispose()
     this.importGeometryWorker.dispose()
+    this.replacementWorker.dispose()
     this.selectionScopesWorker.dispose()
     this.unsubscribePackLocale()
     this.unsubscribeAppView()
@@ -6883,84 +6885,117 @@ export class AppState {
     })
   }
 
+  private readonly replacementWorker = new WorkflowViewWorker<WorkflowReplacementsInput, WorkflowReplacements>(
+    () => new Worker(new URL('./workflow-replacements-worker-entry.ts', import.meta.url), { type: 'module' }),
+    workflowReplacements, () => {},
+  )
+  private nextReplacementScan = 0
+
   /** Node replacements found on open are applied in one batch and reported in the tab's notice. */
   private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
-    if (this.settings.get<boolean>('execution.reviewUpgrades')) return
+    if (this.settings.get<boolean>('execution.reviewUpgrades') || isReadOnlyTab(tab)) return
     const registry = this.registryForTab(tab)
-    const items = this.scanTabReplacements(tab).filter((item) => item.hops.length > 0)
-    const invocation = registry === undefined || items.length === 0 ? undefined : replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values())
-    if (registry === undefined || invocation === undefined) return
+    if (registry === undefined) return
     const store = tab.store
     const document = store.doc
-    const dispatch = async (): Promise<CommandOutcome | undefined> => {
-      if (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store) return
-      if (store.doc !== document || this.registryForTab(tab) !== registry) return { ok: false,
-        diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
-      const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
-      const outcome = prepared.ok ? prepared.commit() : prepared
-      return this.acceptPendingRedoBranch(tab, invocation, outcome)
+    const rulesVersion = this.extraRulesVersion
+    const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
+      Object.values(graph.nodes).map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
+    const schemas = new Map([...types].flatMap((type) => {
+      const schema = registry.resolve(type)
+      return schema === undefined ? [] : [[type, schema] as const]
+    }))
+    const input: WorkflowReplacementsInput = { document, schemas, extraRules: [...this.extraRules],
+      typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() }
+    const key = `replacement-${++this.nextReplacementScan}`
+    const pending = this.replacementWorker.snapshot(key, input, '')
+    if (!pending.pending && pending.result?.invocation === undefined) {
+      if (pending.result !== undefined) this.reportProblems(GLOBAL_PROBLEMS_OWNER, pending.result.diagnostics)
+      this.replacementWorker.release(key)
+      return
     }
-    const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
-    return Promise.resolve(dispatched).then(async (outcome) => {
-      if (yieldControl !== undefined) await yieldControl()
-      if (!this.disposed && (outcome === undefined || !outcome.ok && outcome.diagnostics.length > 0 &&
-          outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale'))) {
-        const current = this.liveTabContinuing(store)
-        if (current !== undefined && (current.store === store ||
-          store.doc === document && canonicalJson(current.store.doc) === canonicalJson(document)))
-          return this.upgradeOnOpen(current, yieldControl)
+    return pending.completion.then(() => {
+      let result: WorkflowReplacements | undefined
+      try {
+        if (this.disposed) return
+        result = pending.pending ? this.replacementWorker.snapshot(key, input, '').result : pending.result
+      } finally {
+        this.replacementWorker.release(key)
       }
-      if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
-      if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
-      // A shared definition has one line; it goes to its first reachable
-      // occurrence, not an arbitrary sibling's instance path.
-      const paths = firstOccurrencePaths(tab.store.doc)
-      this.reportAdjustments(tab, outcome, items.map((item): Adjustment => {
-        const instancePath = paths.get(item.graphId)
-        const node = tab.store.doc.graphs[item.graphId]?.nodes[item.nodeId]
-        const graph = document.graphs[item.graphId]!
-        const source = graph.nodes[item.nodeId]!
-        const schema = registry.resolve(source.type)
-        const elaborated = schema === undefined ? undefined : elaborateInterface(schema, source, buildGraphConnectivity(graph)(source.id))
-        const details = new Set<string>()
-        const sinkPorts = new Map<string, string>()
-        const wire = (side: 'input' | 'output', port: string, tap = false) => {
-          const row = elaborated === undefined ? undefined : (side === 'input' || tap ? elabInputsOf(elaborated) : elabOutputsOf(elaborated))
-            .find((row) => row.address.port === port)
-          details.add(t(side === 'input' ? 'fixesNotice.change.wireIntoRemoved' : 'fixesNotice.change.wireFromRemoved', {
-            row: row?.spec.displayName ?? port,
-          }))
+      if (result === undefined || this.settings.get<boolean>('execution.reviewUpgrades')) return
+      const { items, invocation } = result
+      const dispatch = async (): Promise<CommandOutcome | undefined> => {
+        if (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store) return
+        if (store.doc !== document || this.registryForTab(tab) !== registry || this.extraRulesVersion !== rulesVersion) return { ok: false,
+          diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+        this.reportProblems(GLOBAL_PROBLEMS_OWNER, result.diagnostics)
+        if (invocation === undefined) return
+        const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+        if (this.settings.get<boolean>('execution.reviewUpgrades')) return
+        if (this.extraRulesVersion !== rulesVersion) return { ok: false,
+          diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
+        const outcome = prepared.ok ? prepared.commit() : prepared
+        return this.acceptPendingRedoBranch(tab, invocation, outcome)
+      }
+      const dispatched = yieldControl === undefined ? dispatch() : yieldControl().then(dispatch)
+      return Promise.resolve(dispatched).then(async (outcome) => {
+        if (yieldControl !== undefined) await yieldControl()
+        if (!this.disposed && (outcome === undefined && invocation !== undefined || outcome !== undefined && !outcome.ok && outcome.diagnostics.length > 0 &&
+            outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale'))) {
+          const current = this.liveTabContinuing(store)
+          if (current !== undefined && (current.store === store ||
+            store.doc === document && canonicalJson(current.store.doc) === canonicalJson(document)))
+            return this.upgradeOnOpen(current, yieldControl)
         }
-        for (const { plan, diagnostics } of item.hops) {
-          for (const entry of diagnostics) {
-            if (entry.code === 'replace.case.warning') details.add(entry.message)
+        if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+        if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
+        // A shared definition has one line; it goes to its first reachable
+        // occurrence, not an arbitrary sibling's instance path.
+        const paths = firstOccurrencePaths(tab.store.doc)
+        this.reportAdjustments(tab, outcome, items.map((item): Adjustment => {
+          const instancePath = paths.get(item.graphId)
+          const node = tab.store.doc.graphs[item.graphId]?.nodes[item.nodeId]
+          const graph = document.graphs[item.graphId]!
+          const source = graph.nodes[item.nodeId]!
+          const schema = registry.resolve(source.type)
+          const elaborated = schema === undefined ? undefined : elaborateInterface(schema, source, buildGraphConnectivity(graph)(source.id))
+          const details = new Set(item.warnings)
+          const sinkPorts = new Map<string, string>()
+          const wire = (side: 'input' | 'output', port: string, tap = false) => {
+            const row = elaborated === undefined ? undefined : (side === 'input' || tap ? elabInputsOf(elaborated) : elabOutputsOf(elaborated))
+              .find((row) => row.address.port === port)
+            details.add(t(side === 'input' ? 'fixesNotice.change.wireIntoRemoved' : 'fixesNotice.change.wireFromRemoved', {
+              row: row?.spec.displayName ?? port,
+            }))
           }
-          for (const id of plan.dropLinks) {
-            const link = graph.links[id]
-            if (link === undefined) continue
-            if ('node' in link.from && link.from.node === item.nodeId)
-              wire('output', 'port' in link.from ? link.from.port : link.from.tap, 'tap' in link.from)
-            if ('node' in link.to && link.to.node === item.nodeId && 'port' in link.to)
-              wire('input', link.to.port)
+          for (const plan of item.plans) {
+            for (const id of plan.dropLinks) {
+              const link = graph.links[id]
+              if (link === undefined) continue
+              if ('node' in link.from && link.from.node === item.nodeId)
+                wire('output', 'port' in link.from ? link.from.port : link.from.tap, 'tap' in link.from)
+              if ('node' in link.to && link.to.node === item.nodeId && 'port' in link.to)
+                wire('input', link.to.port)
+            }
+            for (const id of plan.dropNets) {
+              const net = graph.nets[id]
+              if (net?.source.node === item.nodeId) wire('output', net.source.port)
+            }
+            for (const edit of plan.netSinkEdits ?? []) {
+              if (edit.from.node !== item.nodeId) continue
+              const port = sinkPorts.get(JSON.stringify([edit.net, edit.from.port])) ?? edit.from.port
+              if (edit.to === undefined) wire('input', port)
+              else sinkPorts.set(JSON.stringify([edit.net, edit.to.port]), port)
+            }
           }
-          for (const id of plan.dropNets) {
-            const net = graph.nets[id]
-            if (net?.source.node === item.nodeId) wire('output', net.source.port)
+          return {
+            kind: 'replaced', graphId: item.graphId, nodeId: item.nodeId, count: 1,
+            node: node?.title ?? registry.resolve(item.terminalType)?.displayName ?? item.nodeId,
+            details: [...details],
+            ...(instancePath === undefined ? {} : { anchor: { occurrence: { instancePath, node: asNodeId(item.nodeId) } } }),
           }
-          for (const edit of plan.netSinkEdits ?? []) {
-            if (edit.from.node !== item.nodeId) continue
-            const port = sinkPorts.get(JSON.stringify([edit.net, edit.from.port])) ?? edit.from.port
-            if (edit.to === undefined) wire('input', port)
-            else sinkPorts.set(JSON.stringify([edit.net, edit.to.port]), port)
-          }
-        }
-        return {
-          kind: 'replaced', graphId: item.graphId, nodeId: item.nodeId, count: 1,
-          node: node?.title ?? registry.resolve(item.terminalType)?.displayName ?? item.nodeId,
-          details: [...details],
-          ...(instancePath === undefined ? {} : { anchor: { occurrence: { instancePath, node: asNodeId(item.nodeId) } } }),
-        }
-      }))
+        }))
+      })
     })
   }
 
@@ -9284,8 +9319,9 @@ export class AppState {
       await this.drainLegacyBooleans()
       const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
       if (legacy) await diagnostics
-      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
-      if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(tab, importBackend, digestHints)
+      const current = this.liveTabContinuing(tab.store)
+      if (this.disposed || current === undefined) return tab
+      if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(current, importBackend, digestHints)
       const needsBackend = importVia ?? this.backendForTab(tab)
       if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
         Object.values(tab.store.doc.graphs).some((graph) => Object.keys(graph.nodes).length > 0)) {

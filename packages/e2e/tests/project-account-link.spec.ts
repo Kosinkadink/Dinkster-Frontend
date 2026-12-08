@@ -19,6 +19,9 @@ async function accountFixture(page: Page) {
   const sibling = { ...project(), id: 'sibling', name: 'Other project', accountProject: null }
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
   await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/api/principals', (route) => route.fulfill({ json: [
+    { principalId: 'local', kind: 'person', categories: {}, self: true },
+  ] }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, packs: {}, nodes: {} } }))
   await page.route('/api/environment', (route) => route.fulfill({ json: { environment: null } }))
   await page.route('/api/projects?*', (route) => route.fulfill({ json: { items: [project(), sibling], cursor: null } }))

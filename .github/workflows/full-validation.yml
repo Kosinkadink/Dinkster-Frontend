@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DINKSTER_REF: 6d87cfab4b0e45a410a2d27619830e151f0ccb09
+  DINKSTER_REF: 07f039fdf2846cea59b32de657fae1165d4bbe7a
 
 jobs:
   validation-plan:
@@ -167,6 +167,8 @@ jobs:
           NODE_OPTIONS: --max-semi-space-size=64
       - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
+      - name: Build UI gallery
+        run: pnpm --filter @dinkster/ui build
       - name: Validate canvas retained-frame equivalence
         run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts --trace=retain-on-failure
       # Host interface changes must not invalidate Chromium's loopback requests.
@@ -177,7 +179,7 @@ jobs:
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_USE_NATIVE: "1"
       - name: Retain browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-ci
@@ -273,7 +275,7 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Retain browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-${{ strategy.job-index }}

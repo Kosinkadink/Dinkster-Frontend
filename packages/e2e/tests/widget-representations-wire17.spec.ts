@@ -192,10 +192,10 @@ test('schema default and user switch persist as view state without changing the 
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const current = structuredClone(app.activeTab()!.store.doc)
-    current.graphs.g0!.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview_any', values: {} }
+    current.graphs.g0!.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview', values: {} }
     const links = current.graphs.g0!.links as Record<string, unknown>
     links['l_value'] = {
-      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'source' },
+      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'input' },
     }
     await app.openDocument(current, 'Wire 17 Submission')
     await app.queue(app.activeTab()!)
@@ -205,7 +205,7 @@ test('schema default and user switch persist as view state without changing the 
     nodes: Record<string, { nodeType: string; inputs: Record<string, unknown> }>
   }
   expect(graph.nodes['clip']).toBeUndefined()
-  expect(graph.nodes['sink']?.inputs['source']).toEqual({ $typed: { type: 'STRING', value: 'canonical text' } })
+  expect(graph.nodes['sink']?.inputs['input']).toEqual({ $typed: { type: 'STRING', value: 'canonical text' } })
   expect(JSON.stringify(graph)).not.toContain('multiline')
 })
 
@@ -328,9 +328,9 @@ test('multiline preview expands with node height while representation, editor, a
     const tab = app.activeTab()!
     const exported = structuredClone(app.exportDocument(tab.id)!) as any
     const graph = exported.graphs.g0!
-    graph.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview_any', values: {} }
+    graph.nodes.sink = { id: 'sink', type: 'dinkster.utilities.preview', values: {} }
     graph.links.l_value = {
-      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'source' },
+      id: 'l_value', from: { node: 'clip', port: 'STRING' }, to: { node: 'sink', port: 'input' },
     }
     graph.nextOrdinal += 1
     exported.view.graphs.g0!.nodes.sink = { position: { x: 500, y: 300 } }
@@ -344,7 +344,7 @@ test('multiline preview expands with node height while representation, editor, a
   expect(exportedValue).toBe(value)
   const graph = submitted?.['graph'] as { nodes?: Record<string, { inputs?: Record<string, unknown> }> } | undefined
   expect(graph?.nodes?.['clip']).toBeUndefined()
-  expect(graph?.nodes?.['sink']?.inputs?.['source']).toEqual({ $typed: { type: 'STRING', value } })
+  expect(graph?.nodes?.['sink']?.inputs?.['input']).toEqual({ $typed: { type: 'STRING', value } })
   expect(JSON.stringify(graph)).not.toContain('representation')
   expect(JSON.stringify(graph)).not.toContain('multiline')
 })

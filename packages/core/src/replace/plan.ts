@@ -64,6 +64,8 @@ import {
   type InputFamilyMapping,
   type MappingSource,
   type ReplacementCase,
+  type ReplacementNode,
+  type ReplacementLink,
   type ReplacementPredicate,
   type ReplacementRule,
 } from './model.js'
@@ -789,6 +791,52 @@ function planReplacementForCase(
   }
   if (!matched)
     return { diagnostics: [diag('error', 'replace.case.none', `replace: no case of rule '${rule.from}' matched (missing fallback?)`)] }
+
+  if (matched.indexedInputs !== undefined) {
+    const chain = matched.indexedInputs
+    const count = Object.hasOwn(node.values, chain.countInput) ? node.values[chain.countInput] : chain.minCount
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < chain.minCount || count > chain.maxCount ||
+        (state.linksIn.get(chain.countInput)?.length ?? 0) > 0 || (state.netsIn.get(chain.countInput)?.length ?? 0) > 0) {
+      return { diagnostics: [diag('error', 'replace.count.invalid', 'Indexed input count must be a saved integer within its declared range')] }
+    }
+    const [output, sourceOutput] = Object.entries(matched.outputs!)[0]!
+    const nodes: Record<string, ReplacementNode> = {}
+    const links: ReplacementLink[] = []
+    const families: Record<string, InputFamilyMapping> = {}
+    const variants: Record<string, string> = {}
+    const inputs: Record<string, MappingSource> = {}
+    const occupied = new Set([def.nodes, def.links, def.nets, def.reroutes].flatMap(Object.keys))
+    let previous = ''
+    for (let start = 1; start <= count;) {
+      let helper = start === 1 ? '' : `batch${start}`
+      if (helper) {
+        let suffix = 1
+        while (occupied.has(`${nodeId}:${helper}`)) helper = `batch${start}_${suffix++}`
+        occupied.add(`${nodeId}:${helper}`)
+      }
+      const prefix = helper ? `${helper}:` : ''
+      const offset = helper ? 1 : 0
+      if (helper) {
+        nodes[helper] = { type: matched.to }
+        links.push({ from: `${previous}${output}`, to: `${prefix}${chain.targetFamily}.${chain.memberPrefix}0` })
+      }
+      const end = Math.min(count + 1, start + chain.capacity - offset)
+      families[`${prefix}${chain.targetFamily}`] = { kind: 'members', members: [
+        ...(helper ? [{ suffix: `${chain.memberPrefix}0`, inputs: {} }] : []),
+        ...Array.from({ length: end - start }, (_, index) => ({
+          suffix: `${chain.memberPrefix}${index + offset}`,
+          inputs: { [chain.targetMember]: { kind: 'copy' as const, input: `${chain.sourcePrefix}_${start + index}` } },
+        })),
+      ] }
+      for (const [key, value] of Object.entries(matched.slotVariants ?? {})) variants[`${prefix}${key}`] = value
+      for (const [key, value] of Object.entries(matched.inputs ?? {})) inputs[`${prefix}${key}`] = value
+      previous = prefix
+      start = end
+    }
+    const { indexedInputs: _, ...template } = matched
+    matched = { ...template, nodes, links, inputFamilies: families, slotVariants: variants, inputs,
+      outputs: { [`${previous}${output}`]: sourceOutput } }
+  }
 
   const migrationUsedFallback = rule.migration !== undefined &&
     (matched.when === undefined || matched.when.kind === 'always')
@@ -2219,13 +2267,22 @@ function planReplacementForCase(
   })
   const hasTargetChoiceState = dynamicStatesHaveSelection(dynamic) ||
     [...helperDynamic.values()].some(dynamicStatesHaveSelection)
+  const schemaHashes = new Map<NodeSchema, string>()
+  const schemaHash = (schema: NodeSchema): string => {
+    let hash = schemaHashes.get(schema)
+    if (hash === undefined) {
+      hash = fnv1a64(canonicalJson(schema))
+      schemaHashes.set(schema, hash)
+    }
+    return hash
+  }
   const targetSchemaGuards = [
     ...(dynamicStatesHaveSelection(dynamic)
-      ? [{ nodeId, type: target.type, schemaHash: fnv1a64(canonicalJson(target)) }]
+      ? [{ nodeId, type: target.type, schemaHash: schemaHash(target) }]
       : []),
     ...[...helperTargets.entries()].flatMap(([localId, helper]) =>
       dynamicStatesHaveSelection(helperDynamic.get(localId)!)
-        ? [{ nodeId: helper.nodeId, type: helper.type, schemaHash: fnv1a64(canonicalJson(helper.schema)) }]
+        ? [{ nodeId: helper.nodeId, type: helper.type, schemaHash: schemaHash(helper.schema) }]
         : []),
   ]
 

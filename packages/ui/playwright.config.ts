@@ -17,9 +17,7 @@ export default defineConfig({
     contextOptions: { reducedMotion: 'reduce' },
   },
   webServer: {
-    command:
-      (process.env['DINKSTER_UI_BUILT'] === '1' ? '' : 'pnpm build && ') +
-      'pnpm exec vite preview --host 127.0.0.1 --port 5277 --strictPort',
+    command: 'pnpm exec vite preview --host 127.0.0.1 --port 5277 --strictPort',
     url: 'http://127.0.0.1:5277',
     reuseExistingServer: false,
   },

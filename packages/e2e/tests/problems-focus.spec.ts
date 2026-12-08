@@ -434,7 +434,7 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
   const objectInfoRequestsBeforeLocaleChange = objectInfoRequests
   const diagnosticRequestsBeforeLocaleChange = diagnosticRequests
   const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeModule.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nModule }) => {
     const { registerCatalog, setLocale } = await import(i18nModule)
