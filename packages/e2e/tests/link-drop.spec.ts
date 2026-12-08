@@ -442,7 +442,7 @@ nativeTest('native typed Autogrow families filter in both directions and generic
     }),
   ])
 
-  await openSingleNode('dinkster.image.image_scale_by', 'Native typed input drop')
+  await openSingleNode('dinkster.image.image_invert', 'Native typed input drop')
   await drag(page, await pinPoint(page, 'n0', 'in', 'image'), EMPTY)
   await expect(page.getByTestId('node-palette')).toHaveAttribute('data-link-drop', 'out')
   await page.getByTestId('palette-search').fill('Batch Images')
