@@ -308,6 +308,16 @@ test('manifest-gated extension providers are kinds of their own, show no preview
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.backends.get()[0]?.schemaState.get().status,
   )).toBe('ready')
+  // Catalog readiness precedes the seed's background migration; compare search edits only after it finishes.
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()?.store.doc
+    return [
+      doc?.lineage,
+      doc?.graphs.g0?.nodes.n0?.type,
+      doc?.graphs.g0?.nodes.n1?.type,
+      doc?.graphs.g0?.nodes.n1?.dynamic?.images?.selected,
+    ]
+  })).toEqual(['lineage-seed-basic', 'dinkster.image.empty_image', 'dinkster.image.preview_image', 'one'])
   expect(await page.evaluate(() => window.__dinksterTest!.app.extensions.register({
     id: 'demo', displayName: 'Demo search pack', contributions: [
       { id: 'demo.search.workflows', category: 'searchProvider' },
