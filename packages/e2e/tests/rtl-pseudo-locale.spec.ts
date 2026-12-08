@@ -22,11 +22,11 @@ test('an expanded RTL pseudo-locale updates the mounted host without changing ap
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
-  await page.getByRole('button', { name: 'New workflow', exact: true }).click()
   await page.waitForFunction(() => {
     const settings = window.__dinksterTest!.app.settings as unknown as { list(): readonly { id: string }[] }
     return settings.list().some((setting) => setting.id === 'templates.registryUrl')
   })
+  for (const region of ['left', 'right', 'bottom'] as const) await setShellRegion(page, region, false)
   await page.getByTestId('settings-button').click()
   const dialog = page.locator('.dinkster-settings')
   const search = dialog.getByRole('combobox', { name: 'Search settings', exact: true })
@@ -80,8 +80,7 @@ test('an expanded RTL pseudo-locale updates the mounted host without changing ap
   await expect(retainedSearch).toHaveValue('canvas.minimap.visible')
   await expect(retainedSearch).toHaveAttribute('placeholder', '[\u0627\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a \u0628\u0627\u0644\u0627\u0633\u0645 \u0623\u0648 \u0627\u0644\u0645\u0639\u0631\u0641]')
   await expect(dialog.getByRole('heading', { level: 1 })).toHaveText('[\u0623\u062f\u0648\u0627\u062a \u0627\u0644\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0625\u0639\u062f\u0627\u062f\u0627\u062a]')
-  await expect(dialog.locator('.dinkster-search-row-title')).toContainText('[\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u062e\u0631\u064a\u0637\u0629 \u0627\u0644\u0645\u0635\u063a\u0631\u0629 \u0639\u0644\u0649 \u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0639\u0645\u0644]')
-  await expect(dialog.locator('.dinkster-search-row-detail')).toContainText('canvas.minimap.visible')
+  await expect(dialog.locator('.dinkster-setting-copy label')).toContainText('[\u0625\u0638\u0647\u0627\u0631 \u0627\u0644\u062e\u0631\u064a\u0637\u0629 \u0627\u0644\u0645\u0635\u063a\u0631\u0629 \u0639\u0644\u0649 \u0645\u0633\u0627\u062d\u0629 \u0627\u0644\u0639\u0645\u0644]')
   expect({ schemas: schemaRequests, diagnostics: diagnosticRequests }).toEqual(requestsBeforeLocale)
   expect(await page.evaluate(() => {
     return {
@@ -93,11 +92,10 @@ test('an expanded RTL pseudo-locale updates the mounted host without changing ap
   await page.screenshot({ path: evidencePath('issue-457', 'rtl-pseudo-locale-wide.png'), fullPage: true })
 
   await page.setViewportSize({ width: 390, height: 844 })
-  for (const region of ['left', 'right', 'bottom'] as const) await setShellRegion(page, region, false)
   await retainedSearch.focus()
   await expect(retainedSearch).toBeFocused()
   await expect(retainedSearch).toHaveValue('canvas.minimap.visible')
-  await expect(dialog.locator('.dinkster-search-row-title')).toBeVisible()
+  await expect(dialog.locator('.dinkster-setting-copy label')).toBeVisible()
   expect(await auditLayout(page, '.dinkster-settings-main')).toEqual([])
   expect(await dialog.evaluate((element) => {
     const rect = element.getBoundingClientRect()
