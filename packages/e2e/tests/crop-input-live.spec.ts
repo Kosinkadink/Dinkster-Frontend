@@ -175,12 +175,12 @@ test('Crop previews its image result rather than its cropped selection mask', as
           source: { id: 'source', type: 'dinkster.image.create_mask', values: {
             'size.width': 10, 'size.height': 8, 'shape.start_x': 0, 'shape.start_y': 0,
             'shape.end_x': 9, 'shape.end_y': 0,
-          }, dynamic: { size: { selected: 'typed' }, shape: { selected: 'gradient' } } },
+          }, dynamic: { size: { selected: 'typed' }, shape: { selected: 'gradient' }, level: { selected: 'curve' } } },
           image: { id: 'image', type: 'dinkster.image.mask_to_image', values: {} },
           mask: { id: 'mask', type: 'dinkster.image.create_mask', values: {
             'size.width': 10, 'size.height': 8, 'shape.x': 6, 'shape.y': 4,
             'shape.shape_width': 3, 'shape.shape_height': 2, 'shape.origin': 'top left',
-          }, dynamic: { size: { selected: 'typed' }, shape: { selected: 'rectangle' } } },
+          }, dynamic: { size: { selected: 'typed' }, shape: { selected: 'rectangle' }, level: { selected: 'curve' } } },
           crop: { id: 'crop', type: 'dinkster.image.crop', values: { 'set_by.box.smoothing': 0 },
             dynamic: { input: { selected: 'image' }, set_by: { selected: 'mask' },
               'set_by.box': { selected: 'follow' } } },
