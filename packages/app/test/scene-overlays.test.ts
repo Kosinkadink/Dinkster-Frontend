@@ -16,12 +16,13 @@ import '../src/locale.js'
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
-const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while'; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
+const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
     nodes: nodes.map((n) => ({
       id: n.id,
       isSubgraph: n.isSubgraph ?? false,
       regionKind: n.regionKind,
+      frame: n.frame,
       node: { type: n.type ?? 'core.plain', values: {}, mode: n.mode },
       layout: { rows: [] },
     })),
@@ -534,19 +535,24 @@ describe('region execution feedback overlay', () => {
         interactive: false,
       }),
     ]))
-    for (const entered of [false, true]) {
+    for (const state of ['closed', 'open', 'entered'] as const) {
+      const entered = state === 'entered'
       const shown = (bodyExact: boolean) => deriveSceneOverlays({
-        ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
+        ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'repeat',
+          ...(state === 'open' ? { frame: { instancePath: ['r'], graphId: 'body', depth: 1, offsetX: 0, offsetY: 0, stripHeight: 0 } } : {}),
+        }]),
         exec: exec({ status: 'completed',
           artifact: { prompt: { r: {}, 'r.body': {}, sibling: {} }, provenance: { toSource: {} } },
           regions: { r: { kind: 'repeat', iterations: 3, finishedIterations: 3 } },
         }),
+        iterationSelections: { r: 1 },
         exactProducer: (id) => id === 'r' || id === 'r.body' && bodyExact,
         ...(entered ? { enteredRegionRuntimeId: 'r' } : {}),
       }).badges[entered ? '@boundary:inputs' : 'r']?.find((badge) => badge.id === 'core.region.iteration')
-      expect(shown(true)?.iterationArrows).toBe(true)
-      expect(shown(true)?.interactive).not.toBe(false)
-      expect(shown(false)?.iterationArrows).toBe(true)
+      expect(shown(true)?.iterationArrows).toBe(state === 'closed' ? 'hidden' : true)
+      expect(shown(true)?.interactive).toBe(state === 'closed' ? false : undefined)
+      expect(shown(true)?.iteration).toEqual({ runtimeId: 'r', index: 1, count: 3 })
+      expect(shown(false)?.iterationArrows).toBe(state === 'closed' ? 'hidden' : true)
       expect(shown(false)?.interactive).toBe(false)
     }
   })

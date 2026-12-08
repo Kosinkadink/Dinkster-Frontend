@@ -1887,7 +1887,7 @@ export class CanvasRenderer {
     const paint = { ...canvasPaintTokens.badge.tab, ...this.tokens.badgeTab }
     const width = entry.overflow ? entry.width : Math.max(0, entry.width - paint.padding * 2 -
       (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) -
-      (badge.iterationArrows === true && !entry.compact ? 2 * (paint.iconSize + paint.iconGap) : 0))
+      (badge.iterationArrows !== undefined && !entry.compact ? 2 * (paint.iconSize + paint.iconGap) : 0))
     ctx.save()
     ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${paint.fontSize}px ${this.tokens.fontFamily}`
     const text = fitText(ctx, badge.glyph, width)
@@ -4724,6 +4724,7 @@ export class CanvasRenderer {
             y + (height - paint.iconSize) / 2, paint.iconSize, words)
           ctx.restore()
         }
+        if (badge.iterationArrows === 'hidden' && !entry.compact) textX += paint.iconSize + paint.iconGap
         if (badge.icon !== undefined) {
           paintToolboxIcon(ctx, badge.icon, textX, y + (height - paint.iconSize) / 2, paint.iconSize, words)
           textX += paint.iconSize + paint.iconGap

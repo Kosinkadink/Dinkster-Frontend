@@ -33,8 +33,8 @@ export interface NodeBadge {
   readonly neutralGround?: true
   /** Vector icon before the words. */
   readonly icon?: CanvasIconName
-  /** Arrow spaces around the iteration label. */
-  readonly iterationArrows?: true
+  /** Arrow spaces around the iteration label, retained when arrows are hidden. */
+  readonly iterationArrows?: true | 'hidden'
   readonly iteration?: { readonly runtimeId: string; readonly index: number; readonly count: number }
   /** A number a title mark paints after its icon; a bare mark paints it before, as "x24". */
   readonly count?: number
@@ -228,13 +228,13 @@ export const mediaDiagnosticBadge = (id: string, glyph: string): NodeBadge => ({
   neutralGround: true,
 })
 /** Which pass of a repeating region the node's shown result came from. */
-export const regionIterationBadge = (label: string, iteration?: NodeBadge['iteration'], failed = false, enabled = true): NodeBadge => ({
+export const regionIterationBadge = (label: string, iteration?: NodeBadge['iteration'], failed = false, enabled = true, open = true): NodeBadge => ({
   id: 'core.region.iteration',
   glyph: label,
   icon: 'repeat',
-  ...(iteration === undefined || iteration.count <= 1 ? {} : { iterationArrows: true as const }),
+  ...(iteration === undefined || iteration.count <= 1 ? {} : { iterationArrows: open ? true as const : 'hidden' as const }),
   ...(iteration === undefined ? {} : { iteration }),
-  ...(iteration === undefined || !enabled ? { interactive: false as const } : {}),
+  ...(iteration === undefined || !enabled || !open ? { interactive: false as const } : {}),
   placement: 'below',
   color: failed ? canvasPaintTokens.badge.colors.executionError : canvasPaintTokens.badge.colors.expanded,
 })
@@ -306,7 +306,7 @@ export function layoutNodeBadges(
   const strip = paint.padding * 2 + paint.iconSize
   const fullWidth = (badge: NodeBadge): number => Math.min(available, paint.padding * 2 +
     (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) +
-    (badge.iterationArrows === true ? 2 * (paint.iconSize + paint.iconGap) : 0) +
+    (badge.iterationArrows !== undefined ? 2 * (paint.iconSize + paint.iconGap) : 0) +
     Math.min(paint.maxLabelWidth, labelWidth(badge.glyph)))
   for (const placement of ['above', 'below'] as const) {
     const lane = badges.filter((badge) => (badge.placement ?? 'above') === placement && badge.id !== 'core.region.limit')
