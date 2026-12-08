@@ -315,9 +315,9 @@ test('manifest-gated extension providers are kinds of their own, show no preview
       doc?.lineage,
       doc?.graphs.g0?.nodes.n0?.type,
       doc?.graphs.g0?.nodes.n1?.type,
-      doc?.graphs.g0?.nodes.n1?.dynamic?.images?.selected,
+      doc?.graphs.g0?.links.l2?.to,
     ]
-  })).toEqual(['lineage-seed-basic', 'dinkster.image.empty_image', 'dinkster.image.preview_image', 'one'])
+  })).toEqual(['lineage-seed-basic', 'dinkster.image.empty_image', 'dinkster.utilities.preview', { node: 'n1', port: 'input' }])
   expect(await page.evaluate(() => window.__dinksterTest!.app.extensions.register({
     id: 'demo', displayName: 'Demo search pack', contributions: [
       { id: 'demo.search.workflows', category: 'searchProvider' },

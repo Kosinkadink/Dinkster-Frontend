@@ -271,7 +271,7 @@ test('dragging a node commits ONE node.move; undo/redo round-trips', async ({ pa
 })
 
 test('dragging a connected input pin into space disconnects; undo restores', async ({ page }) => {
-  const pin = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'images' })
+  const pin = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'input' })
   await drag(page, pin, { x: pin.x + 150, y: pin.y + 150 })
 
   const after = await activeDoc(page)
@@ -284,7 +284,7 @@ test('dragging a connected input pin into space disconnects; undo restores', asy
 
 test('dragging output pin -> compatible input creates a link (replacing the old driver)', async ({ page }) => {
   const from = await pointOn(page, 'n0', { kind: 'pin', direction: 'out', portId: 'IMAGE' })
-  const to = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'images' })
+  const to = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'input' })
   await drag(page, from, to)
 
   const doc = await activeDoc(page)
@@ -292,7 +292,7 @@ test('dragging output pin -> compatible input creates a link (replacing the old 
   // Old driver (l2) displaced by the new link in the same gesture; still one driver.
   expect(links).toHaveLength(1)
   expect(links[0]!.from).toEqual({ node: 'n0', port: 'IMAGE' })
-  expect(links[0]!.to).toEqual({ node: 'n1', port: 'images' })
+  expect(links[0]!.to).toEqual({ node: 'n1', port: 'input' })
 })
 
 test('delete removes the selection and cascades its links; undo restores both', async ({ page }) => {

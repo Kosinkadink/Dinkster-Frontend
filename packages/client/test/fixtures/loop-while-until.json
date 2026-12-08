@@ -30,7 +30,7 @@
         },
         "output": {
           "id": "output",
-          "type": "dinkster.utilities.preview_any",
+          "type": "dinkster.utilities.preview",
           "values": {}
         }
       },
@@ -43,7 +43,7 @@
         "loop_output": {
           "id": "loop_output",
           "from": { "node": "loop", "port": "result" },
-          "to": { "node": "output", "port": "source" }
+          "to": { "node": "output", "port": "input" }
         }
       },
       "nets": {},
