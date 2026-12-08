@@ -24,7 +24,7 @@ import {
 } from '@dinkster/core'
 import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type RecordedTextOutput } from './data-lens.js'
 import { isModel3dMime } from './model3d-mime.js'
-import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
+import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { videoInspectionFor } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
@@ -276,18 +276,6 @@ export interface NodePreviewStripItem {
   readonly width?: number | undefined
   readonly height?: number | undefined
   readonly groupStart?: true
-}
-
-/** Steps of a list of pictures at which a new inner list starts. */
-function listStartsOf(items: readonly PeekImageBatch[]): readonly number[] {
-  const parent = (item: PeekImageBatch) => JSON.stringify((item.query.element ?? []).slice(0, -1))
-  const starts: number[] = []
-  let offset = 0
-  items.forEach((item, index) => {
-    if (index > 0 && parent(item) !== parent(items[index - 1]!)) starts.push(offset)
-    offset += item.count
-  })
-  return starts
 }
 
 /** The most list items a Preview node's strip loads and shows. */
@@ -660,7 +648,8 @@ export function deriveNodePreviewSurface(args: {
   }
   // Its caption names the list; a list of lists names its shape when decoded.
   const listFacts = executedOutput?.strip !== undefined && recorded !== undefined
-    ? valueViewOf({ typeId: recorded.summary.typeId, length: executedOutput.count }, args.typeDisplayNames).caption
+    ? (batch?.nesting === undefined ? undefined : nestedListFacts(batch.nesting)) ??
+      valueViewOf({ typeId: recorded.summary.typeId, length: executedOutput.count }, args.typeDisplayNames).caption
     : undefined
   const shown = decoded !== undefined && listFacts !== undefined && decoded.caption === undefined && decoded.width !== undefined && decoded.height !== undefined
     ? { ...decoded, caption: `${listFacts}, ${decoded.width} x ${decoded.height}` }
@@ -1268,7 +1257,10 @@ export function createPreviewLoader(deps: {
             if (imageBatches.size >= PREVIEW_CACHE_MAX) imageBatches.delete(imageBatches.keys().next().value!)
             imageBatches.set(baseKey, {
               count: batch.count,
-              ...(batch.items === undefined ? {} : { listStarts: listStartsOf(batch.items) }),
+              ...(batch.items === undefined ? {} : {
+                listStarts: listStartsOf(batch.items.map((item) => ({ element: item.query.element ?? [], count: item.count }))),
+              }),
+              ...(batch.nesting === undefined ? {} : { nesting: batch.nesting }),
               imageAt: (index) => {
                 let item = batch
                 let batchIndex = index
