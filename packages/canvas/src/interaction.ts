@@ -4118,6 +4118,23 @@ export class InteractionController {
         }
       }
     }
+    if (freshConnect && direction === 'in') {
+      // Crossing an existing input binding replaces the wall's driver. Both
+      // the wall and its inner socket must admit that replacement.
+      for (const link of scene.links) {
+        const { from, to } = link
+        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' || to.kind !== 'port' ||
+            !keys.has(dropTargetKey(from.node, from.port, 'in'))) continue
+        const frame = scene.nodes.find((node) => node.id === from.node)
+        if (!frame?.frame || frame.node.region || frame.source?.frameId !== origin?.source?.frameId) continue
+        const inner = scene.nodes.find((node) => node.id === to.node && node.source?.frameId === frame.id)
+        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
+        if (!inner || pin?.matchVariable === undefined) continue
+        const replacement = replacementInputType(inner, to.port, true)
+        if (replacement && linkTypesCompatible(scene, type, replacement, pin.acceptsList))
+          keys.add(dropTargetKey(to.node, to.port, 'in'))
+      }
+    }
     for (const r of scene.reroutes) {
       if (insideFrame !== undefined) continue
       if (r.id === excludeReroute) continue
