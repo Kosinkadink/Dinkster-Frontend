@@ -1377,6 +1377,8 @@ export function NodeValueOverlay(props: {
 
 /** The fastest a batch of pictures plays in Preview, in frames per second. */
 const FRAME_RATE_MAX = 240
+/** The width of `.node-output-frame-rate` in canvas.css. */
+const FRAME_RATE_FIELD_WIDTH = 60
 
 /** Regions on their picture, one frame at a time, with one line per region under them. */
 function NodeRegionsValue(props: { readonly content: Extract<NodeValueContent, { kind: 'regions' | 'points' }> }) {
@@ -1637,10 +1639,11 @@ export function NodeOutputPager(props: {
   // Download and Open image are drawn while the pointer is over the preview or
   // one of them has keyboard focus, and always where nothing can hover. At
   // rest they stay focusable but take no room, so the size fits beside the count.
-  const [actionFocused, setActionFocused] = createSolidSignal(false)
-  const actionsShown = () => props.hovered === true || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
+  const [actionFocused, setActionFocused] = createSolidSignal<'download' | 'open' | undefined>(undefined)
+  const actionsShown = () => props.hovered === true || actionFocused() !== undefined || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
-    actionsShown(), heading().size, heading().color, props.rect.width / props.scale)
+    actionsShown(), heading().size, heading().color, props.rect.width / props.scale, actionFocused() === 'download',
+    props.count > 1 && props.play !== undefined)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1726,12 +1729,15 @@ export function NodeOutputPager(props: {
         <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
           data-actions-at-rest={actionsShown() ? undefined : ''}
           data-actions-after={fit().actionsAfter ? '' : undefined}
+          data-download-without-room={fit().hideDownload ? '' : undefined}
+          data-open-without-room={fit().hideOpen ? '' : undefined}
           style={{ left: `${fit().left}px`, right: `${fit().padRight}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}
           onFocusIn={(event) => {
             const target = event.target as Element
-            setActionFocused(target.matches('.node-output-heading-download, .node-output-open') && target.matches(':focus-visible'))
+            setActionFocused(!target.matches(':focus-visible') ? undefined
+              : target.matches('.node-output-heading-download') ? 'download' : target.matches('.node-output-open') ? 'open' : undefined)
           }}
-          onFocusOut={() => setActionFocused(false)}>
+          onFocusOut={() => setActionFocused(undefined)}>
           <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.download}>
             {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
@@ -1814,6 +1820,9 @@ const previewHeadingTextWidth = (text: string, font: string): number => {
  * chevrons, count and size stay where they are at rest: the buttons go in
  * the free space to their left, or, when that is too small, the size is left
  * out and the buttons take its place, padded so the count does not move.
+ * Buttons that still do not fit are left out as at rest, Download before
+ * Open image unless Download has keyboard focus, so none is drawn cut off at
+ * the heading's left edge.
  */
 function pictureHeadingFit(
   count: number,
@@ -1824,23 +1833,46 @@ function pictureHeadingFit(
   size: string | undefined,
   color: string | undefined,
   width: number,
-): { readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number } {
+  downloadFocused = false,
+  playable = false,
+): {
+  readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number
+  readonly hideDownload: boolean; readonly hideOpen: boolean
+} {
   const fonts = previewHeadingFonts()
   const label = previewHeadingTextWidth('Preview', fonts.label)
   const countWidth = count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined
-  const rest = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: false, open: false })
-  const withActions = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download, open })
   const spacing = canvasPaintTokens.preview.caption.controls
+  // Play and the frame rate field sit beside the chevrons when a batch can play.
+  const play = playable ? defaultTokens.previewCaptionHeight - spacing.buttonInset * 2 + FRAME_RATE_FIELD_WIDTH + spacing.gap * 2 : 0
+  const controls = (actions: boolean) => {
+    const measured = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: actions && download, open: actions && open })
+    return { start: measured.start, width: measured.width + play }
+  }
+  const rest = controls(false)
+  const withActions = controls(true)
   const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
   const fits = (space: number) => [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= space)
   const detail = fits(room)
   const actions = withActions.width - rest.width
-  if (!shown || actions === 0 || detail === undefined || fits(room - actions) === detail) {
-    return { left: rest.start, detail, actionsAfter: false, padRight: 0 }
+  const all = { hideDownload: false, hideOpen: false }
+  if (!shown || actions === 0 || (detail !== undefined && fits(room - actions) === detail)) {
+    return { left: rest.start, detail, actionsAfter: false, padRight: 0, ...all }
   }
+  // Without the size the buttons have the whole row left of the chevrons.
+  const buttons = (download ? 1 : 0) + (open ? 1 : 0)
+  const fitting = Math.max(0, Math.min(buttons, Math.floor((width - rest.start - rest.width) / (actions / buttons))))
+  // A focused button keeps its place, so keyboard focus is never on a hidden one.
+  const dropOpenFirst = downloadFocused && download && open
+  const shownActions = {
+    hideDownload: download && (dropOpenFirst ? fitting === 0 : fitting < buttons),
+    hideOpen: open && (dropOpenFirst ? fitting < buttons : fitting === 0),
+  }
+  const kept = actions / buttons * fitting
+  if (detail === undefined) return { left: rest.start, detail, actionsAfter: false, padRight: 0, ...shownActions }
   const sizeRoom = previewHeadingTextWidth(detail, fonts.detail) + spacing.detailMargin * 2 + spacing.gap
-  return { left: rest.start, detail: undefined, actionsAfter: true, padRight: Math.max(0, sizeRoom - actions) }
+  return { left: rest.start, detail: undefined, actionsAfter: true, padRight: Math.max(0, sizeRoom - kept), ...shownActions }
 }
 
 export function visibleOutputPagerRect(
