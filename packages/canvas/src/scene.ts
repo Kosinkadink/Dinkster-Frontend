@@ -2654,11 +2654,11 @@ export function buildScene(input: BuildSceneInput): Scene {
         return address === from || address.startsWith(`${from}.`)
           ? `${prefix}${to}${address.slice(from.length)}` : key
       }
-      // The wall carries only the exposed members. Keep the inner occurrence's
-      // evaluated fields, but use the outside interface's membership and labels.
-      const exteriorSchema = ownerNode !== undefined && ownerGraph !== undefined
+      // A link-grown wall excludes definition-local members. Keep the inner
+      // fields, but take the exposed membership and labels from the outside.
+      const exteriorSchema = linkGroup && ownerNode !== undefined && ownerGraph !== undefined
         ? resolveNode(ownerGraph.id, ownerNode, input.occurrence!.owner.instancePath) : derived
-      const exteriorNode = ownerNode === undefined ? fieldNode : {
+      const exteriorNode = !linkGroup || ownerNode === undefined ? fieldNode : {
         ...ownerNode,
         dynamic: occurrenceDynamicView(input.document, input.resolve, input.occurrence!.owner.instancePath).dynamic.get(ownerNode.id) ?? ownerNode.dynamic ?? {},
       }

@@ -172,6 +172,12 @@ it('shows only outside members on an entered growing wall with a definition-owne
     expect(wall.layout.pins.filter((pin) => pin.familyMember && !pin.ghost).map((pin) => pin.address.port))
       .toEqual(members.map((member) => `items.${member}`))
     expect(wall.layout.pins.filter((pin) => pin.familyMember && pin.ghost).map((pin) => pin.address.port)).toEqual([`items.input${count}`])
+    expect(wall.layout.rows.find((row) => row.kind === 'section' && row.sectionId === 'group:items'))
+      .toMatchObject({ count })
+    expect(wall.layout.pins.filter((pin) => pin.familyMember).map((pin) => pin.label))
+      .toEqual(Array.from({ length: count + 1 }, (_, i) => `input ${i + 1}`))
+    expect(scene.links.filter((link) => link.boundary).map((link) => link.to))
+      .toEqual(members.map((_, i) => ({ kind: 'port', node: 'inner', port: `items.input${i + 1}` })))
     expect(scene.links.find((link) => link.id === 'localWire')?.to).toMatchObject({ node: 'inner', port: 'items.input0' })
   }
 })
