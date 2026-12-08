@@ -8087,6 +8087,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       arrivingCompanions = model.companions
       companionDisplays = companionsAsUsed(scene, model.companions)
       renderer.setCompanions(companionDisplays)
+      const focus = untrack(rowFocus)
+      if (focus?.valueKey !== undefined && focus.tabId === tab.id && focus.graphId === gid) {
+        const node = rowNodeOf(focus.nodeId)?.node
+        const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
+        if (node !== undefined && row?.kind === 'widget') {
+          const next = rowFocusAt(tab, node, row)
+          setRowFocus({ ...focus, arriving: next.arriving, sideFullWidth: next.sideFullWidth === true })
+        }
+      }
       const linkedWidgetInputs = new Map<string, Map<string, boolean>>()
       for (const link of scene.links) {
         if (link.drivesValue === false || link.to.kind !== 'port') continue
