@@ -47,6 +47,25 @@ it('shows frame-step controls only for a preview with frame selection', () => {
   expect(steps()).toHaveLength(0)
 })
 
+it('selects the first frame with Home when playback is already at zero', async () => {
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:frame')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const { root } = mount({
+    index: 0, count: 1, duration: 0.01, canSelectFrame: true,
+    request: async () => ({ available: true, bytes: new ArrayBuffer(1), mime: 'image/png', fingerprint: 'frame', kind: 'frame', frameIndex: 0, frameTime: 0 }),
+    select: async () => { throw new Error('No second video') },
+  })
+  const timing = root.querySelector('[data-testid="video-timing"]')!
+  const slider = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
+  expect(slider.getAttribute('aria-valuenow')).toBe('0')
+  expect(timing.textContent).toBe('0:00 / 0:00')
+  slider.focus()
+  slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
+  await vi.waitFor(() => expect(timing.textContent).toBe('frame 1'))
+  expect(root.querySelector('.video-preview-frame')).not.toBeNull()
+})
+
 it.each([
   ['exact', 24, 24, 'frame 13 of 24', '1280 x 720, 24 fps'],
   ['header', 24, 23.976, 'frame 13 of 24', '1280 x 720, 23.976 fps'],
