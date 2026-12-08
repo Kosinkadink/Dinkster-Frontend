@@ -3613,11 +3613,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
               : link.to.kind === 'boundary' && link.to.item === item.id))
           if (target === undefined || guide === undefined || guide.hidden) continue
           for (const wall of layout.pins) {
-            if (wall.direction !== direction || wall.portId === item.id) continue
+            if (wall.ghost || wall.direction !== direction || wall.portId === item.id) continue
             const port = innerConstructAddress(child, binding, item.id, wall.portId, (inner) => input.resolve(inner.type))
             const pin = port === undefined ? undefined : target.layout.pins.find((candidate) =>
               candidate.direction === direction && !candidate.widgetTap && candidate.portId === port)
-            if (pin === undefined) continue
+            if (pin === undefined || pin.ghost) continue
             const innerEnd: SceneLinkEnd = { kind: 'port', node: scopedId('node', target.id), port: pin.portId }
             const wallEnd: SceneLinkEnd = { kind: 'port', node: node.id, port: wall.portId }
             if (links.some((link) => direction === 'in'

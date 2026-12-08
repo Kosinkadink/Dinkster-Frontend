@@ -112,6 +112,33 @@ it('draws open-frame bindings only between visible sockets while retaining const
   }
 })
 
+it('draws supplied growing frame bindings without connecting the hollow spare', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const schema: NodeSchema = { type: 'Growing', displayName: 'Growing', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'group', id: 'items', grows: 'link', minMembers: 1,
+      keys: { kind: 'numbered', prefix: 'input', start: 0, pad: 0 },
+      value: { kind: 'input', id: 'value', type: image, optional: false } }] }
+  const source: NodeSchema = { ...schema, type: 'Source', body: [{ kind: 'output', id: 'image', type: image }] }
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'growing-frame', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, nets: {}, reroutes: {}, nodes: {
+      use: { id: 'use', type: '#detail', values: {}, dynamic: { items: { members: ['input0'], seq: 1 } } },
+      source: { id: 'source', type: 'Source', values: {} },
+    }, links: { image: { id: 'image', from: { node: 'source', port: 'image' }, to: { node: 'use', port: 'items.input0' } } } },
+    detail: { id: 'detail', name: 'Detail', nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+      inner: { id: 'inner', type: 'Growing', values: {} },
+    }, boundary: { body: [{ kind: 'input', id: 'items', binds: { kind: 'construct', node: 'inner', port: 'items' } }] } },
+  }, view: { graphs: { root: { nodes: { use: { position: { x: 400, y: 100 }, frame: { open: true } } } } } } })
+  if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+  const document = loaded.document
+  const scene = buildScene({ document, graphId: 'root', tokens: defaultTokens, measure, widgetMeasure,
+    resolve: documentResolver(document, (type) => type === schema.type ? schema : type === source.type ? source : undefined) })
+  const frame = scene.nodes.find((node) => node.id === 'use')!
+  const spare = frame.layout.pins.find((pin) => pin.ghost)!
+  expect(spare.portId).toBe('items.input1')
+  const bindings = scene.links.filter((link) => !link.hidden && link.boundary && link.from.kind === 'port' && link.from.node === frame.id)
+  expect(bindings.map((link) => link.from.kind === 'port' ? link.from.port : undefined)).toEqual(['items.input0'])
+})
+
 it('keeps inactive wall connections dimmed and warns only the wired use until Undo restores them', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
