@@ -30,7 +30,10 @@ const NATIVE = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:3639'
 // Preserve the browser origin for the engine's same-origin account controls.
 const nativeHttp = { target: NATIVE, changeOrigin: false }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // Tests do not edit linked core source. Bundle its module graph once instead
+  // of fetching every module again for each startup worker.
+  optimizeDeps: { include: mode === 'test' ? ['@dinkster/core'] : [] },
   plugins: [
     {
       name: 'dinkster-brand-assets',
@@ -112,4 +115,4 @@ export default defineConfig({
       '/supervisor': nativeHttp,
     },
   },
-})
+}))
