@@ -185,7 +185,7 @@ test('editing the promoted type-choice dependent persists across drill-in and ba
   const input = page.getByTestId('widget-editor').locator('input')
   await input.fill('5.5')
   await input.press('Enter')
-  expect((await activeDoc(page)).graphs.g0!.nodes.inst!.values.gain).toBe(5.5)
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.inst!.values.gain).toBe(5.5)
 
   // Drill into the definition and back: the promoted value survives and the
   // definition still shows the revealed dependent on the inner slot node.
