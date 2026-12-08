@@ -539,7 +539,7 @@ describe('region execution feedback overlay', () => {
       const entered = state === 'entered'
       const shown = (bodyExact: boolean) => deriveSceneOverlays({
         ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'map',
-          ...(state === 'open' ? { frame: { instancePath: ['r'], graphId: 'body' } as Scene['nodes'][number]['frame'] } : {}),
+          ...(state === 'open' ? { frame: { instancePath: ['r'], graphId: 'body', depth: 1, offsetX: 0, offsetY: 0, stripHeight: 0 } } : {}),
         }]),
         exec: exec({ status: 'completed',
           artifact: { prompt: { r: {}, 'r.body': {}, sibling: {} }, provenance: { toSource: {} } },
