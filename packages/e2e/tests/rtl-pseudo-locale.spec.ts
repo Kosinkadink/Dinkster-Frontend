@@ -22,7 +22,6 @@ test('an expanded RTL pseudo-locale updates the mounted host without changing ap
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
-  await page.getByRole('button', { name: 'New workflow', exact: true }).click()
   await page.waitForFunction(() => {
     const settings = window.__dinksterTest!.app.settings as unknown as { list(): readonly { id: string }[] }
     return settings.list().some((setting) => setting.id === 'templates.registryUrl')
