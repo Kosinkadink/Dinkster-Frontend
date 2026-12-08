@@ -228,6 +228,28 @@ test('fresh wall bindings select the image variant like ordinary wires and undo 
     }).toEqual({ nodes: before[graphId]!.nodes, links: before[graphId]!.links, boundary: before[graphId]!.boundary })
     await page.keyboard.press('Control+Shift+z')
     await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+    const input = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!, vp = renderer.getViewport()
+      const node = renderer.getScene().nodes.find((node) => (node.source?.nodeId ?? node.id) === 'slot')!
+      const pin = node.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'slot')!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + vp.x + node.x * vp.scale, y: rect.top + vp.y + (node.y + pin.y) * vp.scale }
+    })
+    await page.mouse.click(input.x, input.y, { button: 'right' })
+    await page.locator('[data-item-id="core.slot.specialize.video"]').click()
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected, { message: view }).toBe('video')
+    await expect(page.locator('[data-item-id="core.slot.specialize.video"]')).toBeHidden()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => (node.source?.nodeId ?? node.id) === 'slot')?.layout.pins
+      .find((pin) => pin.direction === 'in' && pin.portId === 'slot') as { dynamicSlot?: { selected?: string } } | undefined)
+      .then((pin) => pin?.dynamicSlot?.selected)).toBe('video')
+    await page.keyboard.press('Control+z')
+    await expect.poll(async () => (await activeDoc(page)).graphs[graphId]!.nodes.slot!.dynamic?.slot?.selected).toBe('image')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => (node.source?.nodeId ?? node.id) === 'slot')?.layout.pins
+      .find((pin) => pin.direction === 'in' && pin.portId === 'slot') as { dynamicSlot?: { selected?: string } } | undefined)
+      .then((pin) => pin?.dynamicSlot?.selected)).toBe('image')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().diagnostics)).toEqual([])
   }
 })
 
@@ -324,4 +346,46 @@ test('a manual kind makes an existing wire inactive and the next matching wire f
   await expect(choices).toHaveText(['Set up for image', 'Set up for latent'])
   await page.keyboard.press('Escape')
   await expect(choices).toHaveCount(0)
+})
+
+test('a shared kind menu warns about another use and Undo clears the notice', async ({ page }) => {
+  await page.evaluate(async () => {
+    await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'shared-kind-notice', root: 'g0',
+      graphs: {
+        g0: { id: 'g0', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {},
+          nodes: { a: { id: 'a', type: '#body', values: {} }, b: { id: 'b', type: '#body', values: {} } }, links: {} },
+        body: { id: 'body', name: 'Shared media', nextOrdinal: 10, nets: {}, reroutes: {},
+          nodes: { image: { id: 'image', type: 'ImageProducerE2E', values: {} },
+            slot: { id: 'slot', type: 'DynamicSlotE2E', values: {}, dynamic: { slot: { selected: 'image' } } } },
+          links: { source: { id: 'source', from: { node: 'image', port: 'out' }, to: { node: 'slot', port: 'slot' } } },
+          boundary: { body: [] } },
+      },
+      view: { graphs: {
+        g0: { nodes: { a: { position: { x: 20, y: 400 } }, b: { position: { x: 300, y: 40 }, frame: { open: true } } } },
+        body: { nodes: { image: { position: { x: 20, y: 40 } }, slot: { position: { x: 350, y: 40 } } } },
+      } },
+    }, 'Shared kind notice')
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.source?.nodeId === 'slot'))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.source?.nodeId === 'slot')!
+    const pin = node.layout.pins.find((item) => item.portId === 'slot' && item.direction === 'in')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + node.x * viewport.scale, y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale }
+  })
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  await page.getByText('Set up for latent', { exact: true }).click()
+  const notice = page.getByText('A wire into Shared media went inactive in 1 other place.', { exact: true })
+  await expect(notice).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) =>
+    link.drivesValue !== false))).toEqual([false])
+  await page.keyboard.press('Control+z')
+  await expect(notice).not.toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) =>
+    link.drivesValue !== false))).toEqual([true])
 })

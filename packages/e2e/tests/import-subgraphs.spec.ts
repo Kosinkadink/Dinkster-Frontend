@@ -20,6 +20,12 @@ const subgraphChildren = (doc: any): Record<string, string[]> => Object.fromEntr
 ]))
 
 async function enterInstance(page: Page, id: string): Promise<void> {
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate((id) => {
+    const { app, renderer } = window.__dinksterTest!
+    return renderer!.getScene().graphId === app.activeTab()!.graphStack.get().at(-1) &&
+      renderer!.getScene().nodes.some((node) => node.id === id)
+  }, id)).toBe(true)
   await page.evaluate((id) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === id)!
@@ -181,6 +187,10 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('junction-extracted.png') })
   await page.getByTestId('graph-breadcrumb').getByRole('button').nth(1).click()
   await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
+  await expect.poll(() => page.evaluate((id) => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    return scene.graphId === 'junction-body' && scene.nodes.some((node) => node.id === id)
+  }, extracted.occurrence)).toBe(true)
   const flattenPoint = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[0]!
@@ -214,7 +224,7 @@ nativeTest('draws, rebinds, and extracts an imported input boundary with mixed d
   expect(reopened.exported).toEqual(exported)
 })
 
-for (const name of templates) test(`imports and drills into official nested subgraphs: ${name}`, async ({ page }, testInfo) => {
+for (const name of templates) nativeTest(`imports and drills into official nested subgraphs: ${name}`, async ({ page }, testInfo) => {
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Local asset inventory must not rewrite or interrupt structural navigation.
@@ -258,9 +268,15 @@ for (const name of templates) test(`imports and drills into official nested subg
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.screenshot({ path: testInfo.outputPath('imported.png') })
   await enterInstance(page, result.outer!)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(2)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(2)
   await enterInstance(page, result.inner!)
-  await expect(page.getByTestId('graph-breadcrumb').getByRole('button')).toHaveCount(3)
+  await expect(page.getByTestId('graph-breadcrumb').locator('.crumb-level')).toHaveCount(3)
+  await expect.poll(() => page.evaluate(() => {
+    const { app, renderer } = window.__dinksterTest!
+    return renderer!.getScene().graphId === app.activeTab()!.graphStack.get().at(-1)
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(140))
   await page.screenshot({ path: testInfo.outputPath('nested.png') })
   const reopened = await page.evaluate(async (doc) => {
     const app = window.__dinksterTest!.app

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from typing import cast
 
 import numpy as np
 from dinkster_api.v1 import (
@@ -467,6 +468,51 @@ class GroupChoiceSource(Node):
         return cls.outputs(value="gold")
 
 
+class AggregateChoiceList(Node):
+    @classmethod
+    def define_schema(cls) -> NodeSchema:
+        return NodeSchema(
+            "boundary-sample.aggregate-choice-list",
+            display_name="Aggregate choice list",
+            category="test",
+            body=(
+                Input("seed", INT, default=0, widget=NumberWidget(step=1)),
+                Input("bias", INT, default=1, widget=NumberWidget(step=1)),
+                Input(
+                    "size",
+                    INT,
+                    default=1,
+                    widget=NumberWidget(step=1),
+                    automatic=Lookup(calculate_total, args=("seed", "bias")),
+                ),
+                Group(
+                    "parts",
+                    member=(
+                        Choice(
+                            "pick",
+                            options=(Option("yes"), Option("no")),
+                            leader=Formula("'yes' if size > 0 else 'no'"),
+                        ),
+                    ),
+                    keys=Numbered("part", start=1),
+                    grows="button",
+                    min_members=0,
+                    max_members=8,
+                ),
+                Output(
+                    "items",
+                    TypeExpr.list_of(INT),
+                    list_count=Formula("3 if 'yes' in parts.pick else 0"),
+                ),
+            ),
+        )
+
+    @classmethod
+    def execute(cls, *, seed, bias, size, parts: Members[Record]):
+        present = any(cast(Record, member["pick"]).key == "yes" for member in parts)
+        return cls.outputs(items=[11, 23, 47] if present else [])
+
+
 def asset_value(digit: int) -> AssetRef:
     data = str(digit).encode() * (digit * 10)
     return AssetRef(
@@ -544,6 +590,7 @@ NODES = [
     LookupCalculation,
     GroupPicker,
     GroupChoiceSource,
+    AggregateChoiceList,
     AssetConsumer,
     AssetLiteral,
     AssetSource,

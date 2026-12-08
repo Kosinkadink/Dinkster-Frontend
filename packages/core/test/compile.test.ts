@@ -15,7 +15,7 @@ import type { Diagnostic } from '../src/diagnostics.js'
 import type { LookupAnswerState } from '../src/schema/elaborate.js'
 import { elaborateInterface, elabInputsOf } from '../src/schema/elaborate.js'
 import { loadDocument } from '../src/format/migrate.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asNodeId, occurrenceKey } from '../src/ids.js'
 import { historicalSchemas as schemas } from './fixtures/historical-schemas.js'
 import { parseDinksterSchema, type DinksterWireSchema } from '../src/schema/dinkster-wire.js'
 import { DINKSTER_GRAPH_FEATURE_ABSENT_INPUT, DINKSTER_GRAPH_FEATURE_DECIMAL_INT, DINKSTER_GRAPH_FEATURE_REGIONS } from '../src/compile/dinkster-graph.js'
@@ -135,8 +135,16 @@ describe('golden pairs', () => {
     expect(document).toEqual(before)
   })
 
-  it('refuses a run on a failed rule without a fix, runs with a warning when it has one, and names the node and its one field', () => {
-    const schemaWith = (fix: unknown[]) => parseDinksterSchema('Ruled', {
+  it.each([
+    { severity: undefined, fixed: false, accepted: false, level: 'error' },
+    { severity: undefined, fixed: true, accepted: true, level: 'warning' },
+    { severity: 'warning', fixed: false, accepted: true, level: 'warning' },
+    { severity: 'warning', fixed: true, accepted: true, level: 'warning' },
+    { severity: 'error', fixed: false, accepted: false, level: 'error' },
+    { severity: 'error', fixed: true, accepted: false, level: 'error' },
+  ] as const)('honors rule severity $severity with fix=$fixed without changing the workflow', ({ severity, fixed, accepted, level }) => {
+    const fix = fixed ? [{ step: 'Set', row: 'w', value: { value: 6 } }] : []
+    const schema = parseDinksterSchema('Ruled', {
       schemaVersion: 2,
       nodeType: 'Ruled',
       outputNode: true,
@@ -145,8 +153,9 @@ describe('golden pairs', () => {
         { kind: 'input', id: 'h', type: { kind: 'concrete', types: ['INT'] }, required: true, default: 3, widget: { type: 'NUMBER', min: 0 } },
       ],
       validate: [
-        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
-        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fix.length > 0 ? { fixLabel: 'Use 6' } : {}) },
+        { check: { formula: 'w <= 6' }, message: 'Width must be 6 or less', fix, ...(fixed ? { fixLabel: 'Use 6' } : {}), ...(severity === undefined ? {} : { severity }) },
+        { check: { formula: 'w + h <= 10' }, message: 'Too big', fix, ...(fixed ? { fixLabel: 'Use 6' } : {}), ...(severity === undefined ? {} : { severity }) },
+        { check: { formula: '1 // 0 > 0' }, message: 'Unknown checks pass', ...(severity === undefined ? {} : { severity }) },
       ],
     } as never).schema!
     const base = loadWorkflow('minimal')
@@ -156,15 +165,14 @@ describe('golden pairs', () => {
     const rules = (diagnostics: readonly Diagnostic[]) => diagnostics.filter((item) => item.code === 'node.rule.failed')
       .map((item) => [item.severity, item.refs, item.data])
 
-    const refused = compile(compileInput(document, { kind: 'full' }, () => schemaWith([])))
-    expect(refused.ok).toBe(false)
-    if (!refused.ok) expect(rules(refused.diagnostics)).toEqual([
-      ['error', [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: false, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
-      ['error', [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: false, fields: ['w', 'h'], nodeMessage: 'Too big' }],
+    const before = structuredClone(document)
+    const result = compile(compileInput(document, { kind: 'full' }, () => schema))
+    expect(result.ok).toBe(accepted)
+    expect(rules(result.ok ? result.artifact.diagnostics : result.diagnostics)).toEqual([
+      [level, [{ graphId: base.root, nodeId: 'n0', portId: 'w', valueKey: 'w', direction: 'input' }], { rule: 0, hasFix: fixed, fields: ['w'], nodeMessage: 'Width must be 6 or less' }],
+      [level, [{ graphId: base.root, nodeId: 'n0' }], { rule: 1, hasFix: fixed, fields: ['w', 'h'], nodeMessage: 'Too big' }],
     ])
-    const warned = compile(compileInput(document, { kind: 'full' }, () => schemaWith([{ step: 'Set', row: 'w', value: { value: 6 } }])))
-    expect(warned.ok).toBe(true)
-    if (warned.ok) expect(rules(warned.artifact.diagnostics).map(([severity]) => severity)).toEqual(['warning', 'warning'])
+    expect(document).toEqual(before)
   })
 
   it('requires explicit supported type stamps for nonconcrete additional literals', () => {
@@ -1301,17 +1309,22 @@ describe('small flow nodes', () => {
     }
   })
 
-  it('rejects Unpack outputs outside the stored count and malformed output names', () => {
+  it('keeps wired Unpack positions past the count and rejects invalid output names', () => {
     for (const port of ['items.2', 'items.02', 'items.512', 'items.2.unknown']) {
       const document = dynDoc({
         nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } },
           sink: { type: 'dinkster.utilities.has_value' } },
         links: [[['unpack', port], ['sink', 'value']]],
       })
+      const before = structuredClone(document)
       const result = compile({ ...compileInput(document), resolve,
         graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-      expect(result.ok).toBe(false)
+      expect(result.ok, port).toBe(port === 'items.2')
+      if (result.ok) expect(result.artifact.dinksterGraph?.nodes.sink).toMatchObject({
+        inputs: { value: { $absent: expect.anything() } },
+      })
       if (!result.ok) expect(result.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+      expect(document).toEqual(before)
     }
     const forwarded = dynDoc({
       nodes: { box: { type: '#inner' }, sink: { type: 'dinkster.utilities.has_value' } },
@@ -1319,10 +1332,78 @@ describe('small flow nodes', () => {
       subgraphs: { inner: { nodes: { unpack: { type: 'dinkster.utilities.unpack', values: { count: 2 } } },
         boundary: { outputs: [{ id: 'third', binds: { kind: 'port', node: 'unpack', port: 'items.2' } }] } } },
     })
+    const before = structuredClone(forwarded)
     const throughBoundary = compile({ ...compileInput(forwarded), resolve,
       graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] })
-    expect(throughBoundary.ok).toBe(false)
-    if (!throughBoundary.ok) expect(throughBoundary.diagnostics.some((d) => d.code === 'compile.port.unknownOutput')).toBe(true)
+    expect(throughBoundary.ok).toBe(true)
+    if (throughBoundary.ok) expect(throughBoundary.artifact.dinksterGraph?.nodes.sink).toMatchObject({
+      inputs: { value: { $absent: expect.anything() } },
+    })
+    expect(forwarded).toEqual(before)
+  })
+
+  it('shrinks estimated Unpack outputs without editing stored counts and replays the submitted decision', () => {
+    const parsed = resolve('dinkster.utilities.unpack')!
+    const unpack = { ...parsed, body: parsed.body.map(row => row.kind === 'input' && row.id === 'count'
+      ? { ...row, listCountOf: 'list' } : row) }
+    const source = parseDinksterSchema('Estimated images', { body: [
+      { kind: 'output', id: 'images', type: { kind: 'list', element: { kind: 'concrete', types: ['IMAGE'] } } },
+    ] } as never).schema!
+    const document = dynDoc({
+      nodes: { source: { type: source.type }, unpack: { type: 'dinkster.utilities.unpack', values: { count: 3 } },
+        first: { type: 'dinkster.utilities.has_value' }, sink: { type: 'dinkster.utilities.has_value' } },
+      links: [[['source', 'images'], ['unpack', 'list']], [['unpack', 'items.0'], ['first', 'value']],
+        [['unpack', 'items.2'], ['sink', 'value']]],
+    })
+    const before = JSON.stringify(document)
+    const input = { ...compileInput(document), resolve: (type: string) => type === source.type ? source : type === unpack.type ? unpack : resolve(type),
+      graphFeatures: ['regions', 'typedLiteral', DINKSTER_GRAPH_FEATURE_ABSENT_INPUT] }
+    for (const count of [1, 0, 3, 5, undefined]) {
+      const result = compile({ ...input, listCountEstimateOf: () => count === undefined ? undefined
+        : { kind: 'estimate', count, sources: ['last-run'] } })
+      expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+      if (!result.ok) continue
+      const shrunk = count !== undefined && count < 3
+      const warnings = result.artifact.diagnostics.filter(diagnostic => diagnostic.code === 'elab.group.retainedOutputs')
+      expect(warnings.length).toBe(shrunk ? 1 : 0)
+      if (shrunk) expect(warnings[0]).toMatchObject({ severity: 'warning', data: { construct: 'items' } })
+      const sink = result.artifact.dinksterGraph?.nodes.sink
+      expect(sink).toMatchObject({ inputs: { value: shrunk ? { $absent: expect.anything() }
+        : { $link: { node: 'unpack', output: 'items.2' } } } })
+      if (count !== 0) expect(result.artifact.dinksterGraph?.nodes.unpack).toMatchObject({
+        inputs: { count: shrunk ? count : 3 }, outputMembers: { items: shrunk ? ['0'] : ['0', '1', '2'] },
+      })
+      const replay = compile({ ...input, document: result.artifact.snapshot,
+        listCountChoices: result.artifact.listCountChoices ?? {},
+        listCountEstimateOf: () => ({ kind: 'estimate', count: 2, sources: ['last-run'] }) })
+      expect(replay.ok).toBe(true)
+      if (replay.ok) expect(replay.artifact.dinksterGraph).toEqual(result.artifact.dinksterGraph)
+      expect(result.artifact.snapshot).toEqual(document)
+    }
+    expect(JSON.stringify(document)).toBe(before)
+    for (const nested of [false, true]) {
+      const independent = dynDoc({
+        nodes: { source: { type: nested ? '#sourceBox' : source.type }, unpack: { type: unpack.type, values: { count: 3 } },
+          sink: { type: 'dinkster.utilities.has_value' },
+          otherSource: { type: nested ? '#sourceBox' : source.type }, otherUnpack: { type: unpack.type, values: { count: 4 } },
+          otherSink: { type: 'dinkster.utilities.has_value' } },
+        links: [[['source', 'images'], ['unpack', 'list']], [['unpack', 'items.2'], ['sink', 'value']],
+          [['otherSource', 'images'], ['otherUnpack', 'list']], [['otherUnpack', 'items.3'], ['otherSink', 'value']]],
+        ...(nested ? { subgraphs: { sourceBox: { nodes: { producer: { type: source.type } },
+          boundary: { outputs: [{ id: 'images', binds: { kind: 'port', node: 'producer', port: 'images' } }] } } } } : {}),
+      })
+      const fallback = { [occurrenceKey({ instancePath: [], node: asNodeId('otherUnpack') })]: { count: 1 } }
+      for (const count of [undefined, 2]) {
+        const result = compile({ ...input, document: independent, listCountFallback: fallback,
+          listCountEstimateOf: (path, node) => (nested ? path[0] === 'source' : node === 'source') && count !== undefined
+            ? { kind: 'estimate', count, sources: ['last-run'] } : undefined })
+        expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+        if (!result.ok) continue
+        expect(result.artifact.dinksterGraph?.nodes.otherSink).toMatchObject({ inputs: { value: { $absent: expect.anything() } } })
+        expect(result.artifact.dinksterGraph?.nodes.otherUnpack).toMatchObject({ inputs: { count: 1 }, outputMembers: { items: ['0'] } })
+        expect(result.artifact.snapshot).toEqual(independent)
+      }
+    }
   })
 
   it.each([

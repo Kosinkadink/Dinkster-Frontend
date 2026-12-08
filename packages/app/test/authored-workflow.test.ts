@@ -1,6 +1,7 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, resolveImportedNodePacks } from '@dinkster/core'
+import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
+import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
@@ -57,6 +58,56 @@ const loadNativeSchemas = (): void => {
   backend.registry.set(buildDinksterRegistry(backend.id, nativePayload))
 }
 
+it.each([false, true])('keeps the empty Repeat walls fixed after its last node moves out, keep pins=%s', async (keep) => {
+  loadNativeSchemas()
+  await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 3, links: {}, nets: {}, reroutes: {}, nodes: {
+      moving: { id: 'moving', type: 'EmptyImage', values: {} },
+      sink: { id: 'sink', type: 'PreviewImage', values: {} },
+      box: { id: 'box', type: '#body', values: { $times: 3 }, region: { kind: 'repeat', countPort: '$times' } },
+    } },
+    body: { id: 'body', name: 'Body', keepUnusedPins: keep, nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+  }, view: { graphs: { root: { nodes: {
+    moving: { position: { x: 20, y: 60 } }, sink: { position: { x: 1300, y: 60 } },
+    box: { position: { x: 570, y: 100 }, frame: { open: true, width: 530, height: 350 } },
+  } }, body: { nodes: {} } } } }, 'Repeat drop')
+  const tab = app.activeTab()!
+  const resolve = app.registryForTab(tab)!.resolve
+  const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
+    resolve: documentResolver(document, resolve), tokens: defaultTokens, measure: (text) => text.length * 7,
+    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+  expect((await app.dispatchEditInBackground(tab, { command: 'link.connect', params: {
+    graphId: 'root', from: { node: 'moving', port: 'image' }, to: { node: 'sink', port: 'images' },
+  } })).ok).toBe(true)
+  const drop = async (id: string, x: number, y: number) => {
+    const before = tab.store.doc
+    const plan = planNodeDrop(sceneOf(before), before, { [id]: { x, y } }, { x: x + 50, y: y + 13 }, (invocation) => {
+      const tx = createTransactionBuilder(before, tab.store.allocationActor)
+      const diagnostics = executeCommand(coreCommandRegistry().get(invocation.command)!, before, invocation.params, tx,
+        { kind: 'initial', schemaResolverFor: () => resolve })
+      expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+      return { document: tx.current, scene: sceneOf(tx.current) }
+    }, tab.store.allocationActor, {}, resolve)
+    expect(plan).toBeDefined()
+    expect((await app.dispatchEditInBackground(tab, plan!.invocation)).ok).toBe(true)
+  }
+  await drop('moving', 850, 220)
+  const inside = tab.store.doc
+  const scene = sceneOf(inside)
+  const frame = scene.nodes.find((node) => node.id === 'box')!
+  const child = scene.nodes.find((node) => node.source?.frameId === 'box')!
+  const bounds = (document: WorkflowDocument) => {
+    const node = sceneOf(document).nodes.find((node) => node.id === 'box')!
+    return { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height, originY: node.frame!.offsetY }
+  }
+  expect(frame.frame!.stripHeight).toBeGreaterThan(0)
+  await drop(child.id, 250, 390)
+  expect(Object.keys(tab.store.doc.graphs.body!.nodes)).toEqual([])
+  expect(bounds(tab.store.doc)).toEqual(bounds(inside))
+  expect(tab.store.undo()).toBe(true)
+  expect(bounds(tab.store.doc)).toEqual(bounds(inside))
+})
+
 const docJson = (type: string, count = 1): unknown => ({
   format: 'dinkster-workflow', formatVersion: 1, lineage: 'authored-workflow', root: 'g0',
   graphs: { g0: {
@@ -79,6 +130,33 @@ const imageWorkflow = {
 }
 
 describe('authored workflows on a native backend', () => {
+  it('publishes a yielded batch atomically and refuses a superseded document', async () => {
+    loadNativeSchemas()
+    for (const intervenes of [false, true]) {
+      await app.openDocument(docJson('EmptyImage'), 'Prepared values')
+      const tab = app.activeTab()!
+      tab.store.clearHistory()
+      let resume!: () => void
+      const gate = new Promise<void>((resolve) => { resume = resolve })
+      const pending = app.dispatchTo(tab, { command: 'batch', params: { invocations: [
+        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'width', value: 77 } },
+        { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'height', value: 43 } },
+      ] } }, undefined, 'edit', () => gate)
+      expect(tab.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject({ width: 61, height: 29 })
+      expect(tab.store.canUndo).toBe(false)
+      if (intervenes) await app.dispatchTo(tab, { command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'n0', inputId: 'width', value: 99,
+      } })
+      resume()
+      expect((await pending).ok).toBe(!intervenes)
+      expect(tab.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject(
+        intervenes ? { width: 99, height: 29 } : { width: 77, height: 43 })
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs['g0']!.nodes['n0']!.values).toMatchObject({ width: 61, height: 29 })
+      expect(tab.store.canUndo).toBe(false)
+    }
+  })
+
   it('collects installed pass-through rules for import without running explicit removals or native migrations', async () => {
     const backend = app.backends.get()[0]!
     for (const apply of ['automatic', 'fix'] as const) {
@@ -167,6 +245,71 @@ describe('authored workflows on a native backend', () => {
     }
   })
 
+  it.each([[false, false], [true, false], [false, true], [true, true]])('imports helper columns clear of tall bodies without moving source nodes, chained: %s, obstacles: %s', async (chained, obstacles) => {
+    loadNativeSchemas()
+    const tall: NodeSchema = {
+      type: 'TallHelper', displayName: 'Tall helper', category: 'test', source: 'v3', isOutputNode: false,
+      emitsPreviews: chained,
+      body: Array.from({ length: 18 }, (_, index) => ({ kind: 'output', id: `out${index}`,
+        type: { kind: 'concrete', name: index === 0 ? 'MASK' : 'INT' } })),
+    }
+    app.registerSchemas([tall, {
+      ...tall, type: 'Intermediate', body: [], replacements: [{ from: 'ChainedRecipe', cases: [{
+        to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
+      }] }],
+    }, {
+      ...tall, type: 'Final', emitsPreviews: false,
+      body: [{ kind: 'input', id: 'mask', optional: true, type: { kind: 'concrete', name: 'MASK' } }],
+      replacements: [{ from: 'Intermediate', cases: [{
+        to: 'Final', nodes: { next: { type: 'TallHelper' } },
+      }] }],
+    }, {
+      ...tall, type: 'RecipeTarget', body: [], replacements: [{ from: 'OldRecipe', cases: [{
+        to: 'RecipeTarget', nodes: { tall: { type: 'TallHelper' }, next: { type: 'PreviewImage' } },
+      }] }],
+    }])
+    expect(await app.openDocument({ nodes: [
+      { id: 1, type: chained ? 'ChainedRecipe' : 'OldRecipe', pos: [70, 125] },
+      { id: 2, type: 'EmptyImage', pos: [20, 800] },
+      { id: 3, type: 'TallHelper', pos: [obstacles ? 500 : 1500, 125] },
+      { id: 4, type: 'TallHelper', pos: [obstacles ? 350 : 1500, 800] },
+    ], links: [] }, 'Tall helpers')).toEqual([])
+    const document = app.activeTab()!.store.doc
+    const positions = document.view.graphs.g0!.nodes
+    expect(positions.n1!.position).toEqual({ x: 70, y: 125 })
+    expect(positions.n2!.position).toEqual({ x: 20, y: 800 })
+    expect(positions.n3!.position).toEqual({ x: obstacles ? 500 : 1500, y: 125 })
+    expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
+    const imported = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
+      tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const scene = CanvasRenderer.sceneWithBodyRegions(imported, undefined, defaultTokens,
+      Object.fromEntries(imported.nodes.filter((node) => node.node.type === 'TallHelper' || node.previewCapable).map((node) =>
+        [node.id, { image: {} as CanvasImageSource, width: 320, height: 240 }])))
+    const first = scene.nodes.find((node) => node.id === 'n1:tall')!
+    const next = scene.nodes.find((node) => node.id === 'n1:next')!
+    if (!chained) expect(first.layout.height).toBeGreaterThan(400)
+    expect(first.x).toBe(390)
+    expect(next.x).toBe(first.x)
+    expect(next.y - first.y - first.layout.height).toBeGreaterThanOrEqual(30)
+    if (!obstacles) {
+      expect(first.y).toBe(125)
+      expect(next.y - first.y - first.layout.height).toBe(30)
+    }
+    for (const helper of [first, next]) for (const other of scene.nodes) {
+      if (helper.id === other.id) continue
+      expect(helper.x >= other.x + other.layout.width || helper.x + helper.layout.width <= other.x ||
+        helper.y >= other.y + other.layout.height || helper.y + helper.layout.height <= other.y).toBe(true)
+    }
+    const store = app.activeTab()!.store
+    expect(app.undoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.n1!.type).toBe(chained ? 'ChainedRecipe' : 'OldRecipe')
+    expect(store.doc.graphs.g0!.nodes['n1:tall']).toBeUndefined()
+    expect(store.doc.graphs.g0!.nodes['n1:next']).toBeUndefined()
+    expect(app.redoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc).toEqual(document)
+  })
+
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
     const backend = app.backends.get()[0]!
     const type = 'dinkster.text.string_length'
@@ -195,12 +338,18 @@ describe('authored workflows on a native backend', () => {
     const tab = app.activeTab()!
     const graph = tab.store.doc.graphs.g0!
     expect(graph.nodes.n1).toMatchObject({ type, values: { string: 'Specific preserved text' } })
-    expect(graph.nodes.n1!.ext!['importer.comfyTranslation']).toEqual({ sourceClass: 'StringLength' })
     expect(graph.nodes.n2!.ext!['importer.rawWidgetValues']).toEqual([17, 'retain raw'])
     expect(Object.values(graph.links).map(({ from, to }) => [from, to])).toEqual([
       [{ node: 'n1', port: 'length' }, { node: 'n2', port: 'value' }],
     ])
     expect(resolveImportedNodePacks(tab.store.doc, backend.registry.get()!.resolve).map(({ status }) => status)).toEqual(['installed', 'unknown'])
+    const normalized = tab.store.doc
+    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['n1'])
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'StringLength', values: { string: 'Specific preserved text' } })
+    expect(tab.store.doc.graphs.g0!.links).toEqual(graph.links)
+    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc).toEqual(normalized)
     expect(tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n2', title: 'Still editable' } }).ok).toBe(true)
   })
 
@@ -614,4 +763,62 @@ describe('opening a wire from a member that is gone', () => {
     expect(boundaryItems(tab.store.doc.graphs[before.root]!.boundary, 'outputs').map((item) => item.id)).toEqual(['second'])
     own.dispose()
   })
+})
+
+it('waits for pending background wire commits before compiling a run', async () => {
+  loadNativeSchemas()
+  const backend = app.backends.get()[0]!
+  const submitted: Array<Record<string, { inputs: Record<string, unknown> }>> = []
+  ;(backend.connection as unknown as { submit: unknown }).submit = vi.fn(async (artifact: { prompt: Record<string, { inputs: Record<string, unknown> }> }) => {
+    submitted.push(artifact.prompt)
+    return { ok: true, promptId: 'run-1', number: 1 }
+  })
+  await app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'queue-pending-wire', root: 'root',
+    graphs: {
+      root: {
+        id: 'root', name: 'Root', nextOrdinal: 5, links: {}, nets: {}, reroutes: {},
+        nodes: {
+          source: { id: 'source', type: 'EmptyImage', values: { width: 512, height: 512, batch_size: 1, color: 0 } },
+          wrap: { id: 'wrap', type: '#body', values: {} },
+          preview: { id: 'preview', type: 'PreviewImage', values: {} },
+        },
+      },
+      body: {
+        id: 'body', name: 'Body', nextOrdinal: 2, links: {}, nets: {}, reroutes: {},
+        nodes: { inner: { id: 'inner', type: 'EmptyImage', values: { width: 256, height: 256, batch_size: 1, color: 0 } } },
+        boundary: { body: [{ kind: 'output', id: 'out', binds: { kind: 'port', node: 'inner', port: 'image' } }] },
+      },
+    },
+    view: { graphs: { root: { nodes: {
+      source: { position: { x: 0, y: 0 } }, wrap: { position: { x: 250, y: 0 } }, preview: { position: { x: 550, y: 0 } },
+    } }, body: { nodes: { inner: { position: { x: 0, y: 0 } } } } } },
+  }, 'Pending wire before run')
+  const tab = app.activeTab()!
+  const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+  let release!: () => void
+  let began!: () => void
+  const blocked = new Promise<void>((resolve) => { release = resolve })
+  const started = new Promise<void>((resolve) => { began = resolve })
+  vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+    prepare(invocation, async (...args) => {
+      began()
+      await blocked
+      return evaluate(...args)
+    }))
+
+  const connect = app.dispatchEditInBackground(tab, {
+    command: 'link.connect',
+    params: { graphId: 'root', from: { node: 'wrap', port: 'out' }, to: { node: 'preview', port: 'images' } },
+  })
+  await started
+  const queued = app.queue(tab)
+  expect(submitted).toHaveLength(0)
+  release()
+  expect((await connect).ok).toBe(true)
+  await queued
+
+  expect(app.problems.get().filter((entry) => entry.code === 'compile.input.missing')).toEqual([])
+  expect(submitted).toHaveLength(1)
+  expect(submitted[0]!['preview']?.inputs['images']).toEqual(['wrap.inner', 0])
 })

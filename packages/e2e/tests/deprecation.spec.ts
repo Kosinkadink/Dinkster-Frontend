@@ -105,7 +105,7 @@ const noticeTitle = (page: Page) => page.getByTestId('fixes-notice').locator('.d
 test('open-time lossy upgrades show one notice on the canvas that navigates and undoes together', async ({ page }, testInfo) => {
   await migrationCatalog(page)
   await openMigration(page, 'automatic-migration')
-  expect(await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
     return { nodes: graph.nodes, links: graph.links }
   })).toEqual({ nodes: {

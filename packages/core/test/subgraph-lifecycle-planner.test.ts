@@ -9,6 +9,7 @@ import { loadDocument } from '../src/format/migrate.js'
 import { deriveBoundarySchema } from '../src/schema/derive-boundary.js'
 import { EMPTY_SUBGRAPH_DEFINITION, EMPTY_SUBGRAPH_VIEW, expandLifecycleSelectionFromGroups, flattenSchemaPlanDigest, flattenShellRefusalDiagnostic, lifecycleCanonicalHash, lifecycleFlattenFingerprint, lifecycleSelectionFingerprint, planFreshSubgraphCreate, planBoundaryNames, planFlattenBoundaryRoutes, verifyLifecycleSelectionPlan, type LifecycleSelectionInput } from '../src/lifecycle/planner.js'
 import { effectiveOccurrenceTopology, planFlattenOccurrenceTopology } from '../src/compile/effective-topology.js'
+import { occurrenceDynamicView } from '../src/compile/occurrence-view.js'
 import { boundaryOf, boundaryItems, withBoundaryItems } from '../src/format/document.js'
 import { createTransactionBuilder } from '../src/commands/contract.js'
 import { inputsOf, outputsOf, type NodeSchema } from '../src/schema/model.js'
@@ -82,7 +83,6 @@ const extractInvocation = (
     instancePath,
     selection: { nodeIds },
     selectionFingerprint: lifecycleSelectionFingerprint(doc, graphId, { nodeIds })!,
-    specializedSlotRoots: [],
     widgetTapSources: [],
     placementCenter: { x: 0, y: 0 },
     resolvedGeometry: [...nodeIds].sort().map((id, index) => {
@@ -113,7 +113,6 @@ const l4ExtractInvocation = (
     instancePath,
     selection,
     selectionFingerprint: lifecycleSelectionFingerprint(doc, graphId, selection)!,
-    specializedSlotRoots: [],
     widgetTapSources: [],
     groupMemberships: (selection.groupIds ?? []).map((groupId) => ({
       groupId,
@@ -485,10 +484,8 @@ describe('occurrence topology lifecycle guards', () => {
   }
 
   it.each([
-    ['owner path hop', 'root', [] as string[], ['owner']],
     ['occurrence link endpoint', 'body', ['owner'], ['sink']],
     ['occurrence suppression target', 'body', ['owner'], ['sink']],
-    ['occurrence dynamic member owner', 'root', [] as string[], ['owner']],
   ])('extract refuses a selection intersecting an %s', (_label, graphId, instancePath, nodeIds) => {
     const initial = topologyDocument()
     const session = createLocalSession(initial, coreCommandRegistry())
@@ -497,6 +494,73 @@ describe('occurrence topology lifecycle guards', () => {
     expect(outcome.ok).toBe(false)
     if (!outcome.ok) expect(outcome.diagnostics.map((diagnostic) => diagnostic.code)).toContain('subgraph.extract.occurrenceTopologyIntersect')
     expect(session.doc).toBe(before)
+  })
+
+  it('wraps an already wired Repeat without changing its counter, shared body or outside wire, and undoes in one step', () => {
+    for (const linked of [false, true]) for (const withPlainNode of [false, true]) {
+      const initial = topologyDocument()
+      initial.view.graphs.root.nodes = { owner: {}, selected: {}, outside: {} }
+      initial.graphs.root.nodes.owner.region = { kind: 'repeat', countPort: '$times' }
+      initial.graphs.root.nodes.owner.values.$times = 3
+      if (linked) initial.graphs.root.nodes.sibling = { id: 'sibling', type: '#body', values: {} }
+      initial.graphs.body.boundary = boundaryOf([], [{ id: 'out', binds: { kind: 'port', ...port('producer', 'out') } }])
+      initial.graphs.root.links.leaving = link('leaving', port('owner', 'out'), port('outside', 'in'))
+      initial.occurrenceTopologies!.owner.links.counter = {
+        id: 'counter', from: { kind: 'body', endpoint: port('$region', 'index') },
+        to: { kind: 'body', endpoint: port('sink', 'index') },
+      }
+      const session = createLocalSession(initial, coreCommandRegistry())
+      const selection = withPlainNode ? ['owner', 'selected'] : ['owner']
+      const outcome = session.dispatch(extractInvocation(initial, 'root', selection))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const wrapped = session.doc
+      const moved = Object.values(wrapped.graphs.g0!.nodes).find((node) => node.type === '#body')!
+      const topology = wrapped.occurrenceTopologies![occurrenceKey({ instancePath: ['n20' as never], node: moved.id })]!
+      expect(topology.links).toEqual(initial.occurrenceTopologies!.owner.links)
+      expect(topology.suppressedDeliveries).toEqual(initial.occurrenceTopologies!.owner.suppressedDeliveries)
+      expect(moved.region).toEqual(initial.graphs.root.nodes.owner.region)
+      expect(wrapped.graphs.body).toEqual(initial.graphs.body)
+      expect(wrapped.graphs.root!.links.leaving!.from).toEqual(port('n20', 'out'))
+      expect(boundaryItems(wrapped.graphs.g0!.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', ...port(moved.id, 'out') })
+      expect(checkDocument(wrapped)).toEqual([])
+      expect(session.undo()).toBe(true)
+      expect(session.doc).toEqual({ ...initial, graphs: {
+        ...initial.graphs, root: { ...initial.graphs.root, nextOrdinal: 21 },
+      } })
+      expect(session.redo()).toBe(true)
+      expect(session.doc).toEqual(wrapped)
+    }
+    for (const withSource of [false, true]) for (const nested of [false, true]) {
+      const initial = flattenDocument()
+      initial.graphs.body.nodes.a.type = 'BodyNode'
+      delete initial.graphs.root.links.tap
+      initial.graphs.root.boundary = boundaryOf([], boundaryItems(initial.graphs.root.boundary, 'outputs'))
+      initial.graphs.root.nodes.occurrence.region = { kind: 'repeat', countPort: '$times' }
+      const owner = { instancePath: nested ? ['shell' as never] : [], node: 'occurrence' as never }
+      if (nested) {
+        initial.graphs.wrapper = graph({ id: 'wrapper' as never, nodes: {
+          shell: { id: 'shell' as never, type: '#root', values: {} },
+        } })
+        initial.view.graphs.wrapper = { nodes: { shell: {} } }
+        ;(initial as { root: string }).root = 'wrapper'
+      }
+      const projected = effectiveOccurrenceTopology(initial, flattenResolver, owner).projectedParentLinks
+      initial.occurrenceTopologies = { [occurrenceKey(owner)]: {
+        owner, bodyGraph: 'body', nextOrdinal: 0, links: {},
+        suppressedDeliveries: projected.flatMap(({ identity }) => identity.kind === 'parentLeg'
+          ? [{ kind: 'projectedLeg', delivery: identity.delivery, route: identity.route }] : []),
+      } }
+      expect(projected.length).toBeGreaterThan(0)
+      const session = createLocalSession(initial, coreCommandRegistry())
+      const outcome = session.dispatch(extractInvocation(initial, 'root',
+        withSource ? ['occurrence', 'source'] : ['occurrence'], owner.instancePath))
+      expect(outcome.ok, JSON.stringify(outcome.diagnostics)).toBe(true)
+      const topology = Object.values(session.doc.occurrenceTopologies!)[0]!
+      const after = effectiveOccurrenceTopology(session.doc, flattenResolver, topology.owner)
+      expect(after.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      expect(after.projectedParentLinks).toEqual([])
+      expect(checkDocument(session.doc)).toEqual([])
+    }
   })
 })
 
@@ -881,18 +945,7 @@ describe('subgraph.extract L3 command', () => {
     if (!regroupedOutcome.ok) expect(regroupedOutcome.diagnostics.map((diagnostic) => diagnostic.code)).toContain('subgraph.lifecycle.stalePlan')
   })
 
-  it('gates specialized-slot roots and prospective multi-driver violations with named diagnostics', () => {
-    const slotDoc = document(graph({
-      links: { crossing: link('crossing', port('outside', 'out'), port('inside', 'slot')) },
-    }))
-    const slotInvocation = extractInvocation(slotDoc, 'root', ['inside'])
-    const slot = createLocalSession(slotDoc, coreCommandRegistry()).dispatch({
-      ...slotInvocation,
-      params: { ...slotInvocation.params, specializedSlotRoots: [{ node: 'inside', port: 'slot' }] },
-    })
-    expect(slot.ok).toBe(false)
-    if (!slot.ok) expect(slot.diagnostics[0]!.code).toBe('subgraph.extract.specializedSlotUnsupported')
-
+  it('gates prospective multi-driver violations with named diagnostics', () => {
     const driven = document(graph({
       links: { internal: link('internal', port('inside2', 'out'), port('inside', 'in')) },
       boundary: boundaryOf([{ id: 'input', binds: { kind: 'port', node: 'inside' as never, port: 'in' as never } }], []),
@@ -943,7 +996,7 @@ describe('subgraph.extract L3 command', () => {
 
     const missingCoverageDoc = document()
     const withCoverage = extractInvocation(missingCoverageDoc, 'root', ['inside'])
-    const { specializedSlotRoots: _coverage, ...withoutCoverage } = withCoverage.params
+    const { widgetTapSources: _coverage, ...withoutCoverage } = withCoverage.params
     const missingCoverage = createLocalSession(missingCoverageDoc, coreCommandRegistry()).dispatch({
       ...withCoverage,
       params: withoutCoverage,
@@ -955,7 +1008,7 @@ describe('subgraph.extract L3 command', () => {
       command: 'subgraph.extract',
       params: {
         graphId: 'root', instancePath: [], selection: { nodeIds: ['inside', 1] },
-        selectionFingerprint: 'sha256:not-used', specializedSlotRoots: [],
+        selectionFingerprint: 'sha256:not-used',
       },
     })
     expect(malformed.ok).toBe(false)
@@ -1424,6 +1477,98 @@ const flattenResolver = (type: string) => {
 const trustedFlattenSession = (doc: WorkflowDocument, resolver = flattenResolver) =>
   createRawLocalSession(doc, coreCommandRegistry(), { schemaResolverFor: () => resolver })
 
+it('preserves independent list counts through shared extraction and flattening into a definition or root', () => {
+  const initial = document(graph({ nodes: {
+    left: { id: 'left' as never, type: '#body', values: {} },
+    right: { id: 'right' as never, type: '#body', values: {} },
+  } })) as MutableDocument
+  initial.view.graphs.root = { nodes: {} }
+  initial.graphs.body = graph({ id: 'body' as never, nodes: {
+    a: { id: 'a' as never, type: 'Counted', values: { count: 4 } },
+    b: { id: 'b' as never, type: '#leaf', values: {} },
+  }, boundary: boundaryOf([], []) })
+  initial.graphs.leaf = graph({ id: 'leaf' as never, nodes: {
+    c: { id: 'c' as never, type: 'Counted', values: { count: 4 } },
+  }, boundary: boundaryOf([], []) })
+  initial.view.graphs.body = { nodes: {} }
+  initial.view.graphs.leaf = { nodes: {} }
+  const records = [['left', 3, 1], ['right', 0, 2]].flatMap(([hop, direct, nested]) => [
+    { owner: { instancePath: [hop], node: 'a' }, graphId: 'body', counts: { count: direct } },
+    { owner: { instancePath: [hop, 'b'], node: 'c' }, graphId: 'leaf', counts: { count: nested } },
+  ])
+  ;(initial as any).occurrenceListCounts = Object.fromEntries(records.map(state => [occurrenceKey(state.owner as never), state]))
+  const resolver = (type: string) => type === 'Counted' ? flattenSchema(type, [
+    { kind: 'input', id: 'list', type: { kind: 'list', element: { kind: 'concrete', name: 'X' } }, optional: true },
+    { kind: 'input', id: 'count', type: { kind: 'concrete', name: 'INT' }, hidden: true, socketless: true, listCountOf: 'list', optional: false },
+  ]) : type === '#leaf' ? flattenSchema(type, []) : undefined
+  const session = trustedFlattenSession(initial, resolver)
+  const extract = extractInvocation(initial, 'body', ['a', 'b'], ['left'])
+  const expectStale = (doc: WorkflowDocument, invocation: { command: string; params: unknown }) => {
+    const changed = structuredClone(doc)
+    const first = Object.values(changed.occurrenceListCounts!)[0]!
+    ;(first.counts as Record<string, number>).count = 2
+    const stale = trustedFlattenSession(changed, resolver)
+    const result = stale.dispatch(invocation as never)
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.diagnostics.some(d => d.code === 'subgraph.lifecycle.stalePlan')).toBe(true)
+    expect(stale.doc).toEqual(changed)
+  }
+  expectStale(initial, extract)
+  const result = session.dispatch(extract)
+  expect(result.ok, JSON.stringify(!result.ok && result.diagnostics)).toBe(true)
+  const extracted = session.doc
+  const shell = Object.values(extracted.graphs.body!.nodes)[0]!
+  const innerId = shell.type.slice(1)
+  const inner = extracted.graphs[innerId]!
+  const a = Object.values(inner.nodes).find(node => node.type === 'Counted')!.id
+  const b = Object.values(inner.nodes).find(node => node.type === '#leaf')!.id
+  const countsAt = (doc: WorkflowDocument, path: readonly string[], node: string) => occurrenceDynamicView(doc, resolver, path).values.get(node)?.count
+  for (const [hop, direct, nested] of [['left', 3, 1], ['right', 0, 2]] as const) {
+    expect(countsAt(extracted, [hop, shell.id], a)).toBe(direct)
+    expect(countsAt(extracted, [hop, shell.id, b], 'c')).toBe(nested)
+  }
+  expect(inner.nodes[a]!.values.count).toBe(4)
+  expect(session.undo()).toBe(true)
+  expect(session.doc.occurrenceListCounts).toEqual(initial.occurrenceListCounts)
+  expect(session.redo()).toBe(true)
+  const flatten = (doc: WorkflowDocument, graphId: string, nodeId: string, instancePath: readonly string[]) => {
+    const parent = doc.graphs[graphId]!
+    const body = doc.graphs[parent.nodes[nodeId]!.type.slice(1)]!
+    const plan = planFlattenBoundaryRoutes(body, resolver, parent.nodes[nodeId]!, parent)
+    const evidence = { boundaryPlan: plan.boundaryPlan, statePlan: plan.statePlan, schemaPlanDigest: plan.schemaPlanDigest }
+    return { command: 'subgraph.flatten', params: { graphId, nodeId, instancePath,
+      ...evidence, schemaSnapshot: plan.schemaSnapshot, selectionFingerprint: lifecycleFlattenFingerprint(doc, graphId, nodeId, evidence),
+      placementCenter: { x: 50, y: 40 }, resolvedGeometry: {
+        occurrence: { id: nodeId, kind: 'node', x: 0, y: 0, width: 100, height: 80 },
+        body: Object.keys(body.nodes).sort().map((id, index) => ({ id, kind: 'node', x: index * 160, y: 0, width: 100, height: 80 })),
+      },
+    } as unknown as Json }
+  }
+  const flattenShared = flatten(session.doc, 'body', shell.id, ['left'])
+  expectStale(session.doc, flattenShared)
+  const flattened = session.dispatch(flattenShared)
+  expect(flattened.ok, JSON.stringify(!flattened.ok && flattened.diagnostics)).toBe(true)
+  const shared = session.doc
+  const direct = Object.values(shared.graphs.body!.nodes).find(node => node.type === 'Counted')!.id
+  const nested = Object.values(shared.graphs.body!.nodes).find(node => node.type === '#leaf')!.id
+  for (const [hop, count, child] of [['left', 3, 1], ['right', 0, 2]] as const) {
+    expect(countsAt(shared, [hop], direct)).toBe(count)
+    expect(countsAt(shared, [hop, nested], 'c')).toBe(child)
+  }
+  expect(shared.graphs.body!.nodes[direct]!.values.count).toBe(4)
+  const rootResult = session.dispatch(flatten(shared, 'root', 'left', []))
+  expect(rootResult.ok, JSON.stringify(!rootResult.ok && rootResult.diagnostics)).toBe(true)
+  const rootDirect = Object.values(session.doc.graphs.root!.nodes).find(node => node.type === 'Counted')!.id
+  const rootNested = Object.values(session.doc.graphs.root!.nodes).find(node => node.type === '#leaf')!.id
+  expect(session.doc.graphs.root!.nodes[rootDirect]!.values.count).toBe(3)
+  expect(countsAt(session.doc, [rootNested], 'c')).toBe(1)
+  expect(countsAt(session.doc, ['right'], direct)).toBe(0)
+  expect(session.undo()).toBe(true)
+  expect(session.doc.occurrenceListCounts).toEqual(shared.occurrenceListCounts)
+  expect(session.redo()).toBe(true)
+  expect(checkDocument(session.doc)).toEqual([])
+})
+
 const flattenInvocation = (doc: WorkflowDocument, instancePath: readonly string[] = []) => {
   const schemaPlan = planFlattenBoundaryRoutes(doc.graphs.body!, flattenResolver, doc.graphs.root!.nodes.occurrence!, doc.graphs.root!)
   const owner = { instancePath: instancePath as never, node: 'occurrence' as never }
@@ -1729,19 +1874,61 @@ describe('subgraph.flatten L5-L6 core command', () => {
       },
     }
     const siblingTopologyBytes = JSON.stringify(initial.occurrenceTopologies!.sibling)
+    delete initial.view.graphs.body.reroutes
+    const bent = trustedFlattenSession(initial)
+    expect(bent.dispatch({ command: 'occurrence.reroute.insert', params: {
+      owner: { instancePath: [], node: 'occurrence' }, linkId: 'l7', position: { x: 137, y: 49 },
+    } }).ok).toBe(true)
+    const bendId = Object.keys(bent.doc.occurrenceTopologies!.occurrence!.reroutes!)[0]!
     const before = compile({
-      document: initial, revision: 1, resolve: flattenResolver, scope: { kind: 'full' },
+      document: bent.doc, revision: 1, resolve: flattenResolver, scope: { kind: 'full' },
       connection: asConnectionId('occurrence-flatten-before'), schemaHash: 'occurrence-flatten',
     })
     expect(before.ok, JSON.stringify(!before.ok && before.diagnostics)).toBe(true)
-    const session = trustedFlattenSession(initial)
-    const outcome = session.dispatch(flattenInvocation(initial))
+    const localized = trustedFlattenSession(bent.doc)
+    const localization = localized.dispatch({ command: 'occurrence.localize', params: {
+      graphId: 'body', instancePath: ['occurrence'], materializeBodyLinks: true,
+    } })
+    expect(localization.ok, JSON.stringify(!localization.ok && localization.diagnostics)).toBe(true)
+    const uniqueBody = localized.doc.graphs.root!.nodes.occurrence!.type.slice(1)
+    expect(Object.values(localized.doc.view.graphs[uniqueBody]!.reroutes!).some((bend) =>
+      bend.position?.x === 137 && bend.position?.y === 49)).toBe(true)
+    expect(localized.doc.view.occurrenceReroutes?.occurrence?.[bendId]).toBeUndefined()
+    const localizedCompile = compile({
+      document: localized.doc, revision: 1, resolve: flattenResolver, scope: { kind: 'full' },
+      connection: asConnectionId('occurrence-localize'), schemaHash: 'occurrence-flatten',
+    })
+    expect(localizedCompile.ok, JSON.stringify(!localizedCompile.ok && localizedCompile.diagnostics)).toBe(true)
+    if (before.ok && localizedCompile.ok) expect(localizedCompile.artifact.prompt).toEqual(before.artifact.prompt)
+    expect(JSON.stringify(localized.doc.occurrenceTopologies?.sibling)).toBe(siblingTopologyBytes)
+    expect(localized.undo()).toBe(true)
+    expect(localized.doc).toEqual(bent.doc)
+    const session = trustedFlattenSession(bent.doc)
+    const invocation = flattenInvocation(bent.doc)
+    invocation.params.resolvedGeometry.body.push({ id: bendId, kind: 'reroute', x: 137, y: 49, width: 0, height: 0 })
+    expect(session.dispatch({ command: 'occurrence.reroute.move', params: {
+      owner: { instancePath: [], node: 'occurrence' }, positions: { [bendId]: { x: 190, y: 73 } },
+    } }).ok).toBe(true)
+    const moved = session.doc
+    const stale = session.dispatch(invocation)
+    expect(stale.ok).toBe(false)
+    expect(stale.diagnostics.map((diagnostic) => diagnostic.code)).toContain('subgraph.lifecycle.stalePlan')
+    expect(session.doc).toBe(moved)
+    expect(session.undo()).toBe(true)
+    const outcome = session.dispatch(invocation)
     expect(outcome.ok, JSON.stringify(!outcome.ok && outcome.diagnostics)).toBe(true)
     expect(session.doc.occurrenceTopologies?.occurrence).toBeUndefined()
+    expect(session.doc.view.occurrenceReroutes?.occurrence).toBeUndefined()
     expect(JSON.stringify(session.doc.occurrenceTopologies?.sibling)).toBe(siblingTopologyBytes)
-    expect(Object.values(session.doc.graphs.root!.links).find((candidate) =>
+    const feeding = Object.values(session.doc.graphs.root!.links).find((candidate) =>
       'node' in candidate.from && 'port' in candidate.from && candidate.from.node === 'n101' && candidate.from.port === 'driver' &&
+      'reroute' in candidate.to)!
+    expect(feeding).toBeDefined()
+    expect(Object.values(session.doc.graphs.root!.links).find((candidate) =>
+      JSON.stringify(candidate.from) === JSON.stringify(feeding.to) &&
       'node' in candidate.to && 'port' in candidate.to && candidate.to.node === 'n101' && candidate.to.port === 'mid')?.ext).toEqual({ occurrence: true })
+    const flattenedBendId = (feeding.to as { reroute: string }).reroute
+    expect(session.doc.view.graphs.root!.reroutes![flattenedBendId]!.position).toEqual({ x: 497, y: 269 })
     expect(Object.values(session.doc.graphs.root!.links).some((candidate) =>
       'node' in candidate.from && candidate.from.node === 'n100' &&
       'node' in candidate.to && 'port' in candidate.to && candidate.to.node === 'n101' && candidate.to.port === 'mid')).toBe(false)
@@ -1756,6 +1943,7 @@ describe('subgraph.flatten L5-L6 core command', () => {
     }
     expect(session.undo()).toBe(true)
     expect(session.doc.occurrenceTopologies?.occurrence?.links.l7).toBeDefined()
+    expect(session.doc.view.occurrenceReroutes?.occurrence?.[bendId]?.position).toEqual({ x: 137, y: 49 })
     expect(JSON.stringify(session.doc.occurrenceTopologies?.sibling)).toBe(siblingTopologyBytes)
     expect(session.redo()).toBe(true)
     expect(session.doc.occurrenceTopologies?.occurrence).toBeUndefined()

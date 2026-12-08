@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { registerCatalog, setLocale, type CollectionEntry, type CollectionSource } from '@dinkster/core'
+import { registerCatalog, setLocale, type CollectionEntry, type CollectionPage, type CollectionSource } from '@dinkster/core'
 import { RequestFailure } from '@dinkster/client'
 import { LibraryPanel } from '../src/LibraryPanel.js'
 import '../src/locale.js'
@@ -27,6 +27,37 @@ afterEach(() => {
 })
 
 describe('LibraryPanel', () => {
+  it('keeps the workflow import menu usable while workflow names refresh', async () => {
+    const [tick, setTick] = createSignal(0)
+    let finish!: (page: CollectionPage) => void
+    let first = true
+    const entry: CollectionEntry = { id: 'copy', title: 'Copied workflow' }
+    const workflows: CollectionSource = {
+      id: 'workflows', label: 'Workflows', page: () => {
+        if (first) { first = false; return Promise.resolve({ items: [entry] }) }
+        return new Promise((resolve) => { finish = resolve })
+      },
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    let opened = false
+    const dispose = render(() => <LibraryPanel sources={[workflows]} refreshTick={tick}
+      backend={() => backend} onImportWorkflows={() => { opened = true }} />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="copy"]')?.textContent).toContain('Copied workflow'))
+      setTick(1)
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[role="menuitem"]')?.textContent).toContain('Add from another project'))
+      finish({ items: [{ ...entry, title: 'Copied workflow edited' }] })
+      await vi.waitFor(() => expect(root.querySelector('[data-entry="copy"]')?.textContent).toContain('Copied workflow edited'))
+      const action = root.querySelector<HTMLButtonElement>('[role="menuitem"]')
+      expect(action).not.toBeNull()
+      action!.click()
+      expect(opened).toBe(true)
+    } finally { dispose() }
+  })
+
   it('keeps a named blueprint removal open while pending or refused, then removes it on retry', async () => {
     const entry: CollectionEntry = {
       id: 'saved-color-tools', title: 'Color tools', subtitle: 'Saved today',

@@ -14,8 +14,8 @@ interface LoadedHelp {
   readonly descriptor: DocsDescriptor
   readonly locale: string
   readonly page: DocsLocaleDescriptor
-  readonly blocks: readonly MarkdownBlock[]
-  readonly assets: MarkdownAssets
+  readonly blocks?: readonly MarkdownBlock[]
+  readonly pageError?: string
   readonly stale: boolean
   readonly fallbackFrom?: string
 }
@@ -49,6 +49,7 @@ export function selectDocsLocale(
 export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: string }) {
   const request = useSignal(props.app.nodeHelpRequest)
   const [state, setState] = createSignal<HelpState>({ kind: 'idle' })
+  const [assets, setAssets] = createSignal<MarkdownAssets>({})
   const message = (key: string, params?: MessageParams): string => {
     props.locale
     return t(key, params)
@@ -71,34 +72,41 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
       return
     }
     setState({ kind: 'loading' })
+    setAssets({})
     void backend.connection.listDocs({ kind: 'node', pack: target.pack, id: target.nodeType, limit: 1 })
       .then(async (page) => {
         const descriptor = page.docs.find((entry) =>
           entry.kind === 'node' && entry.pack === target.pack && entry.id === target.nodeType)
-        if (descriptor === undefined) return undefined
+        if (generation !== current) return
+        if (descriptor === undefined) {
+          setState({ kind: 'missing', message: message('nodeHelp.state.missing') })
+          return
+        }
         const selected = selectDocsLocale(descriptor, [requestedLocale])
-        const markdown = await backend.connection.fetchDocsPage(descriptor.pack, selected.page.digest)
-        if (markdown === undefined) return undefined
-        const assets = await loadDocsAssets(backend.connection, descriptor.pack, selected.page.assets, abort.signal)
         const dinkster = backend.registry.get()?.resolve(target.nodeType)?.ext?.['dinkster']
         const schemaVersion = typeof dinkster === 'object' && dinkster !== null && typeof (dinkster as { version?: unknown }).version === 'number'
           ? (dinkster as { version: number }).version
           : undefined
-        return {
+        const loaded: LoadedHelp = {
           descriptor,
           locale: selected.locale,
           page: selected.page,
-          blocks: parseMarkdown(markdown),
-          assets,
           stale: selected.page.schemaVersion !== undefined && schemaVersion !== undefined && selected.page.schemaVersion < schemaVersion,
           ...(selected.fallback ? { fallbackFrom: requestedLocale } : {}),
-        } satisfies LoadedHelp
-      })
-      .then((loaded) => {
-        if (generation !== current) return
-        setState(loaded === undefined
-          ? { kind: 'missing', message: message('nodeHelp.state.missing') }
-          : { kind: 'loaded', value: loaded })
+        }
+        setState({ kind: 'loaded', value: loaded })
+        void loadDocsAssets(backend.connection, descriptor.pack, selected.page.assets, abort.signal, (next) => {
+          if (generation === current) setAssets(next)
+        }).catch(() => { /* Cancellation stops obsolete media reads. */ })
+        try {
+          const markdown = await backend.connection.fetchDocsPage(descriptor.pack, selected.page.digest)
+          if (generation !== current) return
+          setState({ kind: 'loaded', value: { ...loaded, ...(markdown === undefined
+            ? { pageError: message('nodeHelp.state.missing') } : { blocks: parseMarkdown(markdown) }) } })
+        } catch (error) {
+          if (generation === current) setState({ kind: 'loaded', value: { ...loaded,
+            pageError: failureMessage(error, message('nodeHelp.state.error')) } })
+        }
       })
       .catch((error: unknown) => {
         abort.abort()
@@ -126,7 +134,10 @@ export function NodeHelpPanel(props: { readonly app: AppState; readonly locale: 
             <Show when={loaded().fallbackFrom}>{(locale) => <p class="node-help-fallback" role="status">{message('nodeHelp.state.fallback', { locale: loaded().locale.toLowerCase().startsWith('en') ? message('settings.language.option.en') : loaded().locale, requestedLocale: locale() })}</p>}</Show>
             <Show when={loaded().stale}><p class="node-help-warning" role="status">{message('nodeHelp.state.stale')}</p></Show>
           </header>
-          <Markdown blocks={loaded().blocks} assets={loaded().assets} />
+          <Show when={loaded().blocks} fallback={<ProductEmptyState class="node-help-state"
+            tone={loaded().pageError ? 'error' : 'loading'} title={loaded().pageError ?? message('nodeHelp.state.loading')} />}>
+            {(blocks) => <Markdown blocks={blocks()} assets={assets()} />}
+          </Show>
         </article>
       )}</Show>
     </div><ProductScrollbar /></>

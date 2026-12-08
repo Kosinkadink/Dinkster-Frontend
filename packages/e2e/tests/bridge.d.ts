@@ -415,6 +415,7 @@ interface DinksterTestBridge {
       setOpen(zone: 'left' | 'right' | 'bottom', open: boolean): void
     }
     problems: { get(): ReadonlyArray<{ severity: string; code: string; message: string; data?: Readonly<Record<string, unknown>> }> }
+    solveDiagnostics: DinksterTestBridge['app']['problems']
     /** Append diagnostic objects under one tab owner (badge lifecycle specs). */
     reportProblems(owner: string, diagnostics: readonly unknown[]): void
     /** Drop every diagnostic held by one owner (badge lifecycle specs). */

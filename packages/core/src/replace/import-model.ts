@@ -83,6 +83,14 @@ export type ImportRule = RepeatReplacementRule | JoinReplacementRule
 
 const object = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const text = (v: unknown): v is string => typeof v === 'string' && v.length > 0
+const hasKind = (v: Record<string, unknown>, kind: string): boolean => {
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(v, 'kind')
+    return descriptor !== undefined && 'value' in descriptor && descriptor.value === kind
+  } catch {
+    return false
+  }
+}
 const fields = (v: Record<string, unknown>, required: readonly string[], optional: readonly string[] = []): boolean =>
   required.every((key) => key in v) && Object.keys(v).every((key) => required.includes(key) || optional.includes(key))
 
@@ -181,7 +189,7 @@ const repeatCase = (v: unknown, bodies: { open: readonly unknown[]; close: reado
 }
 
 export const isRepeatReplacementRule = (v: unknown): v is RepeatReplacementRule => {
-  if (!object(v) || !ownJson(v, { undefinedProps: 'reject' }).ok || !fields(v, ['kind', 'from', 'open', 'pairing', 'sourceBody', 'openBody', 'cases'], ['note', 'fromVersion', 'fromSignature']) || v.kind !== 'repeat') return false
+  if (!object(v) || !hasKind(v, 'repeat') || !ownJson(v, { undefinedProps: 'reject' }).ok || !fields(v, ['kind', 'from', 'open', 'pairing', 'sourceBody', 'openBody', 'cases'], ['note', 'fromVersion', 'fromSignature'])) return false
   for (const key of ['from', 'open', 'note', 'fromVersion', 'fromSignature']) if (key in v && !text(v[key])) return false
   if (v.from === v.open || !object(v.pairing)) return false
   if (v.pairing.kind === 'dataflow') { if (!fields(v.pairing, ['kind'])) return false }
@@ -194,8 +202,8 @@ export const isRepeatReplacementRule = (v: unknown): v is RepeatReplacementRule 
 }
 
 export const isJoinReplacementRule = (v: unknown): v is JoinReplacementRule => {
-  if (!object(v) || !ownJson(v, { undefinedProps: 'reject' }).ok || !fields(v, ['kind', 'from', 'apply', 'joins', 'sourceBody'], ['fromVersion', 'fromSignature']) ||
-    v.kind !== 'join' || !text(v.from) || (v.apply !== 'automatic' && v.apply !== 'fix') || !isReplacementJoins(v.joins) || !Array.isArray(v.sourceBody)) return false
+  if (!object(v) || !hasKind(v, 'join') || !ownJson(v, { undefinedProps: 'reject' }).ok || !fields(v, ['kind', 'from', 'apply', 'joins', 'sourceBody'], ['fromVersion', 'fromSignature']) ||
+    !text(v.from) || (v.apply !== 'automatic' && v.apply !== 'fix') || !isReplacementJoins(v.joins) || !Array.isArray(v.sourceBody)) return false
   return ['fromVersion', 'fromSignature'].every((key) => !(key in v) || text(v[key])) &&
     v.sourceBody.every((row: unknown) => object(row) && text(row.kind))
 }

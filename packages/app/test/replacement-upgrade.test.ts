@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
-import { AppState } from '../src/app-state.js'
+import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -44,6 +45,59 @@ describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('imports dependent pass-through replacements together and restores their original wires with one undo', async () => {
+    const backend = app.backends.get()[0]!
+    const mask = { kind: 'concrete', types: ['MASK'] }
+    const integer = { kind: 'concrete', types: ['INT'] }
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Source: { body: [{ kind: 'output', id: 'mask', type: mask }], replacements: [{
+        from: 'OldSource', sourceBody: [{ kind: 'output', id: 'mask', type: mask }],
+        cases: [{ to: 'Source', outputs: { mask: 'mask' } }],
+      }] },
+      Info: { body: [{ kind: 'input', id: 'image', type: mask }, { kind: 'output', id: 'width', type: integer }],
+        replacements: [{ from: 'OldInfo', sourceBody: [
+          { kind: 'input', id: 'mask', type: mask }, { kind: 'output', id: 'mask', type: mask },
+          { kind: 'output', id: 'width', type: integer },
+        ], cases: [{ to: 'Info', inputs: { image: { kind: 'copy', input: 'mask' } },
+          outputs: { width: 'width' }, joins: [{ input: 'mask', output: 'mask' }],
+        }] }],
+      },
+      Sink: { outputNode: true, body: [{ kind: 'input', id: 'image', type: mask }], replacements: [{
+        from: 'OldSink', sourceBody: [{ kind: 'input', id: 'mask', type: mask }],
+        cases: [{ to: 'Sink', inputs: { image: { kind: 'copy', input: 'mask' } } }],
+      }] },
+      NumberSink: { outputNode: true, body: [{ kind: 'input', id: 'value', type: integer }] },
+    } }))
+    const source: JsonObject = { nodes: [
+      { id: 1, type: 'OldInfo', inputs: [{ name: 'mask', link: 1 }],
+        outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
+      { id: 2, type: 'OldSource', outputs: [{ name: 'mask', links: [1] }] },
+      { id: 3, type: 'OldSink', inputs: [{ name: 'mask', link: 2 }] },
+      { id: 4, type: 'OldSink', inputs: [{ name: 'mask', link: 3 }] },
+      { id: 5, type: 'NumberSink', inputs: [{ name: 'value', link: 4 }] },
+    ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
+    expect(await app.openDocument(source, 'Mask information')).toEqual([])
+    const tab = app.activeTab()!
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type), JSON.stringify(app.problems.get()))
+      .toEqual(['Info', 'Source', 'Sink', 'Sink', 'NumberSink'])
+    const compiled = app.compileTab(tab)!
+    expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
+    if (compiled.ok) {
+      expect(compiled.artifact.prompt.n1!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n3!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n4!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n5!.inputs.value).toEqual(['n1', 0])
+    }
+    expect(tab.store.undo()).toBe(true)
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type))
+      .toEqual(['OldInfo', 'OldSource', 'OldSink', 'OldSink', 'NumberSink'])
+    expect(tab.store.doc.graphs.g0!.links.l2!.from).toEqual({ node: 'n1', port: 'mask' })
+    expect(tab.store.doc.graphs.g0!.links.l3!.from).toEqual({ node: 'n1', port: 'mask' })
+    expect(tab.store.canUndo).toBe(false)
+    expect(tab.store.redo()).toBe(true)
+    expect(app.compileTab(tab)!.ok).toBe(true)
+  })
 
   it.each([
     [false, false], [true, false], [false, true], [true, true],
@@ -151,6 +205,34 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: 29 })
     app.clearAdjustmentNotice(tab.id)
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+  })
+
+  it('replans an open-time replacement after an edit arrives during evaluation', async () => {
+    await app.openDocument(document(), 'Historical document')
+    const tab = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const blocked = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+    let hold = true
+    vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (hold && invocation.command !== 'dynamic.storeStartState') { hold = false; began(); await blocked }
+        return evaluate(...args)
+      }))
+    loadSchemas(app)
+    await started
+    expect(tab.store.dispatch({ command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'oldAmount', value: 47,
+    } }).ok).toBe(true)
+    release()
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: 47 }))
+    expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: 29 })
+    await vi.waitFor(() => expect(app.adjustmentNotices.get().has(tab.id)).toBe(true))
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ oldAmount: 47 })
+    expect(tab.store.doc.graphs.g0!.links.lost).toEqual(document().graphs.g0.links.lost)
   })
 
   it('corrects stored numbers on open once schemas arrive and preserves recorded Undo and Redo', async () => {
@@ -303,6 +385,15 @@ describe('native open-time replacement', () => {
     app.editCompanions.add((owner, _invocation, after) => owner === tab ? { command: 'node.setValue', params: {
       graphId: 'g0', nodeId: 'first', inputId: 'remembered', value: after.graphs.g0!.nodes.first!.values.amount!,
     } } : undefined)
+    const automatic = await app.prepareEditInBackground(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent',
+    } }, 'automatic')
+    expect(automatic.ok).toBe(true)
+    if (!automatic.ok) return
+    expect(automatic.commit().ok).toBe(true)
+    expect(values()).toEqual({ ...original, unit: 'percent' })
+    expect(tab.store.undo()).toBe(true)
+    expect(values()).toEqual(original)
     const directParams = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
     const direct = app.prepareEditInBackground(tab, { command: 'node.setValue', params: directParams })
     directParams.value = 'pixels'
@@ -330,6 +421,8 @@ describe('native open-time replacement', () => {
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
     await started
+    const submittedCompanions = [...app.editCompanions]
+    app.editCompanions.clear()
     expect(values()).toEqual(original)
     expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
@@ -337,6 +430,7 @@ describe('native open-time replacement', () => {
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
+    for (const companion of submittedCompanions) app.editCompanions.add(companion)
     expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
@@ -422,8 +516,9 @@ describe('native open-time replacement', () => {
     tab.instancePath.set([...tab.instancePath.get()])
     expect(redo.enabled!()).toBe(true)
     redo.run()
-    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
     expect((await abandoned).ok).toBe(false)
+    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
 
     const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     undo.run()
@@ -515,6 +610,140 @@ describe('native open-time replacement', () => {
         }
       }
     }
+  })
+
+  it('converts exposed choice edits in their occurrence and reports only unavailable conversions locally', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'state', id: 'last_width', type: { kind: 'concrete', types: ['INT'] }, partOfRun: false },
+      { kind: 'choice', id: 'mode', default: 'mask', shared: [], options: [
+        { key: 'mask', rows: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 } }] },
+        { key: 'edges', rows: [
+          { kind: 'input', id: 'remaining', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } },
+          { kind: 'input', id: 'copied', type: { kind: 'concrete', types: ['INT'] }, default: 0, widget: { type: 'NUMBER', min: 0 } },
+        ] },
+        { key: 'other', rows: [{ kind: 'input', id: 'unavailable', type: { kind: 'concrete', types: ['INT'] } }] }],
+      onEdit: [
+        { step: 'set', field: 'mode.remaining', value: { formula: "last_width - mode.amount if previous(mode) == 'mask' and mode == 'edges' else mode.remaining" } },
+        { step: 'set', field: 'mode.copied', value: { formula: 'mode.amount + 2' } },
+        { step: 'set', field: 'mode.amount', value: { formula: "last_width - mode.remaining if previous(mode) == 'edges' and mode == 'mask' else mode.amount" } },
+        { step: 'keep', fields: ['mode.unavailable'], when: { formula: "mode == 'other'" }, reason: 'This mode has no box to convert.' },
+      ] },
+    ] } } }))
+    for (const background of [false, true]) {
+      for (const width of [320, undefined]) {
+        const source = document()
+        const inner = { ...source.graphs.g0, id: 'inner', links: {}, nodes: {
+          crop: { id: 'crop', type: 'Current', values: width === undefined ? {} : { last_width: width }, dynamic: { mode: { selected: 'mask' } } },
+        }, boundary: { body: [{ kind: 'input', id: 'renamed', binds: { kind: 'construct', node: 'crop', port: 'mode' } }] } }
+        await app.openDocument({ ...source, graphs: {
+          g0: { ...source.graphs.g0, links: {}, nodes: {
+            first: { id: 'first', type: '#outer', values: { 'choice.amount': 19, 'choice.remaining': 83 }, dynamic: { choice: { selected: 'mask' } } },
+            second: { id: 'second', type: '#outer', values: { 'choice.amount': 41 }, dynamic: { choice: { selected: 'mask' } } },
+          } },
+          outer: { ...inner, id: 'outer', nodes: { use: { id: 'use', type: '#inner', values: {} } },
+            boundary: { body: [{ kind: 'input', id: 'choice', binds: { kind: 'construct', node: 'use', port: 'renamed' } }] } },
+          inner,
+        } } as never, 'Shared choice action')
+        const tab = app.activeTab()!
+        const before = tab.store.doc
+        const edit = { command: 'dynamic.selectOption', params: { graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'edges' } }
+        let outcome: CommandOutcome
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const prepare = tab.store.prepareDispatchAsync!.bind(tab.store)
+          let release!: () => void
+          let began!: () => void
+          const blocked = new Promise<void>((resolve) => { release = resolve })
+          const started = new Promise<void>((resolve) => { began = resolve })
+          let hold = true
+          const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+            prepare(invocation, async (...args) => {
+              if (hold) { hold = false; began(); await blocked }
+              return evaluate(...args)
+            }))
+          const pending = app.dispatchEditInBackground(tab, edit)
+          await started
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['second', 'use'])
+          expect(tab.store.doc).toEqual(before)
+          release()
+          outcome = await pending
+          gate.mockRestore()
+          restoreNavigation(tab, ['g0'], [])
+        } else outcome = await app.dispatchEditTo(tab, edit)
+        expect(outcome.ok).toBe(true)
+        expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
+        const after = tab.store.doc
+        expect(after.graphs.g0!.nodes.first!.dynamic?.choice?.selected).toBe('edges')
+        expect(after.graphs.g0!.nodes.first!.values['choice.amount']).toBe(19)
+        expect(after.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(width === undefined ? 83 : 301)
+        expect(after.graphs.g0!.nodes.first!.values['choice.copied']).toBe(21)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual(width === undefined
+          ? [expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: ['remaining'] })] : [])
+        expect(after.graphs.g0!.nodes.second).toEqual(before.graphs.g0!.nodes.second)
+        expect(after.graphs.outer).toEqual(before.graphs.outer)
+        expect(after.graphs.inner).toEqual(before.graphs.inner)
+        if (width === undefined) {
+          await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: 'choice.copied', value: 47,
+          } })
+          expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+          expect(tab.store.undo()).toBe(true)
+          expect(tab.store.doc).toEqual(after)
+        }
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(before)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+        expect(tab.store.canUndo).toBe(false)
+        expect(tab.store.redo()).toBe(true)
+        expect(tab.store.doc).toEqual(after)
+        await app.dispatchEditTo(tab, { command: 'dynamic.selectOption', params: {
+          graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'other',
+        } })
+        expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual(after.graphs.g0!.nodes.first!.values)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([
+          expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: [], kept: [
+            { labels: ['unavailable'], reason: 'This mode has no box to convert.' },
+          ] }),
+        ])
+        expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(after)
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
+        if (width !== undefined) {
+          await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+            graphId: 'g0', nodeId: 'first', inputId: 'choice.remaining', value: 113,
+          } })
+          await app.dispatchEditTo(tab, { command: 'dynamic.selectOption', params: {
+            graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'mask',
+          } })
+          expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.amount']).toBe(207)
+          expect(tab.store.doc.graphs.g0!.nodes.first!.values['choice.remaining']).toBe(113)
+        }
+        if (background) {
+          restoreNavigation(tab, ['g0', 'outer', 'inner'], ['first', 'use'])
+          const pending = app.dispatchEditInBackground(tab, edit)
+          expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['first'] } }).ok).toBe(true)
+          const removed = tab.store.doc
+          expect((await pending).ok).toBe(false)
+          expect(tab.store.doc).toBe(removed)
+          expect(app.editFailure.get()?.message).toBe('Could not apply that change. Nothing changed. Try again.')
+          expect(app.problems.get().some((problem) => problem.code === 'command.candidate.stale')).toBe(false)
+          restoreNavigation(tab, ['g0'], [])
+        }
+      }
+    }
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: { body: [
+      { kind: 'input', id: 'amount', type: { kind: 'concrete', types: ['INT'] }, default: 7, widget: { type: 'NUMBER', min: 0 },
+        onEdit: [{ step: 'set', field: 'amount', value: { formula: 'missing_name + 1' } }] },
+    ] } } }))
+    await app.openDocument({ ...document(), graphs: { g0: { ...document().graphs.g0, links: {}, nodes: {
+      first: { id: 'first', type: 'Current', values: { amount: 7 } },
+    } } } } as never, 'Bad formula')
+    const outcome = await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 11,
+    } })
+    expect(outcome.diagnostics).toEqual([expect.objectContaining({ code: 'onEdit.result', message: expect.stringContaining('missing_name') })])
   })
 
   it('joins numeric corrections to a personal edit without correcting unrelated existing causes', async () => {
@@ -658,7 +887,7 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual([{ amount: 14, cap: 9 }, { amount: 29, cap: 20 }])
   })
 
-  it('always offers declared fixes and stores mixed fixes as one stale-checked undo step', async () => {
+  it.each([undefined, 'error', 'warning'] as const)('keeps declared severity %s while offering and applying fixes as one stale-checked undo step', async (severity) => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: { Current: {
       displayName: 'Resize', body: ['width', 'cap', 'amount'].map((id) => ({
@@ -666,6 +895,7 @@ describe('native open-time replacement', () => {
         ...(id === 'amount' ? { widget: { type: 'NUMBER', min: 0, max: 20, step: 4 } } : {}),
       })),
       validate: [{ check: { formula: 'width <= cap' }, message: 'Width exceeds cap.', fixLabel: 'Use less than the cap',
+        ...(severity === undefined ? {} : { severity }),
         fix: [{ step: 'set', field: 'width', value: { formula: 'cap - 1' } }] }],
     } } }))
     app.settings.set('automaticFixes.numberOutsideLimits', 'ask')
@@ -679,6 +909,7 @@ describe('native open-time replacement', () => {
     const rule = diagnostics.find((diagnostic) => diagnostic.code === 'node.rule.failed')!
     const numeric = diagnostics.find((diagnostic) => diagnostic.code === 'automatic.numberOutsideLimits')!
     expect(rule.message).toBe('Resize: Width exceeds cap.')
+    expect(rule.severity).toBe(severity ?? 'warning')
     app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
     const ruleFix = app.problemFixes.forProblem(tab, rule)?.offered
     expect(ruleFix?.kind === 'rule' ? ruleFix.label : undefined).toBe('Use less than the cap')
@@ -1060,6 +1291,75 @@ describe('native open-time replacement', () => {
     expect(sharedTab.store.doc.graphs.g1!.nodes.inner!.values.amount).toBe(29)
   })
 
+  it.each(['planning', 'preparation'] as const)('rechecks upgrades after background %s without overwriting intervening authority', async (boundary) => {
+    loadSchemas(app)
+    for (const change of ['document', 'registry', 'rules', 'review'] as const) {
+      if (change === 'rules') {
+        const backend = app.backends.get()[0]!
+        backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+          Current: { ...(payload.nodes as Record<string, JsonObject>).Current!, replacements: [] },
+        } }))
+        expect(app.registerReplacementRule('core', { from: 'Previous', cases: [{
+          to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } },
+        }] })).toEqual([])
+      }
+      let resume!: () => void
+      let started!: () => void
+      const gate = new Promise<void>((resolve) => { resume = resolve })
+      const planning = new Promise<void>((resolve) => { started = resolve })
+      const original = WorkflowViewWorker.prototype.snapshot
+      let held = false
+      const prepare = app.prepareEditInBackground.bind(app)
+      const spy = boundary === 'preparation' ? vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+        const result = await prepare(...args)
+        if (!held && (args[1].command === 'node.replace' || args[1].command === 'batch')) {
+          held = true
+          started()
+          await gate
+        }
+        return result
+      }) : vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, key, input, signature, read) {
+        const result = original.call(this, key, input, signature, read)
+        if (held || !('extraRules' in input)) return result
+        held = true
+        started()
+        return { ...result, completion: gate }
+      })
+      const opened = app.openDocument({ ...document(), lineage: `pending-${change}` }, 'Pending upgrade')
+      await planning
+      const tab = app.activeTab()!
+      expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
+      if (change === 'document') expect(tab.store.dispatch({ command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'first', inputId: 'oldAmount', value: 71,
+      } }).ok).toBe(true)
+      if (change === 'registry') app.backends.get()[0]!.registry.set(buildDinksterRegistry(app.backends.get()[0]!.id, {
+        ...payload, nodes: { Current: { ...(payload.nodes as Record<string, JsonObject>).Current!, replacements: [{ from: 'Previous', cases: [{
+          to: 'Current', inputs: { amount: { kind: 'constant', value: 83 } },
+        }] }] } },
+      }))
+      if (change === 'rules') expect(app.registerReplacementRule('pack', { from: 'Previous', cases: [{
+        to: 'Current', inputs: { amount: { kind: 'constant', value: 83 } },
+      }] })).toEqual([])
+      if (change === 'review') app.settings.set('execution.reviewUpgrades', true)
+      resume()
+      await opened
+      if (change === 'review') {
+        await expect.poll(() => app.problems.get().some((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')).toBe(true)
+        expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
+        expect(tab.store.canUndo).toBe(false)
+        expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
+      } else {
+        await expect.poll(() => tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: change === 'document' ? 71 : 83 })
+        expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ amount: change === 'document' ? 29 : 83 })
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ oldAmount: change === 'document' ? 71 : 11 })
+        expect(tab.store.doc.graphs.g0!.nodes.second!.values).toEqual({ oldAmount: 29 })
+      }
+      spy.mockRestore()
+      loadSchemas(app)
+    }
+  })
+
   it('holds migrations only in opt-in review and applies through the existing command', async () => {
     loadSchemas(app)
     app.settings.set('execution.reviewUpgrades', true)
@@ -1155,23 +1455,31 @@ describe('native open-time replacement', () => {
     await app.openDocument(document(), 'Historical document')
     const tab = app.activeTab()!
     const dispatch = app.dispatchTo.bind(app)
-    let finish!: () => Promise<void>
-    let delivered!: Promise<CommandOutcome>
-    vi.spyOn(app, 'dispatchTo').mockImplementation((owner, invocation) => {
+    const prepare = app.prepareEditInBackground.bind(app)
+    let finish!: () => void
+    let began!: () => void
+    const started = new Promise<void>((resolve) => { began = resolve })
+    let delivered!: ReturnType<typeof prepare>
+    vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (owner, invocation, origin) => {
+      const prepared = await prepare(owner, invocation, origin)
       // Only the upgrade batch is held; storing start choices on load passes through.
-      if (invocation.command !== 'batch') return dispatch(owner, invocation)
-      delivered = new Promise<CommandOutcome>((resolve) => {
-        finish = async () => {
-          const outcome = completion === 'refused' ? { ok: false as const, diagnostics: [] } : await dispatch(owner, invocation)
-          if (completion === 'later edit') {
-            expect((await dispatch(owner, { command: 'node.move', params: { graphId: 'g0', positions: { first: { x: 900, y: 300 } } } })).ok).toBe(true)
-          }
-          resolve(outcome)
+      if (invocation.command !== 'batch') return prepared
+      delivered = new Promise((resolve) => {
+        finish = () => {
+          if (completion === 'refused') resolve({ ok: false, diagnostics: [] })
+          else if (!prepared.ok || completion !== 'later edit') resolve(prepared)
+          else resolve({ ...prepared, commit: () => {
+            const outcome = prepared.commit()
+            expect((dispatch(owner, { command: 'node.move', params: { graphId: 'g0', positions: { first: { x: 900, y: 300 } } } }) as CommandOutcome).ok).toBe(true)
+            return outcome
+          } })
         }
       })
-      return delivered as unknown as CommandOutcome
+      began()
+      return delivered
     })
     loadSchemas(app)
+    await started
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
     if (completion === 'closed') app.closeTab(tab.id)

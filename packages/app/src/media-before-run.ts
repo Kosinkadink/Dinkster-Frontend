@@ -1,4 +1,4 @@
-import { asNodeId, asPortId, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, outputsOf, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildRerouteIndex, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, outputsOf, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -95,25 +95,31 @@ registerMediaPassThrough('CROP', {
  * on the way; undefined when only a run knows what arrives there.
  */
 export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): MediaBeforeRun | undefined {
+  const index = buildRerouteIndex(graph)
+  const interfaces = new Map<string, ReturnType<typeof elaborateInterface>>()
+  const nodeInterface = (id: string, schema: NodeSchema) => {
+    if (!interfaces.has(id)) interfaces.set(id, elaborateInterface(schema, graph.nodes[id]!))
+    return interfaces.get(id)!
+  }
   // An unwired field with nothing stored holds what the node shows for it: an
   // automatic field's value in use, else its widget's default, in the scope
   // the node's choices make active.
   const defaultValue = (id: string, tap: string): Json | undefined => {
     const node = graph.nodes[id]
     const schema = node === undefined ? undefined : resolve(node.type)
-    const input = schema === undefined ? undefined : elabInputsOf(elaborateInterface(schema, node!)).find((item) => valueKeyOf(item) === tap)
+    const input = schema === undefined ? undefined : elabInputsOf(nodeInterface(id, schema)).find((item) => valueKeyOf(item) === tap)
     if (input === undefined) return undefined
     return input.derivedValue ?? input.automatic?.value ?? (input.spec.widget === undefined ? undefined : effectiveWidgetDefault(input.spec.widget))
   }
   const literal = (nodeId: string, tap: string): Json | undefined => {
-    const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(tap) }, undefined, defaultValue, resolve)
+    const source = companionSourceOf(graph, { node: asNodeId(nodeId), tap: asPortId(tap) }, index, defaultValue, resolve, undefined, interfaces)
     return source?.kind === 'literal' ? (parseTypedLiteralWire(source.value)?.value ?? source.value) as Json : undefined
   }
   const edits: MediaEdit[] = []
   const visited = new Set<string>()
   let current = { nodeId: at.nodeId, inputId: at.inputId }
   for (;;) {
-    const source = companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, undefined, defaultValue, resolve)
+    const source = companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve, undefined, interfaces)
     if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
     visited.add(source.node)
     const producer = graph.nodes[source.node]
@@ -122,8 +128,10 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
     // The editor in the options the node's choices are set to; its parts are
     // the flattened ids of the rows it names in its own scope.
-    const editor = elaborateInterface(schema, producer).items.find((item): item is ElaboratedEditor =>
-      item.kind === 'editor' && item.inactiveOption !== true && passThroughs.has(item.widget.widgetType))
+    const editor = allRowsOf(schema.body).some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
+      ? nodeInterface(producer.id, schema).items.find((item): item is ElaboratedEditor =>
+        item.kind === 'editor' && item.inactiveOption !== true && passThroughs.has(item.widget.widgetType))
+      : undefined
     const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
     const row = (part: string): string | undefined => editor!.parts.writes[part] ?? editor!.parts.reads[part]
     const edit = through?.edit({

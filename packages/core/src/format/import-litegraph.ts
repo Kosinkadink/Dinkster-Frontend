@@ -174,6 +174,8 @@ export interface ImportLitegraphResult {
   /** Present only when there are no error-level diagnostics. */
   readonly document?: WorkflowDocument
   readonly diagnostics: readonly Diagnostic[]
+  /** Created replacement columns, for the host to space using rendered heights. */
+  readonly helperGroups?: readonly { readonly graphId: string; readonly nodes: readonly string[] }[]
 }
 
 /** Import-only interfaces never join the installed schema registry. */
@@ -181,6 +183,8 @@ export interface ComfyTranslation {
   readonly source?: string
   readonly pack?: string
   readonly version?: string
+  /** The host records native upgrades after opening the decoded source document. */
+  readonly deferReplacement?: boolean
   readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
@@ -750,6 +754,29 @@ function freshImportHelpers(rule: ReplacementRule, graph: GraphDef, nodeId: stri
  * later review.
  */
 export function importLitegraph(
+  ...args: Parameters<typeof importLitegraphSteps>
+): ImportLitegraphResult {
+  const steps = importLitegraphSteps(...args)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+/** The host decides when a conversion checkpoint gives other work a turn. */
+export async function importLitegraphAsync(
+  yieldControl: () => Promise<void>,
+  ...args: Parameters<typeof importLitegraphSteps>
+): Promise<ImportLitegraphResult> {
+  const steps = importLitegraphSteps(...args)
+  let step = steps.next()
+  while (!step.done) {
+    await yieldControl()
+    step = steps.next()
+  }
+  return step.value
+}
+
+function* importLitegraphSteps(
   input: JsonObject,
   resolve: SchemaResolver,
   upgrades: ComfyNodeUpgradeTable = COMFY_NODE_UPGRADES,
@@ -757,15 +784,17 @@ export function importLitegraph(
   /** Installed schemas; a frontend PrimitiveNode becomes one of their primitives. */
   schemas: Iterable<NodeSchema> = [],
   repeatLayout?: Parameters<typeof convertRepeatPairs>[4],
-): ImportLitegraphResult {
+): Generator<void, ImportLitegraphResult> {
   const available = [...schemas]
   const primitives = available.filter((schema) => primitiveOf(schema) !== undefined)
   const ingress = ownJson(input)
   if (!ingress.ok) return { diagnostics: [imp('error', 'import.notJson', `workflow rejected: ${ingress.reason}`)] }
+  yield
   const ambiguous = new Set<string>()
   const bySource = new Map<string, ComfyTranslation>()
   const sourceDiagnostics: Diagnostic[] = []
   for (const record of translations) {
+    yield
     const source = record.source ?? record.rule.from
     if (bySource.has(source)) ambiguous.add(source)
     if (record.rule.sourceBody === undefined) bySource.set(source, record)
@@ -787,6 +816,7 @@ export function importLitegraph(
   }
   for (const source of ambiguous) bySource.delete(source)
   const historical = historicalSourcesOf(ingress.value as JsonObject, bySource, resolve)
+  yield
   const importSchemas = new Map([...bySource].flatMap(([source, record]) => [
     [source, historical.interfaces.get(source) ?? { ...record.schema, type: source }] as const,
     ...(record.interfaces ?? [record.schema]).map((schema) => [schema.type, schema] as const),
@@ -801,8 +831,10 @@ export function importLitegraph(
   }, (graph, localResolve, definitions) =>
     importLitegraphGraph(graph, localResolve, definitions, upgrades, primitives))
   if (!result.document) return result
+  yield
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
+  const helperGroups: { graphId: string; nodes: string[] }[] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
@@ -812,6 +844,7 @@ export function importLitegraph(
   const repeated = convertRepeatPairs(document, repeatRules, available, resolveForImport, repeatLayout)
   document = repeated.document
   diagnostics.push(...repeated.diagnostics)
+  yield
   const mutable = JSON.parse(JSON.stringify(document)) as JsonObject
   const mapped = new Set<string>()
   const convertLists = (graphId: string): void => {
@@ -827,6 +860,7 @@ export function importLitegraph(
   for (const [graphId, graph] of Object.entries(document.graphs)) {
     const pending = Object.values(graph.nodes).map((node) => ({ nodeId: node.id as string, sources: [] as string[], sourceClass: node.type }))
     for (let index = 0; index < pending.length; index++) {
+      yield
       const { nodeId, sources, sourceClass } = pending[index]!
       const node = document.graphs[graphId]!.nodes[nodeId]
       if (node === undefined || repeated.keptNodes.get(graphId)?.has(nodeId)) continue
@@ -884,6 +918,7 @@ export function importLitegraph(
         }))
         continue
       }
+      if (record.deferReplacement === true) continue
       // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
       if (sources.includes(node.type)) {
         diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`, {
@@ -931,6 +966,7 @@ export function importLitegraph(
       document = tx.result().doc
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
+      if (planned.plan.createdNodes?.length) helperGroups.push({ graphId, nodes: planned.plan.createdNodes.map((helper) => helper.nodeId) })
       for (const helper of planned.plan.createdNodes ?? []) {
         pending.push({ nodeId: helper.nodeId, sources: ancestry, sourceClass: helper.type })
       }
@@ -940,6 +976,7 @@ export function importLitegraph(
   for (const graph of Object.values(document.graphs)) {
     const connectivity = buildGraphConnectivity(graph)
     for (const node of Object.values(graph.nodes)) {
+      yield
       const schema = resolveForImport(node.type)
       if (schema === undefined) continue
       const labels = Object.fromEntries(elabInputsOf(elaborateInterface(schema, node, connectivity(node.id)))
@@ -952,6 +989,7 @@ export function importLitegraph(
     }
   }
   document = snapshots.result().doc
+  yield
   const retained = ownJson({ ...document,
     lineage: `lg-${fnv1a(JSON.stringify(ingress.value))}` as WorkflowDocument['lineage'],
     ext: { ...document.ext, 'importer.comfyWorkflow': ingress.value },
@@ -963,7 +1001,7 @@ export function importLitegraph(
   const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
   diagnostics.push(...invariants)
   if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
-  return { diagnostics, document: retained.value as unknown as WorkflowDocument }
+  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups }
 }
 
 /**
@@ -1041,8 +1079,11 @@ function historicalSourcesOf(
           value: { ...group.value, id: name }, keys: { ...group.keys, prefix: name } })
       }
     }
-    if (rule.migration === undefined && groups.size === 0 &&
-      !rule.cases.some((branch) => Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members'))) continue
+    if (rule.migration === undefined && groups.size === 0 && !rule.cases.some((branch) =>
+      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members') ||
+      Object.entries(branch.inputs ?? {}).some(([id, mapping]) =>
+        (mapping.kind === 'copy' || mapping.kind === 'value') && mapping.input !== id) ||
+      Object.entries(branch.outputs ?? {}).some(([id, source]) => source !== id))) continue
     rules.set(source, rule)
     copiedInputs.set(source, fields)
     copiedGroups.set(source, [...groups.values()])
@@ -1072,9 +1113,11 @@ function historicalSourcesOf(
       const stored = node['widgets_values_named'] ?? node['widgets_values']
       const holdsValues = Array.isArray(stored) ? stored.length > 0 : object(stored) && Object.keys(stored).length > 0
       // An unknown historical input may be a widget, shifting every later
-      // position. Named values do not have that ambiguity.
-      const unknownPositions = Array.isArray(stored) && rule.migration?.historicalInputs.some((id) =>
-        !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)) === true
+      // position. Mapping order does not declare historical widget order.
+      // Named values do not have either ambiguity.
+      const unknownPositions = Array.isArray(stored) && (rule.migration === undefined
+        ? [...(copiedInputs.get(rule.from)?.values() ?? [])].filter((input) => input.widget !== undefined).length > 1
+        : rule.migration.historicalInputs.some((id) => !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)))
       if (holdsValues && (unknownPositions ||
         marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined)))
         unmarked.set(`${graphId}:n${String(node['id'])}`, stored!)

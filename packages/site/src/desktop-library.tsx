@@ -260,10 +260,13 @@ function Library() {
                 keyed
               >
                 {(selectedProject) => {
-                  const history = bridge?.history?.(
-                    selectedInstallation.id,
-                    selectedProject.id,
-                  )
+                  const hasHistory = typeof bridge?.history === 'function'
+                  const history = hasHistory
+                    ? bridge.history!(
+                        selectedInstallation.id,
+                        selectedProject.id,
+                      )
+                    : undefined
                   const workflows = bridge!.workflows(
                     selectedInstallation.id,
                     selectedProject.id,
@@ -274,82 +277,81 @@ function Library() {
                     selectedProject.id,
                     null,
                   )
-                  const first =
-                    createPageLoad<PromiseSettledResult<unknown>[]>()
-                  const read = () =>
-                    Promise.allSettled([history, workflows, assets])
-                  void first.load(read)
+                  const [historySettled, setHistorySettled] =
+                    createSignal(!hasHistory)
+                  const [workflowsSettled, setWorkflowsSettled] =
+                    createSignal(false)
+                  void history?.then(
+                    () => setHistorySettled(true),
+                    () => setHistorySettled(true),
+                  )
+                  void workflows.then(
+                    () => setWorkflowsSettled(true),
+                    () => setWorkflowsSettled(true),
+                  )
                   return (
                     <div class="dinkster-stack">
-                      <ProductPageLoad
-                        page={first}
-                        read={read}
-                        loadingLabel="Loading project"
-                        arrival="fade"
-                      >
-                        {(_answers) => (
-                          <div class="dinkster-stack">
-                            <Show when={typeof bridge?.history === 'function'}>
-                              <SoftwareHistory
-                                initial={history}
-                                load={() =>
-                                  bridge!.history!(
+                      <Show when={hasHistory}>
+                        <SoftwareHistory
+                          initial={history}
+                          load={() =>
+                            bridge!.history!(
+                              selectedInstallation.id,
+                              selectedProject.id,
+                            )
+                          }
+                          review={
+                            typeof bridge?.reviewRestore === 'function' &&
+                            typeof bridge?.applyRestore === 'function'
+                              ? (entry, scope) =>
+                                  bridge.reviewRestore!(
                                     selectedInstallation.id,
                                     selectedProject.id,
+                                    entry,
+                                    scope,
                                   )
-                                }
-                                review={
-                                  typeof bridge?.reviewRestore === 'function' &&
-                                  typeof bridge?.applyRestore === 'function'
-                                    ? (entry, scope) =>
-                                        bridge.reviewRestore!(
-                                          selectedInstallation.id,
-                                          selectedProject.id,
-                                          entry,
-                                          scope,
-                                        )
-                                    : undefined
-                                }
-                                apply={(token, alternative) =>
-                                  bridge!.applyRestore!(token, alternative)
-                                }
-                                onSuccess={() =>
-                                  setNotification({
-                                    message:
-                                      'Software restored and project opened.',
-                                  })
-                                }
-                              />
-                            </Show>
-                            <Entries
-                              title="Saved workflows"
-                              noun="workflows"
-                              empty="No workflows yet"
-                              initial={workflows}
-                              load={(cursor) =>
-                                bridge!.workflows(
-                                  selectedInstallation.id,
-                                  selectedProject.id,
-                                  cursor,
-                                )
-                              }
-                            />
-                            <Entries
-                              title="Files"
-                              noun="files"
-                              empty="No files yet"
-                              initial={assets}
-                              load={(cursor) =>
-                                bridge!.assets(
-                                  selectedInstallation.id,
-                                  selectedProject.id,
-                                  cursor,
-                                )
-                              }
-                            />
-                          </div>
-                        )}
-                      </ProductPageLoad>
+                              : undefined
+                          }
+                          apply={(token, alternative) =>
+                            bridge!.applyRestore!(token, alternative)
+                          }
+                          onSuccess={() =>
+                            setNotification({
+                              message: 'Software restored and project opened.',
+                            })
+                          }
+                        />
+                      </Show>
+                      <Show when={historySettled()}>
+                        <Entries
+                          title="Saved workflows"
+                          noun="workflows"
+                          empty="No workflows yet"
+                          initial={workflows}
+                          load={(cursor) =>
+                            bridge!.workflows(
+                              selectedInstallation.id,
+                              selectedProject.id,
+                              cursor,
+                            )
+                          }
+                        />
+                      </Show>
+                      <Show when={historySettled() && workflowsSettled()}>
+                        <Entries
+                          title="Files"
+                          noun="files"
+                          empty="No files yet"
+                          initial={assets}
+                          load={(cursor) =>
+                            bridge!.assets(
+                              selectedInstallation.id,
+                              selectedProject.id,
+                              cursor,
+                            )
+                          }
+                        />
+                      </Show>
                     </div>
                   )
                 }}
@@ -394,7 +396,7 @@ function SoftwareHistory(props: {
       <ProductPageLoad
         page={history}
         read={readHistory}
-        loadingLabel="Loading software history"
+        loadingLabel="Loading software history..."
         arrival="fade"
       >
         <Show when={history.value()}>
@@ -673,9 +675,11 @@ function Entries(props: {
         cursor: result.cursor,
       }
     } catch {
-      throw new PageLoadError(previous?.cursor
-        ? `Could not load more ${props.noun}`
-        : `Could not load ${props.title.toLowerCase()}`)
+      throw new PageLoadError(
+        previous?.cursor
+          ? `Could not load more ${props.noun}`
+          : `Could not load ${props.title.toLowerCase()}`,
+      )
     }
   }
   void page.load(read)
@@ -684,7 +688,7 @@ function Entries(props: {
       <ProductPageLoad
         page={page}
         read={read}
-        loadingLabel={`Loading ${props.title.toLowerCase()}`}
+        loadingLabel={`Loading ${props.title.toLowerCase()}...`}
         arrival="fade"
         more={
           <Show when={page.value()?.cursor}>

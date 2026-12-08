@@ -22,7 +22,6 @@ import {
   type ResolvedGeometryItem,
   type WorkflowDocument,
   type GroupMembership,
-  scopeRowsOf,
   coreCommandRegistry,
   createTransactionBuilder,
   executeCommand,
@@ -285,14 +284,6 @@ export function extractInvocation(
   const graph = doc.graphs[graphId]
   if (graph === undefined) return undefined
   const resolve = documentResolver(doc, resolveSchema)
-  const specializedSlotRoots = Object.values(graph.nodes).flatMap((node) => {
-    const schema = resolve(node.type)
-    return schema === undefined
-      ? []
-      : scopeRowsOf(schema.body)
-          .filter((row) => row.kind === 'typeChoice')
-          .map((row) => ({ node: node.id, port: row.id }))
-  })
   const connectivity = buildGraphConnectivity(graph)
   const widgetTapSources = Object.values(graph.nodes).flatMap((node) => {
     const schema = resolve(node.type)
@@ -317,7 +308,6 @@ export function extractInvocation(
       instancePath: [...instancePath],
       selection: expanded.selection,
       selectionFingerprint,
-      specializedSlotRoots,
       widgetTapSources,
       groupMemberships: expanded.groups,
       ...(groupMembership !== undefined ? { groupMembership } : {}),

@@ -311,6 +311,7 @@ test('translates a legacy litegraph workflow into the native format', async ({ p
   expect(netNames).toContain('use_everywhere_0')
 
   // Translation notes surface for review.
+  await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toContainText('1 Reroute node(s) imported as first-class reroutes')
   await expect(page.getByTestId('problems-panel')).toContainText('1 Set/Get pair(s) converted to named nets')
   await expect(page.getByTestId('problems-panel')).toContainText('1 Use Everywhere connection(s) converted to 1 named net(s)')

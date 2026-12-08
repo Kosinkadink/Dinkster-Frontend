@@ -1,6 +1,80 @@
-import { asNodeId, boundaryItems, occurrenceKey, subgraphDefIdOf, suppressedDeliveryKey, t,
-  type LinkEndpoint, type OccurrenceLinkEndpoint, type SuppressedDelivery, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, boundaryItems, documentResolver, elabInputsOf, elaborateInterface, occurrenceKey, occurrenceTypeSolver, subgraphDefIdOf, suppressedDeliveryKey, t,
+  type LinkEndpoint, type OccurrenceLinkEndpoint, type SchemaResolver, type SuppressedDelivery, type WorkflowDocument } from '@dinkster/core'
 import type { AppState, Tab } from './app-state.js'
+
+/** A shared kind edit can leave a wire stored but inactive in another use. */
+export function showInactiveKindNotices(app: AppState, tab: Tab, before: WorkflowDocument, after: WorkflowDocument, editedPath: readonly string[], resolve: SchemaResolver): void {
+  const changed = new Map<string, Set<string>>()
+  for (const graph of Object.values(after.graphs)) {
+    const previous = before.graphs[graph.id]
+    if (previous === graph || previous === undefined) continue
+    for (const node of Object.values(graph.nodes)) {
+      const old = previous.nodes[node.id]
+      const schema = resolve(node.type)
+      if (old === undefined || old.dynamic === node.dynamic || schema === undefined) continue
+      for (const input of elabInputsOf(elaborateInterface(schema, node))) {
+        if (input.origin.kind !== 'slot' || !input.origin.variants?.length ||
+            old.dynamic?.[input.origin.construct]?.selected === node.dynamic?.[input.origin.construct]?.selected) continue
+        const nodes = changed.get(graph.id) ?? new Set<string>()
+        nodes.add(node.id)
+        changed.set(graph.id, nodes)
+      }
+    }
+  }
+  if (!changed.size) return
+  const oldSolver = occurrenceTypeSolver(before, documentResolver(before, resolve))
+  const newSolver = occurrenceTypeSolver(after, documentResolver(after, resolve))
+  const places = new Map<string, Set<string>>()
+  const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
+    if (ancestors.has(graphId)) return
+    const graph = after.graphs[graphId]
+    if (graph === undefined) return
+    if (path.length && changed.has(graphId) && !path.every((id, index) => editedPath[index] === id)) {
+      const old = oldSolver.solve(graphId, path.map(asNodeId))
+      const current = newSolver.solve(graphId, path.map(asNodeId))
+      if (old && current && [...changed.get(graphId)!].some((id) => {
+        const schema = resolve(graph.nodes[id]!.type)
+        return schema !== undefined && elabInputsOf(elaborateInterface(schema, graph.nodes[id]!)).some((input) =>
+          current.result.inputIsInactive(asNodeId(id), input.address.port) && !old.result.inputIsInactive(asNodeId(id), input.address.port))
+      })) {
+        const uses = places.get(graphId) ?? new Set<string>()
+        uses.add(JSON.stringify(path))
+        places.set(graphId, uses)
+      }
+    }
+    for (const node of Object.values(graph.nodes)) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) visit(child, [...path, node.id], new Set([...ancestors, graphId]))
+    }
+  }
+  visit(after.root, [], new Set())
+  for (const [graphId, uses] of places) {
+    const name = after.graphs[graphId]!.name
+    const id = app.showTransientStatus(t('boundaryPanel.inactiveInto', { name, count: uses.size }), { tone: 'info' })
+    const checkDocument = (doc: WorkflowDocument): void => {
+      if ([...changed.get(graphId)!].every((node) =>
+        JSON.stringify(doc.graphs[graphId]?.nodes[node]?.dynamic) === JSON.stringify(before.graphs[graphId]?.nodes[node]?.dynamic)))
+        app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+    }
+    let store = tab.store
+    let watchDocument = store.document.subscribe(checkDocument)
+    // Shared-workspace promotion replaces the session while preserving Undo history.
+    const watchTabs = app.tabs.subscribe((tabs) => {
+      const current = tabs.find((candidate) => candidate.id === tab.id)
+      if (current === undefined) {
+        app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+      } else if (current.store !== store) {
+        watchDocument()
+        store = current.store
+        watchDocument = store.document.subscribe(checkDocument)
+        checkDocument(store.doc)
+      }
+    })
+    const watchToast = app.toastNotifications.subscribe((items) => {
+      if (!items.some((notice) => notice.id === id)) { watchDocument(); watchTabs(); watchToast() }
+    })
+  }
+}
 
 /** Count concrete uses that lost outside wires, not definitions, pins, or fan-out branches. */
 export function showUnusedPinNotices(app: AppState, tab: Tab, before: WorkflowDocument, after: WorkflowDocument, editedPath: readonly string[]): void {

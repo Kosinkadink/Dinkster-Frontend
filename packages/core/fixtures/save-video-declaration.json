@@ -1,0 +1,2531 @@
+{
+  "schemaVersion": 2,
+  "nodeType": "dinkster.video.save_video",
+  "version": 1,
+  "displayName": "Save Video",
+  "category": "video",
+  "description": "",
+  "idempotent": false,
+  "interface": [],
+  "body": [
+    {
+      "kind": "typeChoice",
+      "id": "video",
+      "variants": [
+        {
+          "key": "video",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "VIDEO"
+            ]
+          },
+          "rows": []
+        },
+        {
+          "key": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          },
+          "rows": [
+            {
+              "kind": "input",
+              "id": "audio",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "AUDIO"
+                ]
+              },
+              "required": false,
+              "visible": {
+                "formula": "format != \"gif\" and format != \"webp\" and format != \"png\" and format != \"avif\""
+              }
+            },
+            {
+              "kind": "input",
+              "id": "fps",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "FLOAT"
+                ]
+              },
+              "required": true,
+              "default": 24.0,
+              "widget": {
+                "type": "NUMBER",
+                "min": 0.01,
+                "max": 1000.0,
+                "step": 0.01
+              }
+            }
+          ]
+        }
+      ],
+      "required": true,
+      "typeVariable": "T",
+      "default": "video"
+    },
+    {
+      "kind": "row",
+      "rows": [
+        {
+          "kind": "input",
+          "id": "filename_prefix",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "STRING"
+            ]
+          },
+          "required": true,
+          "default": "video/Dinkster",
+          "widget": {
+            "type": "STRING",
+            "multiline": false
+          },
+          "label": "save to"
+        },
+        {
+          "kind": "input",
+          "id": "mount",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "MOUNT"
+            ]
+          },
+          "required": false,
+          "widget": {
+            "type": "MOUNT"
+          }
+        }
+      ]
+    },
+    {
+      "kind": "editor",
+      "id": "target",
+      "widget": {
+        "type": "SAVE_TARGET",
+        "writes": {
+          "mount": "mount",
+          "name": "filename_prefix"
+        }
+      }
+    },
+    {
+      "kind": "choice",
+      "id": "format",
+      "options": [
+        {
+          "key": "auto",
+          "rows": []
+        },
+        {
+          "key": "h264",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "crf",
+              "widget": {
+                "type": "NUMBER",
+                "min": 0.0,
+                "max": 51.0,
+                "step": 1.0
+              },
+              "default": 18.0
+            }
+          ],
+          "label": "H.264"
+        },
+        {
+          "key": "h265",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "crf",
+              "widget": {
+                "type": "NUMBER",
+                "min": 0.0,
+                "max": 51.0,
+                "step": 1.0
+              },
+              "default": 18.0
+            }
+          ],
+          "label": "H.265"
+        },
+        {
+          "key": "av1",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "crf",
+              "widget": {
+                "type": "NUMBER",
+                "min": 0.0,
+                "max": 63.0,
+                "step": 1.0
+              },
+              "default": 24.0
+            }
+          ],
+          "label": "AV1"
+        },
+        {
+          "key": "vp9",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "crf",
+              "widget": {
+                "type": "NUMBER",
+                "min": 0.0,
+                "max": 63.0,
+                "step": 1.0
+              },
+              "default": 32.0
+            }
+          ],
+          "label": "VP9 (WebM)"
+        },
+        {
+          "key": "ffv1",
+          "rows": [],
+          "label": "FFV1"
+        },
+        {
+          "key": "prores",
+          "rows": [
+            {
+              "kind": "input",
+              "id": "profile",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "COMBO"
+                ]
+              },
+              "required": true,
+              "default": "standard",
+              "widget": {
+                "type": "COMBO",
+                "options": [
+                  "lt",
+                  "standard",
+                  "hq",
+                  "4444",
+                  "4444xq"
+                ]
+              }
+            }
+          ],
+          "label": "ProRes (mov)"
+        },
+        {
+          "key": "gif",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "loop"
+            },
+            {
+              "kind": "input",
+              "id": "colors",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "INT"
+                ]
+              },
+              "required": true,
+              "default": 256,
+              "widget": {
+                "type": "NUMBER",
+                "min": 2,
+                "max": 256
+              }
+            },
+            {
+              "kind": "input",
+              "id": "dither",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "BOOLEAN"
+                ]
+              },
+              "required": true,
+              "default": true,
+              "widget": {
+                "type": "BOOLEAN",
+                "labelOn": "on",
+                "labelOff": "off"
+              }
+            }
+          ]
+        },
+        {
+          "key": "webp",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "loop"
+            },
+            {
+              "kind": "use",
+              "id": "quality"
+            },
+            {
+              "kind": "input",
+              "id": "lossless",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "BOOLEAN"
+                ]
+              },
+              "required": true,
+              "default": true,
+              "widget": {
+                "type": "BOOLEAN",
+                "labelOn": "on",
+                "labelOff": "off"
+              }
+            }
+          ]
+        },
+        {
+          "key": "png",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "loop"
+            },
+            {
+              "kind": "input",
+              "id": "compression",
+              "type": {
+                "kind": "concrete",
+                "types": [
+                  "INT"
+                ]
+              },
+              "required": true,
+              "default": 4,
+              "widget": {
+                "type": "NUMBER",
+                "min": 0,
+                "max": 9
+              }
+            }
+          ]
+        },
+        {
+          "key": "avif",
+          "rows": [
+            {
+              "kind": "use",
+              "id": "loop"
+            },
+            {
+              "kind": "use",
+              "id": "quality"
+            }
+          ]
+        }
+      ],
+      "shared": [
+        {
+          "kind": "input",
+          "id": "crf",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "FLOAT"
+            ]
+          },
+          "required": true,
+          "default": 18.0,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0.0,
+            "max": 51.0,
+            "step": 1.0
+          },
+          "tooltip": "Lower values keep more detail and make larger files."
+        },
+        {
+          "kind": "input",
+          "id": "quality",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "INT"
+            ]
+          },
+          "required": true,
+          "default": 80,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0,
+            "max": 100
+          }
+        },
+        {
+          "kind": "input",
+          "id": "loop",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "COMBO"
+            ]
+          },
+          "required": true,
+          "default": "forever",
+          "widget": {
+            "type": "COMBO",
+            "options": [
+              "forever",
+              "once"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "kind": "section",
+      "id": "advanced",
+      "label": "Advanced",
+      "rows": [
+        {
+          "kind": "input",
+          "id": "ping_pong",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "BOOLEAN"
+            ]
+          },
+          "required": true,
+          "default": false,
+          "widget": {
+            "type": "BOOLEAN",
+            "labelOn": "on",
+            "labelOff": "off"
+          },
+          "tooltip": "Plays forward, then backward. Sound plays forward only.",
+          "label": "ping-pong"
+        },
+        {
+          "kind": "input",
+          "id": "loop_count",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "INT"
+            ]
+          },
+          "required": true,
+          "default": 0,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0,
+            "max": 100,
+            "step": 1
+          },
+          "tooltip": "Plays the video this many extra times.",
+          "label": "loop count",
+          "visible": {
+            "formula": "format != \"gif\" and format != \"webp\" and format != \"png\" and format != \"avif\""
+          }
+        },
+        {
+          "kind": "input",
+          "id": "trim_to_audio",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "BOOLEAN"
+            ]
+          },
+          "required": true,
+          "default": false,
+          "widget": {
+            "type": "BOOLEAN",
+            "labelOn": "on",
+            "labelOff": "off"
+          },
+          "tooltip": "Ends the saved video when the sound ends.",
+          "label": "trim to audio",
+          "visible": {
+            "formula": "selected_variant(video) == \"images\" and format != \"gif\" and format != \"webp\" and format != \"png\" and format != \"avif\""
+          }
+        },
+        {
+          "kind": "input",
+          "id": "metadata",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "BOOLEAN"
+            ]
+          },
+          "required": true,
+          "default": true,
+          "widget": {
+            "type": "BOOLEAN",
+            "labelOn": "on",
+            "labelOff": "off"
+          },
+          "tooltip": "Saves the workflow inside the video.",
+          "visible": {
+            "formula": "format != \"gif\" and format != \"webp\" and format != \"png\" and format != \"avif\""
+          }
+        },
+        {
+          "kind": "input",
+          "id": "avif_color_space",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "COMBO"
+            ]
+          },
+          "required": true,
+          "default": "sRGB",
+          "widget": {
+            "type": "COMBO",
+            "options": [
+              "sRGB",
+              "HDR (HLG)",
+              "HDR (PQ)"
+            ]
+          },
+          "label": "color space",
+          "visible": {
+            "formula": "format == \"avif\""
+          }
+        },
+        {
+          "kind": "input",
+          "id": "avif_bit_depth",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "COMBO"
+            ]
+          },
+          "required": true,
+          "default": "auto",
+          "widget": {
+            "type": "COMBO",
+            "options": [
+              "auto",
+              "8-bit",
+              "10-bit"
+            ]
+          },
+          "label": "bit depth",
+          "visible": {
+            "formula": "format == \"avif\" and avif_color_space == \"sRGB\""
+          }
+        }
+      ],
+      "collapsed": true
+    },
+    {
+      "kind": "output",
+      "id": "result",
+      "type": {
+        "kind": "variable",
+        "templateId": "T"
+      },
+      "preview": true
+    }
+  ],
+  "searchTerms": [
+    "image",
+    "video",
+    "export video",
+    "SaveWEBM",
+    "SaveVideo",
+    "animation",
+    "gif",
+    "Save Animated Image",
+    "Save Animated PNG",
+    "Save Animated WEBP"
+  ],
+  "replacements": [
+    {
+      "from": "SaveWEBM",
+      "cases": [
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "valueEquals",
+            "input": "codec",
+            "value": "av1"
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "av1"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "format.crf": {
+              "kind": "copy",
+              "input": "crf"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "slotVariants": {
+            "video": "images",
+            "format": "vp9"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "format.crf": {
+              "kind": "copy",
+              "input": "crf"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        }
+      ]
+    },
+    {
+      "from": "SaveVideo",
+      "sourceBody": [
+        {
+          "kind": "input",
+          "id": "video",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "VIDEO"
+            ]
+          },
+          "required": true
+        },
+        {
+          "kind": "input",
+          "id": "filename_prefix",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "STRING"
+            ]
+          },
+          "required": true,
+          "default": "video/ComfyUI"
+        },
+        {
+          "kind": "choice",
+          "id": "format",
+          "options": [
+            {
+              "key": "auto",
+              "rows": [
+                {
+                  "kind": "use",
+                  "id": "codec"
+                }
+              ]
+            },
+            {
+              "key": "mp4",
+              "rows": [
+                {
+                  "kind": "use",
+                  "id": "codec",
+                  "only": [
+                    "auto",
+                    "h264",
+                    "av1"
+                  ]
+                }
+              ]
+            },
+            {
+              "key": "mkv",
+              "rows": [
+                {
+                  "kind": "use",
+                  "id": "codec"
+                }
+              ]
+            },
+            {
+              "key": "webm",
+              "rows": [
+                {
+                  "kind": "use",
+                  "id": "codec",
+                  "only": [
+                    "auto",
+                    "av1"
+                  ]
+                }
+              ]
+            },
+            {
+              "key": "mov",
+              "rows": [
+                {
+                  "kind": "use",
+                  "id": "codec",
+                  "only": [
+                    "prores"
+                  ]
+                }
+              ]
+            }
+          ],
+          "shared": [
+            {
+              "kind": "choice",
+              "id": "codec",
+              "options": [
+                {
+                  "key": "auto",
+                  "rows": []
+                },
+                {
+                  "key": "h264",
+                  "rows": [
+                    {
+                      "kind": "use",
+                      "id": "encoding"
+                    }
+                  ]
+                },
+                {
+                  "key": "av1",
+                  "rows": [
+                    {
+                      "kind": "use",
+                      "id": "encoding",
+                      "inside": [
+                        {
+                          "kind": "use",
+                          "id": "crf",
+                          "widget": {
+                            "type": "NUMBER",
+                            "min": 0,
+                            "max": 63,
+                            "step": 1
+                          },
+                          "default": 24.0
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "key": "prores",
+                  "rows": []
+                }
+              ],
+              "shared": [
+                {
+                  "kind": "choice",
+                  "id": "encoding",
+                  "options": [
+                    {
+                      "key": "auto",
+                      "rows": []
+                    },
+                    {
+                      "key": "re-encode",
+                      "rows": [
+                        {
+                          "kind": "use",
+                          "id": "crf",
+                          "widget": {
+                            "type": "NUMBER",
+                            "min": 0.0,
+                            "max": 51.0,
+                            "step": 1.0
+                          },
+                          "default": 18.0
+                        }
+                      ]
+                    }
+                  ],
+                  "shared": [
+                    {
+                      "kind": "input",
+                      "id": "crf",
+                      "type": {
+                        "kind": "concrete",
+                        "types": [
+                          "FLOAT"
+                        ]
+                      },
+                      "required": true,
+                      "default": 18.0
+                    }
+                  ],
+                  "required": false
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "output",
+          "id": "video",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "VIDEO"
+            ]
+          }
+        }
+      ],
+      "cases": [
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "any",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format.codec",
+                "value": "h264"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "h264"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "video",
+            "format": "h264"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "format.crf": {
+              "kind": "copy",
+              "input": "format.codec.encoding.crf"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "any",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "codec",
+                "value": "h264"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "h264"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "video",
+            "format": "h264"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "format.crf": {
+              "kind": "copy",
+              "input": "codec.encoding.crf"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "any",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format.codec",
+                "value": "av1"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "av1"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "video",
+            "format": "av1"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "format.crf": {
+              "kind": "copy",
+              "input": "format.codec.encoding.crf"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "any",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "codec",
+                "value": "av1"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "av1"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "video",
+            "format": "av1"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "format.crf": {
+              "kind": "copy",
+              "input": "codec.encoding.crf"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "any",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format.codec",
+                "value": "prores"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "mov"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "video",
+            "format": "prores"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "any",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "codec",
+                "value": "prores"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "mov"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "video",
+            "format": "prores"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "slotVariants": {
+            "video": "video",
+            "format": "auto"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "video"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            }
+          },
+          "outputs": {
+            "result": "video"
+          }
+        }
+      ]
+    },
+    {
+      "from": "SaveAnimatedWEBP",
+      "sourceBody": [
+        {
+          "kind": "input",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          },
+          "required": true
+        },
+        {
+          "kind": "input",
+          "id": "filename_prefix",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "STRING"
+            ]
+          },
+          "required": true,
+          "default": "ComfyUI"
+        },
+        {
+          "kind": "input",
+          "id": "fps",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "FLOAT"
+            ]
+          },
+          "required": true,
+          "default": 6.0,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0.01,
+            "max": 1000
+          }
+        },
+        {
+          "kind": "input",
+          "id": "lossless",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "BOOLEAN"
+            ]
+          },
+          "required": true,
+          "default": true
+        },
+        {
+          "kind": "input",
+          "id": "quality",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "INT"
+            ]
+          },
+          "required": true,
+          "default": 80,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0,
+            "max": 100
+          }
+        },
+        {
+          "kind": "input",
+          "id": "method",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "COMBO"
+            ]
+          },
+          "required": true,
+          "default": "default",
+          "widget": {
+            "type": "COMBO",
+            "options": [
+              "default",
+              "fastest",
+              "slowest"
+            ]
+          }
+        },
+        {
+          "kind": "output",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          }
+        }
+      ],
+      "cases": [
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        }
+      ]
+    },
+    {
+      "from": "SaveAnimatedPNG",
+      "sourceBody": [
+        {
+          "kind": "input",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          },
+          "required": true
+        },
+        {
+          "kind": "input",
+          "id": "filename_prefix",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "STRING"
+            ]
+          },
+          "required": true,
+          "default": "ComfyUI"
+        },
+        {
+          "kind": "input",
+          "id": "fps",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "FLOAT"
+            ]
+          },
+          "required": true,
+          "default": 6.0,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0.01,
+            "max": 1000
+          }
+        },
+        {
+          "kind": "input",
+          "id": "compress_level",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "INT"
+            ]
+          },
+          "required": true,
+          "default": 4,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0,
+            "max": 9
+          }
+        },
+        {
+          "kind": "output",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          }
+        }
+      ],
+      "cases": [
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "compress_level"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "compress_level"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        }
+      ]
+    },
+    {
+      "from": "dinkster.image.save_animated_image",
+      "sourceBody": [
+        {
+          "kind": "input",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          },
+          "required": true
+        },
+        {
+          "kind": "input",
+          "id": "filename_prefix",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "STRING"
+            ]
+          },
+          "required": true,
+          "default": "Dinkster"
+        },
+        {
+          "kind": "input",
+          "id": "mount",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "MOUNT"
+            ]
+          },
+          "required": false
+        },
+        {
+          "kind": "choice",
+          "id": "format",
+          "options": [
+            {
+              "key": "webp",
+              "rows": [
+                {
+                  "kind": "input",
+                  "id": "quality",
+                  "type": {
+                    "kind": "concrete",
+                    "types": [
+                      "INT"
+                    ]
+                  },
+                  "required": true,
+                  "default": 80,
+                  "widget": {
+                    "type": "NUMBER",
+                    "min": 0,
+                    "max": 100
+                  }
+                },
+                {
+                  "kind": "input",
+                  "id": "lossless",
+                  "type": {
+                    "kind": "concrete",
+                    "types": [
+                      "BOOLEAN"
+                    ]
+                  },
+                  "required": true,
+                  "default": true,
+                  "widget": {
+                    "type": "BOOLEAN",
+                    "labelOn": "on",
+                    "labelOff": "off"
+                  }
+                },
+                {
+                  "kind": "input",
+                  "id": "method",
+                  "type": {
+                    "kind": "concrete",
+                    "types": [
+                      "COMBO"
+                    ]
+                  },
+                  "required": true,
+                  "default": "default",
+                  "widget": {
+                    "type": "COMBO",
+                    "options": [
+                      "default",
+                      "fastest",
+                      "slowest"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "key": "png",
+              "rows": [
+                {
+                  "kind": "input",
+                  "id": "compression",
+                  "type": {
+                    "kind": "concrete",
+                    "types": [
+                      "INT"
+                    ]
+                  },
+                  "required": true,
+                  "default": 4,
+                  "widget": {
+                    "type": "NUMBER",
+                    "min": 0,
+                    "max": 9
+                  }
+                }
+              ]
+            },
+            {
+              "key": "gif",
+              "rows": [
+                {
+                  "kind": "input",
+                  "id": "colors",
+                  "type": {
+                    "kind": "concrete",
+                    "types": [
+                      "INT"
+                    ]
+                  },
+                  "required": true,
+                  "default": 256,
+                  "widget": {
+                    "type": "NUMBER",
+                    "min": 2,
+                    "max": 256
+                  }
+                },
+                {
+                  "kind": "input",
+                  "id": "dither",
+                  "type": {
+                    "kind": "concrete",
+                    "types": [
+                      "BOOLEAN"
+                    ]
+                  },
+                  "required": true,
+                  "default": true,
+                  "widget": {
+                    "type": "BOOLEAN",
+                    "labelOn": "on",
+                    "labelOff": "off"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "input",
+          "id": "fps",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "FLOAT"
+            ]
+          },
+          "required": true,
+          "default": 6.0,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0.01,
+            "max": 1000
+          }
+        },
+        {
+          "kind": "input",
+          "id": "loop",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "INT"
+            ]
+          },
+          "required": true,
+          "default": 0,
+          "widget": {
+            "type": "NUMBER",
+            "min": 0,
+            "max": 65535
+          }
+        },
+        {
+          "kind": "output",
+          "id": "images",
+          "type": {
+            "kind": "concrete",
+            "types": [
+              "IMAGE"
+            ]
+          }
+        }
+      ],
+      "cases": [
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "webp"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 0
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "format.quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "format.lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "webp"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 1
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "format.quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "format.lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "warning": "A set number of loops is not offered; this plays once.",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "webp"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "format.quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "format.lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "png"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 0
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "format.compression"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "png"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 1
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "format.compression"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "warning": "A set number of loops is not offered; this plays once.",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "png"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "format.compression"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 0
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "gif"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.colors": {
+              "kind": "copy",
+              "input": "format.colors"
+            },
+            "format.dither": {
+              "kind": "copy",
+              "input": "format.dither"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 1
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "gif"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.colors": {
+              "kind": "copy",
+              "input": "format.colors"
+            },
+            "format.dither": {
+              "kind": "copy",
+              "input": "format.dither"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "warning": "A set number of loops is not offered; this plays once.",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "inputConnected",
+                "input": "images"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "gif"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "video.fps": {
+              "kind": "copy",
+              "input": "fps"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.colors": {
+              "kind": "copy",
+              "input": "format.colors"
+            },
+            "format.dither": {
+              "kind": "copy",
+              "input": "format.dither"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "webp"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 0
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "format.quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "format.lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "webp"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 1
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "format.quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "format.lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "warning": "A set number of loops is not offered; this plays once.",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "webp"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "webp"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.quality": {
+              "kind": "copy",
+              "input": "format.quality"
+            },
+            "format.lossless": {
+              "kind": "copy",
+              "input": "format.lossless"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "png"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 0
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "format.compression"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "png"
+              },
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 1
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "format.compression"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "warning": "A set number of loops is not offered; this plays once.",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "format",
+                "value": "png"
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "png"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.compression": {
+              "kind": "copy",
+              "input": "format.compression"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 0
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "gif"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "forever"
+            },
+            "format.colors": {
+              "kind": "copy",
+              "input": "format.colors"
+            },
+            "format.dither": {
+              "kind": "copy",
+              "input": "format.dither"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "when": {
+            "kind": "all",
+            "of": [
+              {
+                "kind": "valueEquals",
+                "input": "loop",
+                "value": 1
+              }
+            ]
+          },
+          "slotVariants": {
+            "video": "images",
+            "format": "gif"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.colors": {
+              "kind": "copy",
+              "input": "format.colors"
+            },
+            "format.dither": {
+              "kind": "copy",
+              "input": "format.dither"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        },
+        {
+          "to": "dinkster.video.save_video",
+          "warning": "A set number of loops is not offered; this plays once.",
+          "slotVariants": {
+            "video": "images",
+            "format": "gif"
+          },
+          "inputs": {
+            "video": {
+              "kind": "copy",
+              "input": "images"
+            },
+            "filename_prefix": {
+              "kind": "copy",
+              "input": "filename_prefix"
+            },
+            "mount": {
+              "kind": "copy",
+              "input": "mount"
+            },
+            "format.loop": {
+              "kind": "constant",
+              "value": "once"
+            },
+            "format.colors": {
+              "kind": "copy",
+              "input": "format.colors"
+            },
+            "format.dither": {
+              "kind": "copy",
+              "input": "format.dither"
+            }
+          },
+          "outputs": {
+            "result": "images"
+          }
+        }
+      ]
+    }
+  ],
+  "outputNode": true
+}

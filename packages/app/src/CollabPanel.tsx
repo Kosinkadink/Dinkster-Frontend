@@ -6,7 +6,7 @@ import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
 import { actorColor, actorLabel } from './collab-presence.js'
 import { ProductNotice } from './ProductForm.js'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductLoading, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductButton as SharedButton, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow, ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
@@ -16,7 +16,10 @@ import { activeProjectId } from './projects.js'
 
 type CollabActionKey = 'refresh' | 'leave' | 'end' | `join:${string}`
 type SessionListState = 'loading' | 'ready' | 'unavailable' | 'error'
+type SessionSource = 'workflow' | 'board'
 type ActiveMembership = CollabTabState | (NonNullable<BoardEntry['shared']> & { readonly baseUrl: string })
+
+const sessionListHeights = new WeakMap<AppState, Map<string, number>>()
 
 const statusLabel = (status: SharedSessionStatus): string => {
   switch (status) {
@@ -74,28 +77,40 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     return props.app.settings.get<boolean>('features.board.enabled')
   })
   const closedSessions = new Set<string>()
-  const page = createPageLoad<readonly CollabSessionDescriptor[]>()
+  const pages = { workflow: createPageLoad<readonly CollabSessionDescriptor[]>(), board: createPageLoad<readonly CollabSessionDescriptor[]>() }
+  const sources = createMemo<readonly SessionSource[]>(() => boardsEnabled() ? ['workflow', 'board'] : ['workflow'])
+  const displayScope = createMemo(() => JSON.stringify([activeProjectId(), backend()?.baseUrl, principal()(), boardsEnabled()]))
+  const heights = sessionListHeights.get(props.app) ?? new Map<string, number>()
+  sessionListHeights.set(props.app, heights)
+  const [listWidth, setListWidth] = createSignal(0)
+  const heightKey = () => `${displayScope()}:${listWidth()}`
   const read = createMemo(() => {
     const owner = backend()
     const key = JSON.stringify(['collab-sessions', activeProjectId(), owner?.baseUrl, principal()(), boardsEnabled()])
-    return retainedPageRead(owner?.connection ?? props.app, key, async () => {
+    const sourceRead = (source: SessionSource) => retainedPageRead(owner?.connection ?? props.app, `${key}:${source}`, async () => {
       if (owner === undefined) return []
-      try { return (await props.app.listCollabSessions()).filter((session) => !closedSessions.has(session.sessionId)) }
+      try { return (await props.app.listCollabSessions(source)).filter((session) => !closedSessions.has(session.sessionId)) }
       catch (error) { throw pageLoadFailure(error, 'Shared sessions could not be loaded.') }
     })
+    return { workflow: sourceRead('workflow'), board: sourceRead('board') }
   })
 
   const [pending, setPending] = createSignal<ReadonlySet<CollabActionKey>>(new Set())
   const [failures, setFailures] = createSignal<ReadonlyMap<CollabActionKey, string>>(new Map())
   const [announcement, setAnnouncement] = createSignal('')
   const [sessions, setSessions] = createSignal<readonly CollabSessionDescriptor[]>([])
-  const [listState, setListState] = createSignal<SessionListState>('loading')
+  const [listStates, setListStates] = createSignal<Readonly<Record<SessionSource, SessionListState>>>({ workflow: 'loading', board: 'loading' })
+  const reserveWorkflow = () => boardsEnabled() && listStates().workflow === 'loading' && sessions().some((session) => session.documentKind === 'board')
+  const setListState = (state: SessionListState, source?: SessionSource): void => {
+    setListStates((current) => source ? { ...current, [source]: state } : { workflow: state, board: state })
+  }
   const [refreshing, setRefreshing] = createSignal(false)
   const [confirmingEnd, setConfirmingEnd] = createSignal<string>()
   let unsharedState: HTMLElement | undefined
   let currentSessionCard: HTMLElement | undefined
   let endButton: HTMLButtonElement | undefined
   let panel: HTMLDivElement | undefined
+  let workflowSource: HTMLDivElement | undefined
   let refreshRevision = 0
   let refreshQueued = false
   let live = true
@@ -147,25 +162,34 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     setRefreshing(!initial && !preserveAnnouncement)
     setFailure('refresh', undefined)
     if (!initial && !preserveAnnouncement) setAnnouncement('Refreshing shared sessions.')
+    const refreshAnnouncement = announcement()
     try {
-      const loading = page.load(request)
-      const retained = page.value()
-      setSessions(retained?.filter((session) => !closedSessions.has(session.sessionId)) ?? [])
-      setListState(retained === undefined ? 'loading' : 'ready')
-      await loading
+      const publish = (source: SessionSource): void => {
+        if (!live || revision !== refreshRevision || request !== read()) return
+        const page = pages[source]
+        setSessions((current) => [
+          ...current.filter((session) => (session.documentKind ?? 'workflow') !== source),
+          ...(page.value() ?? []).filter((session) => !closedSessions.has(session.sessionId)),
+        ])
+        setListState(page.error() ? 'error' : page.value() === undefined ? 'loading' : 'ready', source)
+      }
+      await Promise.all(sources().map(async (source) => {
+        const loading = pages[source].load(request[source])
+        publish(source)
+        await loading
+        publish(source)
+      }))
       if (!live || revision !== refreshRevision) return
-      if (page.error()) throw page.error()
-      const next = (page.value() ?? []).filter((session) => !closedSessions.has(session.sessionId))
-      setSessions(next)
-      setListState('ready')
-      if (!preserveAnnouncement) {
+      const failure = sources().map((source) => pages[source].error()).find(Boolean)
+      if (failure) throw failure
+      const next = sessions()
+      if (!preserveAnnouncement && announcement() === refreshAnnouncement) {
         setAnnouncement(next.length === 1 ? '1 shared session available.' : `${next.length} shared sessions available.`)
       }
     } catch (error) {
       if (!live || revision !== refreshRevision) return
-      setListState('error')
-      setFailure('refresh', page.error()?.message ?? failureMessage(error, 'Shared sessions could not be loaded.'))
-      if (!preserveAnnouncement) setAnnouncement('Shared sessions could not be loaded.')
+      setFailure('refresh', failureMessage(error, 'Shared sessions could not be loaded.'))
+      if (!preserveAnnouncement && announcement() === refreshAnnouncement) setAnnouncement('Shared sessions could not be loaded.')
     } finally {
       if (!live || request !== read() || revision !== refreshRevision && !refreshQueued) return
       setActionPending('refresh', false)
@@ -313,20 +337,52 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   }
 
   onMount(() => {
+    const rememberHeight = (): void => {
+      if (!live || !workflowSource?.isConnected) return
+      setListWidth(workflowSource.clientWidth)
+      if (listStates().workflow !== 'loading') heights.set(heightKey(), workflowSource.offsetHeight)
+    }
+    const listObserver = new ResizeObserver(rememberHeight)
+    rememberHeight()
+    if (workflowSource) listObserver.observe(workflowSource)
+    createEffect(() => {
+      const height = reserveWorkflow() ? heights.get(heightKey()) : undefined
+      if (workflowSource) workflowSource.style.minHeight = height === undefined ? '' : `${height}px`
+    })
+    createEffect(() => {
+      displayScope()
+      listStates().workflow
+      queueMicrotask(() => {
+        if (workflowSource?.isConnected) listObserver.observe(workflowSource)
+        rememberHeight()
+      })
+    })
+    let openingTop: number | undefined
     const fitPanelToViewport = (): void => {
       if (panel === undefined) return
       const zoom = Number.parseFloat(getComputedStyle(document.documentElement).zoom) || 1
-      const header = panel.closest('dialog')?.querySelector<HTMLElement>('.dock-header')
+      const dialog = panel.closest<HTMLDialogElement>('dialog[data-modal="collab"]')
+      const header = dialog?.querySelector<HTMLElement>('.dock-header')
       const headerHeight = (header?.getBoundingClientRect().height ?? 40) / zoom
-      panel.style.maxHeight = `${Math.max(160, window.innerHeight / zoom - headerHeight - 32)}px`
+      let top = 0
+      if (dialog?.open) {
+        const maximumHeight = Number.parseFloat(getComputedStyle(dialog).maxHeight)
+        openingTop ??= Math.max(8, (window.innerHeight / zoom - maximumHeight) / 2)
+        top = Math.min(openingTop, Math.max(8, window.innerHeight / zoom - headerHeight - 192))
+        dialog.style.marginTop = `${top}px`
+        dialog.style.marginBottom = 'auto'
+      }
+      panel.style.maxHeight = `${Math.max(160, window.innerHeight / zoom - top - headerHeight - 32)}px`
     }
     const rootStyleObserver = new MutationObserver(fitPanelToViewport)
     rootStyleObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] })
     window.addEventListener('resize', fitPanelToViewport)
     fitPanelToViewport()
+    queueMicrotask(fitPanelToViewport)
     onCleanup(() => {
       live = false
       refreshRevision += 1
+      listObserver.disconnect()
       rootStyleObserver.disconnect()
       window.removeEventListener('resize', fitPanelToViewport)
     })
@@ -572,21 +628,31 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
           </ProductButton>
         } />
 
-        <Show when={listState() === 'loading' && page.loading()}>
-          <div data-testid="collab-loading" aria-live="polite"><ProductLoading label={message('collab.loading')} /></div>
-        </Show>
-        <Show when={listState() === 'unavailable'}>
+        <Show when={backend() === undefined}>
           <ProductEmptyState testId="collab-no-backend" title="No collaboration backend" hint="Connect a Dinkster backend to discover and host shared sessions." />
         </Show>
-        <Show when={listState() === 'error'}>
-          <ProductEmptyState tone="error" testId="collab-list-error" title={failureFor('refresh') ?? 'Sessions could not be loaded'} />
+        <Show when={backend() !== undefined}><div class="collab-sources">
+        <For each={backend() === undefined ? [] : sources()}>{(source) => (
+        <div ref={(element) => { if (source === 'workflow') workflowSource = element }} class="collab-source" data-source={source}
+          data-reserved={source === 'workflow' && reserveWorkflow() || undefined}>
+        <div class="collab-source-status">
+        <Show when={listStates()[source] === 'loading' && pages[source].loading()}>
+          <div class="collab-source-feedback" data-testid="collab-loading" aria-live="polite"><span class="dinkster-description" role="status">{message(source === 'board' ? 'collab.loadingBoards' : 'collab.loading')}</span></div>
         </Show>
-        <Show when={listState() === 'ready' && sessions().length === 0}>
+        <Show when={listStates()[source] === 'error' && pages[source].error()} keyed>{(error) => (
+          <div class="collab-source-feedback" data-testid="collab-list-error"><ProductInlineProblem
+            message={message(source === 'board' ? 'collab.loadBoardsFailed' : 'collab.loadWorkflowsFailed')}
+          /><Show when={!(error instanceof PageLoadError) || error.retryable}>
+            <SharedButton density="panel" disabled={isPending('refresh') || backend() === undefined} onClick={() => void refresh()}>{message('common.tryAgain')}</SharedButton>
+          </Show></div>
+        )}</Show>
+        <Show when={source === 'workflow' && sources().every((source) => listStates()[source] === 'ready') && sessions().length === 0}>
           <ProductEmptyState testId="collab-empty" title="No shared sessions" hint="Refresh when someone else starts a session." />
         </Show>
-        <Show when={sessions().length > 0}>
+        </div>
+        <Show when={sessions().some((session) => (session.documentKind ?? 'workflow') === source)}>
           <ul class="collab-session-list" data-testid="collab-session-list">
-            <For each={sessions()}>
+            <For each={sessions().filter((session) => (session.documentKind ?? 'workflow') === source)}>
               {(session) => {
                 const key = `join:${session.sessionId}` as const
                 return (
@@ -619,8 +685,10 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
               }}
             </For>
           </ul>
-          <ProductScrollbar />
         </Show>
+        </div>
+        )}</For>
+        </div></Show>
       </section>
     </div><ProductScrollbar /></>
   )

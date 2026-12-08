@@ -75,9 +75,9 @@ export function CropSpace(props: MediaSpaceProps) {
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
   const note = () => {
-    const box = kept(), dimensions = size()
+    const box = kept()
     if (typeof box === 'string') return box
-    if (!props.source || !box) return `${message('inNodeMedia.notKnown')}${dimensions.width > 0 ? ` (${dimensions.width} x ${dimensions.height})` : ''}`
+    if (!props.source || !box) return message('inNodeMedia.notKnown')
     const text = message('inNodeCrop.kept', { width: box.width, height: box.height })
     return !known() ? message('inNodeCrop.lastRun', { size: text }) : text
   }

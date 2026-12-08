@@ -30,7 +30,54 @@ async function home(page: Page) {
   await expect(page.getByTestId('projects-page')).toBeVisible()
 }
 
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return
+  const diagnostics = await page.evaluate(() => {
+    const workers = Reflect.get(window, '__projectWorkerRequests')
+    return workers === undefined ? undefined : { capturedAt: performance.now(), workers }
+  })
+  if (diagnostics === undefined) return
+  await testInfo.attach('project-worker-requests', {
+    body: JSON.stringify(diagnostics, null, 2), contentType: 'application/json',
+  })
+})
+
 test('Projects counts only this browser and person recoverable unsaved workflows', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const workers: {
+      url: string
+      name: string
+      pending: Record<number, { kind: string; startedAt: number }>
+      replies: number
+      errors: string[]
+    }[] = []
+    Reflect.set(window, '__projectWorkerRequests', workers)
+    window.SharedWorker = new Proxy(window.SharedWorker, {
+      construct(target, args, newTarget) {
+        const worker = Reflect.construct(target, args, newTarget) as SharedWorker
+        const state = { url: String(args[0]), name: String(args[1]?.name ?? ''),
+          pending: {} as Record<number, { kind: string; startedAt: number }>, replies: 0, errors: [] as string[] }
+        workers.push(state)
+        worker.port.postMessage = new Proxy(worker.port.postMessage, {
+          apply(send, port, args) {
+            const request = args[0]
+            if (typeof request?.id === 'number' && typeof request.kind === 'string') {
+              state.pending[request.id] = { kind: request.kind, startedAt: performance.now() }
+            }
+            return Reflect.apply(send, port, args)
+          },
+        })
+        worker.port.addEventListener('message', ({ data }) => {
+          if (typeof data?.id !== 'number') return
+          delete state.pending[data.id]
+          state.replies++
+          if (data.kind === 'error') state.errors.push(String(data.message))
+        })
+        worker.addEventListener('error', (error) => state.errors.push(error.message))
+        return worker
+      },
+    })
+  })
   const entries = [...projects, { ...projects[0]!, id: 'empty', name: 'Saved work' }]
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', route => {
@@ -108,7 +155,7 @@ test('Projects counts only this browser and person recoverable unsaved workflows
   await expect(row('Mountain lanterns')).not.toContainText('unsaved')
 })
 
-for (const scenario of ['saved selection', 'unsaved recovery'] as const)
+for (const scenario of ['navigation layout', 'deleted saved selection', 'moved saved selection', 'saved selection', 'unsaved recovery'] as const)
 test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
@@ -176,7 +223,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   })
   await page.goto('/')
   await expect(page.getByTestId('projects-page')).toBeVisible()
-  if (scenario === 'saved selection') {
+  if (scenario === 'navigation layout') {
   const projectsPage = page.getByTestId('projects-page')
   for (const width of [1440, 900, 769, 768, 480]) {
     await page.setViewportSize({ width, height: 900 })
@@ -202,6 +249,31 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
     expect(mark.top).toBe(mark.bottom)
   }
   await page.setViewportSize({ width: 1440, height: 900 })
+  return
+  }
+
+  if (scenario === 'deleted saved selection' || scenario === 'moved saved selection') {
+    recordGate = undefined
+    releaseRecord()
+    tablesGate = undefined
+    releaseTables()
+    availability = scenario === 'deleted saved selection' ? 'deleted' : 'moved'
+    await page.evaluate(selected => {
+      localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
+        v: 1, active: selected.lineage, tabs: [{
+          title: 'Unavailable selected', doc: selected, unsaved: false,
+          library: { recordId: 'chosen', revision: 1, baseUrl: '' },
+        }],
+      }))
+    }, document('chosen-document', 'Unavailable saved contents'))
+    await openProject(page, projects[0]!.name)
+    await expect(page.locator('.tab')).toHaveCount(1)
+    await expect(page.locator('.tab.active')).toContainText('Untitled')
+    await home(page)
+    return
+  }
+
+  if (scenario === 'saved selection') {
   await page.evaluate(({ selected, background }) => {
     const prefix = 'dinkster.person.alice.p.bookshop.'
     localStorage.setItem(`${prefix}openTabs`, JSON.stringify({
@@ -299,24 +371,6 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await home(page)
 
-  for (const missing of ['deleted', 'moved'] as const) {
-    availability = missing
-    await page.goto('/')
-    await expect(page.getByTestId('projects-page')).toBeVisible()
-    await page.evaluate(selected => {
-      localStorage.setItem('dinkster.person.alice.p.bookshop.openTabs', JSON.stringify({
-        v: 1, active: selected.lineage, tabs: [{
-          title: 'Unavailable selected', doc: selected, unsaved: false,
-          library: { recordId: 'chosen', revision: 1, baseUrl: '' },
-        }],
-      }))
-    }, document('chosen-document', 'Unavailable saved contents'))
-    await openProject(page, projects[0]!.name)
-    await expect(page.locator('.tab')).toHaveCount(1)
-    await expect(page.locator('.tab.active')).toContainText('Untitled')
-    await home(page)
-  }
-
   return
   }
 
@@ -391,6 +445,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
   reachable = true
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { retainedEditor: unknown }).retainedEditor === window.__dinksterTest!.app)).toBe(true)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => (tab.store.doc as unknown as WorkflowDocument).meta?.description))).toEqual([

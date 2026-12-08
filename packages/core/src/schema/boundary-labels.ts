@@ -1,5 +1,5 @@
 import type { BoundaryItem, RegionContract } from '../format/document.js'
-import { canonicalTypeIdOf, type TypeExpr } from './model.js'
+import type { TypeExpr } from './model.js'
 
 /** The choices a Repeat pin can offer; both its field and menu use these words. */
 export function repeatPinChoices(region: RegionContract, side: 'in' | 'out', port: string, type: TypeExpr | undefined): {
@@ -16,10 +16,10 @@ export function repeatPinChoices(region: RegionContract, side: 'in' | 'out', por
     ] : [] }
   }
   const value = region.outputRoles?.[port]?.kind ?? 'gather'
-  return { value, choices: type === undefined || canonicalTypeIdOf(type) === undefined ? [] : [
+  return { value, choices: [
     { value: 'gather', label: 'collect into a list' },
     { value: 'compact', label: 'collect, skipping empty rounds' },
-    ...(type.kind === 'list' ? [{ value: 'flatten', label: "join the rounds' lists" }] : []),
+    ...(type?.kind === 'list' ? [{ value: 'flatten', label: "join the rounds' lists" }] : []),
     { value: 'last', label: 'last value' },
   ] }
 }

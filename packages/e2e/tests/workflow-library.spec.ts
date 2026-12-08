@@ -3,7 +3,7 @@
  * save, browse, and reopen; the bridge is used only for deterministic setup
  * and a document command whose persisted result can be asserted exactly.
  */
-import { chooseLibrarySource, expect, selectProductOption, waitForWorkspaceReady, nativeTest as test, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, openRailPanel, selectProductOption, waitForWorkspaceReady, nativeTest as test, type Page } from './fixtures.js'
 
 const uniqueName = (label: string): string =>
   `e2e-${label}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
@@ -383,6 +383,7 @@ test('failed new save surfaces a Problem, stays dirty, and retries successfully'
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.problems.get().some((problem) => problem.code === 'library.saveFailed'),
   )).toBe(true)
+  await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toContainText('The workflow could not be saved. The engine reported an error.')
   await expect(page.locator('.tab.active .tab-dirty')).toBeVisible()
 
@@ -549,6 +550,8 @@ test.describe('project of a saved workflow', () => {
     }
     await page.goto(`/?dinksterProject=${project}`)
     await targetNativeBackend(page)
+    // Catalog readiness can precede project restoration, which suppresses shortcuts.
+    await expect(page.locator('.shell')).toHaveAttribute('aria-busy', 'false')
     await page.evaluate((name) => {
       const app = window.__dinksterTest!.app
       return app.renameTab(app.activeTab()!.id, name)

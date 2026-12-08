@@ -10,6 +10,7 @@ import type { NodePreview } from '@dinkster/canvas'
 import { DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
 import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
+import '../src/locale.js'
 
 const exec = (over: {
   /** Flat one-frame-per-node shorthand, stored under the frame's stream key. */
@@ -598,6 +599,27 @@ describe('peekSource negative cache', () => {
     expect(l.peekSource(values, exec({}), candidates, 'scene1')).toBeDefined()
   })
 
+  it('explains missing iteration results without calling transport failures evictions or sharing another iteration\'s refusal', async () => {
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async (url) => {
+      const node = new URL(url).searchParams.get('nodeId')
+      const unavailable = node === 'repeat[0]/image'
+      return new Response(JSON.stringify({ available: false,
+        reason: unavailable ? 'evicted' : 'http-error', error: 'unavailable',
+      }), { status: unavailable ? 410 : 503, headers: { 'Content-Type': 'application/json' } })
+    } })
+    const l = loader()
+    try {
+      const missing = l.peekSource(client, exec({}), [{ node: 'repeat[0]/image', output: 'IMAGE', declaredIntent: true }], 'image')!
+      l.resolve(missing)
+      await vi.waitFor(() => expect(missing.refusal).toBe("This iteration's result was not kept. Run again to see it."))
+      const transport = l.peekSource(client, exec({}), [{ node: 'repeat[1]/image', output: 'IMAGE', declaredIntent: true }], 'image')!
+      l.resolve(transport)
+      await flush()
+      expect(transport.refusal).toBeUndefined()
+      expect(l.unavailable!(transport)).toBe(false)
+    } finally { l.dispose() }
+  })
+
   it.each([409, 404] as const)('retries a temporarily unavailable preferred output but keeps a permanent fallback: %s', async (status) => {
     let published = false
     const requests: string[] = []
@@ -979,5 +1001,88 @@ describe('represented asset source precedence', () => {
     expect(surface.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(surface.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
     expect(surface.executedOutput).toBeUndefined()
+  })
+})
+
+describe('non-inline STRING text preview loading', () => {
+  it('loads a completed non-inline STRING preview output via GET /api/values text rendition and abstains on multi-occurrence disagreement', async () => {
+    const longText = `tensor(${'x'.repeat(300)})`
+    const schema: NodeSchema = {
+      type: 'dinkster.utilities.preview_any',
+      displayName: 'Preview as Text',
+      category: 'utilities',
+      source: 'v3',
+      isOutputNode: true,
+      body: [
+        { kind: 'output', id: 'STRING', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+        { kind: 'input', id: 'source', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'source', type: { kind: 'variable', templateId: 'T' } },
+      ],
+    }
+    const values = new DinksterValuesClient({
+      baseUrl: 'http://backend',
+      clientId: 'c1',
+      fetchFn: async (input) => {
+        const url = new URL(input)
+        const nodeId = url.searchParams.get('nodeId')
+        const rendition = url.searchParams.get('rendition')
+        if (rendition === null) {
+          return Response.json({
+            available: true,
+            descriptor: { typeId: 'STRING', fingerprint: `fp-${nodeId}` },
+            renditions: [{ kind: 'text', mime: 'text/plain', version: 'v1' }],
+          })
+        }
+        const body = nodeId === 'r[1]/p1' ? `different(${'y'.repeat(300)})` : longText
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Dinkster-Fingerprint': `fp-${nodeId}`, 'X-Dinkster-Rendition': 'text' },
+        })
+      },
+    })
+    let decodedTicks = 0
+    const l = loader({ onDecoded: () => { decodedTicks += 1 } })
+    const completedExec = {
+      ...exec({}),
+      status: 'completed',
+      nodes: {
+        p1: { state: 'cached', outputs: { STRING: { typeId: 'STRING' }, source: { typeId: 'list<IMAGE>', length: 1 } } },
+        'r[0]/p1': { state: 'done', outputs: { STRING: { typeId: 'STRING' } } },
+        'r[1]/p1': { state: 'done', outputs: { STRING: { typeId: 'STRING' } } },
+      },
+    } as unknown as ExecutionState
+
+    const singleArgs = {
+      nodeId: 'p1',
+      isSubgraph: false,
+      schema,
+      exec: completedExec,
+      runtimeIds: ['p1'],
+      runtimeIdsOf: () => ['p1'],
+      running: false,
+      frozen: false,
+      exactProducer: () => true,
+      companionSources: new Map(),
+      values,
+      selectedAsset: undefined,
+      loader: l,
+      outputKey: 'p1',
+    }
+    expect(deriveNodePreviewSurface(singleArgs)).toEqual({})
+    await vi.waitFor(() => expect(decodedTicks).toBe(1))
+    expect(deriveNodePreviewSurface(singleArgs)).toEqual({ text: { text: longText } })
+    expect(deriveNodePreviewSurface({ ...singleArgs, exactProducer: () => false })).toEqual({ text: { text: longText, stale: true } })
+
+    const disagreeArgs = {
+      ...singleArgs,
+      nodeId: 'pMulti',
+      runtimeIds: ['r[0]/p1', 'r[1]/p1'],
+      runtimeIdsOf: () => ['r[0]/p1', 'r[1]/p1'],
+      outputKey: 'pMulti',
+    }
+    expect(deriveNodePreviewSurface(disagreeArgs)).toEqual({})
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(deriveNodePreviewSurface(disagreeArgs)).toEqual({})
+    l.dispose()
   })
 })

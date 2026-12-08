@@ -18,6 +18,18 @@ const drag = (element: Element, handle: string, from: [number, number], to: [num
   svg.dispatchEvent(new PointerEvent(cancelled ? 'pointercancel' : 'pointerup', { bubbles: true, pointerId: 1 }))
 }
 
+it('does not attach stored dimensions to an unknown crop footer', () => {
+  for (const stored of [{}, { last_width: 320 }, { last_height: 192 }, { last_width: 320, last_height: 192 }]) {
+    const element = root()
+    const values: Record<string, number> = { left: 17, top: 23, right: 202, bottom: 91, multiple_of: 1, ...stored }
+    const stop = render(() => <CropSpace source={undefined} field={(part) => values[part]}
+      choice={() => 'edges'} fixed={() => false} commit={() => {}} />, element)
+    expect(element.textContent).toContain('Not known before a run')
+    expect(element.textContent).not.toMatch(/\d+ x \d+/)
+    stop()
+  }
+})
+
 it('previews crop numbers during a drag and writes them only on drop, clearing a cancelled preview', () => {
   const values = { left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' }
   let written: unknown

@@ -15,9 +15,9 @@ import { DocumentStore } from '../src/commands/store.js'
 import type { Diagnostic } from '../src/diagnostics.js'
 import type { Json, JsonObject } from '../src/format/document.js'
 import { boundaryItems } from '../src/format/document.js'
-import { importLitegraph, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
+import { importLitegraph, importLitegraphAsync, resolveImportedAssetLiterals, resolveImportedNodePacks, type ComfyNodeUpgradeTable, type ComfyTranslation } from '../src/format/import-litegraph.js'
 import { loadDocument } from '../src/format/migrate.js'
-import { asConnectionId, asNodeId } from '../src/ids.js'
+import { asConnectionId, asNodeId, isPortEndpoint } from '../src/ids.js'
 import { checkDocument } from '../src/invariants.js'
 import { elabInputsOf, elaborateInterface } from '../src/schema/elaborate.js'
 import type { ChoiceSpec, GroupSpec, InputSpec, NodeSchema, NoteSpec, OutputSpec } from '../src/schema/model.js'
@@ -34,7 +34,59 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, re
 
 const resolve = (type: string) => schemas.get(type)
 
-it('removes only automatic pass-through imports, preserving their exact value and refusing a used unjoined output', () => {
+it('preserves official SaveVideo widgets and wires through declared import and reopen', () => {
+  const catalog = readJson('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
+  const available = new Map(parseDinksterNodes(catalog).schemas)
+  const parsed = parseDinksterSchema('dinkster.video.save_video',
+    readJson('fixtures/save-video-declaration.json') as DinksterWireSchema)
+  expect(parsed.diagnostics).toEqual([])
+  const target = parsed.schema!
+  available.set(target.type, target)
+  const translations = [...available.values()].flatMap((schema) =>
+    (schema.replacements ?? []).map((rule) => ({ schema, rule })))
+  const workflow = readJson('fixtures/workflows/official-subgraphs/video_wan_vace_flf2v.json') as JsonObject
+  const original = JSON.stringify(workflow)
+  const localResolve = (type: string) => available.get(type)
+  const baseline = importLitegraph(workflow, localResolve, undefined,
+    translations.filter(({ rule }) => rule.from !== 'SaveVideo'), available.values()).document!
+  for (const [format, codec, expected] of [['auto', 'h264', 'h264'], ['mp4', 'av1', 'av1']]) {
+    const input = JSON.parse(original) as JsonObject
+    if (format !== 'auto') {
+      const node = (input.nodes as Record<string, Json>[]).find((node) => node.id === 69)!
+      node.widgets_values = ['video/asymmetric-prefix', format!, codec!]
+    }
+    // Wire mapping serialization is alphabetical, not historical widget order.
+    const reordered = translations.map(({ schema, rule }) => ({ schema, rule: {
+      ...rule, cases: rule.cases.map((branch) => ({ ...branch,
+        inputs: Object.fromEntries(Object.entries(branch.inputs ?? {}).reverse()),
+      })),
+    } }))
+    const imported = importLitegraph(input, localResolve, undefined, reordered, available.values())
+    const document = imported.document!
+    const node = document.graphs.g0!.nodes.n69!
+    expect(node).toMatchObject({ type: target.type,
+      values: { filename_prefix: format === 'auto' ? 'video/wan2.1_vace' : 'video/asymmetric-prefix' },
+      dynamic: { video: { selected: 'video' }, format: { selected: expected } },
+    })
+    expect(node.ext?.['importer.unmarkedWidgets']).toBeUndefined()
+    expect(imported.diagnostics.filter((diagnostic) => diagnostic.severity !== 'info' &&
+      diagnostic.refs?.some((ref) => ref.nodeId === 'n69'))).toEqual([])
+    expect(Object.values(document.graphs.g0!.links)).toContainEqual({ id: 'l340',
+      from: { node: 'n220', port: '085fccaf-8412-45c4-9608-27c5ce7e51b5' },
+      to: { node: 'n69', port: 'video' },
+    })
+    expect(document.graphs.g0!.links).toEqual(baseline.graphs.g0!.links)
+    for (const [graphId, graph] of Object.entries(document.graphs)) for (const [id, other] of Object.entries(graph.nodes)) {
+      if (graphId !== 'g0' || id !== 'n69') expect(other).toEqual(baseline.graphs[graphId]!.nodes[id])
+    }
+    const reopened = loadDocument(JSON.parse(JSON.stringify(document)))
+    expect(reopened.diagnostics.filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+    expect(reopened.document!.graphs).toEqual(document.graphs)
+  }
+  expect(JSON.stringify(workflow)).toBe(original)
+})
+
+it('removes only automatic pass-through imports, preserving their exact value and refusing a used unjoined output', async () => {
   const float = { kind: 'concrete', types: ['FLOAT'] }
   const body = [
     { kind: 'input', id: 'first', type: float, required: true, default: 91, widget: { type: 'NUMBER', step: 0.01 } },
@@ -65,6 +117,28 @@ it('removes only automatic pass-through imports, preserving their exact value an
   expect(compiled.artifact.prompt.n2!.inputs.amount).toBe(0)
   expect(imported.diagnostics).toContainEqual(expect.objectContaining({ code: 'import.join.removed',
     message: expect.stringContaining('removed, not needed here') }))
+
+  let checkpoint!: () => void
+  let resume!: () => void
+  const checkpointReached = new Promise<void>((resolve) => { checkpoint = resolve })
+  const resumed = new Promise<void>((resolve) => { resume = resolve })
+  const deferredWorkflow = workflow()
+  let completed = false
+  const converting = importLitegraphAsync(() => {
+    checkpoint()
+    return resumed
+  }, deferredWorkflow, localResolve, undefined, [{ schema: sink, rule }], available)
+    .then((result) => { completed = true; return result })
+  await checkpointReached
+  expect(completed).toBe(false)
+  deferredWorkflow.nodes[0]!.widgets_values![1] = 22
+  resume()
+  const converted = await converting
+  expect(converted.document!.graphs.g0!.nodes.n1).toBeUndefined()
+  const convertedPrompt = compile({ document: converted.document!, revision: 0, resolve: localResolve,
+    scope: { kind: 'full' }, connection: asConnectionId('join-import'), schemaHash: 'join' })
+  if (!convertedPrompt.ok) throw new Error(JSON.stringify(convertedPrompt.diagnostics))
+  expect(convertedPrompt.artifact.prompt.n2!.inputs.amount).toBe(0)
 
   const refused = importLitegraph(workflow(1), localResolve, undefined, [{ schema: sink, rule }], available)
   expect(refused.document!.graphs.g0!.nodes.n1!.values).toEqual({ first: 63, second: 0 })
@@ -439,6 +513,67 @@ it('imports historical widget mappings and renamed families without a retained s
   const keyed = importLitegraph({ nodes: [{ id: 1, type: 'LegacyBatch', widgets_values: { unmapped_widget: 91, amount: 7 } }], links: [] },
     (type) => type === partialTarget.type ? partialTarget : undefined, undefined, [partial])
   expect(keyed.document!.graphs.g0!.nodes.n1).toMatchObject({ type: target.type, values: { 'edit.times': 7 } })
+})
+
+it.each([2, 50, 51, 99, 100, 1000].flatMap((count) => [false, true].map((named) => ({ count, named }))))(
+  'imports $count indexed inputs with ordered fanout (named=$named)', ({ count, named }) => {
+  const image = { kind: 'concrete', types: ['IMAGE'] }
+  const inputIds = Array.from({ length: 1000 }, (_, i) => `image_${i + 1}`)
+  const batch = parseDinksterSchema('native.batch', { body: [
+    { kind: 'group', id: 'items', minMembers: 1, maxMembers: 50,
+      keys: { numbered: { prefix: 'item', start: 0, pad: 0 } }, optionalAfterMinimum: true,
+      value: { kind: 'input', id: 'item', type: image } },
+    { kind: 'output', id: 'batch', type: image },
+  ], replacements: [{ from: 'IndexedBatch', migration: { historicalInputs: ['count', ...inputIds] },
+    sourceBody: [
+      { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, default: 2,
+        widget: { type: 'NUMBER', min: 2, max: 1000, step: 1 } },
+      ...inputIds.map((id) => ({ kind: 'input', id, type: image })),
+      { kind: 'output', id: 'images', type: image },
+    ], cases: [{ to: 'native.batch', outputs: { batch: 'images' }, indexedInputs: {
+      countInput: 'count', minCount: 2, maxCount: 1000, sourcePrefix: 'image',
+      targetFamily: 'items', targetMember: 'item', memberPrefix: 'item', capacity: 50,
+    } }],
+  }] }).schema!
+  const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'image', type: image }] }).schema!
+  const sink = parseDinksterSchema('Sink', { body: [{ kind: 'input', id: 'image', type: image }] }).schema!
+  const localResolve = (type: string) => [batch, source, sink].find((schema) => schema.type === type)
+  const widgets_values = named ? { count } : [count]
+  {
+    const imported = importLitegraph({ nodes: [
+      ...Array.from({ length: count }, (_, i) => ({ id: i + 1, type: 'Source', outputs: [{ name: 'image' }] })),
+      { id: 1001, type: 'IndexedBatch', widgets_values,
+        inputs: inputIds.slice(0, count).map((name, i) => ({ name, link: i + 1 })).reverse(),
+        outputs: [{ name: 'images', links: [1001, 1002] }] },
+      ...[1002, 1003].map((id) => ({ id, type: 'Sink', inputs: [{ name: 'image', link: id - 1 }] })),
+    ], links: [
+      ...Array.from({ length: count }, (_, i) => [i + 1, i + 1, 0, 1001, count - 1 - i, 'IMAGE']),
+      [1001, 1001, 0, 1002, 0, 'IMAGE'], [1002, 1001, 0, 1003, 0, 'IMAGE'],
+    ] }, localResolve, undefined, batch.replacements!.map((rule) => ({ schema: batch, rule })))
+    expect(imported.diagnostics).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    const links = Object.values(graph.links)
+    const orderedSources = (nodeId: string): string[] => {
+      const node = graph.nodes[nodeId]!
+      if (node.type === source.type) return [nodeId]
+      return (node.dynamic?.items?.members ?? []).flatMap((member) => {
+        const link = links.find((link) => isPortEndpoint(link.to) && link.to.node === nodeId && link.to.port === `items.${member}`)!
+        if (!isPortEndpoint(link.from)) throw new Error('Expected an input source')
+        return orderedSources(link.from.node)
+      })
+    }
+    for (const sinkId of ['n1002', 'n1003']) {
+      const last = links.find((link) => isPortEndpoint(link.to) && link.to.node === sinkId)!
+      if (!isPortEndpoint(last.from)) throw new Error('Expected the final output')
+      expect(orderedSources(last.from.node)).toEqual(Array.from({ length: count }, (_, i) => `n${i + 1}`))
+    }
+  }
+  for (const count of [1, 1001, 2.5, 'bad', null, true]) {
+    const imported = importLitegraph({ nodes: [{ id: 1, type: 'IndexedBatch', widgets_values: { count } }], links: [] },
+      localResolve, undefined, batch.replacements!.map((rule) => ({ schema: batch, rule })))
+    expect(imported.document!.graphs.g0!.nodes.n1!.type, JSON.stringify({ count, diagnostics: imported.diagnostics })).toBe('IndexedBatch')
+    expect(imported.diagnostics.some((diagnostic) => diagnostic.code === 'replace.count.invalid')).toBe(true)
+  }
 })
 
 it('preserves ImageBatch wires into imported Pick and Edit nodes', () => {

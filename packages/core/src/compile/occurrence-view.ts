@@ -3,7 +3,7 @@ import { asNodeId, asPortId, isOccurrenceAncestorOrSelf, isPortEndpoint, occurre
 import { subgraphDefIdOf } from '../invariants.js'
 import { resolveBoundaryRoute, type SchemaResolver } from '../schema/derive-boundary.js'
 import { innerConstructAddress, matchBoundaryItem, projectConstructs, projectEditableOptions } from './crossing.js'
-import { documentNodeResolver } from './compile.js'
+import { documentNodeResolver, type DocumentNodeResolver } from './compile.js'
 import { boundaryItems } from '../format/document.js'
 import { scopeRowsOf } from '../schema/model.js'
 
@@ -90,10 +90,10 @@ export function occurrenceDynamicView(
   resolve: SchemaResolver,
   instancePath: readonly string[],
   rootGraph: string = doc.root,
+  resolveNode: DocumentNodeResolver = documentNodeResolver(doc, resolve),
 ): OccurrenceDynamicView {
   const empty = (): OccurrenceDynamicView => ({ inputPorts: new Map(), dynamic: new Map(), values: new Map(), controllers: new Map(), valueOwners: new Map() })
 
-  const resolveNode = documentNodeResolver(doc, resolve)
   let def = doc.graphs[rootGraph]
   let overlays = new Map<string, Readonly<Record<string, DynamicPortState>>>()
   let values = new Map<string, Readonly<Record<string, Json>>>()
@@ -116,7 +116,9 @@ export function occurrenceDynamicView(
     const childValueOwners = new Map<string, Map<string, ValueOwner>>()
     // A recorded route ends in this body; only unrecorded deliveries may continue freely.
     const instanceEvidence = inputEvidence.filter(({ ref, route }) => ref.node === node.id && route?.length !== 0)
-    const unavailable = new Map(scopeRowsOf(resolveNode(def.id, node)?.body ?? []).flatMap((row) =>
+    const unavailable = new Map(scopeRowsOf(resolveNode(def.id, { ...node, values: instanceValues,
+      ...(instanceDynamic !== undefined ? { dynamic: instanceDynamic } : {}),
+    })?.body ?? []).flatMap((row) =>
       (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined ? [[row.id, row.unavailable] as const] : []))
     const childEvidence = authoredInputEvidence(doc, child, [...traversedPath, hop])
     const childOwner = { instancePath: traversedPath.map(asNodeId), node: asNodeId(hop) }
@@ -173,6 +175,12 @@ export function occurrenceDynamicView(
       for (const [valueKey, outerKey] of owners) {
         if (!targetOwners.has(valueKey)) targetOwners.set(valueKey, valueOwners.get(hop)?.get(outerKey) ?? { graphId: def.id, nodeId: hop, valueKey: outerKey })
       }
+    }
+    for (const target of Object.values(child.nodes)) {
+      const stored = doc.occurrenceListCounts?.[occurrenceKey({ instancePath: [...traversedPath, hop].map(asNodeId), node: target.id })]
+      if (stored?.graphId === child.id) childValues.set(target.id, {
+        ...(childValues.get(target.id) ?? target.values), ...stored.counts,
+      })
     }
     def = child
     overlays = childOverlays

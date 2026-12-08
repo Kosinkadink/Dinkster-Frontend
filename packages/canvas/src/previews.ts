@@ -124,6 +124,7 @@ export interface NodePreview {
   readonly height?: number
   readonly status?: 'loading' | 'unavailable' | 'failed'
   readonly statusMessage?: string
+  readonly statusCaption?: string
   /** Keep the initial file's picture space fixed while its selection and decode finish. */
   readonly reservePanel?: true
   /** Total image count for a list or pageable execution output. */
@@ -145,6 +146,8 @@ export type PreviewMap = Readonly<Record<string, NodePreview>>
 /** One unambiguous text or scalar result projected into a node body. */
 export interface NodeOutputText {
   readonly text: string
+  /** Generated facts about a value, rather than the value's own text. */
+  readonly summary?: true
   /** Reserve the result box without claiming that an unknown value is empty. */
   readonly unknown?: true
   /** Existing execution value is no longer proven current for this document. */

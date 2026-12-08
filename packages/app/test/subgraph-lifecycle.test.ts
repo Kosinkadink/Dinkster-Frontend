@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asConnectionId, checkDocument, compile, diag, DocumentStore, elaborateInterface, elabInputsOf, loadDocument, messagePlainText, occurrenceDynamicView, parseDinksterSchema, planClipboardPaste, serializeSelection, documentResolver, documentNodeResolver, runPress, coreCommandRegistry, createLocalSession, type ActionHost, type CommandOutcome, type Diagnostic, type Json, type NodeSchema, type WorkflowDocument, boundaryOf, boundaryItems } from '@dinkster/core'
-import { buildScene, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, CanvasRenderer, defaultTokens, outputRowKey, type WidgetMeasure } from '@dinkster/canvas'
 import { extractSubgraphInvocationThroughBridge, flattenSubgraphThroughBridge } from '../src/CanvasHost.js'
 import { buildParamRows } from '../src/app-view-rows.js'
 import { activateProblem } from '../src/ProblemsPanel.js'
@@ -36,6 +36,315 @@ const document = (): WorkflowDocument => ({
 })
 
 describe('subgraph lifecycle app plans', () => {
+  it.each([false, true].flatMap((background) => ([1, 2] as const).map((level) => ({ background, level }))))('undoes Boundary Remove through frame navigation without changing the open state ($background, depth: $level)', async ({ background, level }) => {
+    const app = createWorkflowApp(['Boundary sample', 'ImageSource', 'MaskSource', 'FloatSource', 'IntSource', 'StringSource', 'NumberSink']
+      .map((type) => resolveBoundarySample(type)!).filter(Boolean))
+    try {
+      const sample = boundarySample(level)
+      const initial: WorkflowDocument = { ...sample, graphs: { ...sample.graphs, root: {
+        ...sample.graphs.root!, links: { ...sample.graphs.root!.links, wire: {
+          id: 'wire' as never, from: { node: 'imageA' as never, port: 'image' as never },
+          to: { node: 'first' as never, port: 'image' as never },
+        } },
+      } } }
+      expect(await app.openDocument(initial, 'Boundary history')).toEqual([])
+      const tab = app.activeTab()!
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+      }
+      const definition = level === 1 ? 'detail' : 'portrait'
+      await dispatch('boundary.unbind', { graphId: definition, side: 'inputs', itemId: 'image', removeItem: true })
+      const removed = tab.store.doc.graphs
+      for (const open of [true, false, true])
+        await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open })
+      expect(tab.store.doc.graphs.root!.links.wire).toBeUndefined()
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
+      expect(boundaryItems(tab.store.doc.graphs[definition]!.boundary, 'inputs').some((item) => item.id === 'image')).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(true)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'first', open: false })
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc.graphs).toEqual(removed)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.root!.links.wire).toEqual(initial.graphs.root!.links.wire)
+      expect(tab.store.doc.view.graphs.root!.nodes.first!.frame?.open).toBe(false)
+      expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
+    } finally { app.dispose() }
+  })
+
+  it.each([false, true].flatMap((background) => [false, true, 'near'].map((obstacle) => ({ background, obstacle }))))('nested openings clear ancestor neighbours and retain their original placements ($background, obstacle: $obstacle)', async ({ background, obstacle }) => {
+    const preview: NodeSchema = { ...schema, type: 'Preview', body: [
+      { kind: 'input', id: 'source', type: { kind: 'concrete', name: 'STRING' }, optional: false },
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+    ] }
+    const producer: NodeSchema = { ...schema, body: [
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' } },
+    ] }
+    const resolve = (type: string) => type === 'Preview' ? preview : producer
+    const app = createWorkflowApp([producer, preview])
+    try {
+      const loaded = loadDocument({ ...document(), lineage: `nested-opening-${background}`,
+        graphs: {
+          root: { ...document().graphs.root, nodes: {
+            outer: { id: 'outer', type: '#body', values: {} },
+            outside: { id: 'outside', type: 'Preview', values: {} },
+            above: { id: 'above', type: 'Preview', values: {} },
+            unlinked: { id: 'unlinked', type: 'Preview', values: {} },
+            untouched: { id: 'untouched', type: 'Plain', values: {} },
+          }, links: {
+            wire: { id: 'wire', from: { node: 'outer', port: 'text' }, to: { node: 'above', port: 'source' } },
+            secondWire: { id: 'secondWire', from: { node: 'outer', port: 'text' }, to: { node: 'outside', port: 'source' } },
+          } },
+          body: { id: 'body', name: 'Outer', nodes: {
+            first: { id: 'first', type: '#leaf', values: {} }, second: { id: 'second', type: '#leaf', values: {} },
+          }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3,
+          boundary: { body: [{ kind: 'output', id: 'text', binds: { kind: 'port', node: 'first', port: 'text' } }] } },
+          leaf: { id: 'leaf', name: 'Shared inner', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2,
+            boundary: { body: [{ kind: 'output', id: 'text', binds: { kind: 'port', node: 'child', port: 'text' } }] } },
+        }, view: { graphs: {
+          root: { nodes: { outer: { position: { x: 200, y: 200 }, frame: { open: true } },
+            above: { position: { x: 500, y: 140 } },
+            unlinked: { position: { x: 700, y: 140 } },
+            outside: { position: { x: 900, y: 400 } }, untouched: { position: obstacle === 'near' ? { x: 990, y: 280 } : obstacle ? { x: 1100, y: 140 } : { x: 1600, y: 400 } } } },
+          body: { nodes: { first: { position: { x: 0, y: 0 }, frame: { open: false, width: 700, height: 400 } },
+            second: { position: { x: 70, y: 500 }, frame: { open: false, width: 700, height: 400 } } } },
+          leaf: { nodes: { child: { position: { x: 0, y: 0 } } } },
+        } },
+      })
+      expect(loaded.diagnostics).toEqual([])
+      expect(await app.openDocument(loaded.document!, 'Nested room')).toEqual([])
+      const tab = app.activeTab()!
+      const initial = tab.store.doc.view.graphs.root!.nodes
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+        expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
+      }
+      const toggle = (nodeId: string, open: boolean) => dispatch('view.setSubgraphFrame', { graphId: 'body', nodeId, open })
+      const rootScene = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId: 'root',
+        resolve: documentResolver(tab.store.doc, resolve), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+      const assertClear = () => {
+        const scene = rootScene()
+        const nodes = scene.nodes
+        const outer = nodes.find((node) => node.id === 'outer')!
+        const rootNodes = nodes.filter((node) => node.source === undefined)
+        for (const [index, node] of rootNodes.entries()) for (const other of rootNodes.slice(index + 1))
+          expect(node.x >= other.x + other.layout.width || node.x + node.layout.width <= other.x ||
+            node.y >= other.y + other.layout.height || node.y + node.layout.height <= other.y).toBe(true)
+        const unlinked = nodes.find((node) => node.id === 'unlinked')!
+        // Its caption is painted below the raw row stack, and must clear the header too.
+        expect(unlinked.y + unlinked.layout.height).toBeLessThanOrEqual(outer.y - 20)
+        expect(tab.store.doc.view.graphs.root!.nodes.untouched).toEqual(initial.untouched)
+        expect(tab.store.doc.view.graphs.root!.nodes.outer!.position).toEqual(initial.outer!.position)
+      }
+      await toggle('first', true)
+      assertClear()
+      // Both consumers above the frame clear upward by 47, regardless of their wires.
+      expect(tab.store.doc.view.graphs.root!.nodes.unlinked!.position).toEqual({ x: 700, y: 93 })
+      expect(tab.store.doc.view.graphs.root!.nodes.above!.position).toEqual({ x: 500, y: 93 })
+      const first = tab.store.doc
+      expect(tab.store.undo()).toBe(false)
+      expect(tab.store.redo()).toBe(false)
+      expect(tab.store.doc).toEqual(first)
+      if (obstacle) {
+        await toggle('first', false)
+        expect(tab.store.doc.view.graphs.root!.nodes.above).toEqual(initial.above)
+        expect(tab.store.doc.view.graphs.root!.nodes.untouched).toEqual(initial.untouched)
+        return
+      }
+      await toggle('second', true)
+      assertClear()
+      await toggle('first', false)
+      assertClear()
+      await toggle('second', false)
+      expect(tab.store.doc.view.graphs.root!.nodes.outside).toEqual(initial.outside)
+      expect(tab.store.doc.view.graphs.root!.nodes.above).toEqual(initial.above)
+      await toggle('first', true)
+      await dispatch('node.move', { graphId: 'root', positions: { outside: { x: 1800, y: 400 } } })
+      await toggle('first', false)
+      expect(tab.store.doc.view.graphs.root!.nodes.outside!.position).toEqual({ x: 1800, y: 400 })
+      await toggle('first', true)
+      const displaced = tab.store.doc.view.graphs.root!.nodes.above!.position
+      await dispatch('node.move', { graphId: 'root', positions: { untouched: { x: 500, y: 140 } } })
+      await toggle('first', false)
+      expect(tab.store.doc.view.graphs.root!.nodes.above!.position).toEqual(displaced)
+      await dispatch('node.move', { graphId: 'root', positions: { untouched: { x: 1600, y: 400 } } })
+      await toggle('first', true)
+      await toggle('first', false)
+      expect(tab.store.doc.view.graphs.root!.nodes.above!.position).toEqual(displaced)
+      await dispatch('node.move', { graphId: 'root', positions: { above: { x: 500, y: 140 } } })
+      await toggle('first', true)
+      const beforeClose = tab.store.doc.view.graphs.root!.nodes.above!.position
+      await dispatch('node.move', { graphId: 'root', positions: { untouched: { x: 500, y: 140 } } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'outer', open: false })
+      expect(tab.store.doc.view.graphs.root!.nodes.above!.position).toEqual(beforeClose)
+    } finally { app.dispose() }
+  })
+
+  it('opening inside a subgraph clears its boundary boxes and Close respects their deliberate moves', async () => {
+    const app = createWorkflowApp([schema])
+    try {
+      const loaded = loadDocument({
+        ...document(), graphs: {
+          root: { ...document().graphs.root, nodes: { outer: { id: 'outer', type: '#outer', values: {} } } },
+          outer: { id: 'outer', name: 'Outer', nodes: { frame: { id: 'frame', type: '#body', values: { $times: 3 },
+            region: { kind: 'repeat', countPort: '$times' } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+          body: { id: 'body', name: 'Body', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+        }, view: { graphs: {
+          root: { nodes: { outer: { position: { x: 0, y: 0 } } } },
+          outer: { nodes: { frame: { position: { x: 200, y: 200 }, frame: { open: false, width: 700, height: 500 } } },
+            boundary: { inputs: { position: { x: 100, y: 400 } }, outputs: { position: { x: 830, y: 350 } } } },
+          body: { nodes: { child: { position: { x: 0, y: 0 } } } },
+        } },
+      })
+      expect(loaded.diagnostics).toEqual([])
+      expect(await app.openDocument(loaded.document!, 'Entered room')).toEqual([])
+      const tab = app.activeTab()!
+      tab.instancePath.set(['outer'])
+      tab.graphStack.set(['root', 'outer'])
+      const dispatch = async (command: string, params: Json) => {
+        expect((await app.dispatchTo(tab, { command, params })).ok).toBe(true)
+      }
+      const boundary = () => tab.store.doc.view.graphs.outer!.boundary!
+      const initial = boundary()
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      const opened = boundary()
+      expect(opened.outputs!.position).toEqual({ x: 920, y: 350 })
+      // Inputs has a 140px minimum width and clears the left edge by the normal 20px gap.
+      expect(opened.inputs!.position).toEqual({ x: 40, y: 400 })
+      expect(tab.store.doc.view.graphs.outer!.nodes.frame!.position).toEqual({ x: 200, y: 200 })
+      expect(tab.store.undo()).toBe(false)
+      expect(tab.store.redo()).toBe(false)
+      expect(boundary()).toEqual(opened)
+      expect(loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).diagnostics).toEqual([])
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
+      expect(boundary().inputs!.position).toEqual(initial.inputs!.position)
+      expect(boundary().outputs!.position).toEqual(initial.outputs!.position)
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      await dispatch('selection.move', { graphId: 'outer', boundary: { inputs: { x: -50, y: 400 } } })
+      await dispatch('view.moveBoundaryNode', { graphId: 'outer', side: 'inputs', position: { ...opened.inputs!.position! } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
+      expect(boundary().inputs!.position).toEqual(opened.inputs!.position)
+      expect(boundary().outputs).toEqual(initial.outputs)
+      await dispatch('view.moveBoundaryNode', { graphId: 'outer', side: 'inputs', position: { x: 1040, y: 350 } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      expect(boundary().inputs!.position).toEqual({ x: 1040, y: 350 })
+      // Clearing upward is shorter than clearing right and then passing the fixed Inputs box.
+      expect(boundary().outputs!.position).toEqual({ x: 920, y: 86 })
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: false })
+      expect(boundary().outputs).toEqual(initial.outputs)
+      await dispatch('view.setSubgraphFrame', { graphId: 'outer', nodeId: 'frame', open: true })
+      const beforeExtract = tab.store.doc
+      const sceneOf = (graphId: string) => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: tab.store.doc, graphId,
+        resolve: documentResolver(tab.store.doc, () => schema), tokens: defaultTokens,
+        measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) }), undefined, defaultTokens)
+      const frame = sceneOf('outer').nodes.find((node) => node.id === 'frame')!
+      const invocation = extractInvocation(tab.store.doc, 'outer', ['outer'], { nodeIds: ['frame'], geometry: [
+        { kind: 'node', id: frame.id, x: frame.x, y: frame.y, width: frame.layout.width, height: frame.layout.height },
+      ] }, 'Wrapper', () => schema)!
+      expect((await app.dispatchTo(tab, invocation)).ok).toBe(true)
+      const wrapper = Object.values(tab.store.doc.graphs.outer!.nodes)[0]!
+      const graphId = wrapper.type.slice(1)
+      const moved = Object.values(tab.store.doc.graphs[graphId]!.nodes)[0]!
+      const assertClear = () => {
+        const scene = sceneOf(graphId)
+        const open = scene.nodes.find((node) => node.id === moved.id)!
+        expect(open.frame).toBeDefined()
+        for (const box of scene.boundaryNodes) {
+          expect(box.x >= open.x + open.layout.width || box.x + box.layout.width <= open.x ||
+            box.y >= open.y + open.layout.height || box.y + box.layout.height <= open.y).toBe(true)
+          if (box.y < open.y || box.y >= open.y + open.layout.height)
+            expect(box.side === 'outputs' ? box.x >= open.x + open.layout.width : box.x + box.layout.width <= open.x).toBe(true)
+        }
+      }
+      assertClear()
+      const extracted = tab.store.doc
+      const displacedOutput = sceneOf(graphId).boundaryNodes.find((node) => node.side === 'outputs')!
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.graphs.outer!.nodes).toEqual(beforeExtract.graphs.outer!.nodes)
+      expect(tab.store.doc.view).toEqual(beforeExtract.view)
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc).toEqual(extracted)
+      await dispatch('view.setSubgraphFrame', { graphId, nodeId: moved.id, open: false })
+      expect(tab.store.doc.view.graphs[graphId]!.boundary?.outputs?.position).not.toEqual(initial.outputs!.position)
+      expect(tab.store.doc.view.graphs[graphId]!.boundary?.outputs?.position).not.toEqual({ x: displacedOutput.x, y: displacedOutput.y })
+      expect(loadDocument(tab.store.doc).diagnostics).toEqual([])
+      await dispatch('view.setSubgraphFrame', { graphId, nodeId: moved.id, open: true })
+      assertClear()
+    } finally { app.dispose() }
+  })
+
+  it.each([false, true])('opening makes room outside history and closing restores only untouched neighbours (background: %s)', async (background) => {
+    const app = createWorkflowApp([schema])
+    try {
+      const loaded = loadDocument({
+        ...document(), lineage: `opening-room-${background}`,
+        graphs: {
+          root: { ...document().graphs.root, nodes: Object.fromEntries([
+            ['frame', '#body'], ['right', 'Plain'], ['fartherRight', 'Plain'], ['bottom', 'Plain'], ['untouched', 'Plain'],
+          ].map(([id, type]) => [id, { id, type, values: {} }])) },
+          body: { id: 'body', name: 'Body', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        },
+        view: { graphs: {
+          root: { nodes: {
+            frame: { position: { x: 200, y: 200 }, frame: { open: false, width: 700, height: 500 } },
+            right: { position: { x: 830, y: 300 } }, fartherRight: { position: { x: 850, y: 380 } },
+            bottom: { position: { x: 400, y: 650 } }, untouched: { position: { x: 1300, y: 300 } },
+          } }, body: { nodes: { child: { position: { x: 0, y: 0 } } } },
+        } },
+      })
+      expect(loaded.diagnostics).toEqual([])
+      expect(await app.openDocument(loaded.document!, 'Opening room')).toEqual([])
+      const tab = app.activeTab()!
+      const initial = tab.store.doc.view.graphs.root!.nodes
+      const dispatch = async (command: string, params: Json) => {
+        const invocation = { command, params }
+        const result = await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))
+        expect(result.ok).toBe(true)
+      }
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: true })
+      const opened = tab.store.doc.view.graphs.root!.nodes
+      expect(opened.frame!.position).toEqual({ x: 200, y: 200 })
+      expect(opened.right!.position).toEqual({ x: 920, y: 300 })
+      expect(opened.fartherRight!.position).toEqual({ x: 940, y: 380 })
+      expect(opened.bottom!.position!.y).toBeGreaterThan(650)
+      expect(opened.bottom!.position!.x).toBe(400)
+      expect(opened.untouched).toEqual(initial.untouched)
+      expect(tab.store.undo()).toBe(false)
+      expect(tab.store.redo()).toBe(false)
+      expect(tab.store.doc.view.graphs.root!.nodes).toEqual(opened)
+      const envelope = serializeSelection(tab.store.doc, 'root', { nodes: ['frame'], reroutes: [] })!
+      const pasted = planClipboardPaste(tab.store.doc, 'root', envelope, { x: 1600, y: 800 }, tab.store.allocationActor)!
+      expect((await app.dispatchTo(tab, pasted.invocation)).ok).toBe(true)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: pasted.nodeIds[0]!, open: false })
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
+      expect(tab.store.doc.view.graphs.root!.nodes.bottom!.position).toEqual(opened.bottom!.position)
+      expect(tab.store.undo()).toBe(true)
+      await dispatch('selection.move', { graphId: 'root', nodes: { bottom: { ...opened.bottom!.position! } } })
+      // Returning a deliberately moved node to its displaced position still keeps the user's placement.
+      await dispatch('selection.move', { graphId: 'root', nodes: { right: { x: 1100, y: 300 } } })
+      await dispatch('node.move', { graphId: 'root', positions: { right: { x: 920, y: 300 } } })
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: false })
+      const closed = tab.store.doc.view.graphs.root!.nodes
+      expect(closed.right!.position).toEqual({ x: 920, y: 300 })
+      for (const id of ['fartherRight', 'bottom', 'untouched']) expect(closed[id]).toEqual(initial[id])
+      expect(closed.frame!.position).toEqual(initial.frame!.position)
+      expect(closed.frame!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual({ x: 1100, y: 300 })
+      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(false)
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view.graphs.root!.nodes.right!.position).toEqual(opened.right!.position)
+      expect(tab.store.doc.view.graphs.root!.nodes.frame!.frame?.open).toBe(false)
+    } finally { app.dispose() }
+  })
+
   it.each([false, true])('makes room for Repeat without moving selected nodes and restores all neighbours in one undo (above needs room: %s)', (aboveNeedsRoom) => {
     const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',
