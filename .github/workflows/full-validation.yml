@@ -167,6 +167,8 @@ jobs:
           NODE_OPTIONS: --max-semi-space-size=64
       - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
+      - name: Build UI gallery
+        run: pnpm --filter @dinkster/ui build
       - name: Validate canvas retained-frame equivalence
         run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts --trace=retain-on-failure
       # Host interface changes must not invalidate Chromium's loopback requests.
