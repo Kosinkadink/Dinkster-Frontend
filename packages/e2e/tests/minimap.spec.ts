@@ -18,6 +18,13 @@ test.beforeEach(async ({ page, seedWorkflows }) => {
     document.graphs.g0!.nodes.n1!.type = 'dinkster.image.preview_image'
     return app.openDocument(document, 'Basic')
   })).toEqual([])
+  await expect.poll(() => page.evaluate(() => {
+    const test = window.__dinksterTest!
+    const doc = test.app.activeTab()!.store.doc
+    const nodes = test.renderer!.getScene().nodes
+    return nodes.length > 0 && nodes.length === Object.keys(doc.graphs[doc.root]!.nodes).length &&
+      nodes.every((node) => node.node.type === doc.graphs[doc.root]!.nodes[node.id]?.type)
+  })).toBe(true)
 })
 
 const viewport = (page: Page) => page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
@@ -233,6 +240,7 @@ test('minimap tracks main-canvas panning (viewport rectangle repaints)', async (
   await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
   const a = await paintedPixels(page)
   const snapA = await page.evaluate(() => {
     const c = document.querySelector<HTMLCanvasElement>('[data-testid=minimap]')!
@@ -241,13 +249,11 @@ test('minimap tracks main-canvas panning (viewport rectangle repaints)', async (
   await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: -2000, y: -1500, scale: 2 })
   })
-  await page.waitForTimeout(20)
-  const snapB = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const c = document.querySelector<HTMLCanvasElement>('[data-testid=minimap]')!
     return c.toDataURL()
-  })
+  })).not.toBe(snapA)
   expect(a).toBeGreaterThan(0)
-  expect(snapB).not.toBe(snapA)
 })
 
 test('display toggles persist and minimap can be hidden and restored', async ({ page }) => {
