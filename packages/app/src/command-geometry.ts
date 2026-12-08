@@ -28,8 +28,15 @@ export function importedHelperGeometry(document: WorkflowDocument,
     const ids = new Set([root, ...members.map((node) => node.id)])
     const edges = links.filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to) &&
       ids.has(link.from.node) && ids.has(link.to.node))
+    const distances = [new Map<string, number | undefined>(), new Map<string, number | undefined>()]
+    const visiting = new Set<string>()
     const distance = (id: string, upstream: boolean): number | undefined => {
       if (id === root) return 0
+      const cache = distances[upstream ? 0 : 1]!
+      if (cache.has(id)) return cache.get(id)
+      // An imported external wire can close a cycle through the replacement.
+      if (visiting.has(id)) return undefined
+      visiting.add(id)
       const paths = edges.flatMap((link) => {
         if (!isPortEndpoint(link.from) || !isPortEndpoint(link.to)) return []
         const from = upstream ? link.from.node : link.to.node
@@ -38,7 +45,10 @@ export function importedHelperGeometry(document: WorkflowDocument,
         const next = distance(to, upstream)
         return next === undefined ? [] : [next + 1]
       })
-      return paths.length === 0 ? undefined : Math.max(...paths)
+      visiting.delete(id)
+      const result = paths.length === 0 ? undefined : Math.max(...paths)
+      cache.set(id, result)
+      return result
     }
     const layers = new Map<number, typeof members>()
     for (const node of members) {
