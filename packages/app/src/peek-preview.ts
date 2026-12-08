@@ -157,15 +157,20 @@ export class ImageBatchUnsupportedError extends Error {
   constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
 }
 
-/** Image batches and Points frames are pageable; list length is a separate axis. */
+/**
+ * Image batches ([B,H,W,C]), mask batches ([B,H,W]) and Points frames are
+ * pageable; list length is a separate axis.
+ */
 export function imageBatchCount(descriptor: ValueDescriptor): number | undefined {
   if (descriptor.typeId === 'POINTS') {
     const count = descriptor.meta?.['frameCount']
     return typeof count === 'number' && Number.isSafeInteger(count) && count > 0 ? count : undefined
   }
-  if (!/(?:^|\.)image$/i.test(parseAssetTypeId(descriptor.typeId) ?? descriptor.typeId)) return undefined
+  const kind = /(?:^|\.)(image|mask)$/i.exec(parseAssetTypeId(descriptor.typeId) ?? descriptor.typeId)?.[1]?.toLowerCase()
+  if (kind === undefined) return undefined
   const shape = descriptor.meta?.['shape']
-  if (!Array.isArray(shape) || shape.length !== 4 || ![1, 2, 3, 4].includes(shape[3] as number)) return undefined
+  if (!Array.isArray(shape)) return undefined
+  if (kind === 'image' ? shape.length !== 4 || ![1, 2, 3, 4].includes(shape[3] as number) : shape.length !== 3) return undefined
   return shape.every((n) => typeof n === 'number' && Number.isSafeInteger(n) && n > 0) ? shape[0] as number : undefined
 }
 
