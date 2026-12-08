@@ -181,7 +181,7 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
     expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { reroute: rid } }),
   )
   expect(links).toContainEqual(
-    expect.objectContaining({ from: { reroute: rid }, to: { node: 'n1', port: 'images' } }),
+    expect.objectContaining({ from: { reroute: rid }, to: { node: 'n1', port: 'input' } }),
   )
   // Geometry landed where the user pointed, in the view (not the topology).
   const doc = await activeDoc(page)
@@ -195,7 +195,7 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
   const undone = await rootGraph(page)
   expect(Object.keys(undone.reroutes)).toHaveLength(0)
   expect(Object.values(undone.links)).toEqual([
-    expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'images' } }),
+    expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'input' } }),
   ])
 })
 
