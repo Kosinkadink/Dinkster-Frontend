@@ -56,6 +56,14 @@ test('proves product upload control and hidden workflow picker lifecycle', async
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { records: [], cursor: null } })
   })
+  await page.route('/api/models/settings?project=default', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      settings: { version: 1, downloadLocation: null, locations: [] },
+      locations: [], revision: 'audit-f4-proof', project: 'default', changesAllowed: true,
+      restartRequired: false, pendingRemovals: [],
+    } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f4-proof', jobs: [] } })

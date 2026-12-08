@@ -16,6 +16,14 @@ async function prepare(page: Page): Promise<void> {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { records: [], cursor: null } })
   })
+  await page.route('/api/models/settings?project=default', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      settings: { version: 1, downloadLocation: null, locations: [] },
+      locations: [], revision: 'audit-f7-proof', project: 'default', changesAllowed: true,
+      restartRequired: false, pendingRemovals: [],
+    } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f7-proof', jobs: [] } })
