@@ -6318,11 +6318,11 @@ describe('subgraph wall pin creation and search', () => {
         { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } }] }
     const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'bare-wall', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
-        nodes: { use: { id: 'use', type: '#body', values: {} } } },
+        nodes: { use: { id: 'use', type: '#body', values: {} }, sink: { id: 'sink', type: 'Amount', values: {} } } },
       body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
         nodes: { inner: { id: 'inner', type: 'Amount', values: {} } } },
     }, view: { graphs: {
-      root: { nodes: { use: { position: { x: 300, y: 100 }, frame: { open: true } } } },
+      root: { nodes: { use: { position: { x: 300, y: 100 }, frame: { open: true } }, sink: { position: { x: 20, y: 400 } } } },
       body: { nodes: { inner: { position: { x: 100, y: 80 } } } },
     } } }).document!
     const store = new DocumentStore(document, coreCommandRegistry())
@@ -6346,6 +6346,21 @@ describe('subgraph wall pin creation and search', () => {
       binds: { kind: 'port', node: 'inner', port: direction === 'in' ? 'amount' : 'result' },
     }])
     expect(scene().links.filter((link) => link.boundary)).toHaveLength(1)
+    if (direction === 'out') {
+      const connected = scene()
+      harness.swapScene(connected)
+      const binding = connected.links.find((link) => link.boundary)!
+      const sink = connected.nodes.find((node) => node.id === 'sink')!
+      const inputY = sink.y + sink.layout.pins.find((pin) => pin.direction === 'in')!.y
+      harness.fire('pointerdown', binding.x2, binding.y2)
+      harness.fire('pointermove', binding.x2 - 16, binding.y2)
+      harness.fire('pointermove', sink.x, inputY)
+      harness.fire('pointerup', sink.x, inputY)
+      expect(Object.values(store.doc.graphs.root!.links)).toMatchObject([
+        { from: { node: 'use', port: 'result' }, to: { node: 'sink', port: 'amount' } },
+      ])
+      expect(store.undo()).toBe(true)
+    }
     expect(store.undo()).toBe(true)
     expect(store.doc.graphs.body!.boundary).toBeUndefined()
   })

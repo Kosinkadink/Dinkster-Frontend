@@ -1718,6 +1718,8 @@ type Gesture =
       readonly frameBoundary?: { readonly frameId: string; readonly side: 'inputs' | 'outputs'; readonly item: string }
       /** A zero-width wall shares one socket; the first drag chooses its inside or outside face. */
       readonly framePinPress?: { readonly hit: Extract<Hit, { kind: 'pin' }>; readonly shift: boolean; readonly alt: boolean }
+      /** An inward start may still cross the frame to an input on its containing graph. */
+      readonly outsideOutput?: Extract<Gesture, { kind: 'link' }>
       /**
        * Shift-grab of an inputs-side boundary item's whole binding fan-out
        * (the boundary mirror of an output pin's moveSource): the cursor
@@ -4688,7 +4690,10 @@ export class InteractionController {
       const inward = w.x > hit.node.x && w.x < hit.node.x + hit.node.layout.width &&
         w.y > hit.node.y + hit.node.layout.headerHeight && w.y < hit.node.y + hit.node.layout.height
       const face = inward ? { ...hit, innerFace: true, direction: hit.direction === 'in' ? 'out' as const : 'in' as const } : hit
-      this.gesture = this.beginLinkGesture(this.renderer.getScene(), face, shift, alt) ?? { kind: 'idle' }
+      const link = this.beginLinkGesture(this.renderer.getScene(), face, shift, alt)
+      this.gesture = inward && hit.direction === 'out' && !shift && !alt && link?.kind === 'link'
+        ? { ...link, outsideOutput: g }
+        : link ?? { kind: 'idle' }
       this.processPointerMove(e)
       return
     }
@@ -4820,49 +4825,50 @@ export class InteractionController {
           widgetTaps: this.widgetTapHits(scene, g.dropTargets),
           pinRevealed: this.pinRevealed(scene, g.dropTargets),
         })), g)
+        const wire = this.outputFaceAt(g, hit)
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }
         else if (hit.kind === 'pin' || hit.kind === 'widgetTap') this.showFoldedLine(hit)
         else this.hoveredLine = undefined
         const explicitPin = hit.kind === 'pin' &&
-          (hit.direction === g.seeking || hit.innerFace && hit.pin.direction === 'in' && g.fromPort !== undefined) &&
-          g.dropTargets.has(dropTargetKey(hit.node.id, hit.portId, hit.direction))
+          (hit.direction === wire.seeking || hit.innerFace && hit.pin.direction === 'in' && wire.fromPort !== undefined) &&
+          wire.dropTargets.has(dropTargetKey(hit.node.id, hit.portId, hit.direction))
           ? hit
-          : hit.kind === 'widgetTap' && g.seeking === 'out' &&
-            g.dropTargets.has(dropTargetKey(hit.node.id, hit.pin.portId, 'out', true))
+          : hit.kind === 'widgetTap' && wire.seeking === 'out' &&
+            wire.dropTargets.has(dropTargetKey(hit.node.id, hit.pin.portId, 'out', true))
             ? hit
             : undefined
         const rawBodyNode = explicitPin ? undefined : this.nodeOfBodyHit(hit)
         const hitRow = rawBodyNode !== undefined && hit.kind === 'widget' && hit.row.kept === undefined ? hit.row : undefined
-        const bodyNode = rawBodyNode && this.bodyDropEligible(g, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
+        const bodyNode = rawBodyNode && this.bodyDropEligible(wire, scene, rawBodyNode, w, hitRow) ? rawBodyNode : undefined
         const boundaryBody = explicitPin ? undefined : this.boundaryOfBodyHit(hit)
-        const boundaryCandidate = boundaryBody ? this.boundaryBodyDropCandidate(g, scene, boundaryBody) : undefined
+        const boundaryCandidate = boundaryBody ? this.boundaryBodyDropCandidate(wire, scene, boundaryBody) : undefined
         const fieldRow = bodyNode === undefined ? undefined : hitRow
-        const closedBox = explicitPin ? undefined : this.closedBoxDropCandidate(g, scene, hit)
-        const nodeCandidate = explicitPin ?? closedBox ?? (bodyNode ? this.bodyDropCandidate(g, scene, bodyNode, fieldRow) : undefined)
+        const closedBox = explicitPin ? undefined : this.closedBoxDropCandidate(wire, scene, hit)
+        const nodeCandidate = explicitPin ?? closedBox ?? (bodyNode ? this.bodyDropCandidate(wire, scene, bodyNode, fieldRow) : undefined)
         const candidate = nodeCandidate ?? boundaryCandidate
         const dropRow = nodeCandidate && !explicitPin && landsOnRow(nodeCandidate, fieldRow) ? fieldRow : undefined
         this.canvas.style.cursor = fieldRow !== undefined && candidate === undefined ? 'not-allowed' : ''
         if (!bodyNode) {
-          g.bodyCandidateNode = undefined
-          g.bodyCandidateRow = undefined
-          g.bodyCandidate = undefined
+          wire.bodyCandidateNode = undefined
+          wire.bodyCandidateRow = undefined
+          wire.bodyCandidate = undefined
         }
         const end = candidate ?? w
         const ghost: GhostLink =
-          g.seeking === 'in'
+          wire.seeking === 'in'
             ? {
-                x1: g.anchor.x, y1: g.anchor.y, x2: end.x, y2: end.y,
-                ...(g.anchorTypeName ? { typeName: g.anchorTypeName } : {}),
+                x1: wire.anchor.x, y1: wire.anchor.y, x2: end.x, y2: end.y,
+                ...(wire.anchorTypeName ? { typeName: wire.anchorTypeName } : {}),
               }
             : {
-                x1: end.x, y1: end.y, x2: g.anchor.x, y2: g.anchor.y,
-                ...(g.anchorTypeName ? { typeName: g.anchorTypeName } : {}),
+                x1: end.x, y1: end.y, x2: wire.anchor.x, y2: wire.anchor.y,
+                ...(wire.anchorTypeName ? { typeName: wire.anchorTypeName } : {}),
               }
         this.pushOverlay({
           ghostLink: ghost,
           dropTargets: nodeCandidate
             ? new Set([dropTargetKey(nodeCandidate.node.id, nodeCandidate.pin.portId, nodeCandidate.pin.direction, nodeCandidate.pin.widgetTap === true)])
-            : boundaryCandidate ? new Set([boundaryTargetKey(boundaryCandidate.bnode.side, boundaryCandidate.item)]) : g.dropTargets,
+            : boundaryCandidate ? new Set([boundaryTargetKey(boundaryCandidate.bnode.side, boundaryCandidate.item)]) : wire.dropTargets,
           // The field under the pointer shows that it takes the wire; any
           // other body drop outlines the node whose ranked slot it takes.
           ...(bodyNode && dropRow ? { dropRow: { nodeId: bodyNode.id, valueKey: dropRow.valueKey } } : {}),
@@ -4872,7 +4878,7 @@ export class InteractionController {
           ...(closedBox && hit.kind === 'section'
             ? { hoveredBox: { nodeId: hit.node.id, boxId: hit.row.sectionId, target: closedBox.pin.label ?? closedBox.portId } }
             : {}),
-          ...(g.hideLinkIds !== undefined ? { hiddenLinkIds: g.hideLinkIds } : {}),
+          ...(wire.hideLinkIds !== undefined ? { hiddenLinkIds: wire.hideLinkIds } : {}),
         })
         return
       }
@@ -5545,6 +5551,15 @@ export class InteractionController {
     }
   }
 
+  private outputFaceAt(g: Extract<Gesture, { kind: 'link' }>, hit: Hit): Extract<Gesture, { kind: 'link' }> {
+    const outside = g.outsideOutput
+    const frame = outside?.framePinPress?.hit.node
+    if (!outside || !frame || hit.kind !== 'pin' || hit.direction !== 'in' ||
+        hit.node.id === frame.id || hit.node.source?.frameId !== frame.source?.frameId) return g
+    outside.moved = g.moved
+    return outside
+  }
+
   private frameBindingHit(scene: Scene, hit: Hit, g: Extract<Gesture, { kind: 'link' }>): Hit {
     if (hit.kind !== 'pin' || hit.node.frame === undefined || hit.pin.innerX !== undefined || hit.node.regionKind === 'repeat') return hit
     const fixed = g.intoPort ?? g.fromPort ?? g.fromTap
@@ -5604,6 +5619,7 @@ export class InteractionController {
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
     })), g)
+    g = this.outputFaceAt(g, rawHit)
     if (g.boundarySource?.choice === true) {
       if (rawHit.kind === 'widget' && rawHit.bnode === undefined && rawHit.row.selector !== undefined &&
           (rawHit.node.source === undefined || rawHit.node.source.graphId === scene.graphId)) {
