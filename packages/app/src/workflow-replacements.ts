@@ -18,6 +18,7 @@ export interface WorkflowReplacements {
     readonly nodeId: string
     readonly terminalType: string
     readonly plans: readonly NodeReplacePlan[]
+    readonly warnings: readonly string[]
   }[]
   readonly invocation: CommandInvocation | undefined
   readonly diagnostics: readonly Diagnostic[]
@@ -50,7 +51,9 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
       ? (invocation.params as unknown as { invocations: CommandInvocation[] }).invocations : [invocation]))
     for (const { graphId, nodeId, terminalType, hops } of scanned) {
       pending.delete(JSON.stringify([graphId, nodeId]))
-      items.push({ graphId, nodeId, terminalType, plans: hops.map(({ plan }) => plan) })
+      items.push({ graphId, nodeId, terminalType, plans: hops.map(({ plan }) => plan),
+        warnings: hops.flatMap(({ diagnostics }) => diagnostics
+          .filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message)) })
     }
     if (pending.size === 0) break
     const tx = createTransactionBuilder(document)

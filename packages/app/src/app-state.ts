@@ -6959,7 +6959,7 @@ export class AppState {
           const source = graph.nodes[item.nodeId]!
           const schema = registry.resolve(source.type)
           const elaborated = schema === undefined ? undefined : elaborateInterface(schema, source, buildGraphConnectivity(graph)(source.id))
-          const details = new Set<string>()
+          const details = new Set(item.warnings)
           const sinkPorts = new Map<string, string>()
           const wire = (side: 'input' | 'output', port: string, tap = false) => {
             const row = elaborated === undefined ? undefined : (side === 'input' || tap ? elabInputsOf(elaborated) : elabOutputsOf(elaborated))
