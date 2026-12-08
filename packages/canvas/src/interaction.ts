@@ -1249,8 +1249,8 @@ export interface MaterializeStep {
  * to finish the connection after the user picks a node from the palette.
  * `seeking` names what the dragged end was looking for ('in' = the fixed
  * end is a source of `anchorType`; 'out' = the fixed end is an input).
- * Exactly one of fixedFrom/fixedInto is present, as a structural link
- * endpoint ready for link.connect params; fixedMaterialize (when present)
+ * The fixed end is fixedFrom/fixedInto, ready for link.connect, or an
+ * entered panel's boundarySource; fixedMaterialize (when present)
  * must ride the SAME batch as the connect (hazard N3: the fixed end is a
  * synthetic ghost/min-fill pin).
  */
@@ -1274,6 +1274,7 @@ export interface LinkDropContext {
   /** Destination end of the eventual link (present when seeking 'out'). */
   readonly fixedInto?: JsonObject
   readonly fixedMaterialize?: MaterializeStep
+  readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item: string }
 }
 
 /** A frame's bar and wall belong to its containing surface, not its body. */
@@ -3567,23 +3568,6 @@ export class InteractionController {
       }
     }
     const seeking = side === 'inputs' ? 'in' : 'out'
-    // The outputs-side item's current source anchors a space-drop unbind.
-    let boundaryPrev: BoundaryEndpointJson | undefined
-    if (side === 'outputs' && item !== undefined) {
-      const bound = scene.links.find((l) => l.id === `boundary:outputs:${item}`)
-      if (bound) {
-        if (bound.from.kind === 'port') {
-          boundaryPrev = {
-            node: bound.from.node,
-            port: bound.from.port,
-          }
-        } else if (bound.from.kind === 'widgetTap') {
-          boundaryPrev = { node: bound.from.node, tap: bound.from.input }
-        } else if (bound.from.kind === 'reroute') {
-          boundaryPrev = this.rerouteOutputEndpoint(scene, bound.from.reroute)
-        }
-      }
-    }
     return {
       kind: 'link',
       anchor: { x: hit.x, y: hit.y },
@@ -3591,7 +3575,6 @@ export class InteractionController {
       anchorType: hit.type,
       ...(canonicalTypeIdOf(hit.type) !== undefined ? { anchorTypeName: canonicalTypeIdOf(hit.type)! } : {}),
       boundarySource: { side, ...(item !== undefined ? { item } : {}) },
-      ...(boundaryPrev !== undefined ? { boundaryPrev } : {}),
       dropTargets: this.innerPinTargets(scene, hit.type, seeking, true, true),
       moved: false,
     }
@@ -6125,18 +6108,9 @@ export class InteractionController {
         }
         const specialize = bs.side === 'inputs' ? this.specializeBoundaryInput(scene, bs.item, end) : []
         dispatch(composeBatch(graphId, [dropMaterialize], [...removeDrivers, ...specialize, op]))
-      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty' &&
-          bs.side === 'outputs' && bs.item !== undefined && g.boundaryPrev !== undefined) {
-        dispatch(
-          composeBatch(graphId, [], [
-            {
-              command: 'boundary.unbind',
-              params: { graphId, side: 'outputs', itemId: bs.item, ...endParams(g.boundaryPrev), keepItem: true },
-            } as CommandInvocation,
-          ]),
-        )
+        return
       }
-      return
+      if (!g.moved || hit.kind !== 'empty' || bs.item === undefined) return
     }
 
     // A fresh port drag dropped ON a boundary pseudo-node pin: expose the
@@ -6428,12 +6402,15 @@ export class InteractionController {
         g.moved &&
         empty &&
         !g.preserveInputDriver &&
-        (g.seeking === 'in' ? fixedFrom : fixedInto) !== undefined
+        ((g.seeking === 'in' ? fixedFrom : fixedInto) !== undefined || g.boundarySource?.item !== undefined)
       ) {
         this.host.onLinkDropOnEmpty?.(
           {
             seeking: g.seeking,
             anchorType: g.anchorType,
+            ...(g.boundarySource?.item === undefined ? {} : { boundarySource: {
+              side: g.boundarySource.side, item: g.boundarySource.item,
+            } }),
             ...(destination === undefined ? {} : { destination }),
             ...(g.anchorTypeName !== undefined ? { anchorTypeName: g.anchorTypeName } : {}),
             anchorX: g.anchor.x,
