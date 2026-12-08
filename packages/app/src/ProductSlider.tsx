@@ -9,6 +9,8 @@ export function ProductSlider(props: {
   readonly ariaLabelledBy?: string
   readonly class?: string
   readonly disabled?: boolean
+  /** Home and End can select a boundary even when its value is unchanged. */
+  readonly repeatBoundaryInput?: boolean
   readonly onInput: (value: number) => void
   readonly onCommit?: (value: number) => void
 }) {
@@ -29,10 +31,10 @@ export function ProductSlider(props: {
     () => [props.value, props.min, props.max] as const,
     ([next]) => setValue(Math.min(props.max, Math.max(props.min, next))),
   ))
-  const update = (candidate: number): number | undefined => {
+  const update = (candidate: number, repeat = false): number | undefined => {
     if (props.disabled === true) return undefined
     const next = normalize(candidate)
-    if (next === value()) return undefined
+    if (next === value() && !repeat) return undefined
     setValue(next)
     props.onInput(next)
     return next
@@ -61,11 +63,11 @@ export function ProductSlider(props: {
       if (next !== undefined) props.onCommit?.(next)
     } else if (event.key === 'Home') {
       event.preventDefault()
-      const next = update(props.min)
+      const next = update(props.min, props.repeatBoundaryInput)
       if (next !== undefined) props.onCommit?.(next)
     } else if (event.key === 'End') {
       event.preventDefault()
-      const next = update(props.max)
+      const next = update(props.max, props.repeatBoundaryInput)
       if (next !== undefined) props.onCommit?.(next)
     }
   }
