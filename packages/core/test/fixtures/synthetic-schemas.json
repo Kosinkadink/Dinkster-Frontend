@@ -152,28 +152,28 @@
       }
     ]
   },
-  "dinkster.image.preview_image": {
-    "type": "dinkster.image.preview_image",
-    "displayName": "Preview Image",
-    "category": "image",
+  "dinkster.utilities.preview": {
+    "type": "dinkster.utilities.preview",
+    "displayName": "Preview",
+    "category": "utilities",
     "source": "v3",
     "isOutputNode": true,
     "body": [
       {
         "kind": "input",
-        "id": "images",
+        "id": "input",
         "type": {
-          "kind": "concrete",
-          "name": "IMAGE"
+          "kind": "variable",
+          "templateId": "shown"
         },
         "optional": false
       },
       {
         "kind": "output",
-        "id": "images",
+        "id": "output",
         "type": {
-          "kind": "concrete",
-          "name": "IMAGE"
+          "kind": "variable",
+          "templateId": "shown"
         },
         "preview": true
       }

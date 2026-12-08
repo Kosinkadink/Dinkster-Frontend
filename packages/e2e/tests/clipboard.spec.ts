@@ -17,11 +17,11 @@ async function openFixture(page: Page): Promise<void> {
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'clipboard-e2e', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
         n0: { id: 'n0', type: 'dinkster.image.empty_image', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
-        n1: { id: 'n1', type: 'dinkster.image.preview_image', values: {} },
+        n1: { id: 'n1', type: 'dinkster.utilities.preview', values: {} },
         text: { id: 'text', type: 'ClipboardText', values: { text: 'unchanged' } },
       }, links: {
         l0: { id: 'l0', from: { node: 'n0', port: 'IMAGE' }, to: { reroute: 'r0' } },
-        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'images' } },
+        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'input' } },
       }, nets: {}, reroutes: { r0: { id: 'r0' } }, nextOrdinal: 10 } },
       view: { graphs: { g0: { nodes: {
         n0: { position: { x: 100, y: 100 } }, n1: { position: { x: 500, y: 100 } },
@@ -549,7 +549,7 @@ test('connected paste restores incoming node links only and undoes in one step',
     const tab = window.__dinksterTest!.app.activeTab()!
     tab.store.dispatch({ command: 'link.disconnect', params: { graphId: 'g0', linkId: 'l1' } })
     tab.store.dispatch({ command: 'link.connect', params: {
-      graphId: 'g0', from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'images' },
+      graphId: 'g0', from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'input' },
     } })
     window.__dinksterTest!.controller!.setSelection(['n1'])
   })

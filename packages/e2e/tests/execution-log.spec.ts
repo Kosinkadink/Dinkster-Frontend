@@ -49,8 +49,11 @@ async function seedRun(page: Page, workflowName = 'Execution log proof'): Promis
         ],
       },
       {
-        type: 'dinkster.image.preview_image', displayName: 'Preview Image', category: 'e2e', source: 'e2e', isOutputNode: true,
-        body: [{ kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+        type: 'dinkster.utilities.preview', displayName: 'Preview', category: 'e2e', source: 'e2e', isOutputNode: true,
+        body: [
+          { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'shown' }, optional: false },
+          { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'shown' } },
+        ],
       },
     ])
     const diagnostics = (await bridge.app.openDocument(

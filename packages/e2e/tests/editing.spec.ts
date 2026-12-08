@@ -215,11 +215,11 @@ test('marquee-selected node and reroute move together and undo atomically', asyn
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'heterogeneous-move', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
-        n0: { id: 'n0', type: 'EmptyImage', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
-        n1: { id: 'n1', type: 'PreviewImage', values: {} },
+        n0: { id: 'n0', type: 'dinkster.image.empty_image', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
+        n1: { id: 'n1', type: 'dinkster.utilities.preview', values: {} },
       }, links: {
         l0: { id: 'l0', from: { node: 'n0', port: 'IMAGE' }, to: { reroute: 'r0' } },
-        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'images' } },
+        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'input' } },
       }, nets: {}, reroutes: { r0: { id: 'r0' } }, nextOrdinal: 5 } },
       view: { graphs: { g0: {
         nodes: { n0: { position: { x: 200, y: 200 } }, n1: { position: { x: 800, y: 200 } } },
