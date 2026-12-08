@@ -358,12 +358,11 @@ test('growing members preserve wires and undo, and refusals use one readable toa
       const app = window.__dinksterTest!.app
       const registry = app.backendForTab(app.activeTab()!).keptRegistry.get()!
       const schema = registry.resolve('MemberSwitch')!
-      const updated = {
-        ...schema,
-        body: schema.body.map((item) =>
-          item.kind === 'group' ? { ...item, reorderable: false } : item,
-        ),
-      }
+      const updated = structuredClone(schema)
+      Reflect.deleteProperty(
+        updated.body.find((item) => item.kind === 'group')!,
+        'reorderable',
+      )
       const resolve = registry.resolve
       // Replace immutable schemas without redrawing the stale handles under test.
       Object.assign(registry, {
