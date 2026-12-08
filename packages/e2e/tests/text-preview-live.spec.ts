@@ -24,7 +24,7 @@ test('completed text previews preserve exact strings after running and reloading
   const catalog = await request.get(`${backend}/api/nodes`)
   expect(catalog.ok()).toBe(true)
   requireBackendNodes((await catalog.json()).nodes, [
-    'dinkster.utilities.primitive_float', 'dinkster.utilities.primitive_string', 'dinkster.utilities.preview_any',
+    'dinkster.utilities.primitive_float', 'dinkster.utilities.primitive_string', 'dinkster.utilities.preview',
   ], testInfo)
   const expected = {
     decimal: '0.5019607843137255',
@@ -34,7 +34,7 @@ test('completed text previews preserve exact strings after running and reloading
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await expect.poll(() => page.evaluate(() =>
-    window.__dinksterTest!.app.backends.get()[0]?.registry.get()?.schemas.has('dinkster.utilities.preview_any'),
+    window.__dinksterTest!.app.backends.get()[0]?.registry.get()?.schemas.has('dinkster.utilities.preview'),
   )).toBe(true)
   await page.evaluate(async (expected) => {
     const app = window.__dinksterTest!.app
@@ -48,10 +48,10 @@ test('completed text previews preserve exact strings after running and reloading
             id: `${id}Input`, type: `dinkster.utilities.primitive_${id === 'decimal' ? 'float' : 'string'}`,
             values: { value: id === 'decimal' ? 0.5019607843137255 : expected[id as keyof typeof expected] },
           }],
-          [id, { id, type: 'dinkster.utilities.preview_any', values: {} }],
+          [id, { id, type: 'dinkster.utilities.preview', values: {} }],
         ])),
         links: Object.fromEntries(ids.map((id) => [`${id}Link`, {
-          id: `${id}Link`, from: { node: `${id}Input`, port: id === 'decimal' ? 'FLOAT' : 'STRING' }, to: { node: id, port: 'source' },
+          id: `${id}Link`, from: { node: `${id}Input`, port: id === 'decimal' ? 'FLOAT' : 'STRING' }, to: { node: id, port: 'input' },
         }])),
         nets: {}, reroutes: {}, nextOrdinal: 7,
       } },
@@ -66,10 +66,15 @@ test('completed text previews preserve exact strings after running and reloading
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 0.9 })
   }, expected)
   await expect(page.getByTestId('queue-button')).toBeEnabled()
-  await expect.poll(() => page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer!
-    return ['decimal', 'numeric', 'json'].map((id) => renderer.getNodeOutputTexts()[id]?.text ?? null)
-  })).toEqual([null, expected.numeric, expected.json])
+  const drawn = () => page.evaluate(() => {
+    const previews = window.__dinksterTest!.renderer!.getNodePreviews()
+    return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => {
+      const value = previews[id]?.value
+      const text = value?.kind === 'text' ? value.text : value?.kind === 'lines' ? value.lines.join('\n') : null
+      return [id, { text, state: previews[id]?.state ?? null }]
+    }))
+  })
+  await expect.poll(drawn).toEqual(Object.fromEntries(Object.entries(expected).map(([id, text]) => [id, { text, state: 'estimate' }])))
   await page.screenshot({ path: testInfo.outputPath('before-run-text-previews.png') })
   let releaseJobReads!: () => void
   const jobReads = new Promise<void>((resolve) => { releaseJobReads = resolve })
@@ -87,17 +92,11 @@ test('completed text previews preserve exact strings after running and reloading
   const recorded = await page.evaluate(() => {
     const run = [...window.__dinksterTest!.app.store.executions.get().values()]
       .find((run) => run.status === 'completed') as unknown as ExecutionState
-    return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, run.nodes[id]?.outputs?.STRING?.value]))
+    return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, run.nodes[id]?.outputs?.output?.value]))
   })
-  expect(recorded).toEqual(expected)
-  const rendered = () => page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer!
-    return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => [id, {
-      text: renderer.getNodeOutputTexts()[id]?.text,
-      previewStatus: renderer.getNodePreviews()[id]?.status ?? null,
-    }]))
-  })
-  const expectedRendered = Object.fromEntries(Object.entries(expected).map(([id, text]) => [id, { text, previewStatus: null }]))
+  expect(recorded).toEqual({ ...expected, decimal: 0.5019607843137255 })
+  const rendered = drawn
+  const expectedRendered = Object.fromEntries(Object.entries(expected).map(([id, text]) => [id, { text, state: null }]))
   await expect.poll(rendered).toEqual(expectedRendered)
   await page.screenshot({ path: testInfo.outputPath('completed-text-previews.png') })
   await page.reload()

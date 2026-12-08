@@ -27,9 +27,12 @@ import {
   type NodeSchema,
   type WorkflowDocument,
 } from '@dinkster/core'
-import { DinksterConnection } from '../src/index.js'
+import { DinksterConnection, type ValueDescriptor } from '../src/index.js'
 
 const LIVE_URL = process.env['DINKSTER_BOUNDARY_LIVE_URL']
+/** A previewed list's values, nested as the list is. */
+const valuesOf = (descriptor: ValueDescriptor): unknown =>
+  descriptor.elements === undefined ? descriptor.value : descriptor.elements.map(valuesOf)
 const types: Record<string, string> = {
   'Boundary sample': 'boundary-sample.sample',
   ImageSource: 'boundary-sample.image',
@@ -65,16 +68,16 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         nativeStart: { id: 'nativeStart', type: 'dinkster.utilities.start_loop', values: { 'mode.num_iterations': 2 }, dynamic: { mode: { selected: 'simple' } } },
         nativePair: { id: 'nativePair', type: 'dinkster.utilities.make_list', values: {}, dynamic: { items: { members: ['0', '1'], seq: 2 } } },
         nativeEnd: { id: 'nativeEnd', type: 'dinkster.utilities.end_loop', values: { accumulate } },
-        nativePreview: { id: 'nativePreview', type: 'dinkster.utilities.preview_any', values: {} },
-        importedPreview: { id: 'importedPreview', type: 'dinkster.utilities.preview_any', values: {} },
+        nativePreview: { id: 'nativePreview', type: 'dinkster.utilities.preview', values: {} },
+        importedPreview: { id: 'importedPreview', type: 'dinkster.utilities.preview', values: {} },
       })
       const links = current.graphs.g0!.links as Record<string, unknown>
-      links.importedDisplay = { id: 'importedDisplay', from: current.graphs.g0!.links.l4!.from, to: { node: 'importedPreview', port: 'source' } }
+      links.importedDisplay = { id: 'importedDisplay', from: current.graphs.g0!.links.l4!.from, to: { node: 'importedPreview', port: 'input' } }
       for (const [id, node, port, target, input] of [
         ['nativeFirst', 'n1', 'seed', 'nativePair', 'items.0'],
         ['nativeSecond', 'nativeStart', 'iteration_index', 'nativePair', 'items.1'],
         ['nativeResult', 'nativePair', 'list', 'nativeEnd', 'output_value'],
-        ['nativeDisplay', 'nativeEnd', 'outputs', 'nativePreview', 'source'],
+        ['nativeDisplay', 'nativeEnd', 'outputs', 'nativePreview', 'input'],
       ]) links[id!] = { id, from: { node, port }, to: { node: target, port: input } }
       const compiled = compile({ document: current, revision: 1, resolve: registry.resolve,
         scope: { kind: 'full' }, connection: registry.connection, schemaHash: registry.hash, graphFeatures: registry.graphFeatures ?? [] })
@@ -91,10 +94,10 @@ describe.skipIf(!LIVE_URL)('live Boundary sample execution', () => {
         if (job?.state === 'completed') {
           const scalar = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'n6', outputId: 'STRING' })
           expect(scalar.available && scalar.descriptor.value).toBe(listOutput ? '17' : accumulate ? '0' : '1')
-          const collected = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'importedPreview', outputId: 'STRING' })
-          expect(collected.available && JSON.parse(String(collected.descriptor.value))).toEqual(listOutput ? accumulate ? [17, 0, 17, 1] : [17, 1] : accumulate ? [0, 1] : [1])
-          const nested = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'nativePreview', outputId: 'STRING' })
-          expect(nested.available && JSON.parse(String(nested.descriptor.value))).toEqual(accumulate ? [[17, 0], [17, 1]] : [[17, 1]])
+          const collected = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'importedPreview', outputId: 'output' })
+          expect(collected.available && valuesOf(collected.descriptor)).toEqual(listOutput ? accumulate ? [17, 0, 17, 1] : [17, 1] : accumulate ? [0, 1] : [1])
+          const nested = await connection.values().peek({ jobId: submitted.execution.prompt, nodeId: 'nativePreview', outputId: 'output' })
+          expect(nested.available && valuesOf(nested.descriptor)).toEqual(accumulate ? [[17, 0], [17, 1]] : [[17, 1]])
           completed = true
           break
         }

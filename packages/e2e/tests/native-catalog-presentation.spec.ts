@@ -52,7 +52,7 @@ test('native palette exposes canonical accessible identity', async ({ page }) =>
     'dinkster-utilities - utilities - dinkster.utilities.preview',
   )
   await expect(native).toHaveRole('option')
-  await expect(native).toHaveAccessibleName(/^Preview, /)
+  await expect(native).toHaveAccessibleName(/^Preview /)
   await page.getByTestId('palette-search').press('ArrowDown')
   const activeId = await page.getByTestId('palette-search').getAttribute('aria-activedescendant')
   expect(activeId).not.toBeNull()
