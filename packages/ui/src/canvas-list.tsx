@@ -525,3 +525,30 @@ export function CanvasListSideLink(props: {
     </button>
   )
 }
+
+/**
+ * The items of a list under its picture, each at its own shape, to jump to
+ * one. The item shown is marked; a new inner list starts after a wider gap.
+ */
+export function CanvasItemStrip(props: {
+  label: string
+  items: readonly { readonly src?: string | undefined; readonly groupStart?: boolean | undefined }[]
+  index: number
+  itemLabel: (index: number) => string
+  onPick: (index: number) => void
+}) {
+  let strip!: HTMLDivElement
+  createEffect(() => {
+    const current = strip.children[props.index] as HTMLElement | undefined
+    current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  })
+  return <div ref={strip} class="dinkster-item-strip" role="group" aria-label={props.label}>
+    <For each={props.items}>{(item, index) =>
+      <button type="button" class="dinkster-item-strip-item" aria-label={props.itemLabel(index())}
+        aria-current={index() === props.index ? 'true' : undefined} data-group-start={item.groupStart ? 'true' : undefined}
+        onClick={() => props.onPick(index())}>
+        <Show when={item.src} fallback={<span class="dinkster-item-strip-pending" />}>{(src) => <img src={src()} alt="" draggable={false} />}</Show>
+      </button>
+    }</For>
+  </div>
+}

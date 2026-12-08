@@ -2582,7 +2582,7 @@ function decodeApplies(raw: unknown, subject: string): Readonly<Record<string, r
   return Object.fromEntries(applies)
 }
 
-const OUTPUT_REPRESENTS_FIELDS: ReadonlySet<string> = new Set(['input', 'rendition', 'applies'])
+const OUTPUT_REPRESENTS_FIELDS: ReadonlySet<string> = new Set(['input', 'rendition', 'applies', 'when'])
 
 function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
   if (raw === undefined) return undefined
@@ -2599,7 +2599,8 @@ function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
     throw new Error('output.represents.rendition must be a non-empty string')
   }
   const applies = represents['applies'] === undefined ? undefined : decodeApplies(represents['applies'], 'output.represents.applies')
-  return { input, rendition, ...(applies === undefined ? {} : { applies }) }
+  const when = represents['when'] === undefined ? undefined : wireFormula(represents['when'], 'output.represents.when')
+  return { input, rendition, ...(applies === undefined ? {} : { applies }), ...(when === undefined ? {} : { when }) }
 }
 
 function decodeOutputListCount(raw: unknown): OutputSpec['listCount'] {
