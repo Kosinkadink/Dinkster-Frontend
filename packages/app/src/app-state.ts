@@ -8135,6 +8135,7 @@ export class AppState {
       return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
         locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path,
+        diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
         checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply',
         checkItems: activeRegistry !== undefined && itemPolicy === 'apply' }
@@ -10870,7 +10871,7 @@ export class AppState {
           const snapshot = this.importGeometryWorker.snapshot(key, input, '', read)
           const scene = snapshot.pending ? undefined : snapshot.result?.[0]?.scene
           if (hasHelpers && scene !== undefined) importedDocument = importedHelperGeometry(importedDocument, result.helperGroups!,
-            CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document?.createElement('canvas'), defaultTokens, {}, snapshot.result?.[0]?.outputTexts))
+            CanvasRenderer.sceneWithBodyRegions(scene, canvas ??= globalThis.document?.createElement('canvas'), defaultTokens, {}, snapshot.result?.[0]?.outputTexts), measures.widgetMeasure, result.diagnostics)
           if (needsBoundary) importedDocument = initializeBoundaryViews(importedDocument, scene === undefined ? boundaryPositionsFor : () =>
             Object.fromEntries(scene.boundaryNodes.map((node) => [node.side, { position: { x: node.x, y: node.y }, width: node.layout.width }])) as ReturnType<typeof boundaryPositionsFor>, [graphId]).doc
           await new Promise<void>((resolve) => setTimeout(resolve, 0))

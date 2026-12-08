@@ -254,6 +254,11 @@ describe('authored workflows on a native backend', () => {
         type: { kind: 'concrete', name: index === 0 ? 'MASK' : 'INT' } })),
     }
     app.registerSchemas([tall, {
+      ...tall, type: 'ImportedWarning', body: [
+        { kind: 'input', id: 'value', optional: true, type: { kind: 'concrete', name: 'INT' },
+          widget: { widgetType: 'INT', options: {} } },
+      ],
+    }, {
       ...tall, type: 'Intermediate', body: [], replacements: [{ from: 'ChainedRecipe', cases: [{
         to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
       }] }],
@@ -277,6 +282,7 @@ describe('authored workflows on a native backend', () => {
       { id: 2, type: 'EmptyImage', pos: [20, 800] },
       { id: 3, type: 'TallHelper', pos: [obstacles ? -300 : 1500, 125] },
       { id: 4, type: 'TallHelper', pos: [obstacles ? 350 : 1500, 800] },
+      { id: 5, type: 'ImportedWarning', pos: [obstacles ? -300 : 1500, 700], widgets_values: [] },
     ], links: [] }, 'Tall helpers')).toEqual([])
     const document = app.activeTab()!.store.doc
     const positions = document.view.graphs.g0!.nodes
@@ -301,6 +307,10 @@ describe('authored workflows on a native backend', () => {
     } else {
       expect(first.x + first.layout.width).toBeLessThanOrEqual(primary.x - 30)
       expect(next.x).toBeGreaterThanOrEqual(primary.x + primary.layout.width + 30)
+      if (obstacles) {
+        const neighbor = scene.nodes.find((node) => node.id === 'n5')!
+        expect(first.y - neighbor.y - neighbor.layout.height).toBeGreaterThanOrEqual(50)
+      }
     }
     if (!obstacles) {
       expect(first.y).toBe(125)

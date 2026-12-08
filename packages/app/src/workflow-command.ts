@@ -3,7 +3,7 @@ import { lookupArgsJson } from '@dinkster/client'
 import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
   occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
-  type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type DocumentCommandEvaluator,
+  type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type Diagnostic, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
@@ -21,6 +21,7 @@ export interface WorkflowCommandInput {
   readonly seedControllerEnabled: boolean
   readonly graphId: string
   readonly path: readonly string[]
+  readonly diagnostics?: readonly Diagnostic[]
   readonly analyzeEdit?: boolean
   readonly completeEdit?: boolean
   readonly keptNumberCauses?: ReadonlyMap<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>
@@ -91,7 +92,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       let placed = result.doc
       for (const [graphId, groups] of helpers) {
         const nodes = new Set(groups.flatMap((group) => group.nodes))
-        const next = importedHelperGeometry(placed, groups, buildScene(sceneInput(placed, graphId)))
+        const next = importedHelperGeometry(placed, groups, buildScene(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics)
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []

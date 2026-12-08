@@ -1,9 +1,10 @@
-import { boundaryPositions, buildScene, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput, type Scene } from '@dinkster/canvas'
-import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Helpers follow their internal wires, with clearance around rendered bodies. */
 export function importedHelperGeometry(document: WorkflowDocument,
-  groups: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[], scene: Scene): WorkflowDocument {
+  groups: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[], scene: Scene,
+  widgetMeasure?: WidgetMeasure, diagnostics: readonly Diagnostic[] = []): WorkflowDocument {
   const tx = createTransactionBuilder(document)
   const graphId = scene.graphId
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
@@ -12,7 +13,21 @@ export function importedHelperGeometry(document: WorkflowDocument,
     Object.fromEntries(scene.nodes.filter((node) => node.previewCapable || node.layout.pins.some((pin) =>
       pin.direction === 'out' && atomNamesOf(pin.type)?.some((name) => /(?:^|[.<])(?:image|mask|audio|video|model3d|splat)>*$/i.test(name))))
       .map((node) => [node.id, { reservePanel: true as const }])))
-  const nodes = expanded.nodes.filter((node) => node.source === undefined)
+  const nodes = expanded.nodes.filter((node) => node.source === undefined).map((node) => {
+    const unavailable = node.elaborated?.items.some((item) => {
+      const widget = item.kind === 'editor' ? item.widget
+        : item.kind === 'input' && item.spec.hidden !== true && item.spec.forceInput !== true ? item.spec.widget : undefined
+      return widget !== undefined && widgetMeasure?.unavailable?.(widget) === true
+    })
+    const problem = unavailable || [...scene.diagnostics, ...diagnostics, ...node.elaborated?.diagnostics ?? []]
+      .some((diagnostic) => diagnostic.severity !== 'info' && diagnostic.refs?.some((ref) =>
+        (ref.graphId === undefined || ref.graphId === graphId) && ref.nodeId === node.id))
+    // Bottom problem tabs share one lane, even when several causes are counted.
+    const bounds = nodeBadgeBounds(node, problem ? [PROBLEM_WARNING_BADGE] : [], {
+      tokens: defaultTokens, outset: canvasPaintTokens.node.outline.strong / 2,
+    })
+    return { ...node, layout: { ...node.layout, height: bounds.y + bounds.height - node.y } }
+  })
   const obstacles = nodes.filter((node) => !helpers.has(node.id))
   const gap = defaultTokens.padX * 3
   const owners = new Map(groups.filter((group) => group.graphId === graphId)
