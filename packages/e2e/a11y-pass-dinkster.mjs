@@ -39,7 +39,7 @@ const demoWorkflow = {
           type: 'dinkster.image.image_scale_by',
           values: { upscale_method: 'nearest-exact', scale_by: 1 },
         },
-        prev: { id: 'prev', type: 'dinkster.image.preview_image', values: {} },
+        prev: { id: 'prev', type: 'dinkster.utilities.preview', values: {} },
       },
       links: {
         l1: {
@@ -50,7 +50,7 @@ const demoWorkflow = {
         l2: {
           id: 'l2',
           from: { node: 'scale', port: 'IMAGE' },
-          to: { node: 'prev', port: 'images' },
+          to: { node: 'prev', port: 'input' },
         },
       },
       nets: {},
