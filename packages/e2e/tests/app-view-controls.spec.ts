@@ -36,7 +36,7 @@ async function controls(page: Page, width: number) {
     app.setTabEditorKind(app.activeTab()!.id, 'app')
   })
   if (width === 390) await page.getByRole('button', { name: 'Close Inspector panels', exact: true }).click()
-  await expect(page.getByTestId('app-view-row')).toHaveCount(14)
+  await expect(page.getByTestId('app-view-row')).toHaveCount(12)
   return (label: string) => page.getByTestId('app-view-row').filter({ has: page.getByTestId('app-view-label').filter({ hasText: label }) })
 }
 
@@ -99,7 +99,7 @@ test('lists use typed lines, preserve an invalid draft with its line error and r
     await tags.fill('lake, dusk\n"quoted"\n')
     await tags.press('Tab')
     await expect.poll(() => stored(page, 'Tags')).toEqual(['lake, dusk', '"quoted"', ''])
-    await expect(row('connected Tags').getByTestId('app-view-readonly')).toContainText('lake, morning')
+    await expect(row('connected Tags').getByTestId('app-view-readonly')).toContainText('lake\nmorning')
     const integers = row('editable Integers').getByRole('textbox')
     await integers.fill('7\n18446744073709551615')
     await integers.press('Tab')
