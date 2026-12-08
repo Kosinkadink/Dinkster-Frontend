@@ -1,9 +1,9 @@
 import { boundaryPositions, buildScene, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, type BuildSceneInput, type Scene } from '@dinkster/canvas'
-import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
+import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
-/** Import helpers keep their column, with clearance below each rendered body. */
+/** Helpers follow their internal wires, with clearance around rendered bodies. */
 export function importedHelperGeometry(document: WorkflowDocument,
-  groups: readonly { readonly graphId: string; readonly nodes: readonly string[] }[], scene: Scene): WorkflowDocument {
+  groups: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[], scene: Scene): WorkflowDocument {
   const tx = createTransactionBuilder(document)
   const graphId = scene.graphId
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
@@ -15,17 +15,59 @@ export function importedHelperGeometry(document: WorkflowDocument,
   const nodes = expanded.nodes.filter((node) => node.source === undefined)
   const obstacles = nodes.filter((node) => !helpers.has(node.id))
   const gap = defaultTokens.padX * 3
-  const bottoms = new Map<number, number>()
-  for (const node of nodes.filter((node) => helpers.has(node.id)).sort((a, b) => a.y - b.y)) {
-    let y = Math.max(node.y, bottoms.get(node.x) ?? -Infinity)
-    for (const other of obstacles.sort((a, b) => a.y - b.y)) {
-      if (node.x >= other.x + other.layout.width || node.x + node.layout.width <= other.x ||
-        y >= other.y + other.layout.height + gap || y + node.layout.height + gap <= other.y) continue
-      y = other.y + other.layout.height + gap
+  const owners = new Map(groups.filter((group) => group.graphId === graphId)
+    .flatMap((group) => group.nodes.map((id) => [id, group.nodeId] as const)))
+  const rootOf = (id: string): string => owners.has(id) ? rootOf(owners.get(id)!) : id
+  const roots = new Set([...owners.values()].map(rootOf))
+  const links = Object.values(document.graphs[graphId]!.links)
+    .filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to))
+  for (const root of roots) {
+    const primary = nodes.find((node) => node.id === root)
+    if (primary === undefined) continue
+    const members = nodes.filter((node) => helpers.has(node.id) && rootOf(node.id) === root)
+    const ids = new Set([root, ...members.map((node) => node.id)])
+    const edges = links.filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to) &&
+      ids.has(link.from.node) && ids.has(link.to.node))
+    const distance = (id: string, upstream: boolean): number | undefined => {
+      if (id === root) return 0
+      const paths = edges.flatMap((link) => {
+        if (!isPortEndpoint(link.from) || !isPortEndpoint(link.to)) return []
+        const from = upstream ? link.from.node : link.to.node
+        const to = upstream ? link.to.node : link.from.node
+        if (from !== id) return []
+        const next = distance(to, upstream)
+        return next === undefined ? [] : [next + 1]
+      })
+      return paths.length === 0 ? undefined : Math.max(...paths)
     }
-    if (y !== node.y) tx.set(['view', 'graphs', graphId, 'nodes', node.id, 'position'], { x: node.x, y })
-    obstacles.push({ ...node, y })
-    bottoms.set(node.x, y + node.layout.height + gap)
+    const layers = new Map<number, typeof members>()
+    for (const node of members) {
+      const upstream = distance(node.id, true)
+      const layer = upstream === undefined ? distance(node.id, false) ?? 1 : -upstream
+      layers.set(layer, [...layers.get(layer) ?? [], node])
+    }
+    for (const side of [-1, 1]) {
+      let edge = side < 0 ? primary.x : primary.x + primary.layout.width
+      for (const [layer, column] of [...layers].filter(([layer]) => Math.sign(layer) === side)
+        .sort(([a], [b]) => Math.abs(a) - Math.abs(b))) {
+        const width = Math.max(...column.map((node) => node.layout.width))
+        const x = side < 0 ? Math.min(edge - width - gap, primary.x + layer * 320)
+          : Math.max(edge + gap, primary.x + layer * 320)
+        let bottom = primary.y
+        for (const node of column) {
+          let y = bottom
+          for (const other of obstacles.sort((a, b) => a.y - b.y)) {
+            if (x >= other.x + other.layout.width + gap || x + node.layout.width + gap <= other.x ||
+              y >= other.y + other.layout.height + gap || y + node.layout.height + gap <= other.y) continue
+            y = other.y + other.layout.height + gap
+          }
+          tx.set(['view', 'graphs', graphId, 'nodes', node.id, 'position'], { x, y })
+          obstacles.push({ ...node, x, y })
+          bottom = y + node.layout.height + gap
+        }
+        edge = side < 0 ? x : x + width
+      }
+    }
   }
   return tx.current
 }

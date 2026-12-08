@@ -76,22 +76,22 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   const dispatch = (command: CommandInvocation) => {
     let result = createStore().dispatch(command)
     if (result.ok) {
-      const helpers = new Map<string, Set<string>>()
+      const helpers = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
       const visit = (edit: CommandInvocation): void => {
         const params = edit.params as JsonObject | undefined
         if (edit.command === 'batch' && Array.isArray(params?.invocations))
           (params.invocations as unknown as CommandInvocation[]).forEach(visit)
         const plan = params?.plan as JsonObject | undefined
-        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || !Array.isArray(plan.createdNodes)) return
-        const nodes = helpers.get(plan.graphId) ?? new Set<string>()
-        for (const created of plan.createdNodes as JsonObject[]) if (typeof created.nodeId === 'string') nodes.add(created.nodeId)
-        if (nodes.size > 0) helpers.set(plan.graphId, nodes)
+        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string' || !Array.isArray(plan.createdNodes)) return
+        const nodes = (plan.createdNodes as JsonObject[]).flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
+        if (nodes.length > 0) helpers.set(plan.graphId, [...helpers.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
       }
       visit(command)
       const growth: CommandInvocation[] = []
       let placed = result.doc
-      for (const [graphId, nodes] of helpers) {
-        const next = importedHelperGeometry(placed, [{ graphId, nodes: [...nodes] }], buildScene(sceneInput(placed, graphId)))
+      for (const [graphId, groups] of helpers) {
+        const nodes = new Set(groups.flatMap((group) => group.nodes))
+        const next = importedHelperGeometry(placed, groups, buildScene(sceneInput(placed, graphId)))
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []
