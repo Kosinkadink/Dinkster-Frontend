@@ -16,7 +16,7 @@ import '../src/locale.js'
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
-const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
+const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
     nodes: nodes.map((n) => ({
       id: n.id,
@@ -538,7 +538,7 @@ describe('region execution feedback overlay', () => {
     for (const state of ['closed', 'open', 'entered'] as const) {
       const entered = state === 'entered'
       const shown = (bodyExact: boolean) => deriveSceneOverlays({
-        ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'map',
+        ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'repeat',
           ...(state === 'open' ? { frame: { instancePath: ['r'], graphId: 'body', depth: 1, offsetX: 0, offsetY: 0, stripHeight: 0 } } : {}),
         }]),
         exec: exec({ status: 'completed',
