@@ -850,6 +850,9 @@ test('per-net display modes are exclusive and the Views menu sets all nets at on
 
 test('a net noodle midpoint offers no splice menu; right-click still opens the net menu', async ({ page }) => {
   await buildLatentsNet(page, ['c1'])
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === 'net100:0'),
+  )).toBe(true)
   const mid = await netLinkPoint(page, 'net100:0')
 
   // Neither a midpoint click nor a double-click opens the reroute/node
