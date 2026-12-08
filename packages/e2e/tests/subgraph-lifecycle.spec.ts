@@ -25,6 +25,7 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
           { kind: 'input', id: 'bound', binds: { kind: 'port', node: 'consumer', port: 'amount' } },
           { kind: 'input', id: 'unbound', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'INT' } } },
           { kind: 'output', id: 'result', binds: { kind: 'port', node: 'producer', port: 'result' } },
+          { kind: 'output', id: 'empty', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'INT' } } },
         ] } },
       }, view: { graphs: { sub: { nodes: { consumer: { position: { x: 260, y: 60 } }, producer: { position: { x: 500, y: 60 } } } } } } }, 'Panel search')
     const tab = app.activeTab()!
@@ -36,7 +37,7 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
   await page.getByTestId('canvas-fit-view').click()
   const graphs = () => page.evaluate(() => Object.fromEntries(Object.entries(window.__dinksterTest!.app.activeTab()!.store.doc.graphs)
     .map(([id, { actorCursors: _cursors, ...graph }]) => [id, graph])))
-  for (const [side, item] of [['inputs', 'bound'], ['inputs', 'unbound'], ['outputs', 'result']] as const) {
+  for (const [side, item] of [['inputs', 'bound'], ['inputs', 'unbound'], ['outputs', 'result'], ['outputs', 'empty']] as const) {
     const before = await graphs()
     const point = await page.evaluate(({ side, item }) => {
       const renderer = window.__dinksterTest!.renderer!
@@ -44,14 +45,16 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
       const pin = node.layout.pins.find((pin) => pin.portId === item)!
       const vp = renderer.getViewport()
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: rect.left + vp.x + (node.x + (pin.direction === 'in' ? 0 : node.layout.width)) * vp.scale,
+      return { x: rect.left + vp.x + (node.x + (side === 'outputs' ? 0 : node.layout.width)) * vp.scale,
         y: rect.top + vp.y + (node.y + pin.y) * vp.scale,
         dropX: rect.left + rect.width * 0.6, dropY: rect.top + rect.height * 0.75 }
     }, { side, item })
     await page.mouse.move(point.x, point.y)
     await page.mouse.down()
     await page.mouse.move(point.dropX, point.dropY, { steps: 5 })
+    await page.screenshot({ path: testInfo.outputPath(`${side}-${item}-held.png`) })
     await page.mouse.up()
+    await page.screenshot({ path: testInfo.outputPath(`${side}-${item}-drop.png`) })
     const palette = page.getByTestId('node-palette')
     await expect(palette).toBeVisible()
     await expect(palette).toHaveAttribute('data-link-drop', side === 'inputs' ? 'in' : 'out')
@@ -69,7 +72,7 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     expect(after.root).toEqual(before.root)
     const added = Object.keys(after.sub!.nodes).find((id) => before.sub!.nodes[id] === undefined)!
     expect(after.sub!.nodes[added]!.type).toBe(picked)
-    const boundary = after.sub!.boundary!.body.find((entry) => entry.id === item)!
+    const boundary = after.sub!.boundary!.body.find((entry) => 'id' in entry && entry.id === item)!
     const binding = { kind: 'port', node: added, port: side === 'inputs' ? 'amount' : 'result' }
     if (side === 'inputs' && item === 'bound') expect(boundary).toMatchObject({ binds: { kind: 'port', node: 'consumer', port: 'amount' }, alsoBinds: [binding] })
     else expect(boundary).toMatchObject({ binds: binding })
@@ -80,6 +83,7 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     await expect.poll(graphs).toEqual(after)
     await page.keyboard.press('Control+z')
     await expect.poll(graphs).toEqual(before)
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
   }
 })
 
