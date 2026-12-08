@@ -99,7 +99,7 @@ test('lists use typed lines, preserve an invalid draft with its line error and r
     await tags.fill('lake, dusk\n"quoted"\n')
     await tags.press('Tab')
     await expect.poll(() => stored(page, 'Tags')).toEqual(['lake, dusk', '"quoted"', ''])
-    await expect(row('connected Tags').getByTestId('app-view-readonly')).toContainText('lake, morning')
+    await expect(row('connected Tags').getByTestId('app-view-readonly')).toContainText('lake\nmorning')
     const integers = row('editable Integers').getByRole('textbox')
     await integers.fill('7\n18446744073709551615')
     await integers.press('Tab')
