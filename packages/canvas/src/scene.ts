@@ -23,6 +23,7 @@ import {
   cardinalityOf,
   combineListCountFacts,
   companionSourcesOf,
+  constructRowOf,
   DINKSTER_REGION_PSEUDO_NODE,
   defaultBoundaryLabels,
   diagnosticBlocksExecution,
@@ -2638,19 +2639,53 @@ export function buildScene(input: BuildSceneInput): Scene {
       if (binding.kind !== 'construct') continue
       const inner = nodes.find((candidate) => candidate.id === binding.node)
       if (inner === undefined) continue
+      const schema = resolveNode(def.id, inner.node, sourcePath)
+      if (schema === undefined) continue
+      const route = resolveBoundaryRoute(schema, binding, 'input', inner.node.values, inner.node.dynamic)
+      const construct = route.ok ? constructRowOf(route.route) : undefined
+      const linkGroup = construct?.kind === 'group' && construct.grows === 'link'
       const under = (key: string): boolean => key === binding.port || key.startsWith(`${binding.port}.`)
-      const panelKey = (key: string): string => `${item.id}${key.slice(binding.port.length)}`
+      const resolve = (node: NodeData) => resolveNode(def.id, node, sourcePath)
+      const panelKey = (key: string): string => (linkGroup ? outerConstructAddress(def, binding, item.id, key, resolve) : undefined)
+        ?? `${item.id}${key.slice(binding.port.length)}`
       const rekey = (key: string, from: string, to: string): string => {
         const prefix = key.match(/^(group|member|option):/)?.[0] ?? ''
         const address = key.slice(prefix.length)
         return address === from || address.startsWith(`${from}.`)
           ? `${prefix}${to}${address.slice(from.length)}` : key
       }
-      const schema = resolveNode(def.id, inner.node, sourcePath)
-      if (schema === undefined) continue
+      // The wall carries only the exposed members. Keep the inner occurrence's
+      // evaluated fields, but use the outside interface's membership and labels.
+      const exteriorSchema = ownerNode !== undefined && ownerGraph !== undefined
+        ? resolveNode(ownerGraph.id, ownerNode, input.occurrence!.owner.instancePath) : derived
+      const exteriorNode = ownerNode === undefined ? fieldNode : {
+        ...ownerNode,
+        dynamic: occurrenceDynamicView(input.document, input.resolve, input.occurrence!.owner.instancePath).dynamic.get(ownerNode.id) ?? ownerNode.dynamic ?? {},
+      }
+      const exterior = !linkGroup || exteriorSchema === undefined ? undefined
+        : elaborateInterface(exteriorSchema, exteriorNode, ownerGraph === undefined ? EMPTY_CONNECTIVITY : buildGraphConnectivity(ownerGraph)(exteriorNode.id))
+      const itemPath = (row: ElaboratedInterface['items'][number]): string =>
+        row.kind === 'input' || row.kind === 'output' ? row.address.port
+          : row.kind === 'box' ? row.box === 'member' ? `${row.construct}.${row.member}` : row.construct
+            : row.kind === 'growth' ? row.construct : row.kind === 'section' ? row.spec.id : row.id
+      const exteriorItems = new Map(exterior?.items.map((row) => [`${row.kind}:${itemPath(row)}`, row]))
+      const panelElaborated = !linkGroup || inner.elaborated === undefined ? inner.elaborated : { ...inner.elaborated,
+        items: inner.elaborated.items.flatMap((row): ElaboratedInterface['items'] => {
+          const path = itemPath(row)
+          if (!under(path)) return [row]
+          const outer = outerConstructAddress(def, binding, item.id, path, resolve)
+          if (outer === undefined) return []
+          const outside = exteriorItems.get(`${row.kind}:${outer}`)
+          if (row.kind === 'input' && outside?.kind === 'input' && outside.spec.displayName !== undefined)
+            return [{ ...row, spec: { ...row.spec, displayName: outside.spec.displayName } }]
+          if (row.kind === 'box' && outside?.kind === 'box')
+            return [{ ...row, label: outside.label, ...(outside.members === undefined ? {} : { members: outside.members }) }]
+          return [row]
+        }),
+      }
       const innerView = viewNodes[inner.id]
       const source = layoutNode(schema, inner.node, input.tokens, measure, input.widgetMeasure, {
-        ...(inner.elaborated !== undefined ? { elaborated: inner.elaborated } : {}),
+        ...(panelElaborated !== undefined ? { elaborated: panelElaborated } : {}),
         fieldStatus: Object.fromEntries(Object.entries(input.fieldStatus?.[boundarySceneId('inputs')] ?? {})
           .filter(([key]) => key === item.id || key.startsWith(`${item.id}.`))
           .map(([key, height]) => [rekey(key, item.id, binding.port), height])),
@@ -2735,7 +2770,7 @@ export function buildScene(input: BuildSceneInput): Scene {
         const reorder = grip === undefined ? {} : memberOwner?.nodeId === gripOwner?.nodeId && memberOwner?.graphId === gripOwner?.graphId
           ? { reorder: { ...grip, owner: { graphId: gripOwner!.graphId, nodeId: gripOwner!.nodeId, construct: gripOwner!.valueKey },
             ownerMember: memberOwner!.valueKey.slice(gripOwner!.valueKey.length + 1),
-            ownerOffset: memberSpans(source, grip.construct).filter((span) => {
+            ownerOffset: memberSpans(inner.layout, grip.construct).filter((span) => {
               const owner = ownerOf(`${grip.construct}.${span.member}`)
               return owner.nodeId !== gripOwner!.nodeId || owner.graphId !== gripOwner!.graphId
             }).length,
