@@ -356,16 +356,23 @@ test('growing members preserve wires and undo, and refusals use one readable toa
     await page.mouse.move(end.x, end.y - 12, { steps: 10 })
     await page.evaluate(() => {
       const app = window.__dinksterTest!.app
-      const schema = app
-        .backendForTab(app.activeTab()!)
-        .keptRegistry.get()!
-        .schemas.get('MemberSwitch') as import('@dinkster/core').NodeSchema
-      // Leave the drawn handle in place to exercise the command's refusal path.
-      Reflect.set(
-        schema.body.find((item) => item.kind === 'group')!,
-        'reorderable',
-        false,
-      )
+      const registry = app.backendForTab(app.activeTab()!).keptRegistry.get()!
+      const schema = registry.resolve('MemberSwitch')!
+      const updated = {
+        ...schema,
+        body: schema.body.map((item) =>
+          item.kind === 'group' ? { ...item, reorderable: false } : item,
+        ),
+      }
+      const resolve = registry.resolve
+      // Replace immutable schemas without redrawing the stale handles under test.
+      Object.assign(registry, {
+        schemas: new Map([...registry.schemas, [updated.type, updated]]),
+        resolve: Object.assign(
+          (type: string) => (type === updated.type ? updated : resolve(type)),
+          resolve,
+        ),
+      })
     })
     await page.mouse.up()
     const toast = page
