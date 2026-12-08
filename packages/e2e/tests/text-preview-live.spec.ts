@@ -69,9 +69,10 @@ test('completed text previews preserve exact strings after running and reloading
   const drawn = () => page.evaluate(() => {
     const previews = window.__dinksterTest!.renderer!.getNodePreviews()
     return Object.fromEntries(['decimal', 'numeric', 'json'].map((id) => {
-      const value = previews[id]?.value
-      const text = value?.kind === 'text' ? value.text : value?.kind === 'lines' ? value.lines.join('\n') : null
-      return [id, { text, state: previews[id]?.state ?? null }]
+      const preview = previews[id] as { value?: { kind: string; text?: string; lines?: string[] }; state?: string } | undefined
+      const value = preview?.value
+      const text = value?.kind === 'text' ? value.text : value?.kind === 'lines' ? value.lines?.join('\n') : null
+      return [id, { text, state: preview?.state ?? null }]
     }))
   })
   await expect.poll(drawn).toEqual(Object.fromEntries(Object.entries(expected).map(([id, text]) => [id, { text, state: 'estimate' }])))

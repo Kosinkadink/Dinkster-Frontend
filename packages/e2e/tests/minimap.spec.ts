@@ -16,7 +16,7 @@ test.beforeEach(async ({ page, seedWorkflows }) => {
     const document = structuredClone(app.activeTab()!.store.doc)
     document.graphs.g0!.nodes.n0!.type = 'dinkster.image.empty_image'
     document.graphs.g0!.nodes.n1!.type = 'dinkster.utilities.preview'
-    document.graphs.g0!.links.l2!.to.port = 'input'
+    document.graphs.g0!.links.l2!.to = { node: 'n1', port: 'input' }
     return app.openDocument(document, 'Basic')
   })).toEqual([])
 })
