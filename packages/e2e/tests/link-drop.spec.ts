@@ -263,7 +263,7 @@ test('mouse pointercancel over empty after a rewire drag disconnects', async ({ 
 })
 
 test('node-body drop replaces an occupied compatible input', async ({ page }) => {
-  // The fixture's n1.images is occupied. Dropping the same producer on the
+  // The fixture's n1.input is occupied. Dropping the same producer on the
   // body exercises the occupied fallback and link.connect replacement path.
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), await nodeBodyPoint(page, 'n1'))
   const links = Object.values((await activeDoc(page)).graphs['g0']!.links)
