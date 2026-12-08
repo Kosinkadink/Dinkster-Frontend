@@ -459,7 +459,7 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.keyboard.press('Escape')
   await page.getByTestId('engine-restart').click()
   await expect.poll(() => restarts).toBe(1)
-  await expect(engine).toHaveCount(0, { timeout: 7000 })
+  await expect(engine).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
   await expect(page.getByTestId('queue-button')).toBeVisible()
   expect(await editor.boundingBox()).toEqual(readyBounds)
   expect(state).toBe('ready')
