@@ -183,8 +183,10 @@
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
 /* Without room left of the count, the buttons take the size's place at the right. */
 .node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
-/* At rest Download and Open image are not drawn and take no room, but keep keyboard focus. */
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open) {
+/* At rest, or without room, Download and Open image are not drawn and take no room, but keep keyboard focus. */
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open),
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-download-without-room] > .node-output-heading-download,
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-open-without-room] > .node-output-open {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -241,7 +243,7 @@
 }
 .node-output-pager a:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
 .node-output-pager a:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
-.node-output-heading .node-output-frame-rate { flex: none; align-items: center; width: 60px; min-height: 0; height: calc(var(--node-output-caption-height) - 6px); }
+.node-output-heading .node-output-frame-rate { flex: none; align-items: center; /* FRAME_RATE_FIELD_WIDTH in CanvasHost.tsx */ width: 60px; min-height: 0; height: calc(var(--node-output-caption-height) - 6px); }
 .node-output-heading .node-output-frame-rate .product-number-field { padding: 0 2px 0 6px; text-align: right; }
 .node-output-heading .node-output-frame-rate .product-number-unit { padding-right: 6px; color: var(--dinkster-text-secondary); }
 .node-output-heading .node-output-frame-rate .product-number-steppers { display: none; }

@@ -149,6 +149,53 @@ describe('NodeOutputPager', () => {
     expect(root.querySelector('button')).toBeNull()
     dispose()
   })
+
+  it('leaves out heading buttons without room, Download before Open image, counting Play and the frame rate', () => {
+    const hidden = (width: number, play: boolean) => {
+      const root = document.createElement('div')
+      document.body.append(root)
+      const dispose = render(() => (
+        <NodeOutputPager
+          title="Edit Batch"
+          index={8}
+          count={9}
+          download={{ src: 'blob:frame', name: 'frame.png' }}
+          play={play ? { frameRate: 24, onFrameRate: () => {} } : undefined}
+          heading={{ size: '192 x 128' }}
+          rect={{ x: 0, y: 0, width, height: 200 }}
+          scale={1}
+          canvas={document.createElement('canvas')}
+          onPrevious={() => {}}
+          onNext={() => {}}
+          onOpen={() => {}}
+        />
+      ), root)
+      const heading = root.querySelector<HTMLElement>('.node-output-heading')!
+      const result = { download: heading.hasAttribute('data-download-without-room'), open: heading.hasAttribute('data-open-without-room') }
+      dispose()
+      root.remove()
+      return result
+    }
+    const widths = Array.from({ length: 57 }, (_, step) => 40 + step * 10)
+    const plain = widths.map((width) => hidden(width, false))
+    const playable = widths.map((width) => hidden(width, true))
+    for (const rows of [plain, playable]) {
+      expect(rows.at(0)).toEqual({ download: true, open: true })
+      expect(rows.at(-1)).toEqual({ download: false, open: false })
+      // Open image is only left out after Download, and widening never hides more.
+      rows.forEach((row, index) => {
+        if (row.open) expect(row.download).toBe(true)
+        if (index > 0) expect(Number(row.download) + Number(row.open)).toBeLessThanOrEqual(Number(rows[index - 1]!.download) + Number(rows[index - 1]!.open))
+      })
+      expect(rows.some((row) => row.download && !row.open)).toBe(true)
+    }
+    // Play and the frame rate take room, so a playable batch never shows a button the same width without them hides.
+    playable.forEach((row, index) => {
+      if (plain[index]!.download) expect(row.download).toBe(true)
+      if (plain[index]!.open) expect(row.open).toBe(true)
+    })
+    expect(playable.some((row, index) => row.download && !plain[index]!.download)).toBe(true)
+  })
 })
 
 describe('NodeMediaOverlay', () => {
