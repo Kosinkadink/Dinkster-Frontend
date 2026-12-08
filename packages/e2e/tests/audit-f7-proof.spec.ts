@@ -16,6 +16,14 @@ async function prepare(page: Page): Promise<void> {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { records: [], cursor: null } })
   })
+  await page.route('/api/history?scope=local&limit=24', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
+  await page.route('/api/library?scope=local&mediaType=application%2Fx-dinkster-workflow%2Bjson&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
   await page.route('/api/models/settings?project=default', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: {
