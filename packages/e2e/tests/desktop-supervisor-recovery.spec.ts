@@ -419,11 +419,26 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
     actionFace: getComputedStyle(document.querySelector('[data-testid="engine-failed"]')!).backgroundColor,
     restart: getComputedStyle(document.querySelector('[data-testid="engine-restart"]')!).backgroundColor,
   }))
+  const failureTokens = await page.getByTestId('status-connection').evaluate((element) => {
+    const probe = document.createElement('span')
+    element.append(probe)
+    const color = (token: string) => {
+      probe.style.color = `var(${token})`
+      return getComputedStyle(probe).color
+    }
+    const tokens = {
+      actionWords: color('--dinkster-action-remove-button-text'),
+      actionFace: color('--dinkster-danger-button-fill'),
+      restart: color('--dinkster-action-neutral-bg'),
+    }
+    probe.remove()
+    return tokens
+  })
   expect(failureColors.words).toBe('rgb(255, 116, 104)')
   expect(failureColors.dot).toBe(failureColors.words)
-  expect(failureColors.actionWords).toBe(failureColors.words)
-  expect(failureColors.actionFace).toBe('rgb(20, 28, 29)')
-  expect(failureColors.restart).toBe('rgb(30, 41, 42)')
+  expect(failureColors.actionWords).toBe(failureTokens.actionWords)
+  expect(failureColors.actionFace).toBe(failureTokens.actionFace)
+  expect(failureColors.restart).toBe(failureTokens.restart)
   await page.getByTestId('engine-failed').click()
   await expect(page.getByRole('dialog', { name: 'Engine failed' })).toContainText('Engine exited with code 3')
   await page.screenshot({ path: evidencePath('issue-92', 'desktop-engine-recovery.png'), fullPage: true })
@@ -444,7 +459,7 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.keyboard.press('Escape')
   await page.getByTestId('engine-restart').click()
   await expect.poll(() => restarts).toBe(1)
-  await expect(engine).toHaveCount(0, { timeout: 7000 })
+  await expect(engine).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
   await expect(page.getByTestId('queue-button')).toBeVisible()
   expect(await editor.boundingBox()).toEqual(readyBounds)
   expect(state).toBe('ready')
