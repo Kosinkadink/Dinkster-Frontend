@@ -577,7 +577,7 @@ test('mounted agent permission chrome relabels without refetching or changing au
   await page.screenshot({ path: evidencePath('issue-457', 'agent-permissions-i18n-en.png'), fullPage: true })
 
   const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeModule.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nModule }) => {
     const { registerCatalog, setLocale } = await import(i18nModule)

@@ -135,7 +135,7 @@ test('checkboxes and radios preserve keyboard, disabled, focus, and mutation bou
   const dialog = page.getByTestId('import-asset-resolution-dialog')
   await dialog.screenshot({ path: evidencePath('issue-457', 'import-asset-resolution-i18n-en.png') })
   const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeModule.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nModule }) => {
     const { registerCatalog, setLocale } = await import(i18nModule)

@@ -243,7 +243,7 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(rows.nth(1)).toHaveAttribute('data-source', 'diagnostic')
   const objectInfoRequestsBeforeLocaleChange = objectInfoRequests
   const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeModule.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nModule }) => {
     const { registerCatalog, setLocale } = await import(i18nModule)
