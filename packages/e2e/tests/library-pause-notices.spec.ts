@@ -98,15 +98,16 @@ test('library pause wait notices keep existing content in place, surface bounded
                 { kind: 'output', id: 'IMAGE', type: { kind: 'concrete', types: ['IMAGE'] } },
               ],
             },
-            'dinkster.image.preview_image': {
+            'dinkster.utilities.preview': {
               schemaVersion: 2,
-              nodeType: 'dinkster.image.preview_image',
+              nodeType: 'dinkster.utilities.preview',
               version: 1,
-              displayName: 'Preview Image',
-              category: 'image',
+              displayName: 'Preview',
+              category: 'utilities',
               outputNode: true,
               body: [
-                { kind: 'input', id: 'images', type: { kind: 'concrete', types: ['IMAGE'] }, required: true },
+                { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'shown' }, required: true },
+                { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'shown' } },
               ],
             },
           },
