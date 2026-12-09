@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanel, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -17,7 +17,7 @@ import X from 'lucide-solid/icons/x'
 import { assetCollectionSource, assetEntryOf, assetEntryPickable, assetItemOf } from '../asset-browser/collection-adapter.js'
 import { assetSourcesStatus, assetUploadPolicy, committableAssetRef, mediaKindForAccept, VIEW_PREFERENCE_KEY } from '../asset-browser/helpers.js'
 import { importAssetFile } from '../asset-browser/import-file.js'
-import { mountAssetSource } from '../asset-browser/mountAssetSource.js'
+import { mountAssetSource, normalizeMountEntry } from '../asset-browser/mountAssetSource.js'
 import { createAssetSourceDiscovery } from '../asset-browser/asset-source-discovery.js'
 import type { LogicalModel, LogicalModelVariant } from '../asset-browser/logical-model.js'
 import type { LogicalModelPickDetail } from '../asset-browser/logical-model-collection-source.js'
@@ -620,11 +620,38 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const connection = props.backend().connection
     const fixedKind = assetBrowseKind()
     const ids = adapters.map((adapter) => adapter.id.slice('mount:'.length))
-    return [mountAssetSource(connection, ids), ...ids.map((id) => mountAssetSource(connection, id, { folders: true }))].map((adapter) => ({
-      ...assetCollectionSource(adapter, { assetUrl, ...(fixedKind !== undefined ? { fixedKind } : {}) }),
-      label: placeLabel(adapter.id),
-      filters: [],
-    }))
+    let matches: Promise<readonly CollectionEntry[]> | undefined
+    const exactMatches = () => matches ??= unresolvedAsset === undefined ? Promise.resolve([])
+      : connection.guessAssets([unresolvedAsset]).then((results) => results.flatMap((result) => result.candidates.flatMap((candidate) => {
+        const ref = assetGuessCandidateToRef(candidate)
+        const mount = candidate.mountId
+        if (ref === undefined || mount === undefined || !ids.includes(mount) ||
+          candidate.name !== unresolvedAssetBasename(unresolvedAsset)) return []
+        const entry = assetEntryOf(normalizeMountEntry(`mount:${mount}`, mount, { ...ref,
+          ...(candidate.kind === undefined ? {} : { kind: candidate.kind }),
+        }), assetUrl)
+        return assetEntryPickable(assetAccept(), fixedKind)(entry) ? [entry] : []
+      }))).catch(() => [])
+    return [mountAssetSource(connection, ids), ...ids.map((id) => mountAssetSource(connection, id, { folders: true }))].map((adapter) => {
+      const source = assetCollectionSource(adapter, { assetUrl, ...(fixedKind !== undefined ? { fixedKind } : {}) })
+      return {
+        ...source,
+        label: placeLabel(adapter.id),
+        filters: [],
+        page: async (request) => {
+          // Pin exact names only in the opening list; searches and folder navigation keep their own scope.
+          const [page, preferred] = await Promise.all([source.page(request),
+            request.query === '' && !request.folder ? exactMatches() : Promise.resolve([])])
+          const first = preferred.filter((entry) => {
+            const item = assetItemOf(entry)!
+            return (adapter.id === 'all-mounts' || item.source.id === adapter.id) &&
+              (request.recursive !== false || item.virtualPath === `mounts/${item.source.id.slice('mount:'.length)}/${item.name}`)
+          })
+          const pinned = new Set(first.map((entry) => entry.id))
+          return { ...page, items: [...(request.cursor === undefined ? first : []), ...page.items.filter((entry) => !pinned.has(entry.id))] }
+        },
+      }
+    })
   })
   const filesPanelSources = createMemo((): readonly CollectionSource[] => {
     const ready = assetPanelSources()
@@ -843,7 +870,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           <PickedList entries={assetSelection().map(pickedEntry)} assetUrl={assetUrl} onMove={moveAssetSelection} onRemove={removeAssetSelection} />
         }>
           <Show when={assetSelection()[0]} keyed fallback={
-            <Show when={assetPreview()} fallback={<h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>}>
+            <Show when={assetPreview()} fallback={<>
+              <h3 class="asset-chooser-name asset-chooser-nothing">{message('assets.selection.empty.title')}</h3>
+              <Show when={unresolvedAsset !== undefined}><p class="asset-chooser-fact">{message('assets.selection.missingFile', { name: unresolvedAssetBasename(unresolvedAsset!) })}</p></Show>
+            </>}>
               {(preview) => <div class="asset-chooser-picked-file">
                 <div class="asset-chooser-picture"><PickedPicture /></div>
                 <h3 class="asset-chooser-name">{preview().name}</h3>
@@ -991,7 +1021,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           upload before closing. The host's window-capture dismissal runs
           before this body sees the event, so the refusal is advertised
           through data-dismiss-blocked. */}
-      <Show when={connected() && unresolvedAsset !== undefined}>
+      <Show when={connected() && usesLogicalModelSource() && unresolvedAsset !== undefined}>
         <section class="asset-unresolved-import" data-testid="asset-unresolved-import" aria-label="Missing model resolution">
           <header class="asset-section-heading">
             <div>
@@ -1040,6 +1070,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <Show when={connected() && assetError()}>{(text) => <ProductNotice tone="error" testId="asset-error">{text()}</ProductNotice>}</Show>
       <div class="asset-chooser-columns" data-connected={connected()}>
         <Show when={connected()}>
+          <ProductPanel>
           <Show when={!usesLogicalModelSource()} fallback={
             <ChooserPlaces label={message('assets.place.label')} places={modelPlaces()} selectedId={modelFolder()} folder={modelSubfolder()}
               folders={modelSubfolder() === '' ? modelSubfolders().map((name) => ({ id: name, label: name })) : []}
@@ -1073,9 +1104,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               onFolder={(path) => browse()?.navigate(path)}
               onOpenFolder={(id) => { const controls = browse(); if (!controls) return; const entry = controls.folders().find((candidate) => candidate.id === id); if (entry) controls.navigate(entry.folder?.path ?? '') }} />
           </Show>
+          </ProductPanel>
         </Show>
-        <Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>
-        <Show when={connected()}><PickedColumn /></Show>
+        <ProductPanel><Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show></ProductPanel>
+        <Show when={connected()}><ProductPanel><PickedColumn /></ProductPanel></Show>
       </div>
       <ProductActionFooter status={<Show when={connected() && !usesLogicalModelSource() && !recording()}>
         <div class="asset-chooser-bring">
@@ -1098,7 +1130,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             uploadFiles(files)
           }} />
         <Show when={!recording() && canClear()}>
-          <ProductButton icon={Eraser} variant="danger" type="button" data-testid="asset-clear" disabled={assetUploading()} onClick={commit}>
+          <ProductButton icon={Eraser} type="button" data-testid="asset-clear" disabled={assetUploading()} onClick={commit}>
             {message('assets.chooser.clear')}
           </ProductButton>
         </Show>

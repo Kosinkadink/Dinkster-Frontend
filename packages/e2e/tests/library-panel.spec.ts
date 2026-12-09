@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { chooseLibrarySource, expect, nativeTest as test, type Locator, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test, openRailPanel, type Locator, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_LIBRARY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -122,6 +122,39 @@ async function copyDetails(page: Page, expected: Record<string, unknown>): Promi
     return text === '' ? null : JSON.parse(text)
   }).toMatchObject(expected)
 }
+
+test('side panels retain their tabs after closing', async ({ page }) => {
+  await installFixture(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.setViewportSize({ width: 1600, height: 950 })
+  await page.goto('/')
+  const library = page.getByTestId('library-overlay')
+  if (!await library.isVisible()) await page.getByTestId('library-toggle').click()
+  await expect(library).toBeVisible()
+  await expect(library.getByRole('option', { name: /Saved workflow with exact provenance/ })).toBeVisible()
+  await selectSource(page, 'boards')
+  await page.getByTestId('library-toggle').click()
+  await expect(library).toBeHidden()
+  await page.getByTestId('library-toggle').click()
+  await expect(library).toHaveAttribute('data-source', 'boards')
+  await capture(page, 'after-library-reopened-boards')
+  await page.getByTestId('assets-toggle').click()
+  const imageKind = page.locator('[data-testid="asset-kind"][data-kind="images"]')
+  await imageKind.click()
+  await page.getByTestId('assets-toggle').click()
+  await expect(imageKind).toBeHidden()
+  await page.getByTestId('assets-toggle').click()
+  await expect(imageKind).toHaveAttribute('aria-checked', 'true')
+  await capture(page, 'after-assets-reopened-images')
+  await openRailPanel(page, 'Problems')
+  const selection = page.getByTestId('problems-panel').getByRole('radio', { name: 'Selection', exact: true })
+  await page.getByTestId('problems-panel').locator('label:has(input[value="selection"])').click()
+  await page.getByTestId('dock-zone-right').getByTestId('dock-zone-close').click()
+  await expect(selection).toBeHidden()
+  await openRailPanel(page, 'Problems')
+  await expect(selection).toBeChecked()
+  await capture(page, 'after-problems-reopened-selection')
+})
 
 test('Library content keeps diagnostics copyable, states, overflow, and responsive access', async ({ page }) => {
   const fixture = await installFixture(page)

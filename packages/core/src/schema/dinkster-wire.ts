@@ -111,6 +111,7 @@ interface WireEntry {
   readonly represents?: unknown
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
+  readonly typeFromFirst?: unknown
   readonly mirror?: unknown
   readonly mediaFacts?: unknown
   /** Exact list count or its declared input/group source. */
@@ -1420,6 +1421,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
 
   const represents = decodeOutputRepresents(entry.represents)
   const knownValue = decodeOutputKnownValue(entry.knownValue)
+  const typeFromFirst = entry.typeFromFirst === undefined ? undefined : wireRowId(entry.typeFromFirst, 'output.typeFromFirst')
   const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
   const mediaFacts = entry.mediaFacts === undefined ? undefined : Object.fromEntries(
     Object.entries(wireObject(entry.mediaFacts, 'output.mediaFacts')).map(([name, formula]) => {
@@ -1439,6 +1441,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(typeof entry.doc === 'string' && entry.doc !== '' ? { tooltip: entry.doc } : {}),
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
+    ...(typeFromFirst !== undefined ? { typeFromFirst } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
     ...(mediaFacts !== undefined ? { mediaFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
@@ -1891,7 +1894,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {
@@ -2399,6 +2402,16 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     for (const row of allRowsOf(baseSchema.body)) {
       if (row.kind === 'input' || row.kind === 'output') validateTupleDeclaration(row.type, row.kind === 'output')
+      if (row.kind === 'output' && row.typeFromFirst !== undefined) {
+        const group = scopeRowsOf(baseSchema.body).find((item) => item.kind === 'group' && item.id === row.typeFromFirst)
+        const source = group?.kind === 'group' ? group.value : undefined
+        if (!decodedOutputs.includes(row) || group?.kind !== 'group' || !group.independentTypes ||
+            typeof group.grows !== 'string' || source?.kind !== 'input' || source.type.kind !== 'variable' ||
+            row.type.kind !== 'variable' || row.type.templateId !== source.type.templateId ||
+            JSON.stringify(row.type.allowedTypes) !== JSON.stringify(source.type.allowedTypes)) {
+          throw new Error(`output '${row.id}' typeFromFirst needs a top-level independent input value group with the same type variable`)
+        }
+      }
       if (row.kind === 'output' && typeof row.listCount === 'object' && !('formula' in row.listCount) &&
           !decodedOutputs.includes(row)) {
         throw new Error('count sources require top-level input/output rows')

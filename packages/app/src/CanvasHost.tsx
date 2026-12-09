@@ -589,7 +589,7 @@ export function unresolvedAssetImportDiagnostic(args: {
     'warning',
     'schema',
     'widget.ASSET.unresolvedImport',
-    `imported file "${basename}" is unavailable`,
+    `${basename} could not be found. Click to choose a file.`,
     {
       refs: [{ graphId: args.graphId, nodeId: args.nodeId, portId: args.inputId, valueKey: args.valueKey, direction: 'input' }],
       data: { requested: args.requested, expectedKind: args.expectedKind ?? 'unspecified' },

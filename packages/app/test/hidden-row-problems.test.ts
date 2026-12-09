@@ -56,7 +56,7 @@ describe('a hidden row with a problem', () => {
     const cases = [
       { spec: { widgetType: 'INT', options: {} }, value: 'old text', message: 'The saved value does not fit this field.' },
       { spec: { widgetType: 'INT', options: { max: 6 } }, value: 7, message: '7 > max 6' },
-      { spec: { widgetType: 'ASSET', options: {} }, value: 'input/missing.png', message: 'imported file "missing.png" is unavailable' },
+      { spec: { widgetType: 'ASSET', options: {} }, value: 'input/missing.png', message: 'missing.png could not be found. Click to choose a file.' },
     ]
     for (const { spec, value, message } of cases) {
       const diagnostics = storedValueProblems(registry, 'g', {
