@@ -1076,7 +1076,7 @@ test('Tab stores and moves between field rows; Ctrl+Enter stores and runs', asyn
   await expect.poll(() => openLabel(page)).toBe('steps')
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   await page.keyboard.press('Escape')
-  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.clearHistory())
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
   expect(await canUndo()).toBe(false)
   // Criterion 4: Tab through every row without typing; nothing to undo.
   await page.mouse.click(steps.x, steps.y)
