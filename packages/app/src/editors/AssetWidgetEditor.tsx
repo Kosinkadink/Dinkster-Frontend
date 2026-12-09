@@ -642,7 +642,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           // Pin exact names only in the opening list; searches and folder navigation keep their own scope.
           const [page, preferred] = await Promise.all([source.page(request),
             request.query === '' && !request.folder ? exactMatches() : Promise.resolve([])])
-          const first = preferred.filter((entry) => adapter.id === 'all-mounts' || assetItemOf(entry)?.source.id === adapter.id)
+          const first = preferred.filter((entry) => {
+            const item = assetItemOf(entry)!
+            return (adapter.id === 'all-mounts' || item.source.id === adapter.id) &&
+              (request.recursive !== false || item.virtualPath === `mounts/${item.source.id.slice('mount:'.length)}/${item.name}`)
+          })
           const pinned = new Set(first.map((entry) => entry.id))
           return { ...page, items: [...(request.cursor === undefined ? first : []), ...page.items.filter((entry) => !pinned.has(entry.id))] }
         },
