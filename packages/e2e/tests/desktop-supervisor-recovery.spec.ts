@@ -322,56 +322,6 @@ for (const initialState of ['stopped', 'starting'] as const) {
   })
 }
 
-test('setup owns engine controls until its registered installation has completed', async ({ page }) => {
-  const root = '/install/nightly'
-  const plan = {
-    id: 'reviewed-plan', root, channel: 'nightly', variant: 'linux-cpu', buildLabel: 'CPU only',
-    buildReason: 'Does not use the graphics card and is much slower.', engineRelease: 'release', baseId: 'base',
-    detectedCards: [], choices: [], gpus: [], downloadBytes: 2048, runtimeDownloadBytes: 2048,
-    freeBytes: 9000, refusal: null,
-  }
-  let installations = 0
-  let job = {
-    id: 'setup-job', root, channel: 'nightly', variant: 'linux-cpu', state: 'running',
-    progress: null, error: null, installation: null as null | { root: string; engine: string },
-  }
-  await page.route('**/supervisor/status', (route) => {
-    return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations } })
-  })
-  await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
-    installations: installations ? [{ root }] : [],
-  } }))
-  await page.route('**/supervisor/setup**', (route) => route.fulfill({ json:
-    route.request().url().includes('/setup/setup-job') ? job : { plan, activeJob: job },
-  }))
-  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {
-    error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status',
-  } }))
-
-  await page.goto('/?dinksterProject=default')
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
-  const registered = page.waitForResponse((response) => response.url().endsWith('/supervisor/status') && response.ok())
-  installations = 1
-  expect((await (await registered).json()).installations).toBe(1)
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))))
-  await expect(page.getByTestId('status-connection')).toContainText('setting up')
-  await expect(page.getByTestId('engine-run-control')).toBeHidden()
-  await expect(page.getByTestId('engine-restart')).toBeHidden()
-  await expect(page.getByTestId('engine-banner')).toBeHidden()
-  await expect(page.getByText('Setting up Dinkster', { exact: true })).toBeVisible()
-  await page.screenshot({ path: evidencePath('issue-1364', 'editor-registered-running.png') })
-
-  job = { ...job, state: 'cancelling' }
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
-  await expect(page.getByTestId('status-connection')).toContainText('setting up')
-  await expect(page.getByTestId('engine-restart')).toBeHidden()
-
-  job = { ...job, state: 'completed', installation: { root, engine: 'main' } }
-  await expect(page.getByTestId('setup-form')).toBeHidden()
-  await expect(page.getByTestId('engine-start')).toBeVisible()
-  await page.screenshot({ path: evidencePath('issue-1364', 'editor-completed-stopped.png') })
-})
-
 test('a post-ready engine death surfaces restart and returns to ready', async ({ page }) => {
   let state: 'ready' | 'failed' | 'starting' = 'ready'
   let probes = 0

@@ -6275,6 +6275,95 @@ describe('after-generate controller chip', () => {
 })
 
 describe('subgraph wall pin creation and search', () => {
+  it('selects the held wall wire by the live pointer side, preserving other uses and one Undo', () => {
+    const schema: NodeSchema = { type: 'Value', displayName: 'Value', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: true },
+        { kind: 'output', id: 'result', type: { kind: 'concrete', name: 'INT' } }] }
+    const resolve = () => schema
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'live-wall', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Value', values: {} }, sink: { id: 'sink', type: 'Value', values: {} },
+        use: { id: 'use', type: '#body', values: {} }, peer: { id: 'peer', type: '#body', values: {} },
+      }, links: {
+        feed: { id: 'feed', from: { node: 'source', port: 'result' }, to: { node: 'use', port: 'entry' } },
+        peerFeed: { id: 'peerFeed', from: { node: 'source', port: 'result' }, to: { node: 'peer', port: 'entry' } },
+        outgoing: { id: 'outgoing', from: { node: 'use', port: 'exit' }, to: { node: 'sink', port: 'value' } },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        first: { id: 'first', type: 'Value', values: {} }, second: { id: 'second', type: 'Value', values: {} },
+      }, boundary: { body: [
+        { kind: 'input', id: 'entry', binds: { kind: 'port', node: 'first', port: 'value' } },
+        { kind: 'output', id: 'exit', binds: { kind: 'port', node: 'first', port: 'result' } },
+      ] } },
+    }, view: { graphs: {
+      root: { nodes: { source: { position: { x: 0, y: 100 } }, sink: { position: { x: 1100, y: 600 } },
+        use: { position: { x: 300, y: 100 }, frame: { open: true, width: 650, height: 700 } },
+        peer: { position: { x: 1400, y: 100 } } } },
+      body: { nodes: { first: { position: { x: 100, y: 100 } }, second: { position: { x: 300, y: 350 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const scene = sceneOf()
+    const search = vi.fn()
+    const harness = interactionHarness(scene, { onLinkDropOnEmpty: search, dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(scene, invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    } })
+    const frame = scene.nodes.find((node) => node.id === 'use')!
+    const second = scene.nodes.find((node) => node.source?.frameId === 'use' && node.source.nodeId === 'second')!
+    const target = { x: second.x, y: second.y + second.layout.pins.find((pin) => pin.direction === 'in')!.y }
+    const drag = (side: 'in' | 'out', inside: boolean, end: { x: number; y: number }) => {
+      const pin = frame.layout.pins.find((pin) => pin.direction === side)!
+      const x = frame.x + (side === 'in' ? 0 : frame.layout.width)
+      const y = frame.y + pin.y
+      harness.fire('pointerdown', x, y)
+      // Start on the opposite side, then cross the same wall twice before releasing.
+      const dx = (side === 'in' ? 1 : -1) * (inside ? -40 : 40)
+      harness.fire('pointermove', x + dx, y)
+      harness.fire('pointermove', x - dx, y)
+      harness.fire('pointermove', x + dx, y)
+      harness.fire('pointermove', end.x, end.y)
+      harness.fire('pointerup', end.x, end.y)
+    }
+    const undo = () => {
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.root).toEqual(document.graphs.root)
+      const { nextOrdinal: _ordinal, ...body } = store.doc.graphs.body!
+      const { nextOrdinal: _initialOrdinal, ...initialBody } = document.graphs.body!
+      expect(body).toEqual(initialBody)
+      expect(store.doc.view).toEqual(document.view)
+      expect(store.undo()).toBe(false)
+      harness.replaceScene(scene)
+    }
+    drag('in', false, { x: 250, y: 850 })
+    expect(store.doc.graphs.root!.links.feed).toBeUndefined()
+    expect(store.doc.graphs.root!.links.peerFeed).toEqual(document.graphs.root!.links.peerFeed)
+    expect(store.doc.graphs.body).toEqual(document.graphs.body)
+    undo()
+    drag('in', true, target)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')[0]!.alsoBinds).toEqual([
+      { kind: 'port', node: 'second', port: 'value' },
+    ])
+    expect(store.doc.graphs.root).toEqual(document.graphs.root)
+    undo()
+    drag('in', true, { x: frame.x + 40, y: frame.y + frame.layout.height - 40 })
+    expect(search).toHaveBeenCalledWith(expect.objectContaining({ seeking: 'in',
+      boundarySource: { side: 'inputs', item: 'entry' }, destination: { graphId: 'body', frameId: 'use' },
+    }), frame.x + 40, frame.y + frame.layout.height - 40)
+    expect(store.doc).toEqual(document)
+    drag('out', true, target)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'outputs')).toEqual([])
+    expect(Object.values(store.doc.graphs.body!.links)).toMatchObject([
+      { from: { node: 'first', port: 'result' }, to: { node: 'second', port: 'value' } },
+    ])
+    expect(store.doc.graphs.root!.links.outgoing).toBeUndefined()
+    undo()
+    harness.controller.dispose()
+  })
+
   it('moves a shared input binding in open and entered views whether fed or unfed, with one Undo', () => {
     const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'INT' }, optional: true },

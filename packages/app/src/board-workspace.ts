@@ -7,7 +7,7 @@ import { invalidatePageReads } from '@dinkster/ui'
 import type { CollabTransport } from './collab.js'
 import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
-import { importAssetFile } from './asset-browser/import-file.js'
+import { importAssetFile, type AssetFileImportProgress } from './asset-browser/import-file.js'
 import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
@@ -25,6 +25,27 @@ export interface BoardMediaFile {
   readonly width?: number
   readonly height?: number
   readonly duration?: number
+}
+
+export function boardMediaRects(assets: readonly Pick<BoardAsset, 'mediaType' | 'width' | 'height'>[], point: { readonly x: number; readonly y: number }): readonly BoardRect[] {
+  let x = point.x
+  let y = point.y
+  let rowHeight = 0
+  return assets.map((asset, index) => {
+    const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
+    const sound = boardMediaKindOf(asset.mediaType) === 'sound'
+    const height = sound ? 80 : Math.max(16, 280 / ratio)
+    const width = sound ? 320 : height * ratio
+    if (index > 0 && index % 4 === 0) {
+      x = point.x
+      y += rowHeight + 24
+      rowHeight = 0
+    }
+    const rect = { x, y, width, height }
+    x += width + 24
+    rowHeight = Math.max(rowHeight, height)
+    return rect
+  })
 }
 
 export interface BoardEntry {
@@ -861,6 +882,7 @@ export class BoardWorkspace {
   /** Upload the whole batch before placing it as one undoable Board edit. */
   async importMedia(id: string, files: readonly BoardMediaFile[], point: { readonly x: number; readonly y: number },
     destination: AssetUploadDestination = {}, signal?: AbortSignal,
+    onProgress?: (index: number, progress: AssetFileImportProgress) => void,
   ): Promise<readonly string[]> {
     signal?.throwIfAborted()
     const entry = this.mediaEntry(id)
@@ -884,13 +906,14 @@ export class BoardWorkspace {
     this.changed.update((value) => value + 1)
     const assets: BoardAsset[] = []
     try {
-      for (const { file, kind, metadata } of batch) {
+      for (const [index, { file, kind, metadata }] of batch.entries()) {
         this.assertMediaCurrent(entry, currentSignal, connection)
         const mediaKind = kind === 'picture' ? 'media/image' : kind === 'video' ? 'media/video' : 'media/audio'
         const result = await importAssetFile(file, {
           baseUrl: entry.baseUrl, connection, destination: target, signal: currentSignal,
           kind: mediaKind, accept: [kind === 'picture' ? 'image/*' : kind === 'video' ? 'video/*' : 'audio/*'],
           policy: assetUploadPolicy(mediaKind, this.options.uploadLimits(entry.baseUrl)),
+          ...(onProgress === undefined ? {} : { onProgress: (progress: AssetFileImportProgress) => onProgress(index, progress) }),
           current: () => !currentSignal.aborted && !this.disposed && this.entries.get().includes(entry) &&
             this.options.mediaConnection(entry.baseUrl) === connection,
         })
@@ -926,24 +949,11 @@ export class BoardWorkspace {
   }
 
   private mediaItems(entry: BoardEntry, assets: readonly BoardAsset[], point: { readonly x: number; readonly y: number }): readonly BoardItemInput[] {
-    let x = point.x
-    let y = point.y
-    let rowHeight = 0
+    const rects = boardMediaRects(assets, point)
     const items = assets.map((asset, index): BoardItemInput => {
       const kind = boardMediaKindOf(asset.mediaType)
       if (!kind) throw new Error(`Unsupported Board media: ${asset.name}`)
-      const ratio = asset.width && asset.height ? asset.width / asset.height : 280 / 175
-      const height = kind === 'sound' ? 80 : Math.max(16, 280 / ratio)
-      const width = kind === 'sound' ? 320 : height * ratio
-      if (index > 0 && index % 4 === 0) {
-        x = point.x
-        y += rowHeight + 24
-        rowHeight = 0
-      }
-      const rect = { x, y, width, height }
-      x += width + 24
-      rowHeight = Math.max(rowHeight, height)
-      return { kind, asset, rect }
+      return { kind, asset, rect: rects[index]! }
     })
     const plan = planBoardCommand(entry.session.doc, { command: 'board.item.add', params: { items } })
     if (!plan.ok) throw new Error(plan.diagnostics.map((diagnostic) => diagnostic.message).join('; '))

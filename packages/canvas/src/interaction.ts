@@ -1717,10 +1717,9 @@ type Gesture =
        */
       readonly boundarySource?: { readonly side: 'inputs' | 'outputs'; readonly item?: string; readonly choice?: true }
       readonly frameBoundary?: { readonly frameId: string; readonly side: 'inputs' | 'outputs'; readonly item: string }
-      /** A zero-width wall shares one socket; the first drag chooses its inside or outside face. */
-      readonly framePinPress?: { readonly hit: Extract<Hit, { kind: 'pin' }>; readonly shift: boolean; readonly alt: boolean }
-      /** An inward start may still cross the frame to an input on its containing graph. */
-      readonly outsideOutput?: Extract<Gesture, { kind: 'link' }>
+      /** A wall socket changes the held wire when the pointer crosses it. */
+      readonly framePinPress?: { readonly hit: Extract<Hit, { kind: 'pin' }>; readonly shift: boolean; readonly alt: boolean; readonly inward?: boolean; readonly inactive?: boolean }
+      readonly frameOutputLinkId?: string
       /**
        * Shift-grab of an inputs-side boundary item's whole binding fan-out
        * (the boundary mirror of an output pin's moveSource): the cursor
@@ -4680,7 +4679,7 @@ export class InteractionController {
     // Only the pointer that owns the gesture advances it; other pointers
     // (a stray touch during a mouse drag) neither move it nor update hover.
     if (this.activePointerId !== undefined && e.pointerId !== this.activePointerId) return
-    const g = this.gesture
+    let g = this.gesture
     if (g.kind === 'idle') {
       this.idlePointer = { clientX: e.clientX, clientY: e.clientY }
       this.updateIdleHover(e.clientX, e.clientY)
@@ -4700,17 +4699,8 @@ export class InteractionController {
       return
     }
     if (g.kind === 'link' && g.framePinPress !== undefined && passed) {
-      const { hit, shift, alt } = g.framePinPress
-      const w = this.renderer.toWorld(sx, sy)
-      const inward = w.x > hit.node.x && w.x < hit.node.x + hit.node.layout.width &&
-        w.y > hit.node.y + hit.node.layout.headerHeight && w.y < hit.node.y + hit.node.layout.height
-      const face = inward ? { ...hit, innerFace: true, direction: hit.direction === 'in' ? 'out' as const : 'in' as const } : hit
-      const link = this.beginLinkGesture(this.renderer.getScene(), face, shift, alt)
-      this.gesture = inward && hit.direction === 'out' && !shift && !alt && link?.kind === 'link'
-        ? { ...link, outsideOutput: g }
-        : link ?? { kind: 'idle' }
-      this.processPointerMove(e)
-      return
+      g = this.wallFaceAt(g, this.renderer.getScene(), this.renderer.toWorld(sx, sy))
+      this.gesture = g
     }
 
     switch (g.kind) {
@@ -4812,6 +4802,10 @@ export class InteractionController {
       }
       case 'link': {
         if (passed) g.moved = true
+        if (g.framePinPress?.inactive) {
+          this.pushOverlay({ ghostLinks: [], dropTargets: new Set(), hiddenLinkIds: new Set() })
+          return
+        }
         const w = this.renderer.toWorld(sx, sy)
         const scene = this.renderer.getScene()
         // Fresh and moved wires reveal the field sockets under the pointer.
@@ -4840,7 +4834,7 @@ export class InteractionController {
           widgetTaps: this.widgetTapHits(scene, g.dropTargets),
           pinRevealed: this.pinRevealed(scene, g.dropTargets),
         })), g)
-        const wire = this.outputFaceAt(g, hit)
+        const wire = g
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }
         else if (hit.kind === 'pin' || hit.kind === 'widgetTap') this.showFoldedLine(hit)
         else this.hoveredLine = undefined
@@ -5566,13 +5560,33 @@ export class InteractionController {
     }
   }
 
-  private outputFaceAt(g: Extract<Gesture, { kind: 'link' }>, hit: Hit): Extract<Gesture, { kind: 'link' }> {
-    const outside = g.outsideOutput
-    const frame = outside?.framePinPress?.hit.node
-    if (!outside || !frame || hit.kind !== 'pin' || hit.direction !== 'in' ||
-        hit.node.id === frame.id || hit.node.source?.frameId !== frame.source?.frameId) return g
-    outside.moved = g.moved
-    return outside
+  private wallFaceAt(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, point: { x: number; y: number }): Extract<Gesture, { kind: 'link' }> {
+    const press = g.framePinPress
+    if (press === undefined) return g
+    const { hit, shift, alt } = press
+    const inward = point.x > hit.node.x && point.x < hit.node.x + hit.node.layout.width &&
+      point.y > hit.node.y + hit.node.layout.headerHeight && point.y < hit.node.y + hit.node.layout.height
+    if (press.inward === inward) return g
+    let next: Gesture | undefined
+    if (!shift && !alt && (hit.direction === 'in' ? !inward : inward)) {
+      const link = scene.links.find((link) => link.to.kind === 'port' &&
+        link.to.node === hit.node.id && link.to.port === hit.portId && (link.boundary === true) === inward)
+      if (link !== undefined) {
+        next = this.beginRewire(scene, link)
+        if (inward && next.kind === 'link') next = { ...next, frameOutputLinkId: link.id,
+          dropTargets: this.compatibleTargets(scene, next.anchorType, 'in',
+            'node' in link.from ? link.from.node : '', undefined, false, hit.node.id),
+        }
+      }
+    } else {
+      const face = inward ? { ...hit, innerFace: true, type: hit.pin.innerType ?? hit.type,
+        direction: hit.direction === 'in' ? 'out' as const : 'in' as const } : hit
+      next = this.beginLinkGesture(scene, face, shift, alt)
+    }
+    return { ...(next?.kind === 'link' ? next : { kind: 'link' as const, anchor: { x: hit.x, y: hit.y },
+      seeking: 'in' as const, anchorType: hit.type, dropTargets: new Set<string>() }),
+      moved: g.moved, framePinPress: { ...press, inward, inactive: next?.kind !== 'link' },
+    }
   }
 
   private frameBindingHit(scene: Scene, hit: Hit, g: Extract<Gesture, { kind: 'link' }>): Hit {
@@ -5625,6 +5639,8 @@ export class InteractionController {
     allowEmptyMoveSourceDisconnect = false,
     selectedPin?: PinHit,
   ): false | void {
+    g = this.wallFaceAt(g, scene, w)
+    if (g.framePinPress?.inactive) return
     // ONE hitTest resolves the drop with the SAME priority as hover (pins
     // and node bodies beat reroute dots): a junction hidden behind a node
     // can never silently steal a drop aimed at the visible surface.
@@ -5634,7 +5650,6 @@ export class InteractionController {
       widgetTaps: this.widgetTapHits(scene, g.dropTargets),
       pinRevealed: this.pinRevealed(scene, g.dropTargets),
     })), g)
-    g = this.outputFaceAt(g, rawHit)
     if (g.boundarySource?.choice === true) {
       if (rawHit.kind === 'widget' && rawHit.bnode === undefined && rawHit.row.selector !== undefined &&
           (rawHit.node.source === undefined || rawHit.node.source.graphId === scene.graphId)) {
@@ -5801,6 +5816,22 @@ export class InteractionController {
       }
     }
 
+    if (g.frameOutputLinkId !== undefined) {
+      if (!g.moved || requireLegalTarget && !pinLegal && !rerouteLegal) return
+      const old = scene.links.find((link) => link.id === g.frameOutputLinkId)
+      const empty = hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.frame !== undefined
+      if (old === undefined || dropEnd === undefined && (!empty || !allowEmptyMoveSourceDisconnect)) return
+      const from = old.from.kind === 'port' ? { node: old.from.node, port: old.from.port }
+        : old.from.kind === 'widgetTap' ? { node: old.from.node, tap: old.from.input }
+        : old.from.kind === 'reroute' ? { reroute: old.from.reroute } : undefined
+      if (from === undefined || old.boundaryBinding === undefined) return
+      dispatch(composeBatch(scene.graphId, [dropMaterialize], [
+        { command: 'boundary.unbind', params: { graphId: old.source?.graphId ?? scene.graphId,
+          side: 'outputs', itemId: g.framePinPress!.hit.portId, ...old.boundaryBinding, keepItem: true } },
+        ...(dropEnd === undefined ? [] : [{ command: 'link.connect', params: { graphId: scene.graphId, from, to: dropEnd } } as CommandInvocation]),
+      ]))
+      return
+    }
     const frameBoundary = g.frameBoundary ?? (pinLegal && hit.innerFace ? {
       frameId: hit.node.id, side: hit.pin.direction === 'in' ? 'inputs' as const : 'outputs' as const, item: hit.portId,
     } : undefined)
@@ -5829,6 +5860,14 @@ export class InteractionController {
         dispatch({ command: 'boundary.unbind', params: {
           graphId: frame.frame.graphId, side, itemId, ...(g.boundaryPrev ?? g.boundaryRewire!.prev), keepItem: true,
         } })
+      } else if (side === 'inputs' && g.frameBoundary !== undefined && g.boundaryRewire === undefined && g.moved &&
+        (hit.kind === 'empty' || (hit.kind === 'body' || hit.kind === 'resize') && hit.node.id === frame.id)) {
+        this.host.onLinkDropOnEmpty?.({ seeking: 'in', anchorType: g.anchorType,
+          ...(g.anchorTypeName === undefined ? {} : { anchorTypeName: g.anchorTypeName }),
+          anchorX: g.anchor.x, anchorY: g.anchor.y,
+          boundarySource: { side: 'inputs', item: itemId },
+          destination: { graphId: frame.frame.graphId, frameId: frame.id },
+        }, w.x, w.y)
       }
       return
     }

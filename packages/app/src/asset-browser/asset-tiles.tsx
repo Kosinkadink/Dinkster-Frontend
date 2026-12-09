@@ -259,7 +259,7 @@ export function AssetPicture(props: { readonly entry: CollectionEntry; readonly 
   return <span class="asset-picture" data-family={family()} data-place={props.place} aria-hidden="true">
     <Switch fallback={<Icon icon={ASSET_FAMILY_ICONS[family()]} />}>
       <Match when={props.preview?.picture !== undefined && failed() !== props.preview?.picture ? props.preview?.picture : undefined}>
-        {(url) => <img src={url()} alt="" decoding="async" onError={() => setFailed(url())} />}
+        {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setFailed(url())} />}
       </Match>
       <Match when={family() === 'audio'}>
         <Waveform peaks={props.preview?.peaks} bars={props.place === 'card' ? 32 : 14} />

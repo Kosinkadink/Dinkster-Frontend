@@ -23,7 +23,7 @@ describe('import destination', () => {
     expect(readUploadDestination('server-a', 'alpha', localStorage)).toEqual({ mount: '', folder: '', remember: true })
   })
 
-  it.each([false, true])('publishes one complete destination and retains its focused draft during reread (picker %s)', async (picker) => {
+  it.each([false, true])('shows known destinations before locations and retains its focused draft during reread (picker %s)', async (picker) => {
     let settingsReady!: () => void
     let locationsReady!: () => void
     let settingsGate = new Promise<void>((resolve) => { settingsReady = resolve })
@@ -49,7 +49,8 @@ describe('import destination', () => {
       expect(document.body.textContent).toContain('Checking folders...')
       expect(available).toBe(false)
       settingsReady(); await flush()
-      expect(document.body.textContent).toContain('Checking folders...')
+      expect(document.body.textContent).not.toContain('Checking folders...')
+      expect(document.querySelector('[data-testid="upload-destination-mount"]')?.textContent).toContain('plates')
       expect(available).toBe(false)
       locationsReady(); await flush()
       expect(available).toBe(true)

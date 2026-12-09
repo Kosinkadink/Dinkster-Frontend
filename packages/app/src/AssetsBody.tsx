@@ -22,7 +22,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
-import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
+import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Search from 'lucide-solid/icons/search'
 
@@ -142,6 +142,7 @@ export function AssetsBody(props: {
   const kinds = createMemo(() => KINDS.filter((choice) => choice.id !== 'latent'
     || mounts().some((mount) => mount.kinds?.includes('data/latent') === true)))
   const kind = () => kinds().find((choice) => choice.id === kindId()) ?? KINDS[0]!
+  const searchLabel = () => kindId() === 'all' ? message('assets.search') : message('assets.search.kind', { kind: message(`assets.kind.${kindId()}`).toLocaleLowerCase() })
   createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
   createEffect(() => { if (props.modelsFocus !== undefined) setKindId('models') })
   const placeLabel = (id: string) => assetPlaceLabel(id, message)
@@ -154,10 +155,8 @@ export function AssetsBody(props: {
   const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
     <For each={kinds()}>{(choice) => <ProductButton class="asset-kind" variant="ghost" size="compact" role="radio"
       aria-checked={choice.id === kindId()} aria-label={message(`assets.kind.${choice.id}`)}
-      data-tooltip-label={choice.id === kindId() ? undefined : message(`assets.kind.${choice.id}`)}
-      data-testid="asset-kind" data-kind={choice.id} icon={choice.icon} onClick={() => setKindId(choice.id)}>
-      <Show when={choice.id === kindId()}><span>{message(`assets.kind.${choice.id}`)}</span></Show>
-    </ProductButton>}</For>
+      data-tooltip-label={message(`assets.kind.${choice.id}`)}
+      data-testid="asset-kind" data-kind={choice.id} icon={choice.icon} onClick={() => setKindId(choice.id)} />}</For>
   </div>
 
   const sources = createMemo((): readonly CollectionSource[] => {
@@ -194,7 +193,7 @@ export function AssetsBody(props: {
     }}</For>
   </>
 
-  return <div class="assets-panel" data-testid="assets-overlay">
+  return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag}>
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
@@ -205,12 +204,11 @@ export function AssetsBody(props: {
             const asset = draggableMediaAsset(entry)
             if (!asset || !event.dataTransfer || owner !== (props.baseUrl ?? '') || activeProjectId() !== project) { event.preventDefault(); return }
             const data: AssetDrag = { project, baseUrl: owner, asset }
-            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify(data))
-            event.dataTransfer.effectAllowed = 'copy'
+            startAssetDrag(event.dataTransfer, data)
           },
         }}
         refreshTick={refreshTick} modeKey={`${VIEW_KEY}:${kind().id}`} defaultMode={kind().view} searchPriority="primary"
-        searchLabel={message('assets.search')} searchPlaceholder={message('assets.search')}
+        searchLabel={searchLabel()} searchPlaceholder={searchLabel()}
         errorMessage={message('panel.assetsLoadFailed')}
         toolbarActions={(sourceId) => <AssetOptionsMenu sort={assetSort()} onSort={setAssetSort}
           subfolders={sourceId === 'all-mounts' ? undefined : recursive()} onSubfolders={setRecursive} />}
@@ -237,13 +235,14 @@ export function AssetsBody(props: {
           const shownFolders = () => kind().kind === undefined ? folders()
             : folders().filter((entry) => entry.folder?.count !== 0)
           return <>
+            <KindRow />
             <div class="asset-control-row">
-              <AssetPlaceMenu places={sources().map((source) => ({ id: source.id, label: source.label }))} allId="all-mounts"
+              <AssetPlaceMenu places={sources().map((source) => ({ id: source.id, label: source.id === 'all-mounts' && kindId() !== 'all'
+                ? message('assets.place.allKind', { kind: message(`assets.kind.${kindId()}`).toLocaleLowerCase() }) : source.label }))} allId="all-mounts"
                 selectedId={selectedId()} folder={folder()} onFolder={navigate} onStorage={props.onOpenStorage}
                 onSelect={(id) => { if (id === selectedId()) navigate(''); else { setRecursive(true); select(id) } }} />
               <AssetViewSwitch mode={mode()} onMode={setMode} />
             </div>
-            <KindRow />
             <Show when={outputUnconfigured()}>
               <div class="asset-notice" data-testid="assets-output-unconfigured" role="status">
                 <Icon icon={Info} />
@@ -255,7 +254,7 @@ export function AssetsBody(props: {
             </Show>
             <AssetFolderRows rows={shownFolders().map((entry) => ({ id: entry.id, label: entry.title,
               count: entry.folder?.count === undefined ? undefined : formatNumber(entry.folder.count), tooltip: entry.folder?.path }))}
-              icon={Folder} label={message('assets.folders.label')} more={(count) => message('assets.folders.more', { count })}
+              icon={Folder} label={message('assets.folders.label')}
               scope={JSON.stringify([selectedId(), folder()])} onOpen={(id) => { const entry = shownFolders().find((candidate) => candidate.id === id); if (entry) openFolder(entry) }} />
           </>
         }}

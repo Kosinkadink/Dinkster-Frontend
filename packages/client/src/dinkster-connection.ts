@@ -2342,6 +2342,7 @@ export class DinksterConnection {
     readonly fetchedAt: number
     readonly value: MountSettings
   } | undefined
+  private mountLocationsRead: { readonly key: string; readonly promise: Promise<MountLocations>; settledAt: number | undefined } | undefined
 
   constructor(config: DinksterConnectionConfig) {
     this.id = config.id
@@ -2466,6 +2467,7 @@ export class DinksterConnection {
   invalidateMountSettings(): void {
     this.mountSettingsCache = undefined
     this.mountSettingsInFlight = undefined
+    this.mountLocationsRead = undefined
   }
 
   /** Change kinds carry no record identities; missing kinds require a full refresh. */
@@ -4635,7 +4637,23 @@ export class DinksterConnection {
   }
 
   async fetchMountLocations(): Promise<MountLocations> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`)
+    const key = this.mountSettingsCacheKey()
+    const previous = this.mountLocationsRead
+    if (previous?.key === key && (previous.settledAt === undefined || Date.now() - previous.settledAt < 5_000)) return previous.promise
+    const read = {
+      key, settledAt: undefined as number | undefined,
+      promise: requestWithDeadline((signal) => this.readMountLocations(signal), undefined, this.principalRequests.signal),
+    }
+    this.mountLocationsRead = read
+    void read.promise.then(() => { read.settledAt = Date.now() }, () => {
+      if (this.mountLocationsRead === read) this.mountLocationsRead = undefined
+    })
+    return read.promise
+  }
+
+  private async readMountLocations(signal: AbortSignal): Promise<MountLocations> {
+    const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations${query}`, { signal })
     if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { mounts?: unknown; activeMounts?: unknown; importMount?: unknown }
     if (!Array.isArray(payload.mounts)) throw new Error('GET /api/mounts/locations: malformed response')
