@@ -4765,7 +4765,7 @@ describe('construct paint on the live renderer', () => {
       body: [{ kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [], options: [
         { key: 'fast', label: 'Fast', rows: [] },
         { key: 'fine', label: 'Fine', rows: [
-          { kind: 'input', id: 'passes', type: int, optional: false, widget: { widgetType: 'INT', options: {}, default: 7 } },
+          { kind: 'output', id: 'passes', type: int },
         ] },
       ] }, { kind: 'output', id: 'out', type: int }],
     }
@@ -4781,7 +4781,7 @@ describe('construct paint on the live renderer', () => {
             ...(state === 'muted' ? { mode: 'muted' } : {}) },
           sink: { id: 'sink', type: 'Sink', values: {} },
         }, links: {
-          first: { id: 'first', from: state === 'muted' ? { node: 'source', port: 'out' } : { node: 'source', tap: 'mode.passes' }, to: { reroute: 'a' } },
+          first: { id: 'first', from: { node: 'source', port: state === 'muted' ? 'out' : 'mode.passes' }, to: { reroute: 'a' } },
           middle: { id: 'middle', from: { reroute: 'a' }, to: { reroute: 'b' } },
           last: { id: 'last', from: { reroute: 'b' }, to: { node: 'sink', port: 'in' } },
         }, nets: {}, reroutes: { a: { id: 'a' }, b: { id: 'b' } } } },
