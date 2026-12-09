@@ -222,7 +222,7 @@ export function AssetFolderRows(props: {
       return Number.isFinite(value) && value >= 52 ? value : 143
     } catch { return 143 }
   }
-  return <Show when={props.rows.length > 0}>{() => {
+  return <Show when={props.rows.length > 0}>{(_) => {
     let viewport: HTMLDivElement | undefined
     let before: HTMLDivElement | undefined
     let after: HTMLDivElement | undefined
