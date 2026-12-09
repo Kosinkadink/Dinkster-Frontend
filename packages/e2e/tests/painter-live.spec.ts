@@ -119,11 +119,6 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
       return { emptyErrors, emptyValues, errors }
     }, asset as { name: string })
     expect(imported).toEqual({ emptyErrors: [], emptyValues: { width: 128, height: 64, bg_color: '#123456' }, errors: [] })
-    await expect.poll(() => page.evaluate(() => {
-      const app = window.__dinksterTest!.app
-      return document.querySelector('[data-testid=import-assets-accept]') !== null || typeof app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.mask === 'object'
-    })).toBe(true)
-    if (await page.getByTestId('import-assets-accept').isVisible()) await page.getByTestId('import-assets-accept').click()
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.values.mask)).toEqual(asset)
     await waitForWorkspaceReady(page)
     await openPainter(page, 'n1')

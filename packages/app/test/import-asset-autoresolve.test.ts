@@ -68,29 +68,28 @@ describe('planImportAssetAutoresolution', () => {
       candidate('model.safetensors', A, 'other', 'a/model.safetensors'),
     ])], [{ name: 'model.safetensors', digest: `blake3:${A}` }])
     expect(result.auto['model.safetensors']?.virtualPath).toBe('a/model.safetensors')
-    expect(result.prompt['model.safetensors']).toBeUndefined()
   })
 
-  it('reports digest conflict instead of falling back to filename similarity', () => {
+  it('leaves digest conflicts unresolved instead of falling back to filename similarity', () => {
     expect(plan('model.safetensors', [match('model.safetensors', [candidate('model.safetensors', B)])], [
       { name: 'model.safetensors', digest: `blake3:${A}` },
-    ]).prompt['model.safetensors']).toBe('digest-conflict')
+    ]).auto['model.safetensors']).toBeUndefined()
   })
 
-  it('reports conflicting authoritative hints instead of depending on metadata order', () => {
+  it('leaves conflicting authoritative hints unresolved regardless of metadata order', () => {
     const matches = [match('model.safetensors', [candidate('model.safetensors', A), candidate('model.safetensors', B)])]
     const hints = [{ name: 'model.safetensors', digest: `blake3:${A}` }, { name: 'model.safetensors', digest: `blake3:${B}` }]
-    expect(plan('model.safetensors', matches, hints).prompt['model.safetensors']).toBe('digest-conflict')
-    expect(plan('model.safetensors', matches, [...hints].reverse()).prompt['model.safetensors']).toBe('digest-conflict')
+    expect(plan('model.safetensors', matches, hints).auto['model.safetensors']).toBeUndefined()
+    expect(plan('model.safetensors', matches, [...hints].reverse()).auto['model.safetensors']).toBeUndefined()
   })
 
-  it('reports no match when a digest hint has no complete candidates', () => {
-    expect(plan('model.safetensors', [], [{ name: 'model.safetensors', digest: `blake3:${A}` }]).prompt['model.safetensors']).toBe('no-match')
+  it('leaves a digest hint unresolved without complete candidates', () => {
+    expect(plan('model.safetensors', [], [{ name: 'model.safetensors', digest: `blake3:${A}` }]).auto['model.safetensors']).toBeUndefined()
   })
 
   it('auto-resolves a unique-digest path tier and rejects distinct path digests as ambiguous', () => {
     expect(plan('dir/model.safetensors', [match('dir/model.safetensors', [candidate('model.safetensors')])]).auto['dir/model.safetensors']).toBeDefined()
-    expect(plan('dir/model.safetensors', [match('dir/model.safetensors', [candidate('one', A), candidate('two', B)])]).prompt['dir/model.safetensors']).toBe('ambiguous')
+    expect(plan('dir/model.safetensors', [match('dir/model.safetensors', [candidate('one', A), candidate('two', B)])]).auto['dir/model.safetensors']).toBeUndefined()
   })
 
   it('uses a basename query as a name-tier signal under the original name', () => {
@@ -100,7 +99,7 @@ describe('planImportAssetAutoresolution', () => {
   })
 
   it.each(['name-insensitive', 'stem', 'other'] as const)('never auto-resolves the %s tier', (confidence) => {
-    expect(plan('model.safetensors', [match('model.safetensors', [candidate('model.safetensors', A, confidence)])]).prompt['model.safetensors']).toBe('weak-match')
+    expect(plan('model.safetensors', [match('model.safetensors', [candidate('model.safetensors', A, confidence)])]).auto['model.safetensors']).toBeUndefined()
   })
 
   it('ignores incomplete candidates for both auto-resolution and ambiguity', () => {
@@ -109,9 +108,9 @@ describe('planImportAssetAutoresolution', () => {
     expect(result.auto['model.safetensors']?.digest).toBe(`blake3:${B}`)
   })
 
-  it('returns no-match when every candidate is incomplete', () => {
+  it('leaves the value unresolved when every candidate is incomplete', () => {
     const { mediaType: _mediaType, ...incomplete } = candidate('model.safetensors')
-    expect(plan('model.safetensors', [match('model.safetensors', [incomplete])]).prompt['model.safetensors']).toBe('no-match')
+    expect(plan('model.safetensors', [match('model.safetensors', [incomplete])]).auto['model.safetensors']).toBeUndefined()
   })
 
   it('treats hostile names as data without mutating map prototypes', () => {

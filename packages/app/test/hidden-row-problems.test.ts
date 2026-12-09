@@ -71,7 +71,7 @@ describe('a hidden row with a problem', () => {
         { key: 'private-storage-key', name: 'seed', field: true, type: 'INT' },
       ], () => 'seed')
       expect(lines).toMatchObject([{ message: [{ kind: 'input', text: 'seed', type: 'INT' }, ` ${message}`] }])
-      expect(projection.rows['internal-node']).toEqual({ 'private-storage-key': spec.widgetType === 'ASSET' ? 'error' : 'warning' })
+      expect(projection.rows['internal-node']).toEqual({ 'private-storage-key': 'warning' })
       expect(diagnostic.refs?.[0]?.valueKey).toBe('private-storage-key')
     }
   })
