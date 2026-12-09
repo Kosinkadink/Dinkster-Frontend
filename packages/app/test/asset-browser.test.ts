@@ -426,11 +426,12 @@ describe('metadata inspection ownership (AP10)', () => {
     } as unknown as Parameters<typeof mountAssetSources>[0]
     const sources = await mountAssetSources(connection, 'media/image', [
       { id: 'imports', mode: 'readwrite', state: 'ready', entryCount: 4, kinds: ['media/image', 'document/text'] },
+      { id: 'published', mode: 'readwrite', state: 'ready', entryCount: 0, kinds: ['media/image'] },
       { id: 'empty-dir', mode: 'read', state: 'ready', entryCount: 0, kinds: [] },
       { id: 'audio-only', mode: 'read', state: 'ready', entryCount: 2, kinds: ['media/audio'] },
       { id: 'checkpoints', mode: 'read', state: 'ready', kind: 'model/checkpoint', entryCount: 10, kinds: ['model/checkpoint'] },
     ])
-    expect(sources.map((source) => source.id)).toEqual(['mount:imports'])
+    expect(sources.map((source) => source.id)).toEqual(['mount:imports', 'mount:published'])
     expect(listMountEntries).not.toHaveBeenCalled()
   })
 
