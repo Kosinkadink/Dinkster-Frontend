@@ -26,13 +26,16 @@ async function check(directory) {
               ? node.propertyName
               : undefined
         const retired =
-          ts.isIdentifier(node) &&
-          [
-            'dragOffsetFor',
-            'resizingNode',
-            'setResizingNode',
-            'onNodeResize',
-          ].includes(node.text)
+          (ts.isIdentifier(node) &&
+            [
+              'dragOffsetFor',
+              'resizingNode',
+              'setResizingNode',
+              'onNodeResize',
+            ].includes(node.text)) ||
+          (ts.isIdentifier(node) &&
+            entry.name === 'CanvasHost.tsx' &&
+            node.text === 'dragged')
         const offsetRead =
           ['dragOffsets', 'resizePreview'].includes(property?.text) ||
           (ts.isPropertyAccessExpression(node) &&

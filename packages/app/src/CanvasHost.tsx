@@ -2426,8 +2426,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
   }
   let editorPictureHeights: Pick<InteractionController, 'previewPictureHeight' | 'commitPictureHeight'> | undefined
-  const [presentationNodes, setPresentationNodes] = createSolidSignal<ReadonlyMap<string, SceneNode>>(new Map())
-  const paintedNodeFor = (nodeId: string): SceneNode | undefined => presentationNodes().get(nodeId)
+  const presentationNodes = new Map<string, ReturnType<typeof createSolidSignal<SceneNode | undefined>>>()
+  const paintedNodeFor = (nodeId: string): SceneNode | undefined => presentationNodes.get(nodeId)?.[0]()
   let nodePresentationForPaint: CanvasRenderer['nodePresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
   let rowPresentationForPaint: CanvasRenderer['rowPresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
   const liveEditorSpaces = createMemo(() => editorSpaces().flatMap((item) => {
@@ -5786,8 +5786,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const scene = renderer.getScene()
       const panel = scene.boundaryNodes.find((node) => node.side === 'inputs' && node.fields !== undefined)
       const panelFace = panel === undefined ? undefined : boundaryFieldNode(panel)
-      setPresentationNodes(new Map([...scene.nodes.map((node) => renderer.nodeForPaint(node)),
-        ...(panelFace === undefined ? [] : [renderer.nodeForPaint(panelFace)])].map((node) => [node.id, node])))
+      const nodes = new Map([...scene.nodes.map((node) => renderer.nodeForPaint(node)),
+        ...(panelFace === undefined ? [] : [renderer.nodeForPaint(panelFace)])].map((node) => [node.id, node]))
+      batch(() => {
+        for (const [id, node] of nodes) {
+          const entry = presentationNodes.get(id)
+          if (entry === undefined) presentationNodes.set(id, createSolidSignal<SceneNode | undefined>(node))
+          else entry[1](node)
+        }
+        for (const [id, entry] of presentationNodes) {
+          if (nodes.has(id)) continue
+          entry[1](undefined)
+          presentationNodes.delete(id)
+        }
+      })
     }
     const unsubscribePresentation = renderer.onPresentationChange(refreshPresentationNodes)
     const unsubscribeDetailScale = renderer.onDetailMinScaleChange(setDetailMinScale)
@@ -10698,7 +10710,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const item = () => valuePreviewById().get(id)
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
