@@ -3976,7 +3976,10 @@ export class AppState {
           this.pages.open(`board:${entry.id}`, undefined, false)
           const interrupted = (board.snapshot as Partial<BoardRecovery>).interruptedImports
           if (Array.isArray(interrupted) && interrupted.every((name) => typeof name === 'string')) {
-            this.showTransientStatus(`These files were not added to ${entry.title} because the page reloaded before the import finished: ${interrupted.join(', ')}. Import them again.`, { tone: 'info' }, 'interrupted-board-imports')
+            this.showTransientStatus('File import did not finish', {
+              tone: 'info', detailBelow: true,
+              detail: `The page reloaded before ${interrupted.join(', ')} was added to ${entry.title}. Import again.`,
+            }, 'interrupted-board-imports')
             this.boardRecovery.set(board.id, { id: board.id, revision: board.revision + 1,
               snapshot: this.boards.recovery().find((snapshot) => snapshot.document.lineage === board.id) })
           }
