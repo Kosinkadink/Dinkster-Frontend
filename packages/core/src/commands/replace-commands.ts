@@ -24,7 +24,7 @@ import { canonicalJson, fnv1a64 } from '../compile/hash.js'
 import { isComboValue } from '../schema/combo-options.js'
 import type { NodeSchema } from '../schema/model.js'
 import { isNodeBoundaryBinding, type ControllerMode, type GraphDef, type Json, type JsonObject, type WorkflowDocument } from '../format/document.js'
-import { asPortId, isExactWidgetTapRef, isPortEndpoint, isWidgetTapRef, samePortRef, type PortRef } from '../ids.js'
+import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, isWidgetTapRef, samePortRef, type PortRef } from '../ids.js'
 import { graphAllocator } from './alloc.js'
 import { JOIN_COMMANDS } from './join-commands.js'
 import type { CommandDefinition } from './contract.js'
@@ -105,12 +105,13 @@ const isTargetSchemaGuard = (v: Json): v is JsonObject & { nodeId: string; type:
   typeof v.nodeId === 'string' && v.nodeId.length > 0 &&
   typeof v.type === 'string' && v.type.length > 0 && !v.type.startsWith('#') &&
   typeof v.schemaHash === 'string' && /^[0-9a-f]{16}$/.test(v.schemaHash)
-const isBoundaryRewire = (v: Json): v is JsonObject & { item: string; side: 'input' | 'output'; fromPort: string; port: string; alsoIndex?: number } =>
+const isBoundaryRewire = (v: Json): v is JsonObject & { item: string; side: 'input' | 'output'; fromPort: string; port: string; node?: string; alsoIndex?: number } =>
   isObj(v) &&
   typeof v.item === 'string' &&
   (v.side === 'input' || v.side === 'output') &&
   typeof v.fromPort === 'string' &&
   typeof v.port === 'string' &&
+  (v.node === undefined || (typeof v.node === 'string' && v.node.length > 0)) &&
   (v.alsoIndex === undefined || typeof v.alsoIndex === 'number')
 const isBoundaryGuard = (v: Json): v is JsonObject & { item: string; side: 'input' | 'output'; port: string; alsoIndex?: number; promoted?: boolean } =>
   isObj(v) &&
@@ -398,6 +399,7 @@ const nodeReplace: CommandDefinition = {
       ...p.netSourceRewires,
       ...(p.tapRewires ?? []),
       ...(p.viewRewires ?? []),
+      ...(p.boundaryRewires ?? []),
     ]) {
       if (rewire.node !== undefined && !allowedNodes.has(rewire.node))
         return [err('params.invalid', `node.replace: rewire destination '${rewire.node}' is not the primary or a planned helper`)]
@@ -707,12 +709,12 @@ const nodeReplace: CommandDefinition = {
         const alsoBinds = item.alsoBinds !== undefined ? [...item.alsoBinds] : undefined
         for (const r of mine) {
           if (r.alsoIndex === undefined && isNodeBoundaryBinding(binds) && binds.kind !== 'widgetTap') {
-            binds = { ...binds, port: asPortId(r.port) }
+            binds = { ...binds, node: asNodeId(r.node ?? nodeId), port: asPortId(r.port) }
           }
           else if (r.alsoIndex !== undefined && alsoBinds?.[r.alsoIndex] !== undefined) {
             const current = alsoBinds[r.alsoIndex]!
             if (isNodeBoundaryBinding(current) && current.kind !== 'widgetTap') {
-              alsoBinds[r.alsoIndex] = { ...current, port: asPortId(r.port) }
+              alsoBinds[r.alsoIndex] = { ...current, node: asNodeId(r.node ?? nodeId), port: asPortId(r.port) }
             }
           }
         }

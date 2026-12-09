@@ -46,8 +46,13 @@ export function ProductProblems(props: {
     const scroll = root ?? document.documentElement
     visibility = new IntersectionObserver((entries) => {
       const atEnd = scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 1
+      const width = scroll.clientWidth
       batch(() => {
-        for (const entry of entries) cards.get(entry.target)?.visible(entry.isIntersecting)
+        for (const entry of entries) {
+          // A queued intersection from before a resize must not hide a now-visible card.
+          if (!entry.isIntersecting && entry.rootBounds && Math.abs(entry.rootBounds.width - width) >= 1) continue
+          cards.get(entry.target)?.visible(entry.isIntersecting)
+        }
       })
       // Replacing estimated heights must not move the final card away from a jump to the end.
       if (atEnd) queueMicrotask(() => { if (panel.isConnected) scroll.scrollTop = scroll.scrollHeight })

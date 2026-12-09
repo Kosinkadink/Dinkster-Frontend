@@ -73,7 +73,7 @@ describe('AgentPermissionsPanel', () => {
     } finally { unmount() }
   })
 
-  it('waits for delegations before the first answer and retains drafts through failed rereads without publishing an old principal', async () => {
+  it('publishes known permissions before delegations and retains drafts through failed rereads without publishing an old principal', async () => {
     let answer!: (value: readonly Delegation[]) => void
     let fail!: (error: Error) => void
     const self = agent({ principalId: 'user-one', kind: 'human', self: true, scopes: ['shared'] })
@@ -82,7 +82,12 @@ describe('AgentPermissionsPanel', () => {
     const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
     try {
       await flush()
-      expect(root.querySelector('[data-testid="connect-agent"]')).toBeNull()
+      expect(root.querySelector('[data-testid="connect-agent"]')).not.toBeNull()
+      fail(new Error('unreachable'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      expect(root.querySelector('[data-testid="connect-agent"]')).not.toBeNull()
+      button('Try again').click()
+      await flush()
       const delegation: Delegation = { id: 'first', displayName: 'Known delegation', kind: 'agent', scope: 'shared', sessionId: null }
       answer([delegation])
       await vi.waitFor(() => expect(root.textContent).toContain('Known delegation'))
@@ -108,12 +113,12 @@ describe('AgentPermissionsPanel', () => {
       button('Create delegation').click()
       await flush()
       fail(new Error('unreachable'))
-      await vi.waitFor(() => expect(root.textContent).toContain('Could not load agent permissions'))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not refresh'))
       expect(root.textContent).toContain('Known delegation')
       expect(root.querySelector('#delegate-name')).toBe(name)
       expect(name.value).toBe('Keep my draft')
       expect(document.activeElement).toBe(name)
-      button('Try again').click()
+      root.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
       await flush()
       const oldAnswer = answer
       connection.fetchPrincipals.mockResolvedValue([agent({ principalId: 'new-agent', categories: { execute: true } })])

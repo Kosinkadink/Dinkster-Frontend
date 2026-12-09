@@ -394,6 +394,7 @@ export function solveGraphTypes(
     variants: readonly { readonly key: string; readonly type: TypeExpr }[]
   }[] = []
   const inactiveInputs = new Set<string>()
+  const inactiveOutputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
   const wholeListInputs = new Map<NodeId, Map<string, true | string>>()
@@ -490,6 +491,7 @@ export function solveGraphTypes(
       options.onWork?.('port')
       const key = item.address.port
       outputs.set(key, item.spec.type)
+      if (item.kept !== undefined) inactiveOutputs.add(JSON.stringify([node.id, key]))
       let labels = outputLabels.get(node.id)
       if (!labels) outputLabels.set(node.id, (labels = new Map()))
       labels.set(key, item.spec.displayName ?? item.spec.id)
@@ -700,6 +702,12 @@ export function solveGraphTypes(
     source: EdgeSource,
     fromSide: 'input' | 'output' = 'output',
   ): void => {
+    // Retained outputs keep their display type, but carry no constraint
+    // between an exterior consumer and the node's live shared variables.
+    if (fromSide === 'output' && inactiveOutputs.has(JSON.stringify([from.node, from.port]))) {
+      setVerdict(source, 'ok')
+      return
+    }
     const fileRow = fromSide === 'input' ? fileRows.get(from.node)?.get(from.port) : undefined
     const fromType = fileRow === undefined ? typeAt(from, fromSide)
       : fileTapOutput(fileRow, typeAt(to, 'input'), resolve)?.type ?? typeAt(from, fromSide)

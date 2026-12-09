@@ -175,10 +175,10 @@ export interface NodeReplacePlan {
   /** Nets whose source this node feeds but no output mapping preserves. */
   readonly dropNets: readonly string[]
   /**
-   * Subgraph boundary bindings on this node whose bound port id changes
-   * (the binding follows the mapping, exactly like a link endpoint). Same
-   * port id needs no rewire - the binding stays valid because the node id
-   * survives replacement. `alsoIndex` addresses a fan-out entry in
+   * Subgraph boundary bindings on this node whose endpoint changes
+   * (the binding follows the mapping, exactly like a link endpoint).
+   * `node` is absent when the binding stays on the primary node.
+   * `alsoIndex` addresses a fan-out entry in
    * `alsoBinds`; absent = the primary `binds`.
    */
   readonly boundaryRewires?: ReadonlyArray<{
@@ -187,6 +187,7 @@ export interface NodeReplacePlan {
     /** The port the binding held when the plan was computed (stale check). */
     readonly fromPort: string
     readonly port: string
+    readonly node?: string
     readonly alsoIndex?: number
   }>
   /**
@@ -1026,6 +1027,10 @@ function planReplacementForCase(
       continue
     }
     choices.push({ address, choice })
+    // A selected type's settings survive a disconnected input. Validate its
+    // rows now so their values are retained until a wire is attached.
+    if (choiceAt(address.localId, address.port, targetDynamic)?.kind === 'typeChoice')
+      markTargetConnected(address)
   }
   for (const [targetInput, mapping] of Object.entries(matched.inputs ?? {})) {
     if ((mapping.kind !== 'link' && mapping.kind !== 'copy') || !isConnected(state, mapping.input))
@@ -1915,12 +1920,9 @@ function planReplacementForCase(
       return
     }
     if (memberMove !== undefined) {
-      if (memberMove.to.node !== nodeId) {
-        errors.push(diag('error', 'replace.boundary.helper', `replace: ${label} would move to a helper node`))
-        return
-      }
       if (!samePortRef(memberMove.from, memberMove.to)) boundaryRewires.push({
         item: itemId, side, fromPort: b.port, port: memberMove.to.port,
+        ...(memberMove.to.node === nodeId ? {} : { node: memberMove.to.node }),
         ...(alsoIndex === undefined ? {} : { alsoIndex }),
       })
       return
@@ -1932,20 +1934,16 @@ function planReplacementForCase(
       )
       return
     }
-    if (to.nodeId !== nodeId) {
-      errors.push(
-        diag('error', 'replace.boundary.helper', `replace: ${label} would move from the primary node to helper '${to.localId}'`),
-      )
-      return
-    }
     if (side === 'output' && 'member' in to && to.member === true) {
       errors.push(
         diag('error', 'replace.boundary.dynamicTarget', `replace: ${label} would move to a dynamic output member; detach the binding first`),
       )
       return
     }
-    if (to.port !== b.port)
-      boundaryRewires.push({ item: itemId, side, fromPort: b.port, port: to.port, ...(alsoIndex !== undefined ? { alsoIndex } : {}) })
+    if (to.nodeId !== nodeId || to.port !== b.port)
+      boundaryRewires.push({ item: itemId, side, fromPort: b.port, port: to.port,
+        ...(to.nodeId === nodeId ? {} : { node: to.nodeId }),
+        ...(alsoIndex !== undefined ? { alsoIndex } : {}) })
   }
   for (const item of boundaryItems(def.boundary, 'inputs') ?? []) {
     migrateBinding('input', item.id, item.binds)
@@ -1954,7 +1952,7 @@ function planReplacementForCase(
         ? inputEndpointMoves.find((move) => samePortRef(move.from, item.binds as PortRef))?.target
           ?? connectionMoves.get(item.binds.port) : undefined
       // A Switch pick also accepts stored boundary values without a widget.
-      if (to !== undefined && to.nodeId === nodeId && activeTargetInput(to)?.widget === undefined &&
+      if (to !== undefined && activeTargetInput(to)?.widget === undefined &&
           to.schema.selector?.input !== to.port)
         errors.push(
           diag('error', 'replace.boundary.promoted', `replace: boundary input '${item.id}' promotes a widget, but target input '${to.port}' has no widget`),
