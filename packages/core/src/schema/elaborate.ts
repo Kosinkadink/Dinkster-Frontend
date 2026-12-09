@@ -1065,15 +1065,20 @@ export function automaticValueOf(row: InputSpec, value: FormulaValue | Json): Js
 /** Formula values worked out only when the formula reads them. */
 class LazyValues<T = FormulaValue | Unknown> extends Map<string, T> {
   private readonly thunks = new Map<string, () => T | undefined>()
+  constructor(values?: ReadonlyMap<string, T>, private readonly deferred?: {
+    readonly names: ReadonlySet<string>; readonly read: (name: string) => T | undefined
+  }) {
+    super(values)
+  }
   setLazy(name: string, thunk: () => T | undefined): void {
     this.thunks.set(name, thunk)
   }
   deferredNames(): readonly string[] {
-    return [...this.thunks.keys()].filter((name) => !this.has(name))
+    return [...this.thunks.keys(), ...this.deferred?.names ?? []].filter((name) => !this.has(name))
   }
   override get(name: string): T | undefined {
-    if (!super.has(name) && this.thunks.has(name)) {
-      const value = this.thunks.get(name)!()
+    if (!super.has(name) && (this.thunks.has(name) || this.deferred?.names.has(name))) {
+      const value = this.thunks.has(name) ? this.thunks.get(name)!() : this.deferred!.read(name)
       if (value !== undefined) super.set(name, value)
     }
     return super.get(name)
@@ -1102,7 +1107,7 @@ interface RememberedInterface {
   readonly options: Readonly<Record<string, unknown>>
   readonly reads: readonly InterfaceRead[]
   readonly frame: InterfaceFrame
-  readonly branches: ReadonlySet<object>
+  readonly branches: ReadonlyMap<object, readonly (string | number)[]>
   readonly deferred: Map<DeferredValues, Map<string, { readonly answer: unknown; readonly reads: readonly InterfaceRead[] }>>
 }
 
@@ -1113,14 +1118,16 @@ interface InterfaceFrame {
 
 /** A retained map describes its unread values without holding their document callbacks. */
 class DeferredValues extends Map<string, unknown> {
+  readonly unread: ReadonlySet<string>
   constructor(values: ReadonlyMap<string, unknown>, readonly names: readonly string[], readonly path: readonly (string | number)[]) {
     super(values)
+    this.unread = new Set(names)
   }
 }
 
 /** Copy only branches containing lazy maps; ordinary interface rows remain shared. */
 function mapInterfaceValues<T>(value: T, visit: (value: LazyValues<unknown> | DeferredValues, path: readonly (string | number)[]) => unknown,
-  visitOnly?: ReadonlySet<object>, changed?: Set<object>): T {
+  visitOnly?: ReadonlyMap<object, readonly (string | number)[]>, changed?: Map<object, readonly (string | number)[]>): T {
   const seen = new Map<object, unknown>()
   const walk = (item: unknown, path: readonly (string | number)[]): unknown => {
     if (item === null || typeof item !== 'object' || item instanceof Set) return item
@@ -1131,23 +1138,34 @@ function mapInterfaceValues<T>(value: T, visit: (value: LazyValues<unknown> | De
       return result
     }
     if (visitOnly !== undefined && !visitOnly.has(item)) return item
+    if (visitOnly !== undefined) {
+      const result = item instanceof Map ? new Map(item) : Array.isArray(item) ? item.slice() : { ...item }
+      seen.set(item, result)
+      for (const key of visitOnly.get(item)!) {
+        const child = item instanceof Map ? item.get(key) : (item as Record<string | number, unknown>)[key]
+        const next = walk(child, [...path, key])
+        if (result instanceof Map) result.set(key, next)
+        else (result as Record<string | number, unknown>)[key] = next
+      }
+      return result
+    }
     const entries = item instanceof Map ? [...item.entries()] : Object.entries(item)
-    let differs = false
+    const changedKeys: (string | number)[] = []
     const mapped = entries.map(([key, child]) => {
       const next = walk(child, [...path, key])
-      differs ||= next !== child
+      if (next !== child) changedKeys.push(key)
       return [key, next] as const
     })
-    const result = !differs ? item : item instanceof Map ? new Map(mapped)
+    const result = changedKeys.length === 0 ? item : item instanceof Map ? new Map(mapped)
       : Array.isArray(item) ? mapped.map(([, child]) => child) : Object.fromEntries(mapped)
-    if (differs) changed?.add(result)
+    if (changedKeys.length > 0) changed?.set(result, changedKeys)
     seen.set(item, result)
     return result
   }
   return walk(value, []) as T
 }
 
-const retainInterface = (frame: InterfaceFrame, branches?: Set<object>): InterfaceFrame => mapInterfaceValues(frame, (value, path) =>
+const retainInterface = (frame: InterfaceFrame, branches?: Map<object, readonly (string | number)[]>): InterfaceFrame => mapInterfaceValues(frame, (value, path) =>
   new DeferredValues(value, value instanceof LazyValues ? value.deferredNames() : value.names, path), undefined, branches)
 
 function sameInterfaceInput(a: unknown, b: unknown): boolean {
@@ -1167,6 +1185,7 @@ function sameInterfaceInput(a: unknown, b: unknown): boolean {
 
 let interfaceMemory: ElaborationMemory | undefined
 let taskMemory: ElaborationMemory | undefined
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 
 /** Workers retain current-document answers; other callers share only the current task. */
 export class ElaborationMemory {
@@ -1179,7 +1198,7 @@ export class ElaborationMemory {
   private current: Map<string, RememberedNode> | undefined
   readonly counts = { hits: 0, evaluated: 0, compared: 0, unowned: 0, reentrant: 0, inherited: 0 }
 
-  constructor(private readonly compare = false) {}
+  constructor(private readonly compare = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__) {}
 
   activate(document: WorkflowDocument | undefined): void {
     interfaceMemory = this
@@ -1244,8 +1263,8 @@ export class ElaborationMemory {
     const kind: string[] = []
     for (const [name, value] of Object.entries(options)) {
       if (name === 'formulaContexts' || value === undefined) continue
-      if (typeof value === 'function') kind.push(name)
-      else plain[name] = value
+      kind.push(name)
+      if (typeof value !== 'function') plain[name] = value
     }
     for (const name of Object.keys(connectivity)) if (typeof connectivity[name as keyof Connectivity] === 'function') kind.push(`connectivity.${name}`)
     const key = JSON.stringify([schema.type, options.promoteGhosts ?? true, options.includeDormant ?? false,
@@ -1303,7 +1322,7 @@ export class ElaborationMemory {
         if (!sameInterfaceInput(entry.frame, retainInterface(fromNothing()))) throw new Error(`Remembered interface differs for ${schema.type}`)
       }
     } else {
-      const branches = new Set<object>()
+      const branches = new Map<object, readonly (string | number)[]>()
       const frame = retainInterface(fromNothing(), branches)
       const shared = [...entries.values()].find((other) => sameInterfaceInput(frame, other.frame))
       entry = { schema, node: structuredClone(storedNode), options: plain, reads: [...reads], frame: shared?.frame ?? frame,
@@ -1312,8 +1331,7 @@ export class ElaborationMemory {
     }
     const bound = mapInterfaceValues(entry.frame, (map) => {
       const deferred = map as DeferredValues
-      const values = new LazyValues<unknown>(deferred)
-      for (const name of deferred.names) values.setLazy(name, () => {
+      return new LazyValues<unknown>(deferred, { names: deferred.unread, read: (name) => {
         // Late reads use this call's host, never the host that populated the memory.
         const alreadyReading = this.reading.has(request)
         this.reading.add(request)
@@ -1332,8 +1350,7 @@ export class ElaborationMemory {
         } finally {
           if (!alreadyReading) this.reading.delete(request)
         }
-      })
-      return values
+      } })
     }, entry.branches)
     for (const [prefix, context] of bound.contexts) if (!options.formulaContexts?.has(prefix)) options.formulaContexts?.set(prefix, context)
     return bound.result

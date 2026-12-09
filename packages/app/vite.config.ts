@@ -31,6 +31,7 @@ const NATIVE = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:3639'
 const nativeHttp = { target: NATIVE, changeOrigin: false }
 
 export default defineConfig(({ mode }) => ({
+  define: { __DINKSTER_COMPARE_INTERFACES__: process.env['DINKSTER_COMPARE_INTERFACES'] === '1' },
   // Tests do not edit linked core source. Bundle its module graph once instead
   // of fetching every module again for each startup worker.
   optimizeDeps: { include: mode === 'test' ? ['@dinkster/core', 'lucide-solid'] : [] },
