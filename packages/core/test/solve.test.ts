@@ -184,6 +184,47 @@ const defOf = (parts: {
 
 const n = asNodeId
 
+it('follows the first present group member without constraining later media', () => {
+  const media = { kind: 'variable', templateId: 'media', allowed: ['IMAGE', 'MASK'] }
+  const parsed = parseDinksterSchema('test.stitch', {
+    schemaVersion: 2,
+    nodeType: 'test.stitch',
+    body: [
+      { kind: 'output', id: 'out', type: media, typeFromFirst: 'items' },
+      { kind: 'group', id: 'items', value: { kind: 'input', id: 'item', type: media, required: true },
+        keys: { numbered: { prefix: 'item', start: 0 } }, grows: 'link', minMembers: 1,
+        maxMembers: 50, independentTypes: true, optionalAfterMinimum: true },
+    ],
+  })
+  expect(parsed.diagnostics).toEqual([])
+  const stitch = parsed.schema!
+  const resolve = (type: string) => type === stitch.type ? stitch : schemas[type]
+  for (const [members, connected, expected] of [
+    [[], [], T('media', ['IMAGE', 'MASK'])],
+    [['item0'], ['item0'], { kind: 'concrete', name: 'IMAGE' }],
+    [['item0', 'item7'], ['item0', 'item7'], { kind: 'concrete', name: 'IMAGE' }],
+    [['item7'], ['item7'], { kind: 'concrete', name: 'MASK' }],
+    [['item7', 'item0'], ['item0', 'item7'], { kind: 'concrete', name: 'MASK' }],
+  ] as const) {
+    const graph = defOf({
+      nodes: { image: { type: 'ImageSrc' }, mask: { type: 'DinksterMaskSrc' },
+        stitch: { type: stitch.type, dynamic: { items: { members: [...members] } } } },
+      links: Object.fromEntries(connected.map((key) => [key, {
+        from: [key === 'item0' ? 'image' : 'mask', 'out'] as TestEndpoint,
+        to: ['stitch', `items.${key}`] as TestEndpoint,
+      }])),
+    })
+    const solved = solveGraphTypes(graph, resolve)
+    expect(solved.diagnostics).toEqual([])
+    expect(solved.portTypeOf(n('stitch'), 'output', 'out')).toEqual(expected)
+    for (const key of connected) {
+      expect(solved.portTypeOf(n('stitch'), 'input', `items.${key}`)).toEqual({
+        kind: 'concrete', name: key === 'item0' ? 'IMAGE' : 'MASK',
+      })
+    }
+  }
+})
+
 describe('solver problems in the reader\'s words', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const latent: TypeExpr = { kind: 'concrete', name: 'LATENT' }
