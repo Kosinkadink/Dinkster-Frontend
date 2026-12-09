@@ -100,6 +100,44 @@ test('select, context menu and drag release do not compile availability before t
   await check()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0?.nodes?.n0?.position)).toEqual({ x: 240, y: 230 })
 
+  // Accepted worker scenes replace objects even when their painted content is unchanged.
+  for (const scale of [0.5, 1]) {
+    const differences = await page.evaluate((scale) => {
+      const current = window.__dinksterTest!.renderer!
+      const renderer = current as typeof current & {
+        renderNow(): void
+        invalidate(): void
+        setScene(scene: ReturnType<typeof current.getScene>): void
+        setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
+      }
+      renderer.setViewport({ x: 0, y: 0, scale })
+      renderer.renderNow()
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas.graph-canvas')!
+      const ctx = canvas.getContext('2d')!
+      const differences: number[] = []
+      for (const dx of [40, 120, 220, 300, 380, 460]) {
+        renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx, dy: 70 }]]) })
+        renderer.renderNow()
+        const scene = renderer.getScene()
+        renderer.setScene({ ...scene, nodes: scene.nodes.map((node) => ({ ...node })), links: scene.links.map((link) => ({ ...link })) })
+        renderer.renderNow()
+        const retained = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+        renderer.invalidate()
+        renderer.renderNow()
+        const full = ctx.getImageData(0, 0, canvas.width, canvas.height).data
+        let different = 0
+        for (let i = 0; i < retained.length; i += 4) {
+          if (Math.abs(retained[i]! - full[i]!) + Math.abs(retained[i + 1]! - full[i + 1]!) + Math.abs(retained[i + 2]! - full[i + 2]!) > 30) different++
+        }
+        differences.push(different)
+      }
+      renderer.setOverlay({ selection: new Set(['n0']) })
+      renderer.setViewport({ x: 0, y: 0, scale: 1 })
+      return differences
+    }, scale)
+    expect(differences).toEqual([0, 0, 0, 0, 0, 0])
+  }
+
   const unselected = await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!, vp = r.getViewport()
     const n = r.getScene().nodes.find((node) => node.id === 'n1')!

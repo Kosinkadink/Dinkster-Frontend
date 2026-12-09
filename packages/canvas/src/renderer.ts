@@ -3381,10 +3381,10 @@ export class CanvasRenderer {
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: dynBin.nodes, links: dynBin.links }, 'dynamic', dynamicIds)
         } else {
           // Preserve exact scene z-order and alpha composition where moving items share a tile with static content.
-          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes])
-          const linkSet = new Set([...staticBin.links, ...dynBin.links])
-          const mergedNodes = this.scene.nodes.filter((n) => nodeSet.has(n))
-          const mergedLinks = this.scene.links.filter((l) => linkSet.has(l))
+          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes].map((node) => node.id))
+          const linkSet = new Set([...staticBin.links, ...dynBin.links].map((link) => link.id))
+          const mergedNodes = this.scene.nodes.filter((node) => nodeSet.has(node.id))
+          const mergedLinks = this.scene.links.filter((link) => linkSet.has(link.id))
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: mergedNodes, links: mergedLinks }, 'tile-merged')
         }
