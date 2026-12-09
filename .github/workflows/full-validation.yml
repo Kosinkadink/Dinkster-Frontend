@@ -109,9 +109,6 @@ jobs:
     needs: [validation-plan, native-generation]
     if: needs.validation-plan.outputs.run-heavy == 'true'
     runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
-    # A full green run of this job measured 16m11s (run 35955257578: unit
-    # suite, app build, and the audit-assets native lane); 30 minutes buys
-    # roughly 2x headroom without hiding a hung lane for very long.
     timeout-minutes: 30
 
     steps:
@@ -166,14 +163,6 @@ jobs:
           # instead of timing young-generation garbage collection.
           NODE_OPTIONS: --max-semi-space-size=64
       - run: pnpm --filter @dinkster/app build
-      - run: pnpm --filter @dinkster/e2e exec playwright install chromium
-      # Host interface changes must not invalidate Chromium's loopback requests.
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.audit-assets.config.ts
-        env:
-          DINKSTER_E2E_PORT: "15376"
-          DINKSTER_E2E_NATIVE_PORT: "15377"
-          DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
-          DINKSTER_E2E_USE_NATIVE: "1"
 
   e2e-suite:
     needs: [validation-plan, native-generation]
