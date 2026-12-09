@@ -3455,6 +3455,45 @@ describe('node chrome paint on the live renderer', () => {
     }
   })
 
+  it('keeps separate outputs below their input and hides a wired alternative-list literal until disconnect', () => {
+    const integer = { kind: 'concrete', types: ['INT'] }
+    const list = { kind: 'list', element: integer }
+    const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: list }] }).schema!
+    for (const ownRow of [true, false]) {
+      const parsed = parseDinksterSchema('Edit', { body: [
+        { kind: 'input', id: 'mask', label: 'Mask', type: { kind: 'concrete', types: ['MASK'] } },
+        { kind: 'output', id: 'dropped', label: 'Dropped', type: { kind: 'concrete', types: ['IMAGE'] }, ownRow },
+        { kind: 'output', id: 'offsets', label: 'Offsets', type: list, ownRow },
+        { kind: 'input', id: 'indexes', label: 'Indexes', type: { kind: 'concrete', types: ['STRING'] },
+          acceptsList: 'INT', widget: { type: 'STRING', multiline: false }, default: '1,3' },
+      ] })
+      expect(parsed.diagnostics).toEqual([])
+      for (const wired of [true, false]) {
+        const document = loadDocument({
+          format: 'dinkster-workflow', formatVersion: 1, lineage: 'wired-indexes', root: 'g0',
+          graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 2,
+            nodes: { source: { id: 'source', type: 'Source', values: {} },
+              edit: { id: 'edit', type: 'Edit', values: { indexes: '1,3' } } },
+            links: wired ? { indexes: { id: 'indexes', from: { node: 'source', port: 'out' }, to: { node: 'edit', port: 'indexes' } } } : {},
+            nets: {}, reroutes: {} } },
+          view: { graphs: { g0: { nodes: { edit: { position: { x: 400, y: 100 } } } } } },
+        }).document!
+        const scene = buildScene({ document, graphId: 'g0', resolve: (type) => type === 'Edit' ? parsed.schema : source,
+          tokens: defaultTokens, measure, widgetMeasure })
+        const text = paint(scene).filter((call) => call.method === 'fillText')
+        const mask = text.find((call) => call.args[0] === 'Mask')!
+        const dropped = text.find((call) => call.args[0] === 'Dropped')!
+        const offsets = text.find((call) => call.args[0] === 'Offsets')!
+        if (ownRow) expect(dropped.args[2]).toBeGreaterThan(mask.args[2] as number)
+        else expect(dropped.args[2]).toBe(mask.args[2])
+        expect(offsets.args[2]).toBeGreaterThan(dropped.args[2] as number)
+        expect(text.some((call) => call.args[0] === 'Indexes')).toBe(true)
+        expect(text.some((call) => call.args[0] === '1,3')).toBe(!wired)
+        expect(document.graphs['g0']!.nodes['edit']!.values['indexes']).toBe('1,3')
+      }
+    }
+  })
+
   it('keeps an unknown wired value in its own widget look with the stored value struck through', () => {
     const scene = constructsScene((json) => {
       json.graphs.g0.nodes.fs.values = { f: 3.5 }
