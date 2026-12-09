@@ -1207,6 +1207,7 @@ export class ElaborationMemory {
     if (this.current === this.documents.get(lineage)) {
       this.current = undefined
       this.nodes = new WeakMap()
+      this.unowned = new WeakMap()
       this.identities.clear()
     }
     this.documents.delete(lineage)

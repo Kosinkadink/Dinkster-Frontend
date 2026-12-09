@@ -13,9 +13,14 @@ const snapshots = new WorkflowWorkerReceiver()
 
 worker.onmessage = ({ data }) => {
   try {
+    if ('releaseLineage' in data && data.releaseLineage !== undefined) {
+      for (const id of snapshots.release(data.releaseLineage, pending)) worker.postMessage({ id, error: 'Workflow closed' })
+      return
+    }
     if ('input' in data) pending.set(data.id, { input: snapshots.receive(data), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
+    snapshots.activate(task.input.document)
     if ('answers' in data) for (const [key, answer] of data.answers) task.answers.set(key, answer)
     const missing = new Map<string, ProblemRead>()
     const read = (query: ProblemRead): unknown => {

@@ -5,7 +5,10 @@ const snapshots = new WorkflowWorkerReceiver()
 self.onmessage = ({ data }: MessageEvent<{ id: number; cancel?: boolean } & WorkflowWorkerSnapshot<WorkflowReplacementsInput>>) => {
   if (data.cancel) return
   try {
-    self.postMessage({ id: data.id, result: workflowReplacements(snapshots.receive(data)) })
+    if (data.releaseLineage !== undefined) { snapshots.release(data.releaseLineage); return }
+    const input = snapshots.receive(data)
+    snapshots.activate(input.document)
+    self.postMessage({ id: data.id, result: workflowReplacements(input) })
   } catch (error) {
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }

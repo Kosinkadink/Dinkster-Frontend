@@ -15,9 +15,14 @@ let running = Promise.resolve()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown> } & Partial<WorkflowWorkerSnapshot<WorkflowCommandInput>>>) => {
   running = running.then(async () => {
     try {
+      if (data.releaseLineage !== undefined) {
+        for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+        return
+      }
       if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowCommandInput>), answers: new Map() })
       const task = pending.get(data.id)
       if (task === undefined) return
+      snapshots.activate(task.input.document)
       for (const [key, answer] of data.answers ?? []) {
         task.answers.set(key, answer)
         if (key.startsWith('["measure",')) {

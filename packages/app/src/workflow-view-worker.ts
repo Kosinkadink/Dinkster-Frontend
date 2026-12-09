@@ -61,7 +61,9 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       slot = { desired, running: undefined, completed: undefined, result: undefined, completion: Promise.resolve(), settle: undefined }
       this.slots.set(key, slot)
     }
+    const previousLineage = slot.desired.input.document?.lineage
     slot.desired = desired
+    if (previousLineage !== undefined && previousLineage !== input.document?.lineage) this.releaseUnusedLineage(previousLineage)
     if (!same(slot.completed, desired, this.executionOnly) && slot.settle === undefined) {
       slot.completion = new Promise((resolve) => { slot!.settle = resolve })
     }
@@ -79,8 +81,9 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       if (this.worker === undefined) {
         const worker = this.spawn()
         this.worker = worker
-        worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
+        worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[]; reset?: boolean }>) => {
           if (this.worker !== worker) return
+          if (data.reset) this.received = undefined
           const result = data.result === undefined ? undefined : this.options?.receiveResult === undefined ? data.result
             : (this.received = this.options.receiveResult(this.received, data.result))
           const slot = this.pending.get(data.id)
@@ -136,6 +139,13 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     slot.settle?.()
     this.slots.delete(key)
     if (this.slots.size === 0) this.dispose()
+    else if (slot.desired.input.document !== undefined) this.releaseUnusedLineage(slot.desired.input.document.lineage)
+  }
+
+  private releaseUnusedLineage(lineage: string): void {
+    if (this.worker !== undefined && ![...this.slots.values()].some((slot) => slot.desired.input.document?.lineage === lineage)) {
+      this.sender.release(this.worker, lineage)
+    }
   }
 
   dispose(): void {

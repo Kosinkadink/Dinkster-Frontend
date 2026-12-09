@@ -69,6 +69,10 @@ export class WorkflowCommandWorker {
     })
   }
 
+  release(lineage: string): void {
+    if (this.worker !== undefined) this.sender.release(this.worker, lineage)
+  }
+
   dispose(error = new Error('Command worker stopped')): void {
     if (this.worker !== undefined) {
       this.worker.onmessage = null

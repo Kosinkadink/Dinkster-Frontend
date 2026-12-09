@@ -5047,6 +5047,11 @@ export class AppState {
       this.workflowDependenciesWorker.release(id)
       this.comparisonCompileWorker.release(id)
       this.scopeClosureWorker.release(id)
+      const lineage = watcher.tab.store.doc.lineage
+      if (![...live.values()].some((tab) => tab.store.doc.lineage === lineage)) {
+        this.workflowCommandWorker.release(lineage)
+        this.workflowProblemWorker.release(lineage)
+      }
       for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
       this.workflowAssetChecks.delete(watcher.tab.store)

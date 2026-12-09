@@ -20,6 +20,12 @@ const snapshots = new WorkflowWorkerReceiver()
 let scenes = new WorkflowSceneSender()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
+    if (data.releaseLineage !== undefined) {
+      for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+      scenes = new WorkflowSceneSender()
+      self.postMessage({ id: 0, reset: true })
+      return
+    }
     if (data.cancel) {
       pending.delete(data.id)
       return
@@ -34,6 +40,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     }
     const task = pending.get(data.id)
     if (task === undefined) return
+    snapshots.activate(task.input.document)
     if ([...(data.answers?.keys() ?? [])].some((key) => key.startsWith('["file",'))) task.facts.clear()
     for (const [key, answer] of data.answers ?? []) {
       task.answers.set(key, answer)

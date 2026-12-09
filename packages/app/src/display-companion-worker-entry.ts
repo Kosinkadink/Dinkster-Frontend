@@ -10,9 +10,14 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     return
   }
   try {
+    if (data.releaseLineage !== undefined) {
+      for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+      return
+    }
     if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<DisplayCompanionInput>), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
+    snapshots.activate(task.input.document)
     for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)
     const missing = new Map<string, ViewRead>()
     const result = displayCompanionSources(task.input, (query) => {

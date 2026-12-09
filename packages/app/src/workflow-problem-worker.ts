@@ -9,6 +9,7 @@ export type ProblemRead = { readonly key: string } & (
 export type ProblemWorkerRequest =
   | ({ readonly id: number } & WorkflowWorkerSnapshot<WorkflowProblemInput>)
   | { readonly id: number; readonly answers: ReadonlyMap<string, unknown> }
+  | { readonly id: number; readonly releaseLineage: string }
 export type ProblemWorkerReply = { readonly id: number } & (
   | { readonly reads: readonly ProblemRead[] }
   | { readonly result: WorkflowProblems }
@@ -65,6 +66,10 @@ export class WorkflowProblemWorker {
         this.timers.set(id, setTimeout(send, 0))
       }))
     })
+  }
+
+  release(lineage: string): void {
+    if (this.worker !== undefined) this.sender.release(this.worker, lineage)
   }
 
   dispose(): void {

@@ -2658,6 +2658,13 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(messages[2]!.input).toEqual({})
     expect(messages[2]!.removedInputKeys).toEqual(['extra'])
     expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+
+    sender.release(port, docA2.lineage)
+    receiver.release(docA2.lineage)
+    sender.send(port, 4, { document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
+    expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
+    sender.send(port, 5, { document: docA1, schemas, typeAcceptance: acceptance })
+    expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance })
   })
 
   it('dispatches immediate WorkflowViewWorker snapshots before the next animation frame while keeping background views deferred', () => {
