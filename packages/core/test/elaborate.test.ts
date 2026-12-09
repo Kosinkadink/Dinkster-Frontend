@@ -2104,37 +2104,56 @@ it('reuses unchanged interfaces without retaining stale file facts or uncloneabl
     socketInput('file', 'ASSET'),
     intInput('width', { automatic: { formula: 'width(file)' } }),
     socketInput('unfilled', 'INT'),
+    socketInput('other', 'ASSET'),
     output('image', 'IMAGE', { mirror: { formula: 'width' } }),
   ])
   const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 12, mediaType: 'image/png', virtualPath: '' }
-  const node = { id: asNodeId('node'), type: schema.type, values: { file } }
+  const other = { ...file, digest: `blake3:${'b'.repeat(64)}` }
+  const node = { id: asNodeId('node'), type: schema.type, values: { file, other } }
   const graph: GraphDef = { id: asGraphDefId('graph'), name: 'Graph', nodes: { node }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 }
   const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('memory'),
     root: graph.id, graphs: { graph }, view: { graphs: {} } }
-  const memory = new ElaborationMemory(true)
-  let width = 31
-  const read = () => {
+  const memory = new ElaborationMemory()
+  const read = (width = 31, otherWidth = 77) => {
     const formulaContexts = new Map<string, FormulaContext>()
-    const result = elaborateInterface(schema, node, connectedInputs('unfilled'), { fileFacts: () => ({ width }), formulaContexts })
+    const result = elaborateInterface(schema, node, connectedInputs('unfilled'), {
+      fileFacts: (digest) => ({ width: digest === other.digest ? otherWidth : width }), formulaContexts,
+    })
     return { result, context: formulaContexts.get('')! }
   }
   try {
     memory.activate(document)
     const before = read()
     expect(elabInputsOf(before.result)[1]!.automatic?.value).toBe(31)
-    expect(read().result).toBe(before.result)
-    expect(before.context.values.values?.get('unfilled')).toBe(UNKNOWN)
+    expect(elabInputsOf(read().result)[1]!.automatic?.value).toBe(31)
     expect(elabInputsOf(structuredClone(before.result))[1]!.automatic?.value).toBe(31)
-    width = 47
-    const after = read()
+    expect(before.context.values.values?.get('unfilled')).toBe(UNKNOWN)
+    const changedLateFact = read(31, 91)
+    expect(changedLateFact.context.values.facts?.get('width(other)')).toBe(91n)
+    expect(before.context.values.facts?.get('width(other)')).toBe(77n)
+    expect(read(31, 91).context.values.facts?.get('width(other)')).toBe(91n)
+    const after = read(47)
     expect(elabInputsOf(after.result)[1]!.automatic?.value).toBe(47)
     expect(after.context.values.facts?.get('width(file)')).toBe(47n)
     expect(before.context.values.facts?.get('width(file)')).toBe(31n)
-    expect(read().result).toBe(after.result)
+    expect(elabInputsOf(read(47).result)[1]!.automatic?.value).toBe(47)
     memory.release(document.lineage)
     memory.activate(document)
-    expect(read().result).not.toBe(after.result)
+    expect(elabInputsOf(read().result)[1]!.automatic?.value).toBe(31)
   } finally {
     memory.dispose()
+  }
+  const compared = new ElaborationMemory(true)
+  try {
+    compared.activate(document)
+    const lookupSchema = schemaOf([
+      intInput('looked', { automatic: { lookup: 'size', args: [] } }),
+      intInput('dependent', { automatic: { formula: 'looked + 1' } }),
+    ])
+    const lookup = () => elaborateInterface(lookupSchema, node, EMPTY_CONNECTIVITY, { lookupAnswers: () => ({ state: 'ready', answer: 5 }) })
+    lookup()
+    expect(elabInputsOf(lookup())[1]!.automatic?.value).toBe(6)
+  } finally {
+    compared.dispose()
   }
 })
