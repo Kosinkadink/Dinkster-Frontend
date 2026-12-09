@@ -3053,8 +3053,11 @@ export function App(props: {
     let deleted = false
     const check = () => {
       const request = ++read
-      void app.connection.getProject(project, controller.signal).catch((error: unknown) => {
+      const load = () => app.connection.getProject(project, controller.signal)
+      void (homeRecovery?.read(load) ?? load()).catch((error: unknown) => {
         if (controller.signal.aborted || request !== read || deleted || !(error instanceof RequestFailure) || error.status !== 404) return
+        if (app.connection.status.get() !== 'connected' ||
+          homeRecovery !== undefined && homeRecovery.state() !== 'ready') return
         deleted = true
         if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
         else {
