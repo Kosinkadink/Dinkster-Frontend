@@ -404,7 +404,7 @@ export function CollectionPanel(props: {
   const showCount = (): boolean => props.hideCount !== true && !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
   const searchDescription = (): string => {
-    if (loading() && total() === undefined) return message('collection.description.loading', { source: source()?.label ?? '' })
+    if (loading() && total() === undefined && visibleItems().length === 0) return message('collection.description.loading', { source: source()?.label ?? '' })
     if (error() && total() === undefined) return message('collection.description.error', { source: source()?.label ?? '' })
     const state = panelState()
     if (state?.kind === 'loading') return message('collection.description.loading', { source: state.sourceLabel })

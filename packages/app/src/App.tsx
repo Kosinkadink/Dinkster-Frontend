@@ -1591,10 +1591,15 @@ export function App(props: {
   const newBoardFromLibrary = (): void => {
     void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
   }
-  const LibraryBody = () => (
+  let librarySourceId: string | undefined
+  const LibraryBody = () => {
+    onCleanup(() => app.blueprintLibraryRequest.set(undefined))
+    return (
     <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
+      initialSourceId={librarySourceId}
+      onSourceChange={(id) => { librarySourceId = id }}
       blueprintsFocus={blueprintLibraryRequest()}
       onImportBlueprints={hasImportProjects() ? openBlueprintImport : undefined}
       onImportWorkflows={hasImportProjects() ? openWorkflowImport : undefined}
@@ -1611,7 +1616,8 @@ export function App(props: {
       onAction={libraryEntryAction}
     />
     </BackendMetadataState>
-  )
+    )
+  }
   const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
   const openStorage = (backend = activeBackend()): void => {
     setStorageFocus({ id: backend.id })
@@ -1642,7 +1648,10 @@ export function App(props: {
   const [assetsModelsFocus, setAssetsModelsFocus] = createSolidSignal<{ readonly modelLocationId: string }>()
   const activeAssetsBackendId = createMemo(() => activeBackend().id)
   createEffect(() => { activeAssetsBackendId(); setAssetsBackendId(undefined); setAssetsMountFocus(undefined); setAssetsModelsFocus(undefined) })
-  const AssetsPanelBody = () => <Show when={backends().find((backend) => backend.id === assetsBackendId()) ?? activeBackend()} keyed>
+  let assetsKindId: string | undefined
+  const AssetsPanelBody = () => {
+    onCleanup(() => setAssetsModelsFocus(undefined))
+    return <Show when={backends().find((backend) => backend.id === assetsBackendId()) ?? activeBackend()} keyed>
     {(backend) => {
       const project = activeProjectId()
       return backend.protocol === 'dinkster'
@@ -1651,6 +1660,8 @@ export function App(props: {
           backendId={String(backend.id)}
           baseUrl={backend.baseUrl}
           backendLabel={backend.label}
+          initialKindId={assetsKindId}
+          onKindChange={(id) => { assetsKindId = id }}
           mountFocus={assetsMountFocus()}
           modelsFocus={assetsModelsFocus()}
           onOpenStorage={() => openStorage(backend)}
@@ -1673,6 +1684,7 @@ export function App(props: {
       : <ProductEmptyState title={message('shell.backend.assetsRequireNative')} />
     }}
   </Show>
+  }
   /**
    * Best-effort display title for a runtime node id: resolve through compile
    * provenance (region iteration suffixes and inner path segments included)
