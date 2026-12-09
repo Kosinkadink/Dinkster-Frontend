@@ -756,6 +756,8 @@ export interface OutputListCount {
 export interface OutputSpec extends PortSpecBase {
   readonly kind: 'output'
   readonly type: TypeExpr
+  /** Top-level independent value group whose first present member binds this variable. */
+  readonly typeFromFirst?: string
   /** Set by elaboration, never declared: its `visible` is false. Still part of the run. */
   readonly hidden?: true
   readonly isList?: boolean
