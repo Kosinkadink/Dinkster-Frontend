@@ -3,6 +3,65 @@ import type { DinksterConnection, MemoryStatus } from '@dinkster/client'
 type MemoryConnection = Pick<DinksterConnection, 'status' | 'fetchMemoryStatus' | 'onMemoryStatus'>
 type Timer = ReturnType<typeof setInterval>
 
+interface MemoryObserver {
+  readonly accept: (status: MemoryStatus, details: boolean, receivedAt: number) => void
+  readonly fail: (error: unknown, details: boolean) => void
+}
+
+const shared = new WeakMap<MemoryConnection, {
+  controller: MemoryStatusController
+  observers: Set<MemoryObserver>
+  status: { value: MemoryStatus; receivedAt: number } | undefined
+  details: { value: MemoryStatus; receivedAt: number } | undefined
+}>()
+let nextObserver = 0
+
+/** StatusBar and Resources share telemetry, polling and detail demand for one connection. */
+export function observeMemoryStatus(connection: MemoryConnection, accept: MemoryObserver['accept'], fail: MemoryObserver['fail']) {
+  let entry = shared.get(connection)
+  if (!entry) {
+    const observers = new Set<MemoryObserver>()
+    const current = {
+      observers,
+      controller: new MemoryStatusController(connection, (status, details) => {
+        const receivedAt = Date.now()
+        if (details) current.details = { value: status, receivedAt }
+        else current.status = { value: status, receivedAt }
+        for (const observer of observers) observer.accept(status, details, receivedAt)
+      }, (error, details) => {
+        for (const observer of observers) observer.fail(error, details)
+      }),
+      status: undefined as { value: MemoryStatus; receivedAt: number } | undefined,
+      details: undefined as { value: MemoryStatus; receivedAt: number } | undefined,
+    }
+    shared.set(connection, (entry = current))
+  }
+  const current = entry
+  const observer = { accept, fail }
+  const id = ++nextObserver
+  const expanded = new Set<string>()
+  current.observers.add(observer)
+  if (current.status) accept(current.status.value, false, current.status.receivedAt)
+  if (current.details) accept(current.details.value, true, current.details.receivedAt)
+  return {
+    refresh: (details = false) => current.controller.refresh(details),
+    refreshDetails: () => current.controller.refreshDetails(),
+    setExpanded: (consumer: string, value: boolean) => {
+      const key = `${id}:${consumer}`
+      if (value) expanded.add(key)
+      else expanded.delete(key)
+      current.controller.setExpanded(key, value)
+    },
+    dispose: () => {
+      current.observers.delete(observer)
+      if (current.observers.size === 0) {
+        current.controller.dispose()
+        shared.delete(connection)
+      } else for (const key of expanded) current.controller.setExpanded(key, false)
+    },
+  }
+}
+
 /** Owns push/poll selection and detail-fetch lifetime; timers are injectable for unit tests. */
 export class MemoryStatusController {
   private pollTimer: Timer | undefined

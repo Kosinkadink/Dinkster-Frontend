@@ -22,6 +22,7 @@ import { createFolderChooser } from './ChooseFolder.js'
 import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 
 export function ModelSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder' | 'fetchModelLicenseSettings' | 'updateModelLicenseSettings'>>
@@ -77,7 +78,7 @@ export function ModelSettings(props: {
     const owner = generation
     const current = () => owner === generation && request === read
     try {
-      const next = await props.connection.fetchModelSettings()
+      const next = await engineRead(props.connection, 'fetchModelSettings')()
       if (!current()) return page.value()
       if (state() === undefined && typeof props.editLocation === 'string') {
         const location = next.settings.locations.find((row) => row.id === props.editLocation)
@@ -123,7 +124,7 @@ export function ModelSettings(props: {
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); if (!busy()) void load() }))
     onCleanup(() => { generation++; read++ })
     untrack(() => {
-      setProviderStatus(provider?.fetchModelProvider())
+      setProviderStatus(provider ? engineRead(provider, 'fetchModelProvider')() : undefined)
       refresh()
       const known = state()
       if (known && typeof props.editLocation === 'string') {

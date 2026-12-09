@@ -21,6 +21,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 import Pencil from 'lucide-solid/icons/pencil'
 import X from 'lucide-solid/icons/x'
 
@@ -382,7 +383,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
   const fetchSettings = async () => {
     const request = ++requestSequence
     try {
-      return { settings: await props.connection.fetchRuntimeSettings(), request }
+      return { settings: await engineRead(props.connection, 'fetchRuntimeSettings')(), request }
     } catch (cause) {
       const current = data()
       if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }

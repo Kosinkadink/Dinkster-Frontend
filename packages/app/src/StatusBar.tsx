@@ -12,7 +12,7 @@ import { executionProgress, executionStatusLabel } from './ExecutionActivityCard
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { executionActivity } from './execution-activity.js'
 import { FrameRateStatus } from './FrameRateStatus.js'
-import { MemoryStatusController } from './memory-status.js'
+import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { Icon } from './Icon.js'
 import { ProductButton } from './ProductControls.js'
@@ -80,8 +80,9 @@ function MemoryItem(props: { readonly backend: Backend; readonly connected: () =
   const [received, setReceived] = createSignal(0)
   const [now, setNow] = createSignal(Date.now())
   onMount(() => {
-    const controller = new MemoryStatusController(props.backend.connection, (status) => {
-      setSample(status); setReceived(Date.now()); setNow(Date.now())
+    const controller = observeMemoryStatus(props.backend.connection, (status, details, receivedAt) => {
+      if (details && sample() !== undefined) return
+      setSample(status); setReceived(receivedAt); setNow(Date.now())
     }, () => {})
     const timer = setInterval(() => setNow(Date.now()), 1000)
     onCleanup(() => { controller.dispose(); clearInterval(timer) })

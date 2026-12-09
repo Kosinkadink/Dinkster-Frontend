@@ -15,7 +15,10 @@ export type PageRead<T> = (() => Promise<T>) & {
 
 const retained = new WeakMap<
   object,
-  Map<string, { answer?: { value: unknown }; request: object }>
+  Map<
+    string,
+    { answer?: { value: unknown }; request: object; pending?: Promise<unknown> }
+  >
 >()
 
 /** Keep unchanged decoded rows and branches without mutating a retained answer. */
@@ -101,6 +104,35 @@ export function retainedPageValue<T>(read: PageRead<T>): T | undefined {
   return key === undefined
     ? undefined
     : (retained.get(key.owner)?.get(key.key)?.answer?.value as T | undefined)
+}
+
+/** Share decoded entity answers and concurrent reads, without grouping their consumers. */
+export function sharedPageRead<T>(
+  owner: object,
+  key: string,
+  read: () => Promise<T>,
+): PageRead<T> {
+  return retainedPageRead(owner, key, () => {
+    let values = retained.get(owner)
+    if (!values) retained.set(owner, (values = new Map()))
+    let entry = values.get(key)
+    if (!entry) values.set(key, (entry = { request: {} }))
+    if (entry.pending) return entry.pending as Promise<T>
+    const current = entry
+    const pending = read()
+    void pending.then(
+      (value) => {
+        if (retained.get(owner)?.get(key) === current)
+          current.answer = { value: keepEqual(current.answer?.value, value) }
+        if (current.pending === pending) delete current.pending
+      },
+      () => {
+        if (current.pending === pending) delete current.pending
+      },
+    )
+    current.pending = pending
+    return pending
+  })
 }
 
 /** Writes discard prior observations, including any reads still in flight. */

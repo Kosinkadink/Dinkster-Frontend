@@ -9,6 +9,7 @@ import type { DinksterConnection, ModelProviderSignIn, ModelProviderStatus } fro
 import { createPageLoad, PageLoadError, ProductInlineProblem, ProductPageAnswer, ProductReservedControl, ProductButton, ProductConfirmation, ProductField, ProductLink, ProductNotice, ProductTextInput, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
+import { engineRead } from './engine-reads.js'
 
 export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
   'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'>
@@ -35,7 +36,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const target = connection
     setError(false)
     try {
-      const value = await (supplied ?? target.fetchModelProvider())
+      const value = await (supplied ?? engineRead(target, 'fetchModelProvider')())
       if (owner !== generation) return page.value()
       if (!initial) { setForgetting(false); setFallback(false); props.onChanged?.() }
       return value

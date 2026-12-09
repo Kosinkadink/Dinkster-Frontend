@@ -5,9 +5,10 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import { createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
-import { MemoryStatusController } from './memory-status.js'
+import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 import { ResourceLimits } from './ResourceLimits.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -45,7 +46,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const [clock, setClock] = createSignal(Date.now())
   const [receivedAt, setReceivedAt] = createSignal(0)
   const [history, setHistory] = createSignal<Readonly<Record<string, readonly ProductResourceSample[]>>>({})
-  let controller: MemoryStatusController | undefined
+  let controller: ReturnType<typeof observeMemoryStatus> | undefined
   let finishStatus: (cause?: unknown) => void = () => {}
   let finishDetails: (cause?: unknown) => void = () => {}
   const read = (refresh = true) => {
@@ -70,7 +71,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     return result
   }
   const readSettings = async () => {
-    try { return await connection().fetchRuntimeSettings() }
+    try { return await engineRead(connection(), 'fetchRuntimeSettings')() }
     catch (cause) { throw pageLoadFailure(cause, message('request.resourcesLoadFailed')) }
   }
   createEffect(() => {
@@ -92,7 +93,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     if (rows.length === 0) return undefined
     return usedOfTotal(rows.reduce((sum, row) => sum + cardUsed(row)!, 0), rows.reduce((sum, row) => sum + row.measured!.totalBytes, 0))
   }
-  const accept = (next: MemoryStatus, isDetails: boolean): void => {
+  const accept = (next: MemoryStatus, isDetails: boolean, receivedAt = Date.now()): void => {
     if (isDetails) {
       setDetails(next.consumerDetails)
       finishDetails()
@@ -102,7 +103,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     setStatus(next)
     finishStatus()
     if (page.error()) void page.load(() => Promise.resolve(true))
-    setReceivedAt(Date.now())
+    setReceivedAt(receivedAt)
     setClock(Date.now())
     if (connectionState() !== 'connected') return
     setHistory((previous) => Object.fromEntries(Object.entries(next.memoryGovernor ?? {}).flatMap(([device, row]) => {
@@ -115,7 +116,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     if (!isDetails && open()) controller?.refreshDetails()
   }
   onMount(() => {
-    controller = new MemoryStatusController(connection(), accept, (cause, isDetails) => {
+    controller = observeMemoryStatus(connection(), accept, (cause, isDetails) => {
       if (isDetails) {
         finishDetails(cause)
         if (!detailPage.pending()) void detailPage.load(() => Promise.reject(pageLoadFailure(cause, message('resources.modelDetailsLoadFailed'))))
@@ -124,6 +125,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         if (!page.pending()) void page.load(() => Promise.reject(pageLoadFailure(cause, message('request.resourcesLoadFailed'))))
       }
     })
+    if (open()) void detailPage.load(readDetails)
     controller.setExpanded('resources', open())
     void settingsPage.load(readSettings)
     const timer = setInterval(() => setClock(Date.now()), 1000)

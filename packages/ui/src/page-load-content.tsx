@@ -296,16 +296,7 @@ export function ProductPageLoad<T>(props: {
                 })
               }}
             >
-              <Show
-                when={
-                  props.presentation === 'inline' || props.reserve === 'list'
-                }
-                fallback={<ProductLoading label={props.loadingLabel} />}
-              >
-                <span class="dinkster-metadata" role="status">
-                  {props.loadingLabel}
-                </span>
-              </Show>
+              <ProductLoading label={props.loadingLabel} />
             </div>
           </div>
         </Show>

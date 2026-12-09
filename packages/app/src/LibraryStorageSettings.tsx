@@ -4,6 +4,7 @@ import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, P
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 import CircleX from 'lucide-solid/icons/circle-x'
 import Eraser from 'lucide-solid/icons/eraser'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -35,7 +36,7 @@ export function LibraryStorageSettings(props: {
     const readReading = retainedPageRead(connection, JSON.stringify(['library-folder-reading', generation]), async () => {
       const request = readingRequest
       try {
-        const settings = await connection.fetchModelSettings()
+        const settings = await engineRead(connection, 'fetchModelSettings')()
         readingRevision = request
         return settings
       } catch (cause) {
@@ -45,7 +46,7 @@ export function LibraryStorageSettings(props: {
     const readStorage = retainedPageRead(connection, JSON.stringify(['library-storage', generation]), async () => {
       const request = storageRequest
       try {
-        const status = await connection.fetchLibraryStorage()
+        const status = await engineRead(connection, 'fetchLibraryStorage')()
         storageRevision = request
         return status
       } catch (cause) {

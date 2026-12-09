@@ -6,6 +6,7 @@ import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 
 type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration' | 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
 
@@ -47,7 +48,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     const read = retainedPageRead(connection, JSON.stringify(['agent-principals', generation]), async () => {
       const revision = permissionRevision
       try {
-        const principals = (await connection.fetchPrincipals()).filter((principal) => principal.kind !== 'human' || principal.self)
+        const principals = (await engineRead(connection, 'fetchPrincipals')()).filter((principal) => principal.kind !== 'human' || principal.self)
         return { principals, permissionRevision: revision }
       } catch (cause) {
         throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
@@ -55,7 +56,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     })
     const delegationsPage = createPageLoad<readonly Delegation[]>()
     const readDelegations = retainedPageRead(connection, JSON.stringify(['agent-delegations', generation]), async () => {
-      try { return await connection.fetchDelegations() }
+      try { return await engineRead(connection, 'fetchDelegations')() }
       catch (cause) { throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied')) }
     })
     return { connection, page, read, delegationsPage, readDelegations }
