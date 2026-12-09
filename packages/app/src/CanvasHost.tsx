@@ -1761,7 +1761,7 @@ export function NodeOutputPager(props: {
           <Show when={props.count > 1 && props.play}>{(play) =>
             <ProductNumberInput class="node-output-frame-rate" value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
               inputMode="decimal" ariaLabel={message('preview.value.frameRate')}
-              readOnly={play().onFrameRate === undefined}
+              disabled={play().onFrameRate === undefined}
               onCommit={(raw) => {
                 const rate = Number(raw)
                 if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate?.(rate)
