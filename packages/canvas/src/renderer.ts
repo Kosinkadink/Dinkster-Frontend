@@ -6155,7 +6155,7 @@ export class CanvasRenderer {
     }
     const display = this.widgetPaintState(node, row, driven)
     const { companion, connected } = display
-    if (connected && row.fileReader !== undefined) {
+    if (connected && (row.fileReader !== undefined || typeof row.acceptsList === 'string')) {
       ctx.fillStyle = t.colors.label
       ctx.textAlign = 'left'
       paintCenteredText(ctx, row.label, node.x + row.inset + t.padX, rowY + t.rowHeight / 2, t.fontSize)

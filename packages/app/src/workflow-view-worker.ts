@@ -20,6 +20,8 @@ interface Slot<Input, Result> {
   desired: Request<Input>
   running: Request<Input> | undefined
   completed: Request<Input> | undefined
+  failed?: Request<Input>
+  retried?: boolean
   result: Result | undefined
   completion: Promise<void>
   settle: (() => void) | undefined
@@ -64,18 +66,23 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       slot = { desired, running: undefined, completed: undefined, result: undefined, completion: Promise.resolve(), settle: undefined }
       this.slots.set(key, slot)
     }
+    if (!same(slot.desired, desired, this.executionOnly)) {
+      delete slot.failed
+      slot.retried = false
+    }
     slot.desired = desired
     if (slot.running !== undefined && !same(slot.running, desired, this.executionOnly)) this.stopWorker()
-    if (!same(slot.completed, desired, this.executionOnly) && slot.settle === undefined) {
+    const pending = !same(slot.completed, desired, this.executionOnly) && !same(slot.failed, desired, this.executionOnly)
+    if (pending && slot.settle === undefined) {
       slot.completion = new Promise((resolve) => { slot!.settle = resolve })
     }
     this.startPending()
-    return { result: slot.result, pending: !same(slot.completed, desired, this.executionOnly), completion: slot.completion }
+    return { result: slot.result, pending, completion: slot.completion }
   }
 
   private startPending(): void {
     for (const slot of this.slots.values()) {
-      if (same(slot.completed, slot.desired, this.executionOnly)) {
+      if (same(slot.completed, slot.desired, this.executionOnly) || same(slot.failed, slot.desired, this.executionOnly)) {
         slot.settle?.()
         slot.settle = undefined
       } else if (slot.running === undefined) this.start(slot)
@@ -117,7 +124,31 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           settle?.()
         }
         worker.onerror = () => {
-          if (this.worker === worker) this.dispose()
+          if (this.worker !== worker) return
+          worker.onmessage = null
+          worker.onerror = null
+          worker.terminate()
+          this.worker = undefined
+          this.sender = new WorkflowWorkerSender()
+          for (const frame of this.frames.values()) cancelAnimationFrame(frame)
+          for (const timer of this.timers.values()) clearTimeout(timer)
+          this.frames.clear()
+          this.timers.clear()
+          const interrupted = [...new Set(this.pending.values())]
+          this.pending.clear()
+          for (const slot of interrupted) {
+            slot.running = undefined
+            if (!slot.retried) {
+              slot.retried = true
+              this.start(slot)
+            } else {
+              // Another input or the reconnect's new schemas permits another attempt.
+              slot.failed = slot.desired
+              slot.settle?.()
+              slot.settle = undefined
+            }
+          }
+          this.changed()
         }
       }
       slot.running = slot.desired

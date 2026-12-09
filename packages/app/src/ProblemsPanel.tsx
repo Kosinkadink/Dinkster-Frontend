@@ -9,7 +9,7 @@ import type { LucideIcon } from 'lucide-solid'
 import { asNodeId, canonicalJson, diag, documentResolver, messageName, messageParts, subgraphDefIdOf, tNames, type Diagnostic, type ImportedNodePackResolution, type MessageName, type NodeSchema } from '@dinkster/core'
 import { problemBoxLineKey, problemBoxLines } from './problem-box.js'
 import { problemFields } from './problem-fields.js'
-import { WorkflowViewWorker } from './workflow-view-worker.js'
+import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { problemBoxViewLines } from './NodeProblemBox.js'
 import type { CompatSkip, PackInferenceUnavailable, PackInstallPlan, PackPreparationProgress } from '@dinkster/client'
 import { currentGraphId, diagnosticFocusTarget, isReadOnlyTab, viewInstancePath, type AppState, type DiagnosticFocusRequest } from './app-state.js'
@@ -84,6 +84,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const names = useAppNames()
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
+  const runRequest = useSignal(props.app.runProblems)
+  const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
+  const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
+  const runDiagnostics = createMemo(() => {
+    dependenciesChanged(); comparisonChanged(); props.diagnostics()
+    const request = runRequest()
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    return request !== undefined && tab?.id === request.tabId && sameExecutionDocument(request.document, tab.store.doc)
+      ? props.app.missingRunAssets(tab).diagnostics : undefined
+  })
   const [selectionOnly, setSelectionOnly] = createSignal(props.initialSelectionOnly ?? false)
   createEffect(() => props.onSelectionOnlyChange?.(selectionOnly()))
   const [modelsExpanded, setModelsExpanded] = createSignal(false)
@@ -99,6 +109,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return view === undefined ? [] : contextProblems(view.context, diagnostics, view)
   }
   const missingPacks = createMemo(() => {
+    if (runDiagnostics() !== undefined) return []
     const packs = new Map<string, ImportedNodePackResolution[]>()
     for (const node of props.importedNodes?.() ?? []) {
       if (node.status !== 'installable' || node.pack === undefined) continue
@@ -201,6 +212,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     )),
   ])
   const missingModels = createMemo(() => {
+    if (runDiagnostics() !== undefined) return undefined
     const diagnostics = filterDiagnostics(props.diagnostics())
     if (!diagnostics.some((entry) => entry.code === 'model.availability.missing' || entry.code === 'asset.availability.missing')) return undefined
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
@@ -211,10 +223,12 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return entries.length ? { tab, models: missing.models, diagnostics: entries } : undefined
   })
   const listedDiagnostics = createMemo(() => {
+    const run = runDiagnostics()
+    if (run !== undefined) return run
     const folded = new Set(missingModels()?.diagnostics)
     return filterDiagnostics([...props.diagnostics(), ...packDiagnostics()]).filter((entry) => !folded.has(entry) && entry.code !== 'project.needsCheck')
   })
-  const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
+  const projectChecks = () => runDiagnostics() !== undefined ? [] : props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
   const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
     key: 'project-needs-check', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
       key: String(entry.data?.['backendId']), kind: 'warning', working: entry.data?.['checking'] === true,
@@ -228,7 +242,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const problemReveal = useSignal(props.app.problemReveal)
   createEffect(() => {
-    if (problemReveal() !== undefined) setSelectionOnly(false)
+    if (problemReveal() !== undefined) {
+      setSelectionOnly(false)
+      props.app.runProblems.set(undefined)
+    }
   })
   const reveal = createMemo(() => {
     const diagnostic = problemReveal()
@@ -333,11 +350,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
-      <ProductProblems label={message('shell.panel.problems.title')} scope={selectionOnly() ? 'selection' : 'workflow'}
-        workflowLabel={message('problems.scope.workflow')} selectionLabel={message('problems.scope.selection')}
+      <ProductProblems label={message('shell.panel.problems.title')} scope={runDiagnostics() !== undefined || selectionOnly() ? 'selection' : 'workflow'}
+        workflowLabel={message('problems.scope.workflow')} selectionLabel={message(runDiagnostics() !== undefined ? 'problems.scope.run' : 'problems.scope.selection')}
         emptyLabel={missingPacks().length > 0 || missingModels() !== undefined ? '' : message(selectionOnly() ? 'problems.emptySelection' : 'problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
-        blocks={[...projectBlock(), ...blocks()]} fixAll={fixAll()} onScopeChange={(scope) => setSelectionOnly(scope === 'selection')}
+        blocks={[...projectBlock(), ...blocks()]} fixAll={fixAll()} onScopeChange={(scope) => {
+          props.app.runProblems.set(undefined)
+          setSelectionOnly(scope === 'selection')
+        }}
         reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)

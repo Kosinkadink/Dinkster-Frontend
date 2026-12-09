@@ -1,6 +1,7 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
+import { buildScene, defaultTokens } from '@dinkster/canvas'
 import { connectSharedSession, coreCommandRegistry, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
@@ -76,12 +77,12 @@ describe('native open-time replacement', () => {
       NumberSink: { outputNode: true, body: [{ kind: 'input', id: 'value', type: integer }] },
     } }))
     const source = { nodes: [
-      { id: 1, type: 'OldInfo', inputs: [{ name: 'mask', link: 1 }],
+      { id: 1, type: 'OldInfo', pos: [0, 0], inputs: [{ name: 'mask', link: 1 }],
         outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
-      { id: 2, type: 'OldSource', outputs: [{ name: 'mask', links: [1] }] },
-      { id: 3, type: 'OldSink', inputs: [{ name: 'mask', link: 2 }] },
-      { id: 4, type: 'OldSink', inputs: [{ name: 'mask', link: 3 }] },
-      { id: 5, type: 'NumberSink', inputs: [{ name: 'value', link: 4 }] },
+      { id: 2, type: 'OldSource', pos: [600, 0], outputs: [{ name: 'mask', links: [1] }] },
+      { id: 3, type: 'OldSink', pos: [920, 0], inputs: [{ name: 'mask', link: 2 }] },
+      { id: 4, type: 'OldSink', pos: [1240, 0], inputs: [{ name: 'mask', link: 3 }] },
+      { id: 5, type: 'NumberSink', pos: [1560, 0], inputs: [{ name: 'value', link: 4 }] },
     ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
     if (shared) source.nodes.splice(0, 2, source.nodes[1]!, source.nodes[0]!)
     app.settings.set('execution.reviewUpgrades', shared)
@@ -107,6 +108,17 @@ describe('native open-time replacement', () => {
     }
     expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type).sort(), JSON.stringify(app.problems.get()))
       .toEqual(['Info', 'NumberSink', 'Relay', 'Sink', 'Sink', 'Source'])
+    for (const node of source.nodes) {
+      expect(tab.store.doc.view.graphs.g0!.nodes[`n${node.id}`]!.position).toEqual({ x: node.pos[0], y: node.pos[1] })
+    }
+    const scene = buildScene({ document: tab.store.doc, graphId: 'g0', resolve: backend.registry.get()!.resolve,
+      tokens: defaultTokens, measure: (text) => text.length * 8,
+      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const helper = scene.nodes.find((node) => node.id === 'n2:helper')!
+    for (const node of scene.nodes.filter((node) => node !== helper)) {
+      expect(helper.x >= node.x + node.layout.width || helper.x + helper.layout.width <= node.x ||
+        helper.y >= node.y + node.layout.height || helper.y + helper.layout.height <= node.y, node.id).toBe(true)
+    }
     const compiled = app.compileTab(tab)!
     expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
     if (compiled.ok) {

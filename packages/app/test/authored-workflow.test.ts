@@ -709,7 +709,7 @@ describe('unresolved-type reporting', () => {
     expect(found).toBeDefined()
     expect(found!.severity).toBe('warning')
     expect(found!.message).toContain('NoSuchNode (2)')
-    expect(found!.message).toContain(`not available on backend ${app.backends.get()[0]!.label}`)
+    expect(found!.message).toContain(`is not installed on ${app.backends.get()[0]!.label}`)
     expect(found!.message).not.toContain('cannot run')
   })
 

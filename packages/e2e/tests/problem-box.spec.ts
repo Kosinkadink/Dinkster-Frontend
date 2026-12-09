@@ -91,6 +91,28 @@ test('import losses appear on the imported node', async ({ page }) => {
   await page.mouse.click(point.x, point.y)
   await expect(page.getByTestId('problem-box').getByTestId('problem-box-line'))
     .toHaveText('The file must be chosen again.')
+
+  await page.evaluate(() => window.__dinksterTest!.app.showTransientStatus('Some workflow files could not be found.', { persistent: true }))
+  const notice = page.locator('.dinkster-toast-message').filter({ hasText: 'Some workflow files could not be found.' })
+  await expect(notice).toBeVisible()
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'imported')!
+    const badge = renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.problem.warning')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const toast = document.querySelector('.dinkster-toast-message')!.getBoundingClientRect()
+    renderer.setViewport({ x: 100 - node.x, y: toast.top - canvas.top - 40 - badge.y, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => {
+    const toast = document.querySelector('.dinkster-toast-message')!
+    const notice = toast.getBoundingClientRect()
+    const box = document.querySelector('[data-testid=problem-box]')!.getBoundingClientRect()
+    const left = Math.max(notice.left, box.left), right = Math.min(notice.right, box.right)
+    const top = Math.max(notice.top, box.top), bottom = Math.min(notice.bottom, box.bottom)
+    return left < right && top < bottom && toast.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+  })).toBe(true)
+  await notice.getByRole('button', { name: 'Dismiss notification', exact: true }).click()
+  await expect(notice).toHaveCount(0)
 })
 
 test('Problems removes retained input findings when their node is deleted', async ({ page }, testInfo) => {

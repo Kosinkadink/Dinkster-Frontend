@@ -678,7 +678,8 @@ button.dinkster-row-main { cursor: pointer; }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
 .dinkster-toast { position: fixed; inset: auto auto var(--dinkster-space-12) var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); z-index: 2; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
 .dinkster-toast-stack { position: fixed; bottom: var(--dinkster-space-12); left: var(--dinkster-space-12); z-index: 2; display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); max-width: calc(100% - var(--dinkster-space-24)); max-height: calc(100% - var(--dinkster-space-24)); pointer-events: none; }
-.dinkster-toast-stack[data-placement='canvas'] { position: absolute; z-index: 6; }
+/* Canvas notices stay readable above node problem boxes and side representations. */
+.dinkster-toast-stack[data-placement='canvas'] { position: absolute; z-index: 12; }
 .dinkster-shell[data-navigation='true'] :is(.dinkster-toast, .dinkster-toast-stack[data-placement='page']) { left: calc(var(--dinkster-sidebar-width) + var(--dinkster-space-12)); max-width: calc(100vw - var(--dinkster-sidebar-width) - var(--dinkster-space-24)); }
 .dinkster-toast-stack > *, .dinkster-toast-list > * { pointer-events: auto; }
 .dinkster-toast-list { display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); min-height: 0; max-width: 100%; }
@@ -2247,6 +2248,9 @@ button.dinkster-row-main { cursor: pointer; }
 }
 /* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
 .workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
+.workflow-run-missing { position: absolute; top: calc(100% + var(--dinkster-space-8)); right: 0; width: max-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
+.workflow-run-missing .dinkster-button { white-space: nowrap; color: var(--dinkster-text-primary); }
+.workflow-run-missing .dinkster-button > svg:first-child { color: var(--dinkster-warning-foreground); }
 /* Run, or Start engine in its place, is the add look on the opaque accent fill, so the canvas does not show through; hover and press take the shared solid step. */
 .workflow-queue-buttons .dinkster-button[data-role='add'] { background: var(--dinkster-accent-fill); }
 .workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-accent-fill); filter: brightness(0.9); }

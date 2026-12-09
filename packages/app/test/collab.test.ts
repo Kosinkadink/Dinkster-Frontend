@@ -664,7 +664,9 @@ describe('Board workspace collaboration', () => {
     const sessionId = shared.shared!.descriptor.sessionId
     const leaving = new Event('beforeunload', { cancelable: true })
     window.dispatchEvent(leaving)
-    expect(leaving.defaultPrevented).toBe(true)
+    expect(leaving.defaultPrevented).toBe(false)
+    expect(a.boards.recovery().find((entry) => entry.document.lineage === document.lineage)?.document)
+      .toEqual(shared.session.doc)
     expect(b.settings.get('features.board.enabled')).toBe(true)
     b.settings.set('features.board.enabled', false)
     expect(await b.listCollabSessions()).toEqual([])

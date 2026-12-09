@@ -6,8 +6,6 @@ const readJson = (path: string): any => JSON.parse(readFileSync(new URL(path, im
 // Import results stay independent of the current backend catalog; see the
 // fixture's _provenance for the graph and diagnostic goldens.
 const nativeCatalog = readJson('./fixtures/native-catalog.json')
-// test.info() is only valid inside a running test, so this stays a function.
-const inAuditLane = () => (test.info().config.configFile ?? '').includes('audit-assets')
 const templates = [
   'image_netayume_lumina_t2i.json',
   'image_flux2_klein_image_edit_4b_distilled.json',
@@ -255,16 +253,14 @@ for (const name of templates) nativeTest(`imports and drills into official neste
   expect(result.doc.format).toBe('dinkster-workflow')
   expect(result.outer).toBeDefined()
   expect(result.inner).toBeDefined()
-  if (inAuditLane()) {
-    const expected = nativeCatalog.importSubgraphs[name]
-    expect(Object.keys(result.doc.graphs)).toEqual(expected.graphIds)
-    expect(subgraphChildren(result.doc)).toEqual(expected.subgraphChildren)
-    const counts = Object.fromEntries(Object.keys(expected.problemCounts).map((code) => [
-      code,
-      result.problems.filter((problem: any) => problem.code === code).length,
-    ]))
-    expect(counts).toEqual(expected.problemCounts)
-  }
+  const expected = nativeCatalog.importSubgraphs[name]
+  expect(Object.keys(result.doc.graphs)).toEqual(expected.graphIds)
+  expect(subgraphChildren(result.doc)).toEqual(expected.subgraphChildren)
+  const counts = Object.fromEntries(Object.keys(expected.problemCounts).map((code) => [
+    code,
+    result.problems.filter((problem: any) => problem.code === code).length,
+  ]))
+  expect(counts).toEqual(expected.problemCounts)
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.screenshot({ path: testInfo.outputPath('imported.png') })
   await enterInstance(page, result.outer!)

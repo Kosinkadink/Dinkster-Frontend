@@ -566,6 +566,8 @@ export function App(props: {
   const boardForTab = (id: string) => boards().find((entry) => `page:board:${entry.id}` === id)
   const executions = useSignal(app.store.executions)
   const problems = useSignal(app.problems)
+  const workflowDependenciesChanged = useSignal(app.workflowDependenciesChanged)
+  const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged)
   const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
   const logs = useSignal(app.logs)
@@ -3068,8 +3070,11 @@ export function App(props: {
     let deleted = false
     const check = () => {
       const request = ++read
-      void app.connection.getProject(project, controller.signal).catch((error: unknown) => {
+      const load = () => app.connection.getProject(project, controller.signal)
+      void (homeRecovery?.read(load) ?? load()).catch((error: unknown) => {
         if (controller.signal.aborted || request !== read || deleted || !(error instanceof RequestFailure) || error.status !== 404) return
+        if (app.connection.status.get() !== 'connected' ||
+          homeRecovery !== undefined && homeRecovery.state() !== 'ready') return
         deleted = true
         if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
         else {
@@ -3340,6 +3345,18 @@ export function App(props: {
       const tab = paneActiveTab()
       return tab ? app.executionsForTab(tab) : []
     }
+    const paneMissingAssets = createMemo(() => {
+      boundaryStateTick(); backendsTick(); problems(); workflowDependenciesChanged(); comparisonCompilesChanged()
+      const tab = paneActiveTab()
+      if (tab === undefined || isReadOnlyTab(tab)) return undefined
+      const missing = app.missingRunAssets(tab)
+      return { ...missing, open: () => {
+        app.activeTabId.set(tab.id)
+        app.problemReveal.set(undefined)
+        app.runProblems.set({ tabId: tab.id, document: tab.store.doc })
+        setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
+      } }
+    })
     const canSplitTab = (tab: Tab): boolean => splitGroup(displayLayout(), p.groupId, 'row', tab.id) !== displayLayout()
     const focusPane = (): void => {
       if (!paneFocused()) updateSplitLayout((layout) => focusGroup(layout, p.groupId))
@@ -3658,6 +3675,7 @@ export function App(props: {
                         values={(backendsTick(), app.valuesForExecution(entry.ref))} /></Show>}
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
+                      missingAssets={paneMissingAssets()}
                       canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
                       runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
