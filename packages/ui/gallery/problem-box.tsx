@@ -77,6 +77,9 @@ function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState 
     tabs: coreSignal<readonly Tab[]>([tab]), activeTabId: coreSignal(tab.id), activeTab: () => tab,
     registryForTab: () => undefined, missingWorkflowModels: () => undefined, diagnosticFocus: coreSignal(undefined),
     problemReveal: coreSignal(undefined),
+    runProblems: coreSignal(undefined),
+    workflowDependenciesChanged: coreSignal(0),
+    comparisonCompilesChanged: coreSignal(0),
   } as unknown as AppState
 }
 

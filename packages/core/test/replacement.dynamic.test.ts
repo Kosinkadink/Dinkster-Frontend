@@ -186,6 +186,24 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 
 describe('wire-28 dynamic replacement targets', () => {
 
+  it('retains a selected type input and its settings without inventing a wire', () => {
+    const original = sourceDocument()
+    const before = {
+      ...original,
+      graphs: { ...original.graphs, g0: {
+        ...original.graphs.g0!,
+        links: { result: original.graphs.g0!.links.result! },
+      } },
+    }
+    const planned = planReplacement(before, 'g0', 'old', rule, resolve)
+    const store = replacementStore(before)
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old!.values['policy.color_source.color_value']).toBe(123)
+    expect(store.doc.graphs.g0!.nodes.old!.dynamic?.['policy.color_source']?.selected).toBe('integer')
+    expect(Object.values(store.doc.graphs.g0!.links).some((link) =>
+      'node' in link.to && link.to.node === 'old' && 'port' in link.to && link.to.port === 'policy.color_source')).toBe(false)
+  })
+
   it('rechecks target and helper schemas on each application', () => {
     for (const type of ['fixture.dynamic-modern', 'fixture.dynamic-helper']) {
       const before = sourceDocument()

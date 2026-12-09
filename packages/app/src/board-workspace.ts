@@ -66,6 +66,7 @@ export interface BoardRecovery {
   readonly baseUrl: string
   readonly document: BoardDocument
   readonly viewport?: Viewport
+  readonly interruptedImports?: readonly string[]
   readonly saved?: { readonly record: LibraryRecord; readonly snapshot: BoardDocument }
 }
 
@@ -251,6 +252,7 @@ export class BoardWorkspace {
   private readonly adopting = new Map<() => void, string>()
   private readonly cancellations = new Map<string, number>()
   private readonly importing = new Map<AbortController, string>()
+  private readonly importNames = new Map<AbortController, readonly string[]>()
   private readonly saved = new Map<string, { connection: BoardConnection; record: LibraryRecord; snapshot: BoardDocument }>()
   private readonly saving = new Map<BoardEntry, Promise<void>>()
   private readonly opening = new Map<string, object>()
@@ -339,11 +341,14 @@ export class BoardWorkspace {
   }
 
   recovery(): readonly BoardRecovery[] {
-    return this.entries.get().filter((entry) => entry.shared === undefined).map((entry) => {
+    return this.entries.get().map((entry) => {
       const saved = this.saved.get(entry.id)
       const viewport = this.viewports.get(entry.id)
+      const interruptedImports = [...this.importing].flatMap(([controller, id]) =>
+        id === entry.id ? this.importNames.get(controller) ?? [] : [])
       return { title: entry.title, baseUrl: entry.baseUrl, document: entry.session.doc,
         ...(viewport === undefined ? {} : { viewport }),
+        ...(interruptedImports.length === 0 ? {} : { interruptedImports }),
         ...(saved === undefined ? {} : { saved: { record: saved.record, snapshot: saved.snapshot } }) }
     })
   }
@@ -897,6 +902,8 @@ export class BoardWorkspace {
     const abort = new AbortController()
     const currentSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal
     this.importing.set(abort, id)
+    this.importNames.set(abort, batch.map(({ file }) => file.name))
+    this.changed.update((value) => value + 1)
     const assets: BoardAsset[] = []
     try {
       for (const [index, { file, kind, metadata }] of batch.entries()) {
@@ -904,7 +911,6 @@ export class BoardWorkspace {
         const mediaKind = kind === 'picture' ? 'media/image' : kind === 'video' ? 'media/video' : 'media/audio'
         const result = await importAssetFile(file, {
           baseUrl: entry.baseUrl, connection, destination: target, signal: currentSignal,
-          warnBeforeUnload: kind === 'picture',
           kind: mediaKind, accept: [kind === 'picture' ? 'image/*' : kind === 'video' ? 'video/*' : 'audio/*'],
           policy: assetUploadPolicy(mediaKind, this.options.uploadLimits(entry.baseUrl)),
           ...(onProgress === undefined ? {} : { onProgress: (progress: AssetFileImportProgress) => onProgress(index, progress) }),
@@ -918,7 +924,11 @@ export class BoardWorkspace {
         assets.push({ ...metadata, digest: asset.digest, mediaType: asset.mediaType, name: asset.name.slice(0, BOARD_MAX_NAME) })
       }
       return this.commitMedia(entry, this.mediaItems(entry, assets, location))
-    } finally { this.importing.delete(abort) }
+    } finally {
+      this.importing.delete(abort)
+      this.importNames.delete(abort)
+      this.changed.update((value) => value + 1)
+    }
   }
 
   private mediaEntry(id: string): BoardEntry {

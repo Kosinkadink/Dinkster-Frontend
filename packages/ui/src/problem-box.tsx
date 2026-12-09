@@ -114,6 +114,34 @@ export function ProblemBox(props: {
 /** A double-quoted name with the punctuation right after it, kept on one line unless it is wider than the line. */
 const quotedRun = /("[^"\n]+"[.,;:!?)]*)/
 
+const actionMeasurements = new Map<HTMLElement, { text: HTMLElement; actions: HTMLElement }>()
+let actionMeasurementFrame = 0
+function measureActions(): void {
+  if (actionMeasurementFrame !== 0) cancelAnimationFrame(actionMeasurementFrame)
+  actionMeasurementFrame = 0
+  const rows = [...actionMeasurements].filter(([element]) => element.isConnected).map(([element, content]) => {
+    const style = getComputedStyle(element)
+    return { element, ...content, width: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), gap: parseFloat(style.columnGap) }
+  })
+  actionMeasurements.clear()
+  // Measure intrinsic actions together so each line does not force a separate layout.
+  for (const { element } of rows) element.dataset.measuringAction = 'true'
+  const measured = rows.map(({ element, text, actions, width, gap }) => {
+    const actionWidth = actions.getBoundingClientRect().width
+    const range = document.createRange()
+    range.selectNodeContents(text)
+    const messageWidth = range.getBoundingClientRect().width
+    const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
+    return { element, wraps: actionWidth > width - iconWidth - gap,
+      below: messageWidth + actionWidth + iconWidth + 2 * gap > width }
+  })
+  for (const { element, wraps, below } of measured) {
+    delete element.dataset.measuringAction
+    element.dataset.actionWraps = String(wraps)
+    element.dataset.actionsBelow = String(below)
+  }
+}
+
 /** The same problem sentence and actions in a node box or a Problems block. */
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
@@ -131,34 +159,29 @@ export function ProblemLines(props: {
           const placeAction = () => {
             if (!element.isConnected) return
             if (!actions || line().actions.some((action) => action.id === 'show-log')) {
+              actionMeasurements.delete(element)
               delete element.dataset.actionsBelow
               delete element.dataset.actionWraps
               return
             }
-            const style = getComputedStyle(element)
-            const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-            element.dataset.measuringAction = 'true'
-            const actionWidth = actions.getBoundingClientRect().width
-            const range = document.createRange()
-            range.selectNodeContents(text)
-            const messageWidth = range.getBoundingClientRect().width
-            delete element.dataset.measuringAction
-            const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
-            element.dataset.actionWraps = String(actionWidth > width - iconWidth - parseFloat(style.columnGap))
             // Beside a wrapped sentence the action reads as part of it, so it
             // sits beside the message only when the whole message fits on one line.
-            element.dataset.actionsBelow = String(messageWidth + actionWidth + iconWidth + 2 * parseFloat(style.columnGap) > width)
+            actionMeasurements.set(element, { text, actions })
+            if (actionMeasurementFrame === 0) actionMeasurementFrame = requestAnimationFrame(measureActions)
           }
           createEffect(() => {
             line()
-            queueMicrotask(placeAction)
+            queueMicrotask(() => {
+              placeAction()
+              queueMicrotask(measureActions)
+            })
           })
           onMount(() => {
             const observer = new ResizeObserver(placeAction)
             observer.observe(element)
             if (actions) observer.observe(actions)
             void document.fonts?.ready.then(placeAction)
-            onCleanup(() => observer.disconnect())
+            onCleanup(() => { observer.disconnect(); actionMeasurements.delete(element) })
           })
           return <div
             ref={element}

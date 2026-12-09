@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
@@ -2563,21 +2563,21 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       resolve: documentResolver(document, resolveBoundarySample), tokens: defaultTokens,
       measure: (text) => text.length * 6, widgetMeasure: () => undefined }) }]
     const input = { document, schemas: new Map<string, NodeSchema>() }
-    const sender = new WorkflowSceneSender()
     const posted: { id: number }[] = []
     class FakeWorker {
+      private readonly sender = new WorkflowSceneSender()
       onmessage: ((event: MessageEvent) => void) | null = null
       onerror: ((event: Event) => void) | null = null
       postMessage(message: { id: number }): void { posted.push(message) }
       terminate(): void {}
       reply(id: number, result: WorkflowScenes): void {
-        this.onmessage?.({ data: { id, result: structuredClone(sender.send(result)) } } as MessageEvent)
+        this.onmessage?.({ data: { id, result: structuredClone(this.sender.send(result)) } } as MessageEvent)
       }
     }
     const previousWorker = globalThis.Worker
     ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
-    const port = new FakeWorker()
-    const worker = new WorkflowViewWorker(() => port as unknown as Worker, () => original, () => {},
+    let port!: FakeWorker
+    const worker = new WorkflowViewWorker(() => (port = new FakeWorker()) as unknown as Worker, () => original, () => {},
       { immediate: true, receiveResult: receiveWorkflowScenes })
     try {
       worker.snapshot('shown', input, '1')
@@ -2588,10 +2588,8 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       const moved: WorkflowScenes = [{ ...original[0]!, scene: { ...original[0]!.scene,
         nodes: original[0]!.scene.nodes.map((node, index) => index === 0 ? { ...node, x: node.x + 91 } : node) } }]
       worker.snapshot('shown', input, '2')
-      const superseded = posted.at(-1)!.id
+      port!.reply(posted.at(-1)!.id, moved)
       worker.snapshot('shown', input, '3')
-      port.reply(superseded, moved)
-      expect(worker.snapshot('shown', input, '3').result).toBe(before)
       const reordered: WorkflowScenes = [{ ...moved[0]!, scene: { ...moved[0]!.scene,
         nodes: [moved[0]!.scene.nodes[1]!, moved[0]!.scene.nodes[0]!] } }]
       port.reply(posted.at(-1)!.id, reordered)
@@ -2617,6 +2615,15 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       expect(swapped).toEqual(structuredClone([nested[1]!, nested[0]!]))
       expect(swapped[0]).toBe(both[1])
       expect(swapped[1]).toBe(both[0])
+
+      worker.snapshot('shown', input, '8')
+      const obsoletePort = port!
+      const superseded = posted.at(-1)!.id
+      worker.snapshot('shown', input, '9')
+      obsoletePort.reply(superseded, moved)
+      expect(worker.snapshot('shown', input, '9').result).toBe(swapped)
+      port!.reply(posted.at(-1)!.id, reordered)
+      expect(worker.snapshot('shown', input, '9').result).toEqual(structuredClone(reordered))
     } finally {
       worker.dispose()
       ;(globalThis as { Worker?: unknown }).Worker = previousWorker
@@ -2665,6 +2672,55 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
     sender.send(port, 5, { document: docA1, schemas, typeAcceptance: acceptance })
     expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance })
+  })
+
+  it('waits for the catalog and interrupts obsolete views without losing other pending results', async () => {
+    const previousWorker = globalThis.Worker
+    const workers: ViewWorker[] = []
+    class ViewWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      stopped = false
+      requests: { id: number; document: { value: WorkflowDocument }; schemas: ReadonlyMap<string, NodeSchema> }[] = []
+      postMessage(message: ViewWorker['requests'][number]): void { this.requests.push(message) }
+      terminate(): void { this.stopped = true }
+      finish(): void {
+        for (const request of this.requests) this.onmessage?.({ data: {
+          id: request.id, result: request.document.value.lineage,
+        } } as MessageEvent)
+      }
+    }
+    ;(globalThis as { Worker?: unknown }).Worker = ViewWorker
+    const view = new WorkflowViewWorker(() => {
+      const worker = new ViewWorker()
+      workers.push(worker)
+      return worker as unknown as Worker
+    }, (input: { document: WorkflowDocument; schemas: ReadonlyMap<string, NodeSchema>; catalogPending?: boolean }) => input.document.lineage,
+    () => {}, { immediate: true })
+    try {
+      const document = boundarySample(1)
+      const input = { document, schemas: new Map<string, NodeSchema>() }
+      expect(view.snapshot('shown', { ...input, catalogPending: true }, '1').pending).toBe(true)
+      expect(workers).toHaveLength(0)
+      const first = view.snapshot('shown', input, '1')
+      const otherDocument = { ...document, lineage: asLineageId('other') }
+      const other = view.snapshot('other', { ...input, document: otherDocument }, '1')
+      const latest = { ...input, document: { ...document, lineage: asLineageId('latest') } }
+      const replacement = view.snapshot('shown', latest, '2')
+      expect(workers[0]!.stopped).toBe(true)
+      workers[0]!.finish()
+      workers[1]!.finish()
+      await Promise.all([first.completion, other.completion, replacement.completion])
+      expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
+      expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
+      const superseded = view.snapshot('shown', input, '3')
+      const reused = view.snapshot('shown', latest, '2')
+      expect(reused).toMatchObject({ pending: false, result: 'latest' })
+      await Promise.all([superseded.completion, reused.completion])
+    } finally {
+      view.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
   })
 
   it('dispatches immediate WorkflowViewWorker snapshots before the next animation frame while keeping background views deferred', () => {

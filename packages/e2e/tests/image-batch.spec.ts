@@ -1,4 +1,6 @@
 import { expect, nativeAppViewTest as test } from './fixtures.js'
+import { parseDinksterNodes, type NodeSchema } from '@dinkster/core'
+import recordedEditsCatalog from '../../core/fixtures/recorded-edits-catalog.json' with { type: 'json' }
 
 for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === 'POINTS' ? [false] : [false, true]) for (const batchSupported of kind === 'POINTS' ? [true] : [false, true]) test(`${kind} batch in Canvas and App View (nested list: ${nested}, batch capability: ${batchSupported})`, async ({ page }, testInfo) => {
   const errors: string[] = []
@@ -200,4 +202,65 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
   expect(renditions.every((url) => url.searchParams.get('rendition') === 'png' && url.searchParams.get('jobId') === 'image-batch-run' && url.searchParams.get('nodeId') === 'image' && url.searchParams.get('outputId') === 'image')).toBe(true)
   expect(renditions.every((url) => (nested ? /^[01]$/.test(url.searchParams.get('element')!) : !url.searchParams.has('element')) && /^[0-8]$/.test(url.searchParams.get('batch')!))).toBe(true)
   expect(errors).toEqual([])
+})
+
+test('Save Video uses its saving rate for image playback and edits the same field', async ({ page }) => {
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 404, json: { error: 'Isolated fixture' } }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated' }))
+  await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'test' }, devices: [] } }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'image-test', schemaWire: 2 }, nodes: {} } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get() !== undefined)).toBe(true)
+  const descriptor = { typeId: 'comfy.IMAGE', fingerprint: 'saving-rate-batch', meta: { shape: [24, 48, 64, 3] } }
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 64; canvas.height = 48
+    canvas.getContext('2d')!.fillRect(0, 0, 64, 48)
+    return canvas.toDataURL('image/png').split(',')[1]!
+  })
+  await page.route('**/api/values?*', (route) => new URL(route.request().url()).searchParams.has('rendition')
+    ? route.fulfill({ contentType: 'image/png', body: Buffer.from(png, 'base64') })
+    : route.fulfill({ json: { available: true, descriptor, renditions: [{ kind: 'png', mime: 'image/png', default: true, parameters: ['batch'], defaults: { batch: '0' } }] } }))
+  const catalog = parseDinksterNodes(recordedEditsCatalog).schemas
+  const schema = catalog.get('dinkster.video.save_video')!
+  const source = catalog.get('dinkster.image.empty_image')!
+  await page.evaluate(async ({ schemas, descriptor }) => {
+    const [schema, source] = JSON.parse(schemas) as [NodeSchema, NodeSchema]
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([schema, source])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'saving-rate', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Saving rate', nodes: {
+        source: { id: 'source', type: source.type, values: { width: 64, height: 48, batch_size: 24 } },
+        save: { id: 'save', type: schema.type, values: { 'video.fps': 8 }, dynamic: { video: { selected: 'images' }, format: { selected: 'webp' } } },
+      }, links: { images: { id: 'images', from: { node: 'source', port: 'IMAGE' }, to: { node: 'save', port: 'video' } } }, nets: {}, reroutes: {}, nextOrdinal: 3 } },
+      view: { graphs: { g0: { nodes: { save: { position: { x: 80, y: 80 }, size: { width: 440, height: 550 } } } } } },
+    }, 'Saving rate')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
+    const ref = { connection: compiled.artifact.connection, prompt: 'saving-rate-run' }
+    const store = app.store as unknown as { register(ref: unknown, artifact: unknown, now: number): void; apply(event: unknown): void; hydrateArtifacts(ref: unknown, artifacts: readonly unknown[]): void }
+    store.register(ref, compiled.artifact, Date.now())
+    store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
+    store.apply({ kind: 'nodeStates', execution: ref, timestamp: Date.now(), nodes: { save: { state: 'done', outputs: { result: descriptor } } } })
+    store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId: 'save', timestamp: Date.now(), output: { result: descriptor } })
+    store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+    store.hydrateArtifacts(ref, [{ nodeId: 'save', digest: `blake3:${'a'.repeat(64)}`, name: 'animation.webp', size: 100, mediaType: 'image/webp', virtualPath: 'output/animation.webp' }])
+    app.dock.setOpen('right', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  }, { schemas: JSON.stringify([schema, source]), descriptor })
+  const pager = page.getByTestId('node-output-pager')
+  const rate = pager.getByLabel('Frames per second')
+  await expect(rate).toHaveAttribute('aria-valuenow', '8')
+  await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'animation.webp')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'save', inputId: 'video.fps', value: 12 } })
+  })
+  await expect(rate).toHaveAttribute('aria-valuenow', '12')
+  await rate.fill('16')
+  await rate.press('Enter')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['save']!.values)).toEqual({ 'video.fps': 16 })
+  await expect(rate).toHaveAttribute('aria-valuenow', '16')
 })

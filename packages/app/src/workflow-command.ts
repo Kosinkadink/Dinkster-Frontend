@@ -8,7 +8,7 @@ import {
 } from '@dinkster/core'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
-import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
+import type { ViewRead } from './workflow-view-worker.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -118,7 +118,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   if (!result.ok) return result
   let analysis: WorkflowEditAnalysis | undefined
   if (input.analyzeEdit && result.forward.length > 0) {
-    if (sameExecutionDocument(input.document, result.doc)) {
+    if (result.forward.every((operation) => operation.path[0] === 'view')) {
       analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [],
         ...(invocation === requested ? {} : { edit: { invocation, numberFixes: [] } }) }
       return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }

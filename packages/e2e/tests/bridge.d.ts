@@ -418,6 +418,7 @@ interface DinksterTestBridge {
     solveDiagnostics: DinksterTestBridge['app']['problems']
     /** Append diagnostic objects under one tab owner (badge lifecycle specs). */
     reportProblems(owner: string, diagnostics: readonly unknown[]): void
+    showTransientStatus(message: string, options?: { readonly persistent?: boolean }): string
     /** Drop every diagnostic held by one owner (badge lifecycle specs). */
     clearProblems(owner: string): void
     /** Pack manifest installation + per-contribution gating (section 11). */

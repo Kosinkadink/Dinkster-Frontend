@@ -814,18 +814,20 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  const connect = () => page.evaluate(async () => {
-    const app = window.__dinksterTest!.app as unknown as {
-      activeTab(): { id: string }
-      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
-      setTabTarget(tab: string, backend: string): void
-      refreshBackendSchemas(backend: unknown): Promise<void>
-    }
-    const backend = app.addBackend('/collection-visual', 'Collection visual', false, 'dinkster')
-    app.setTabTarget(app.activeTab().id, backend.id)
-    backend.connection.status.set('connected')
-    await app.refreshBackendSchemas(backend)
-  })
+  const connect = async () => {
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const backend = app.addBackend('/collection-visual', 'Collection visual', false, 'dinkster')!
+      app.setTabTarget(app.activeTab()!.id, backend.id)
+      const status = backend.connection.status as unknown as { set(value: string): void }
+      status.set('connected')
+    })
+    // Connecting starts the schema refresh; observe readiness without returning its promise across CDP.
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      return app.backendForTab(app.activeTab()!).schemaState.get().status
+    })).toBe('ready')
+  }
   await openDock(page, 'library-toggle')
   const library = page.getByTestId('library-overlay')
   for (const state of ['empty', 'loading', 'error'] as const) {
@@ -1052,7 +1054,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
   }))
   await expect.poll(keptNodeTypes).toEqual(['visual.Gone', 'visual.Pick', 'visual.Sink', 'visual.Source'])
 
-  answer = real
+  answer = undefined
   held = new Promise<void>((resolve) => { release = resolve })
   await page.reload()
   const drawn = () => page.evaluate(() => {
@@ -1070,12 +1072,16 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // Kept definitions fill in without waiting for the live table or holding the frame.
+  // Do not work out a picture while the live table may still answer.
+  await expect(page.getByTestId('canvas-opening')).toBeVisible()
+  expect((await drawn()).nodes).toEqual({})
+  release()
+  // A refused request leaves the saved table usable without a live registry.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
   await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   const first = await drawn()
   await expect.poll(drawn).toEqual({
-    schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
+    schemas: 'error', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
   })
   // Compare kept definitions at a fixed camera, independent of initial auto-fit.
@@ -1099,7 +1105,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
   // What waits for the engine says why on a plain hover.
   const tooltip = page.getByTestId('app-tooltip')
   await page.getByTestId('queue-button').hover()
-  await expect(tooltip).toHaveText('The engine is still starting')
+  await expect(tooltip).toHaveText('The engine is not answering')
   await page.mouse.click(title.x, title.y, { button: 'right' })
   await expect(page.getByRole('menuitem', { name: /^Rename/ })).toBeVisible()
   const upTo = page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' })
@@ -1128,11 +1134,16 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await page.mouse.click(field.x, field.y)
   const dropdown = page.locator('[data-editor-surface="in-row-list"]')
   await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
-  await expect(dropdown.getByText('The engine is still starting', { exact: true })).toBeVisible()
+  await expect(dropdown.getByText('The engine is not answering', { exact: true })).toBeVisible()
   await expect(dropdown.getByRole('option')).toHaveCount(0)
   await expect(dropdown.locator('.dinkster-canvas-side-facts')).toContainText('kept.safetensors')
   await page.keyboard.press('Escape')
-  release()
+  answer = real
+  held = undefined
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.refreshBackendSchemas(app.backendForTab(app.activeTab()!))
+  })
   await expect.poll(drawn).toEqual({
     schemas: 'ready', registry: true, run: false, problems: 1, rows: first.rows! + 1,
     nodes: { source: 'Source', sink: 'Sink', gone: 'missing', late: 'Late', [pickId]: 'Pick' },

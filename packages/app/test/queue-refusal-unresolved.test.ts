@@ -39,7 +39,7 @@ describe('queueing a loaded workflow whose output depends on an unresolved node'
     // Open-time and refused-queue messages name the missing type and backend.
     const openTime = app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType')
     expect(openTime).toHaveLength(1)
-    expect(openTime[0]!.message).toBe(`comfy.Morphology: not available on backend ${backend.label}`)
+    expect(openTime[0]!.message).toBe(`comfy.Morphology is not installed on ${backend.label}`)
 
     await app.queue(tab)
     expect(submit).not.toHaveBeenCalled()
@@ -47,7 +47,7 @@ describe('queueing a loaded workflow whose output depends on an unresolved node'
     const unknown = app.problems.get().filter((problem) => problem.code === 'compile.schema.unknown')
     expect(unknown).toHaveLength(1)
     expect(unknown[0]!.severity).toBe('error')
-    expect(unknown[0]!.message).toBe(`comfy.Morphology: not available on backend ${backend.label}`)
+    expect(unknown[0]!.message).toBe(`comfy.Morphology is not installed on ${backend.label}`)
     expect(unknown[0]!.anchor?.occurrence).toEqual({ instancePath: [], node: 'n1' })
   })
 })

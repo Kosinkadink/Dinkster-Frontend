@@ -1,9 +1,10 @@
 import { render } from 'solid-js/web'
-import { createSignal, type ComponentProps } from 'solid-js'
+import { createSignal, Show, type ComponentProps } from 'solid-js'
 import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ModelFolderInspection, ModelSettingsState } from '@dinkster/client'
 import { ModelSettings } from '../src/ModelSettings.js'
+import { LibraryStorageSettings } from '../src/LibraryStorageSettings.js'
 
 afterEach(() => { document.body.replaceChildren(); delete window.dinksterDesktop; vi.restoreAllMocks() })
 
@@ -81,10 +82,10 @@ it('edits access explicitly, preserves the shared visibility, and ignores cancel
   const path = () => root.querySelector<HTMLInputElement>('input')!
   const downloads = () => root.querySelector<HTMLButtonElement>('[aria-label="Download new models into this folder"]')!
   try {
-    await Promise.resolve(); await Promise.resolve()
-    expect(root.querySelector('form')).toBeNull()
+    await vi.waitFor(() => expect(path()?.value).toBe('/existing/checkpoints'))
+    expect(button('Choose').disabled).toBe(true)
     finishCapabilities({ nativeFolderChoice: true, reveal: false })
-    await vi.waitFor(() => expect(button('Choose')).toBeDefined())
+    await vi.waitFor(() => expect(button('Choose').disabled).toBe(false))
     expect(path().value).toBe('/existing/checkpoints')
     button('Choose').click()
     await vi.waitFor(() => expect(button('Choose').disabled).toBe(false))
@@ -282,6 +283,49 @@ it('reads a folder before adding it: names what it holds, asks what the files ar
   try {
     await vi.waitFor(() => expect(again.textContent).toContain('The engine restarts to start using a new folder, because pack sandboxing is on.'))
   } finally { disposeAgain() }
+})
+
+it('shows known model preferences on another page while rechecking, but never for another principal', async () => {
+  let finish!: (state: ModelSettingsState) => void
+  let reject!: (cause: Error) => void
+  const known = { ...initial, settings: { ...initial.settings, readFoldersWhileRunning: true } }
+  const connection = {
+    principalGeneration: createCoreSignal(0),
+    fetchModelSettings: vi.fn().mockResolvedValueOnce(known).mockImplementation(() => new Promise<ModelSettingsState>((resolve, fail) => { finish = resolve; reject = fail })),
+    onMountsChanged: () => () => {}, updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(),
+    fetchLibraryStorage: async () => ({ temporaryBytes: 37, adoptedBytes: 211, vaultBytes: 0, reclaimableBytes: 0, limitBytes: null, collectionEnabled: true, blocked: [], policyAvailable: true }),
+    updateLibraryStorageLimit: vi.fn(), clearLibraryStorage: vi.fn(),
+  }
+  const [storage, setStorage] = createSignal(false)
+  const root = document.createElement('div'); document.body.append(root)
+  const dispose = render(() => <Show when={storage()} fallback={<ModelSettings connection={connection} />}><LibraryStorageSettings connection={connection} /></Show>, root)
+  const preference = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
+  try {
+    await vi.waitFor(() => expect(root.textContent).toContain('/existing/checkpoints'))
+    setStorage(true)
+    expect(preference()?.getAttribute('aria-checked')).toBe('true')
+    expect(preference()?.disabled).toBe(true)
+    reject(new Error('Recheck unavailable'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
+    expect(preference()?.getAttribute('aria-checked')).toBe('true')
+    setStorage(false)
+    expect(root.textContent).toContain('/existing/checkpoints')
+    setStorage(true)
+    expect(preference()?.getAttribute('aria-checked')).toBe('true')
+    expect(preference()?.disabled).toBe(true)
+    reject(new Error('Recheck still unavailable'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+    const oldAnswer = finish
+    connection.principalGeneration.set(1)
+    expect(preference()).toBeNull()
+    oldAnswer(known)
+    await Promise.resolve()
+    expect(preference()).toBeNull()
+    finish({ ...known, settings: { ...known.settings, readFoldersWhileRunning: false } })
+    await vi.waitFor(() => expect(preference()?.getAttribute('aria-checked')).toBe('false'))
+    expect(preference()?.disabled).toBe(false)
+  } finally { dispose() }
 })
 
 it('discards an old server response after changing connections', async () => {

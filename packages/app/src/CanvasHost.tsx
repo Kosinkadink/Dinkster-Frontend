@@ -101,7 +101,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -1610,7 +1610,7 @@ export function NodeOutputPager(props: {
   readonly strip?: readonly NodePreviewStripItem[] | undefined
   readonly onPick?: ((index: number) => void) | undefined
   /** A batch of pictures plays in order at this many frames per second, looping. */
-  readonly play?: { readonly frameRate: number; readonly onFrameRate: (rate: number) => void } | undefined
+  readonly play?: { readonly frameRate: number; readonly onFrameRate?: (rate: number) => void } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly rect: EditorWorldRect
   readonly scale: number
@@ -1761,9 +1761,10 @@ export function NodeOutputPager(props: {
           <Show when={props.count > 1 && props.play}>{(play) =>
             <ProductNumberInput class="node-output-frame-rate" value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
               inputMode="decimal" ariaLabel={message('preview.value.frameRate')}
+              disabled={play().onFrameRate === undefined}
               onCommit={(raw) => {
                 const rate = Number(raw)
-                if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate(rate)
+                if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate?.(rate)
               }} />
           }</Show>
           <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
@@ -2149,6 +2150,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const lenses = useSignal(props.app.lenses)
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
+  const pendingImports = useSignal(props.app.pendingImports)
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
@@ -2313,6 +2315,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     tabTargets()
     const tab = activeTab()
     return tab ? props.app.keptRegistryForTab(tab) : undefined
+  })
+  const catalogPending = createMemo(() => {
+    backendsTick()
+    tabTargets()
+    const tab = activeTab()
+    // Frozen views use their recorded catalog; a refused request keeps the saved table.
+    return tab !== undefined && !isReadOnlyTab(tab) && (
+      [...pendingImports()].some((store) => props.app.liveTabContinuing(store) === tab) ||
+      registry() === undefined && !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status))
   })
   const widgetRegistry = createMemo(() => {
     registry()
@@ -2595,6 +2606,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly output: ExecutedImagePreview
+    readonly play?: Parameters<typeof NodeOutputPager>[0]['play']
     readonly download?: NodePreview['download']
     readonly heading?: { readonly state: string | undefined; readonly size: string | undefined; readonly color: string | undefined }
   }[]>([])
@@ -2830,6 +2842,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [linkConfirm, setLinkConfirm] = createSolidSignal<{ place: ButtonPlace; url: string; answer: (open: boolean) => void }>()
   const [buttonHover, setButtonHover] = createSolidSignal<{ place: ButtonPlace; box: ButtonBox }>()
   const [sceneVersion, setSceneVersion] = createSolidSignal(0)
+  const [sceneOpening, setSceneOpening] = createSolidSignal(false)
   let assetFieldTargetCurrent = (_editor: WidgetEditorState): boolean => false
   const assetFieldImports = createAssetFieldImports(props.app, (ed) => assetFieldTargetCurrent(ed))
   onCleanup(() => assetFieldImports.dispose())
@@ -7096,6 +7109,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const focusRequest = diagnosticFocus()
       const reg = registry()
       const shown = reg ?? keptRegistry()
+      const waitingForCatalog = catalogPending()
       const tab = activeTab()
       if (!tab) return
       const doc = tab.store.doc
@@ -7248,7 +7262,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
-          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
+          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey, waitingForCatalog]
         // Session promotion can replace the store with an identical document.
         // Its pending picture remains valid only when every rendering input agrees.
         if (displayedRequest !== undefined && tab.store !== displayedRequest.sources[0] &&
@@ -7260,6 +7274,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            catalogPending: waitingForCatalog,
             widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
             ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
@@ -7301,6 +7316,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const [id, node] of Object.entries(view.nodes)) {
               const prev = baseView?.nodes[id]
+              // A collapse changes the whole layout; a preview-only projection would paint a partial change.
+              if ((node.collapsed === true) !== (prev?.collapsed === true)) continue
               if (node.size !== undefined && (prev?.size?.width !== node.size.width || prev?.size?.height !== node.size.height)) {
                 out.push({ command: 'view.setNodeSize', params: { graphId: viewGraphId, nodeId: id, size: node.size } as unknown as Json })
               }
@@ -7422,8 +7439,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setSceneVersion((version) => version + 1)
         }
         presentedDocument = doc
+        setSceneOpening(scene.nodes.length === 0 && scene.boundaryNodes.length === 0 &&
+          (Object.keys(doc.graphs[graphId]?.nodes ?? {}).length > 0 || doc.graphs[graphId]?.boundary !== undefined))
         return
       }
+      setSceneOpening(false)
       displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
@@ -7437,7 +7457,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
       workflowSceneOwner = tab.id
       const nonCurrentSources = [tab.id, doc.root, doc.graphs, graphId, JSON.stringify(path), shown, currentLocale,
-        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows]
+        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows, waitingForCatalog]
       const nonCurrentViews = new Map(Object.entries(doc.view.graphs).filter(([id]) => id !== graphId))
       const sameNonCurrent = workflowSceneNonCurrent !== undefined &&
         nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
@@ -7457,7 +7477,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         workflowSceneNonCurrent = state
         const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
-          schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
+          schemasPending: reg === undefined, catalogPending: waitingForCatalog,
+          current: { scene: built, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
         publishWorkflowScenes = () => {
@@ -8433,6 +8454,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
           : undefined
         const state = content?.state === 'cached' ? 'last resolved' : content?.state === 'estimate' ? '\u2248 before running' : undefined
+        // Saving outputs use their declared fps; Preview keeps its non-run frame_rate.
+        const rateInput = output?.playable !== true || node.elaborated === undefined || reg?.resolve(node.node.type)?.isOutputNode !== true
+          ? undefined : elabInputsOf(node.elaborated).find((input) => valueKeyOf(input).split('.').at(-1) === 'fps')
+        const rateKey = rateInput === undefined ? 'frame_rate' : valueKeyOf(rateInput)
+        const rate = companionDisplays[node.id]?.[rateKey]?.value ?? node.node.values[rateKey] ??
+          (rateInput?.spec.widget === undefined ? undefined : effectiveWidgetDefault(rateInput.spec.widget))
         return output !== undefined && mediaRect !== undefined
           ? [{
               id: node.id,
@@ -8441,6 +8468,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               preview: mediaRect,
               ...(heading && preview?.compact !== true ? { heading: { state, size, color: content?.colorTransform } } : {}),
               output,
+              ...(output.playable === true ? { play: {
+                frameRate: typeof rate === 'number' && rate > 0 ? rate : 24,
+                ...(companionInputs.get(node.id)?.has(rateKey) === true ? {} : {
+                  onFrameRate: (frameRate: number) => {
+                    void props.app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+                      graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id, inputId: rateKey, value: frameRate,
+                    } })
+                  },
+                }),
+              } } : {}),
               ...(content?.download === undefined || (output.mediaKind !== undefined && output.mediaKind !== 'image')
                 ? {}
                 : { download: content.download }),
@@ -10540,6 +10577,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         data-reroute-selection={rerouteSelectionSize()}
         data-group-selection={groupSelectionSize()}
       />
+      <Show when={sceneOpening()}>
+        <ProductCanvasHint testId="canvas-opening" hint={message('canvas.opening', { name: activeTab()?.title ?? '' })} or="" />
+      </Show>
       <Show when={canvasListsShown()}>
         <CanvasSemanticNavigator
           owner={semanticScene().owner}
@@ -10752,7 +10792,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const item = () => valuePreviewById().get(id)
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
@@ -11519,20 +11559,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     strip={current().output.strip}
                     onPick={page}
-                    play={current().output.playable === true ? {
-                      // Preview stores its rate in "frame_rate", a row the run never receives, so typing it is an undoable edit.
-                      frameRate: (() => {
-                        docTick()
-                        const tab = activeTab()
-                        const rate = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[current().id]?.values['frame_rate']
-                        return typeof rate === 'number' && rate > 0 ? rate : 24
-                      })(),
-                      onFrameRate: (frameRate: number) => {
-                        const tab = activeTab()
-                        if (tab) void props.app.dispatchEditTo(tab, { command: 'node.setValue',
-                          params: { graphId: currentGraphId(tab), nodeId: current().id, inputId: 'frame_rate', value: frameRate } })
-                      },
-                    } : undefined}
+                    play={current().play}
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}

@@ -238,7 +238,7 @@ export function SettingsGallery() {
   }
   const row = (setting: Setting) => {
     return <ProductSettingRow id={setting.id} label={setting.label} markQuery={query()} description={setting.description ? <For each={setting.description.split(/(`[^`]+`)/gu)}>{(part) => part.startsWith('`') ? <ProductShortcutText text={part} /> : <ProductSearchText text={part} query={query()} />}</For> : undefined} error={error(setting)} disabled={disabled(setting)}
-      fullWidth={!setting.locked && (setting.list ? editingList() === setting.id : typeof setting.value === 'string' && !setting.options)} modified={setting.group !== 'engine' && value(setting) !== setting.value} resetLabel="Reset" menuLabel={`Actions for ${setting.label}`}
+      controlKind={typeof setting.value === 'boolean' ? 'switch' : undefined} fullWidth={!setting.locked && (setting.list ? editingList() === setting.id : typeof setting.value === 'string' && !setting.options)} modified={setting.group !== 'engine' && value(setting) !== setting.value} resetLabel="Reset" menuLabel={`Actions for ${setting.label}`}
       copyIdLabel="Copy setting ID"
       menuItems={settingMenu(setting).items}
       onReset={() => update(setting.id, setting.value)} onCopyId={() => { void copyId(setting.id) }}>

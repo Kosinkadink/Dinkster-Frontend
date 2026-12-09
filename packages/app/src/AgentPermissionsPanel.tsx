@@ -1,11 +1,12 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { copyText, createPageLoad, invalidatePageReads, ProductPageLoad, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 
 type PermissionsConnection = Pick<DinksterConnection, 'principalGeneration' | 'fetchPrincipals' | 'updatePrincipalPermissions' | 'mintDelegation' | 'fetchDelegations' | 'revokeDelegation'>
 
@@ -24,18 +25,12 @@ const orderedCategories = (categories: Readonly<Record<string, boolean>>): reado
   return [...KNOWN_CATEGORIES.filter((category) => keys.includes(category)), ...keys.filter((category) => !KNOWN_CATEGORIES.includes(category as typeof KNOWN_CATEGORIES[number]))]
 }
 
-export async function readAgentPermissions(connection: PermissionsConnection) {
-  const principals = (await connection.fetchPrincipals()).filter((principal) => principal.kind !== 'human' || principal.self)
-  const delegations = principals.some((principal) => principal.self && !principal.local) ? await connection.fetchDelegations() : []
-  return { principals, delegations }
-}
-
-export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string; readonly initialValue?: Awaited<ReturnType<typeof readAgentPermissions>> | undefined; readonly initialRead?: () => ReturnType<typeof readAgentPermissions> }) {
+export function AgentPermissionsPanel(props: { readonly connection: PermissionsConnection; readonly backendLabel: string; readonly reserve?: boolean }) {
   const message = useAppMessage()
   const [principals, setPrincipals] = createSignal<readonly PrincipalSummary[]>()
   const writes = new Map<string, { pending: Promise<void>; revision: number; stored: Readonly<Record<string, boolean>>; errors: Map<string, string> }>()
   const [errors, setErrors] = createSignal<Readonly<Record<string, string>>>({})
-  const [delegations, setDelegations] = createSignal<readonly Delegation[]>([])
+  const [delegations, setDelegations] = createSignal<readonly Delegation[]>()
   const [name, setName] = createSignal(message('agentPermissions.defaultName'))
   const [scope, setScope] = createSignal('')
   const [sessionId, setSessionId] = createSignal('')
@@ -49,26 +44,32 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   const load = createMemo(() => {
     principal()()
     const connection = props.connection
-    const page = createPageLoad<{ principals: readonly PrincipalSummary[]; delegations: readonly Delegation[]; permissionRevision: number }>(props.initialValue ? { ...props.initialValue, permissionRevision } : undefined)
-    let initialRead = props.initialRead
-    const read = async () => {
+    const page = createPageLoad<readonly PrincipalSummary[]>()
+    const principalsRead = engineRead(connection, 'fetchPrincipals')
+    const delegationsRead = engineRead(connection, 'fetchDelegations')
+    let answerRevision = permissionRevision
+    const read = retainedPageRead(connection, principalsRead.retained.key, async () => {
       const revision = permissionRevision
       try {
-        const initial = initialRead
-        initialRead = undefined
-        const answer = await (initial ? initial() : readAgentPermissions(connection))
-        return { ...answer, permissionRevision: revision }
+        const principals = await principalsRead()
+        answerRevision = revision
+        return principals
       } catch (cause) {
         throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
       }
-    }
-    return { connection, page, read }
+    }, () => answerRevision === permissionRevision && activeWrites === 0)
+    const delegationsPage = createPageLoad<readonly Delegation[]>()
+    const readDelegations = retainedPageRead(connection, delegationsRead.retained.key, async () => {
+      try { return await delegationsRead() }
+      catch (cause) { throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied')) }
+    })
+    return { connection, page, read, delegationsPage, readDelegations, answerRevision: () => answerRevision }
   })
   createEffect(() => {
     const answer = load()
     generation++
     setPrincipals(undefined)
-    setDelegations([])
+    setDelegations(undefined)
     setScope('')
     setSessionId('')
     setToken('')
@@ -81,19 +82,26 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     void answer.page.load(answer.read)
   })
   createEffect(() => {
-    const answer = load().page.value()
+    const current = load()
+    const answer = current.page.value()?.filter((principal) => principal.kind !== 'human' || principal.self)
     if (!answer) return
-    if (answer.permissionRevision === permissionRevision && activeWrites === 0) {
-      setPrincipals(answer.principals)
-      for (const principal of answer.principals) {
+    if (current.answerRevision() === permissionRevision && activeWrites === 0) {
+      setPrincipals(answer)
+      for (const principal of answer) {
         const state = writes.get(principal.principalId)
         if (state) state.stored = principal.categories
       }
     }
-    setDelegations(answer.delegations)
-    setScope((current) => answer.principals.some((principal) => principal.self && principal.scopes?.includes(current))
-      ? current : answer.principals.find((principal) => principal.self && !principal.local)?.scopes?.[0] ?? '')
+    setScope((current) => answer.some((principal) => principal.self && principal.scopes?.includes(current))
+      ? current : answer.find((principal) => principal.self && !principal.local)?.scopes?.[0] ?? '')
   })
+  const delegationOwner = createMemo(() => {
+    const current = load()
+    return current.page.value()?.some((principal) => principal.self && !principal.local) ? current : undefined
+  })
+  createEffect(() => { const current = delegationOwner(); if (current) void current.delegationsPage.load(current.readDelegations) })
+  createEffect(() => { const answer = load().delegationsPage.value(); if (answer !== undefined) setDelegations(answer) })
+  const authorityPending = () => load().page.pending() || !!load().page.error()
   const self = () => principals()?.find((principal) => principal.self && !principal.local)
   const categoryLabel = (category: string): string => {
     const key = CATEGORY_LABELS[category]
@@ -101,6 +109,7 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   }
 
   const connectAgent = async (): Promise<void> => {
+    if (authorityPending()) return
     const owner = load()
     const current = generation
     invalidatePageReads(owner.connection)
@@ -115,25 +124,28 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
       if (current !== generation) return
       setToken(result.token)
       await owner.page.load(owner.read)
+      if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     } catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.agentConnectFailed'))) }
     finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
   }
 
   const revoke = async (id: string): Promise<void> => {
     const owner = load()
+    if (authorityPending() || owner.delegationsPage.pending() || owner.delegationsPage.error()) return
     const current = generation
     invalidatePageReads(owner.connection)
     setBusy(true)
     setToken('')
     try {
       await owner.connection.revokeDelegation(id)
-      if (current === generation) await owner.page.load(owner.read)
+      if (current === generation) await owner.delegationsPage.load(owner.readDelegations)
     }
     catch (error) { if (current === generation) setNotice(failureMessage(error, message('request.revokeFailed'))) }
     finally { invalidatePageReads(owner.connection); if (current === generation) setBusy(false) }
   }
 
   const toggle = async (principal: PrincipalSummary, category: string, value: boolean): Promise<void> => {
+    if (authorityPending()) return
     const current = generation
     const connection = props.connection
     invalidatePageReads(connection)
@@ -170,26 +182,67 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     await state.pending
   }
 
+  const DelegationRow = (row: { delegation: Delegation; sizing?: boolean }) => <div class="agent-permissions-identity" data-testid={row.sizing ? undefined : 'delegation'}>
+    <strong>{row.delegation.displayName}</strong>
+    <span>{row.delegation.expiresAt === undefined
+      ? message('agentPermissions.active', { scope: row.delegation.scope })
+      : message('agentPermissions.expires', { scope: row.delegation.scope, time: new Date(row.delegation.expiresAt * 1000).toLocaleString() })}</span>
+    <Show when={row.sizing || !busy()}><button type="button" disabled={row.sizing || authorityPending() || load().delegationsPage.pending() || !!load().delegationsPage.error()} onClick={() => void revoke(row.delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
+  </div>
+
+  const PrincipalRow = (row: { principal: PrincipalSummary; sizing?: boolean }) => {
+    const person = () => row.principal.kind === 'human'
+    const label = () => person() ? message('agentPermissions.you') : row.principal.principalId
+    return <div class="agent-permissions-row dinkster-list-row" data-testid={row.sizing ? undefined : 'agent-permissions-row'}>
+      <div class="agent-permissions-identity">
+        <strong>{label()}</strong>
+        <Show when={!person()}><span class="backend-badge">{row.principal.kind}</span></Show>
+      </div>
+      <div class="agent-permissions-controls">
+        <For each={orderedCategories(row.principal.categories)}>{(category) => <label>
+          <ProductCheckbox checked={row.principal.categories[category] === true}
+            disabled={row.sizing || authorityPending()}
+            {...(row.sizing ? {} : { testId: 'agent-permission-toggle' })}
+            dataAttributes={{ 'data-category': category }}
+            ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
+            onChange={(checked) => void toggle(row.principal, category, checked)} />
+          <span>{categoryLabel(category)}</span>
+        </label>}</For>
+      </div>
+      <Show when={!row.sizing && errors()[row.principal.principalId]}>{(message) => <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>}</Show>
+    </div>
+  }
+
   return (
-    <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('agentPermissions.loading')}>
+    <ProductPageLoad page={load().page} read={load().read} reserve={props.reserve ? 'list' : undefined} presentation="inline" feedback={(principals()?.length ?? 0) === 0} arrival="none" loadingLabel={message('agentPermissions.loading')}
+      initialReservation={<Show when={props.reserve}><section class="agent-permissions">
+        <div class="dinkster-read-heading"><h3>{message('agentPermissions.title')}</h3></div>
+        <p>{message('agentPermissions.description')}</p>
+        <div class="agent-permissions-list dinkster-list-rows">
+          <For each={Array.from({ length: 5 }, () => ({}))}>{() => <PrincipalRow sizing principal={{ principalId: '', kind: 'human', self: true, local: true, categories: { edit: false, execute: false } }} />}</For>
+        </div>
+      </section></Show>}>
     <Show when={(principals()?.length ?? 0) > 0}>
       <section class="agent-permissions" data-testid="agent-permissions" aria-label={message('agentPermissions.aria.panel', { backend: props.backendLabel })}>
-        <h3>{message('agentPermissions.title')}</h3>
+        <div class="dinkster-read-heading"><h3>{message('agentPermissions.title')}</h3>
+          <ProductPageRefreshProblem page={load().page} read={load().read} message={message('request.refreshFailed')} />
+          <ProductPageRefreshProblem page={load().delegationsPage} read={load().readDelegations} message={message('request.refreshFailed')} />
+        </div>
         <p>{message('agentPermissions.description')}</p>
         <Show when={self()}>
           <div class="agent-permissions-row dinkster-list-row" data-testid="connect-agent">
             <h4>{message('agentPermissions.connect')}</h4>
             <ProductField controlId="delegate-name" label={message('agentPermissions.name')}>
-              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} onInput={(event) => setName(event.currentTarget.value)} />
+              <input id="delegate-name" spellcheck={false} value={name()} maxLength={64} disabled={authorityPending()} onInput={(event) => setName(event.currentTarget.value)} />
             </ProductField>
             <ProductField controlId="delegate-scope" label={message('agentPermissions.scope')}>
-              <ProductSelect id="delegate-scope" value={scope()} onChange={setScope}
+              <ProductSelect id="delegate-scope" value={scope()} onChange={setScope} disabled={authorityPending()}
                 options={(self()?.scopes ?? []).map((value) => ({ value, label: value }))} />
             </ProductField>
             <ProductField controlId="delegate-session" label={message('agentPermissions.session')}>
-              <input id="delegate-session" spellcheck={false} value={sessionId()} onInput={(event) => setSessionId(event.currentTarget.value)} />
+              <input id="delegate-session" spellcheck={false} value={sessionId()} disabled={authorityPending()} onInput={(event) => setSessionId(event.currentTarget.value)} />
             </ProductField>
-            <Show when={!busy() && scope() && name().trim()}><button type="button" onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
+            <Show when={!busy() && scope() && name().trim()}><button type="button" disabled={authorityPending()} onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
             <p>{message('agentPermissions.lifetime')}</p>
             <Show when={token()}>
               <ProductNotice tone="status">{message('agentPermissions.created')}</ProductNotice>
@@ -203,48 +256,15 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
                 })
               }}>{message('agentPermissions.copy')}</button>
             </Show>
-            <For each={delegations()}>{(delegation) => (
-              <div class="agent-permissions-identity" data-testid="delegation">
-                <strong>{delegation.displayName}</strong>
-                <span>{delegation.expiresAt === undefined
-                  ? message('agentPermissions.active', { scope: delegation.scope })
-                  : message('agentPermissions.expires', { scope: delegation.scope, time: new Date(delegation.expiresAt * 1000).toLocaleString() })}</span>
-                <Show when={!busy()}><button type="button" onClick={() => void revoke(delegation.id)}>{message('agentPermissions.revoke')}</button></Show>
-              </div>
-            )}</For>
+            <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" feedback={load().delegationsPage.value() === undefined} arrival="none" loadingLabel={message('agentPermissions.loading')}
+              initialReservation={<For each={Array.from({ length: 5 }, () => ({}))}>{() => <DelegationRow sizing delegation={{ id: '', displayName: message('agentPermissions.defaultName'), scope: scope(), sessionId: null, kind: 'agent' }} />}</For>}>
+            <For each={delegations()}>{(delegation) => <DelegationRow delegation={delegation} />}</For>
+            </ProductPageLoad>
             <Show when={notice()}><ProductNotice tone="error">{notice()}</ProductNotice></Show>
           </div>
         </Show>
         <div class="agent-permissions-list dinkster-list-rows">
-          <Index each={principals()}>{(principal) => {
-            const person = () => principal().kind === 'human'
-            const label = () => person() ? message('agentPermissions.you') : principal().principalId
-            return (
-            <div class="agent-permissions-row dinkster-list-row" data-testid="agent-permissions-row">
-              <div class="agent-permissions-identity">
-                <strong>{label()}</strong>
-                <Show when={!person()}><span class="backend-badge">{principal().kind}</span></Show>
-              </div>
-              <div class="agent-permissions-controls">
-                <For each={orderedCategories(principal().categories)}>{(category) => (
-                  <label>
-                    <ProductCheckbox
-                      checked={principal().categories[category] === true}
-                      testId="agent-permission-toggle"
-                      dataAttributes={{ 'data-category': category }}
-                      ariaLabel={message('agentPermissions.aria.category', { category: categoryLabel(category), principal: label() })}
-                      onChange={(checked) => void toggle(principal(), category, checked)}
-                    />
-                    <span>{categoryLabel(category)}</span>
-                  </label>
-                )}</For>
-              </div>
-              <Show when={errors()[principal().principalId]}>{(message) => (
-                <ProductNotice tone="error" testId="agent-permissions-error">{message()}</ProductNotice>
-              )}</Show>
-            </div>
-            )
-          }}</Index>
+          <Index each={principals()}>{(principal) => <PrincipalRow principal={principal()} />}</Index>
         </div>
       </section>
     </Show>

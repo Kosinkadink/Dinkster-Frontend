@@ -112,6 +112,7 @@ interface WireEntry {
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
   readonly typeFromFirst?: unknown
+  readonly ownRow?: unknown
   readonly mirror?: unknown
   readonly mediaFacts?: unknown
   /** Exact list count or its declared input/group source. */
@@ -1445,6 +1446,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
     ...(typeFromFirst !== undefined ? { typeFromFirst } : {}),
+    ...(wireBoolean(entry.ownRow, 'output.ownRow', false) ? { ownRow: true as const } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
     ...(mediaFacts !== undefined ? { mediaFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
@@ -1897,7 +1899,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst', 'ownRow',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {
