@@ -227,6 +227,7 @@ async function startEditor(
   app: AppState = new AppState(),
   options: { readonly shareWorkspace?: boolean; readonly stillWanted?: () => boolean; readonly restoreProject?: boolean; readonly onFrame?: (dispose: () => void) => void } = {},
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
+  if (options.shareWorkspace !== false) app.deferPendingEditsUntilWorkspace()
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
   // Browser tests reach the app as soon as it exists; they wait for
   // readiness through it, not for the kept node tables below.

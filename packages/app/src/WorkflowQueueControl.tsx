@@ -3,6 +3,8 @@ import type { ExecutionState } from '@dinkster/client'
 import { executionKey, type ExecutionRef, type LineageId } from '@dinkster/core'
 import Play from 'lucide-solid/icons/play'
 import List from 'lucide-solid/icons/list'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductButton, ProductCancelButton, ProductRunActivity, ProductScrollbar } from '@dinkster/ui'
 import { executionActivity } from './execution-activity.js'
 import { useAppMessage } from './locale.js'
@@ -30,6 +32,7 @@ export function WorkflowQueueControl(props: {
   readonly owner: WorkflowQueueOwner
   readonly executions: readonly ExecutionState[]
   readonly canQueue: boolean
+  readonly missingAssets?: { readonly files: number; readonly models: number; readonly open: () => void } | undefined
   /** Why Run is off, shown as its tooltip in place of the action and shortcut. */
   readonly blockedReason?: string | undefined
   /** Absent on a frozen tab, which has no Run button: only its run list and progress. */
@@ -179,6 +182,17 @@ export function WorkflowQueueControl(props: {
           )}
         </Show>
       </div>
+      <Show when={props.onQueue && props.missingAssets && (props.missingAssets.files + props.missingAssets.models > 0) ? props.missingAssets : undefined}>
+        {(missing) => <div class="workflow-run-missing" data-testid="run-missing-assets">
+          <ProductButton onClick={missing().open}>
+            <Icon icon={TriangleAlert} />
+            <span>{message(missing().files === 0 ? 'runs.missingModels' : missing().models === 0 ? 'runs.missingFiles' : 'runs.missingFilesAndModels', {
+              files: missing().files, models: missing().models,
+            })}</span>
+            <Icon icon={ChevronRight} />
+          </ProductButton>
+        </div>}
+      </Show>
       <Show when={open() && !props.hideRunList}>
         <section
           id={popoverId}

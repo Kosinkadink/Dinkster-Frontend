@@ -13,13 +13,14 @@ export class WorkflowCommandWorker {
     readonly read: (query: ViewRead) => unknown
     readonly resolve: (result: WorkflowCommandResult) => void
     readonly reject: (error: Error) => void
+    readonly retry: () => void
+    retried: boolean
   }>()
 
   evaluate(input: () => WorkflowCommandInput, read: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
     if (typeof Worker === 'undefined') return Promise.resolve().then(() => workflowCommand(input(), read))
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { read, resolve, reject })
       const send = (): void => {
         this.timers.delete(id)
         if (!this.pending.has(id)) return
@@ -53,7 +54,25 @@ export class WorkflowCommandWorker {
               }
             }
             worker.onerror = () => {
-              if (this.worker === worker) this.dispose(new Error('Command worker failed'))
+              if (this.worker !== worker) return
+              worker.onmessage = null
+              worker.onerror = null
+              worker.terminate()
+              this.worker = undefined
+              this.sender = new WorkflowWorkerSender()
+              for (const frame of this.frames.values()) cancelAnimationFrame(frame)
+              for (const timer of this.timers.values()) clearTimeout(timer)
+              this.frames.clear()
+              this.timers.clear()
+              for (const [id, pending] of this.pending) {
+                if (pending.retried) {
+                  this.pending.delete(id)
+                  pending.reject(new Error('This workflow could not be updated. Please try again.'))
+                } else {
+                  pending.retried = true
+                  pending.retry()
+                }
+              }
             }
           }
           this.sender.send(this.worker, id, captured)
@@ -61,6 +80,7 @@ export class WorkflowCommandWorker {
           this.dispose(error instanceof Error ? error : new Error(String(error)))
         }
       }
+      this.pending.set(id, { read, resolve, reject, retry: send, retried: false })
       if (typeof requestAnimationFrame === 'undefined') send()
       else this.frames.set(id, requestAnimationFrame(() => {
         this.frames.delete(id)
