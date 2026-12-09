@@ -33,6 +33,8 @@ interface LibraryBackendContext {
 
 export interface LibraryPanelProps {
   readonly sources: readonly CollectionSource[]
+  readonly initialSourceId?: string | undefined
+  readonly onSourceChange?: (id: string) => void
   readonly blueprintsFocus?: object | undefined
   readonly onImportBlueprints?: (() => void) | undefined
   readonly onImportWorkflows?: (() => void) | undefined
@@ -259,7 +261,8 @@ function inheritedState(state: CollectionPanelState, message: LibraryMessage) {
 export function LibraryPanel(props: LibraryPanelProps) {
   const message = useAppMessage()
   const project = activeProjectId()
-  const [sourceId, setSourceId] = createSignal(props.sources[0]?.id ?? '')
+  const [sourceId, setSourceId] = createSignal(props.initialSourceId ?? props.sources[0]?.id ?? '')
+  createEffect(() => props.onSourceChange?.(sourceId()))
   let selectCollection: (id: string) => void = () => {}
   // A saved blueprint is renamed in its own row and removed through a
   // confirmation; both reach the host as ordinary entry actions.
@@ -346,6 +349,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
       <div class="library-collection-body">
       <CollectionPanel
         sources={props.sources}
+        initialSourceId={sourceId()}
         navigation={({ selectedId, select }) => {
           selectCollection = select
           return <LibrarySourceTabs sources={props.sources} selectedId={selectedId} select={(id) => selectSource(id, select)} message={message} />

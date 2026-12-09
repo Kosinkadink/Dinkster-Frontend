@@ -69,6 +69,8 @@ export function AssetsBody(props: {
   readonly onAddModelFolder?: () => void
   readonly modelDownloads?: ReadonlySignal<readonly ModelDownloadJob[]>
   readonly onModelDownload?: (job: ModelDownloadJob) => void
+  readonly initialKindId?: string | undefined
+  readonly onKindChange?: (id: string) => void
 }) {
   const message = useAppMessage()
   const project = activeProjectId()
@@ -81,7 +83,8 @@ export function AssetsBody(props: {
   const [refreshTick, setRefreshTick] = createSignal(0)
   const outputUnconfigured = () => discovery.value() !== undefined && discovery.value()?.outputMount === undefined
   const [recursive, setRecursive] = createSignal(true)
-  const [kindId, setKindId] = createSignal('all')
+  const [kindId, setKindId] = createSignal(props.initialKindId ?? 'all')
+  createEffect(() => props.onKindChange?.(kindId()))
   const [widenSearch, setWidenSearch] = createSignal<(() => void)>()
   const [widerLabel, setWiderLabel] = createSignal<string>()
   let finishDiscovery!: () => void

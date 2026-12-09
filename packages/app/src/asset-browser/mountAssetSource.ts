@@ -84,10 +84,10 @@ export async function mountAssetSources(
       return undefined
     }
     if (mount.state === 'ready') {
-      if (mount.entryCount === 0) return undefined
       if (mount.kinds !== undefined) {
         return mount.kinds.some((entryKind) => assetKindMatches(entryKind, kind)) ? mount : undefined
       }
+      if (mount.entryCount === 0) return undefined
     }
     // Scanning mounts or older backends without mount.kinds prove matching entries.
     // One failed probe hides only that unproven source; it must not suppress

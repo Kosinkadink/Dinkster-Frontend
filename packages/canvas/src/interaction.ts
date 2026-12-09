@@ -1232,7 +1232,7 @@ export function frameCrossing(scene: Scene, from: BoundaryEndpointJson, to: Boun
 }
 
 /** Unknown catalog relations retain the solver's advisory compatibility. */
-const linkTypesCompatible = (scene: Scene, from: TypeExpr, to: TypeExpr, acceptsList = false): boolean => {
+const linkTypesCompatible = (scene: Scene, from: TypeExpr, to: TypeExpr, acceptsList: boolean | string | undefined = false): boolean => {
   const input = admittedInputType(to, acceptsList, cardinalityOf(from))
   return (scene.typeAcceptance === undefined ? undefined : catalogTypesCompatible(from, input, scene.typeAcceptance))
     ?? typesCompatible(from, input)
@@ -1513,7 +1513,7 @@ export interface InteractionHost {
     readonly toType: TypeExpr
     readonly from: JsonObject
     readonly to: JsonObject
-    readonly acceptsList: boolean
+    readonly acceptsList: boolean | string
     readonly materialize: readonly MaterializeStep[]
     readonly input: WireDropPin
   }): void
@@ -3474,11 +3474,11 @@ export class InteractionController {
         ? this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, false, hit.node.id)
         : this.withBoundaryTargets(
         scene,
-        this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, hit.pin.acceptsList === true,
+        this.compatibleTargets(scene, hit.type, 'out', hit.node.id, undefined, hit.pin.acceptsList,
           undefined, false, pinEndpoint(hit.node.id, hit.pin), true),
         hit.type,
         'out',
-        hit.pin.acceptsList === true,
+        hit.pin.acceptsList,
       ),
       moved: false,
     }
@@ -3739,7 +3739,7 @@ export class InteractionController {
     keys: Set<string>,
     type: TypeExpr,
     seeking: 'in' | 'out',
-    acceptsList = false,
+    acceptsList: boolean | string | undefined = false,
     allowCarry = false,
   ): Set<string> {
     if (allowCarry && seeking === 'in' && scene.occurrence?.region?.kind === 'repeat' && scene.occurrence.parentGraph !== undefined) {
@@ -4029,7 +4029,7 @@ export class InteractionController {
     direction: 'in' | 'out',
     excludeNode: string,
     excludeReroute?: string,
-    acceptsList = false,
+    acceptsList: boolean | string | undefined = false,
     insideFrame?: string,
     allowCarry = false,
     originEndpoint?: BoundaryEndpointJson,
@@ -4037,7 +4037,7 @@ export class InteractionController {
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
-    const compatible = (node: SceneNode, port: string, targetType: TypeExpr, targetAcceptsList = false, widgetTap = false): boolean => {
+    const compatible = (node: SceneNode, port: string, targetType: TypeExpr, targetAcceptsList: boolean | string | undefined = false, widgetTap = false): boolean => {
       const candidate = widgetTap ? { node: node.id, tap: port } : { node: node.id, port }
       const from = direction === 'in' ? originEndpoint : candidate
       const to = direction === 'in' ? candidate : originEndpoint
@@ -5779,7 +5779,7 @@ export class InteractionController {
       if (input !== undefined && inputNode !== undefined && from !== undefined && to !== undefined &&
           !linkTypesCompatible(scene, fromType, toType, input.acceptsList)) {
         this.host.onLinkTypeRefused?.({
-          fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList === true,
+          fromType, toType, from: { ...from }, to: { ...to }, acceptsList: input.acceptsList ?? false,
           materialize: [g.fixedMaterialize, pinMaterialize(hit.node.id, hit.pin)].filter((step): step is MaterializeStep => step !== undefined),
           input: { ...names, nodeId: inputNode.id, x: inputNode.x, y: inputNode.y + input.y, nodeTop: inputNode.y, nodeBottom: inputNode.y + inputNode.layout.height },
         })
@@ -5792,7 +5792,7 @@ export class InteractionController {
       const fixedInput = g.intoPort === undefined ? undefined : scene.nodes
         .find((node) => node.id === g.intoPort!.node)?.layout.pins
         .find((pin) => pin.direction === 'in' && pin.portId === g.intoPort!.port)
-      const acceptsList = (g.seeking === 'in' && hit.kind === 'pin' ? hit.pin : fixedInput)?.acceptsList === true
+      const acceptsList = (g.seeking === 'in' && hit.kind === 'pin' ? hit.pin : fixedInput)?.acceptsList
       const input = admittedInputType(to, acceptsList, cardinalityOf(from))
       this.host.onLinkDropRefused?.(linkTypesCompatible(scene, from, input) ? 'wire.refused' : 'wire.typeRefused', pin, { from, to: input })
       return

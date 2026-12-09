@@ -1255,7 +1255,7 @@ export function deriveBoundarySchema(
     let satisfiable = inner.optional || (inner.secret !== true && inner.widget !== undefined)
     // The subgraph input takes a whole list only when every target does;
     // one single-value target would receive the list unmapped.
-    let acceptsList = inner.acceptsList === true
+    let acceptsList = inner.acceptsList
     let fanoutOk = true
     if (item.alsoBinds !== undefined) {
       const seenTargets = new Set<string>([targetKeyOf(item.binds)])
@@ -1293,7 +1293,7 @@ export function deriveBoundarySchema(
           fanoutOk = false
         }
         if (!(targetSlot.optional || (targetSlot.secret !== true && targetSlot.widget !== undefined))) satisfiable = false
-        if (targetSlot.acceptsList !== true) acceptsList = false
+        if (targetSlot.acceptsList !== acceptsList) acceptsList = undefined
       }
     }
     if (!fanoutOk) continue
@@ -1330,7 +1330,7 @@ export function deriveBoundarySchema(
       type: shared !== undefined && (shared.kind !== 'variable' || primaryType.kind === 'variable') ? shared : primaryType,
       // Ordinary widgets provide a fallback; secret names retain requiredness.
       optional: satisfiable,
-      ...(acceptsList ? { acceptsList: true as const } : {}),
+      ...(acceptsList ? { acceptsList } : {}),
       ...(promoted && inner.socketless === true ? { socketless: true as const } : {}),
       ...(inner.secret === true ? { secret: true as const } : {}),
       ...(promotedWidget !== undefined
@@ -1422,15 +1422,21 @@ export function deriveBoundarySchema(
     }
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as OutputSpec
-    const { section: _section, labelFormula: _labelFormula, knownValue, represents, ...inherited } = inner
+    const { section: _section, labelFormula: _labelFormula, knownValue, represents, typeFromFirst, ...inherited } = inner
     const knownInput = knownValue === undefined ? undefined : exposedPathOf(node.id, knownValue.input)
+    const firstGroup = typeFromFirst === undefined ? undefined : scopeRowsOf(resolveNode(node)!.body)
+      .find((row) => row.kind === 'group' && row.id === typeFromFirst)
+    const firstGroupPath = firstGroup?.kind !== 'group' ||
+      interiorMembersOf(firstGroup, node, firstGroup.id, graph).members.length > 0
+      ? undefined : exposedPathOf(node.id, firstGroup.id)
     const representedInput = represents === undefined ? undefined : exposedPathOf(node.id, represents.input)
     const applies = Object.entries(represents?.applies ?? {}).flatMap(([path, values]) => {
       const shown = exposedPathOf(node.id, path)
       return shown === undefined ? [] : [[shown, values] as const]
     })
     // Solve the definition before projecting into its parent, never its own elaboration.
-    const type = inner.type.kind === 'concrete' ? inner.type : definitionTypes().portTypeOf(node.id, 'output', item.binds.port, true) ??
+    const type = firstGroupPath !== undefined ? freshenType(inner.type, node.id, typeBindingsFor(node, route)) :
+      inner.type.kind === 'concrete' ? inner.type : definitionTypes().portTypeOf(node.id, 'output', item.binds.port, true) ??
       freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
     items.push({
       ...inherited,
@@ -1440,6 +1446,7 @@ export function deriveBoundarySchema(
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
       type,
+      ...(firstGroupPath !== undefined ? { typeFromFirst: firstGroupPath } : {}),
       ...(knownValue !== undefined && knownInput !== undefined ? { knownValue: {
         ...knownValue, input: knownInput,
         ...(knownValue.limits !== undefined ? { limits: Object.fromEntries(Object.entries(knownValue.limits).flatMap(([limit, path]) => {
