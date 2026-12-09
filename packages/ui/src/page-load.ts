@@ -111,7 +111,7 @@ export function sharedPageRead<T>(
   owner: object,
   key: string,
   read: () => Promise<T>,
-): PageRead<T> {
+): PageRead<T> & { readonly retained: PageReadKey } {
   return retainedPageRead(owner, key, () => {
     let values = retained.get(owner)
     if (!values) retained.set(owner, (values = new Map()))

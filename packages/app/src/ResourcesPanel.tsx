@@ -1,10 +1,10 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { createPageLoad, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
 import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
@@ -23,7 +23,11 @@ const cardUsed = (device: MemoryGovernorDevice): number | undefined => device.me
 
 export function ResourcesPanel(props: { readonly backends: readonly ResourceBackend[]; readonly activeBackendId: string; readonly focusBackend?: { readonly id: string } | undefined }) {
   return <><div class="dinkster-resources" data-testid="resources-panel">
-    <For each={props.backends}>{(backend) => <BackendResources backend={backend} multiple={props.backends.length > 1} initiallyOpen={backend.id === props.activeBackendId} focusBackend={props.focusBackend} />}</For>
+    <For each={props.backends}>{(backend) => {
+      const principal = useSignal(backend.connection.principalGeneration)
+      const owner = createMemo(() => ({ backend, principal: principal() }))
+      return <Show when={owner()} keyed>{(current) => <BackendResources backend={current.backend} multiple={props.backends.length > 1} initiallyOpen={backend.id === props.activeBackendId} focusBackend={props.focusBackend} />}</Show>
+    }}</For>
   </div><ProductScrollbar /></>
 }
 
@@ -70,10 +74,11 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     controller?.refreshDetails()
     return result
   }
-  const readSettings = async () => {
-    try { return await engineRead(connection(), 'fetchRuntimeSettings')() }
+  const runtime = engineRead(connection(), 'fetchRuntimeSettings')
+  const readSettings = retainedPageRead(connection(), runtime.retained.key, async () => {
+    try { return await runtime() }
     catch (cause) { throw pageLoadFailure(cause, message('request.resourcesLoadFailed')) }
-  }
+  })
   createEffect(() => {
     const next = settingsPage.value()
     if (next) setSettings(next)
@@ -282,7 +287,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" loadingLabel={message('resources.loading')} arrival="none">
         <Show when={hasLimits()}>
           <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
-            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={setSettings}
+            <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { invalidatePageReads(connection()); setSettings(next) }}
               devices={cards().map((id, index) => ({ id, label: message('resources.cardNumber', { number: index + 1 }) }))} />
           </ProductDisclosure>
         </Show>

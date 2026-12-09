@@ -367,10 +367,12 @@ export function RuntimeSettingsPanel(props: { readonly connection: SettingsConne
 function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0]) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(props.alwaysOpen === true)
-  const page = createPageLoad<{ settings?: RuntimeSettings; failure?: PageLoadError; request: number }>()
+  const page = createPageLoad<RuntimeSettings>()
   const loading = page.pending
   const [data, setData] = createSignal<RuntimeSettings>()
+  const [diagnosticFailure, setDiagnosticFailure] = createSignal<PageLoadError>()
   let requestSequence = 0
+  let answerSequence = 0
   let activeSaves = 0
   onCleanup(() => { requestSequence++ })
   const invalidateLoad = (): (() => void) => {
@@ -383,24 +385,29 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
   const fetchSettings = async () => {
     const request = ++requestSequence
     try {
-      return { settings: await engineRead(props.connection, 'fetchRuntimeSettings')(), request }
+      const settings = await entity()
+      answerSequence = request
+      if (request === requestSequence && activeSaves === 0) setDiagnosticFailure(undefined)
+      return settings
     } catch (cause) {
       const current = data()
-      if ((request !== requestSequence || activeSaves > 0) && current) return { settings: current, request: requestSequence }
+      if ((request !== requestSequence || activeSaves > 0) && current) return current
       const failure = props.settingsPage
         ? pageLoadFailure(cause, message('runtimeSettings.engine.loadFailed'), message('runtimeSettings.engine.accessDenied'))
         : pageLoadFailure(cause, message('request.settingsLoadFailed'))
-      if (props.settingsPage) throw failure
-      return { failure, request }
+      if (!props.settingsPage) setDiagnosticFailure(failure)
+      throw failure
     }
   }
-  const read = props.settingsPage ? retainedPageRead(props.connection, JSON.stringify(['runtime-settings', props.connection.principalGeneration?.get() ?? 0]), fetchSettings, (answer) => answer.settings !== undefined) : fetchSettings
+  const entity = engineRead(props.connection, 'fetchRuntimeSettings')
+  const read = retainedPageRead(entity.retained.owner, entity.retained.key, fetchSettings,
+    () => answerSequence === requestSequence && activeSaves === 0)
   const known = retainedPageValue(read)
-  if (known?.settings) setData(known.settings)
-  const load = () => page.load(read)
+  if (known) setData(known)
+  const load = () => page.load(read, { loading: diagnosticFailure() === undefined })
   createEffect(() => {
     const answer = page.value()
-    if (answer?.request === requestSequence && activeSaves === 0 && answer.settings) setData(answer.settings)
+    if (answerSequence === requestSequence && activeSaves === 0 && answer) setData(answer)
   })
   const toggle = (): void => {
     const next = !open()
@@ -444,9 +451,9 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
     <Show when={props.settingsPage} fallback={<section class="runtime-settings" data-testid="runtime-settings" aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
       <Show when={props.alwaysOpen !== true}><ProductButton icon={open() ? ChevronDown : ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
-        <ProductPageLoad page={page} read={read} loadingLabel={message('runtimeSettings.status.loading')}>
-        <Show when={page.value()?.failure} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
+        <Show when={diagnosticFailure()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
           action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={loading()} onClick={() => void load()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
+        <ProductPageLoad page={page} read={read} feedback={!diagnosticFailure()} loadingLabel={message('runtimeSettings.status.loading')}>
         <div class="runtime-settings-body">
           <Show when={data()}><div class="runtime-settings-toolbar">
             <div><Show when={props.alwaysOpen === true}><h3>{message('runtimeSettings.panel.title')}</h3></Show><p>{message('runtimeSettings.panel.description')}</p></div>
@@ -483,7 +490,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
         </ProductPageLoad>
       </Show>
     </section>}>
-      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value()?.settings && categories().length === 0 && !page.error() ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
+      <section class="dinkster-stack dinkster-engine-settings" data-testid="runtime-settings" data-empty={page.value() && categories().length === 0 && !page.error() ? '' : undefined} aria-label={message('runtimeSettings.panel.ariaLabel', { backend: props.backendLabel ?? message('runtimeSettings.backend') })}>
         <ProductPageLoad page={page} read={read} reserve="list" presentation="inline" feedback={data() === undefined || categories().length === 0} arrival="none" loadingLabel={message('runtimeSettings.engine.loading')}
           initialReservation={<ProductSettingsSection title={`${props.backendLabel ?? message('runtimeSettings.backend')} - ${message('runtimeSettings.page.immediate')}`}>
             <For each={Array.from({ length: 5 }, () => ({}))}>{() => <ProductSettingRow id={createUniqueId()} label={message('runtimeSettings.engine.loading')} modified={false} resetLabel="" menuLabel="" copyIdLabel="" onReset={() => {}} onCopyId={() => {}}>

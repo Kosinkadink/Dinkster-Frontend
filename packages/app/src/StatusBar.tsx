@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import { noEngineOpen, type MemoryStatus } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import { ProductFixesCount, ProductRunActivity, ProductRunIcon, ProductScrollbar } from '@dinkster/ui'
@@ -76,16 +76,22 @@ function BackendTasks(props: { readonly app: AppState; readonly backend: Backend
 function MemoryItem(props: { readonly backend: Backend; readonly connected: () => boolean; readonly open: () => void }) {
   const message = useAppMessage()
   const connection = useSignal(props.backend.connection.status)
+  const principal = useSignal(props.backend.connection.principalGeneration)
   const [sample, setSample] = createSignal<MemoryStatus>()
   const [received, setReceived] = createSignal(0)
   const [now, setNow] = createSignal(Date.now())
-  onMount(() => {
-    const controller = observeMemoryStatus(props.backend.connection, (status, details, receivedAt) => {
-      if (details && sample() !== undefined) return
-      setSample(status); setReceived(receivedAt); setNow(Date.now())
-    }, () => {})
-    const timer = setInterval(() => setNow(Date.now()), 1000)
-    onCleanup(() => { controller.dispose(); clearInterval(timer) })
+  createEffect(() => {
+    principal()
+    setSample(undefined)
+    setReceived(0)
+    untrack(() => {
+      const controller = observeMemoryStatus(props.backend.connection, (status, details, receivedAt) => {
+        if (details && sample() !== undefined) return
+        setSample(status); setReceived(receivedAt); setNow(Date.now())
+      }, () => {})
+      const timer = setInterval(() => setNow(Date.now()), 1000)
+      onCleanup(() => { controller.dispose(); clearInterval(timer) })
+    })
   })
   const cards = createMemo(() => Object.entries(sample()?.memoryGovernor ?? {}).flatMap(([device, governor]) => {
     const measurement = governor.measured

@@ -9,7 +9,7 @@ import Trash2 from 'lucide-solid/icons/trash-2'
 import X from 'lucide-solid/icons/x'
 import Save from 'lucide-solid/icons/save'
 import Plus from 'lucide-solid/icons/plus'
-import type { DinksterConnection, ModelFolderInspection, ModelLocation, ModelProviderStatus, ModelSettingsState } from '@dinkster/client'
+import type { DinksterConnection, ModelFolderInspection, ModelLocation, ModelSettingsState } from '@dinkster/client'
 import { ProductButton, ProductCheckbox } from './ProductControls.js'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -47,7 +47,6 @@ export function ModelSettings(props: {
   const folderChooser = (untrack(() => props.variant) === 'storage' ? createFolderChooser(() => props.backendUrl ?? '') : undefined)!
   const page = createPageLoad<ModelSettingsState | undefined>()
   const native = createPageLoad<boolean>()
-  const [providerStatus, setProviderStatus] = createSignal<Promise<ModelProviderStatus>>()
   const state = page.value
   const nativeChoice = () => native.value() === true
   const [busy, setBusy] = createSignal(false)
@@ -92,8 +91,11 @@ export function ModelSettings(props: {
     }
   }
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
-  const settingsRead = createMemo(() => retainedPageRead(props.connection,
-    JSON.stringify(['model-settings', principal()(), props.backendUrl, props.variant]), () => readSettings()))
+  const settingsRead = createMemo(() => {
+    principal()()
+    const entity = engineRead(props.connection, 'fetchModelSettings')
+    return retainedPageRead(props.connection, entity.retained.key, () => readSettings())
+  })
   const nativeRead = createMemo(() => {
     const backendUrl = props.backendUrl
     const bridge = desktopFileBridge()
@@ -113,7 +115,6 @@ export function ModelSettings(props: {
     const connection = props.connection
     principal()()
     const backendUrl = props.backendUrl
-    const provider = props.variant === 'storage' ? undefined : props.providerConnection
     generation++
     read++
     setBusy(false)
@@ -124,7 +125,6 @@ export function ModelSettings(props: {
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); if (!busy()) void load() }))
     onCleanup(() => { generation++; read++ })
     untrack(() => {
-      setProviderStatus(provider ? engineRead(provider, 'fetchModelProvider')() : undefined)
       refresh()
       const known = state()
       if (known && typeof props.editLocation === 'string') {
@@ -286,7 +286,7 @@ export function ModelSettings(props: {
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(providerStatus() === undefined ? {} : { initialStatus: providerStatus()! })} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
+      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
         invalidatePageReads(props.connection)
         void load()
         props.onChanged?.()

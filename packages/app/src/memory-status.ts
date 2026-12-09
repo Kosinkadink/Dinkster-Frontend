@@ -1,6 +1,6 @@
 import type { DinksterConnection, MemoryStatus } from '@dinkster/client'
 
-type MemoryConnection = Pick<DinksterConnection, 'status' | 'fetchMemoryStatus' | 'onMemoryStatus'>
+type MemoryConnection = Pick<DinksterConnection, 'status' | 'fetchMemoryStatus' | 'onMemoryStatus'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 type Timer = ReturnType<typeof setInterval>
 
 interface MemoryObserver {
@@ -9,6 +9,7 @@ interface MemoryObserver {
 }
 
 const shared = new WeakMap<MemoryConnection, {
+  generation: number
   controller: MemoryStatusController
   observers: Set<MemoryObserver>
   status: { value: MemoryStatus; receivedAt: number } | undefined
@@ -19,16 +20,24 @@ let nextObserver = 0
 /** StatusBar and Resources share telemetry, polling and detail demand for one connection. */
 export function observeMemoryStatus(connection: MemoryConnection, accept: MemoryObserver['accept'], fail: MemoryObserver['fail']) {
   let entry = shared.get(connection)
+  const generation = connection.principalGeneration?.get() ?? 0
+  if (entry && entry.generation !== generation) {
+    entry.controller.dispose()
+    entry = undefined
+  }
   if (!entry) {
     const observers = new Set<MemoryObserver>()
     const current = {
+      generation,
       observers,
       controller: new MemoryStatusController(connection, (status, details) => {
+        if ((connection.principalGeneration?.get() ?? 0) !== generation) return
         const receivedAt = Date.now()
         if (details) current.details = { value: status, receivedAt }
         else current.status = { value: status, receivedAt }
         for (const observer of observers) observer.accept(status, details, receivedAt)
       }, (error, details) => {
+        if ((connection.principalGeneration?.get() ?? 0) !== generation) return
         for (const observer of observers) observer.fail(error, details)
       }),
       status: undefined as { value: MemoryStatus; receivedAt: number } | undefined,
@@ -56,7 +65,7 @@ export function observeMemoryStatus(connection: MemoryConnection, accept: Memory
       current.observers.delete(observer)
       if (current.observers.size === 0) {
         current.controller.dispose()
-        shared.delete(connection)
+        if (shared.get(connection) === current) shared.delete(connection)
       } else for (const key of expanded) current.controller.setExpanded(key, false)
     },
   }
@@ -103,6 +112,7 @@ export class MemoryStatusController {
   }
 
   refresh(details = false): void {
+    if (this.disposed) return
     const requestGeneration = details ? ++this.detailRequestGeneration : ++this.baseRequestGeneration
     const pushVersion = this.pushVersion
     const detailGeneration = this.detailGeneration
@@ -119,6 +129,7 @@ export class MemoryStatusController {
   }
 
   setExpanded(consumer: string, expanded: boolean): void {
+    if (this.disposed) return
     this.detailGeneration++
     if (expanded) this.expanded.add(consumer)
     else this.expanded.delete(consumer)

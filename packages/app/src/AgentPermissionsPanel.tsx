@@ -42,24 +42,28 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
   let activeWrites = 0
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const load = createMemo(() => {
-    const generation = principal()()
+    principal()()
     const connection = props.connection
-    const page = createPageLoad<{ principals: readonly PrincipalSummary[]; permissionRevision: number }>()
-    const read = retainedPageRead(connection, JSON.stringify(['agent-principals', generation]), async () => {
+    const page = createPageLoad<readonly PrincipalSummary[]>()
+    const principalsRead = engineRead(connection, 'fetchPrincipals')
+    const delegationsRead = engineRead(connection, 'fetchDelegations')
+    let answerRevision = permissionRevision
+    const read = retainedPageRead(connection, principalsRead.retained.key, async () => {
       const revision = permissionRevision
       try {
-        const principals = (await engineRead(connection, 'fetchPrincipals')()).filter((principal) => principal.kind !== 'human' || principal.self)
-        return { principals, permissionRevision: revision }
+        const principals = await principalsRead()
+        answerRevision = revision
+        return principals
       } catch (cause) {
         throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied'))
       }
-    })
+    }, () => answerRevision === permissionRevision && activeWrites === 0)
     const delegationsPage = createPageLoad<readonly Delegation[]>()
-    const readDelegations = retainedPageRead(connection, JSON.stringify(['agent-delegations', generation]), async () => {
-      try { return await engineRead(connection, 'fetchDelegations')() }
+    const readDelegations = retainedPageRead(connection, delegationsRead.retained.key, async () => {
+      try { return await delegationsRead() }
       catch (cause) { throw pageLoadFailure(cause, message('agentPermissions.loadFailed'), message('agentPermissions.accessDenied')) }
     })
-    return { connection, page, read, delegationsPage, readDelegations }
+    return { connection, page, read, delegationsPage, readDelegations, answerRevision: () => answerRevision }
   })
   createEffect(() => {
     const answer = load()
@@ -78,21 +82,22 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
     void answer.page.load(answer.read)
   })
   createEffect(() => {
-    const answer = load().page.value()
+    const current = load()
+    const answer = current.page.value()?.filter((principal) => principal.kind !== 'human' || principal.self)
     if (!answer) return
-    if (answer.permissionRevision === permissionRevision && activeWrites === 0) {
-      setPrincipals(answer.principals)
-      for (const principal of answer.principals) {
+    if (current.answerRevision() === permissionRevision && activeWrites === 0) {
+      setPrincipals(answer)
+      for (const principal of answer) {
         const state = writes.get(principal.principalId)
         if (state) state.stored = principal.categories
       }
     }
-    setScope((current) => answer.principals.some((principal) => principal.self && principal.scopes?.includes(current))
-      ? current : answer.principals.find((principal) => principal.self && !principal.local)?.scopes?.[0] ?? '')
+    setScope((current) => answer.some((principal) => principal.self && principal.scopes?.includes(current))
+      ? current : answer.find((principal) => principal.self && !principal.local)?.scopes?.[0] ?? '')
   })
   const delegationOwner = createMemo(() => {
     const current = load()
-    return current.page.value()?.principals.some((principal) => principal.self && !principal.local) ? current : undefined
+    return current.page.value()?.some((principal) => principal.self && !principal.local) ? current : undefined
   })
   createEffect(() => { const current = delegationOwner(); if (current) void current.delegationsPage.load(current.readDelegations) })
   createEffect(() => { const answer = load().delegationsPage.value(); if (answer !== undefined) setDelegations(answer) })

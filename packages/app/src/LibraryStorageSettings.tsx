@@ -27,26 +27,28 @@ export function LibraryStorageSettings(props: {
   let storedLimit: number | null = null
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const load = createMemo(() => {
-    const generation = principal()()
+    principal()()
     const connection = props.connection
     const readingPage = createPageLoad<ModelSettingsState>()
     const storagePage = createPageLoad<LibraryStorage>()
     let readingRevision = readingRequest
     let storageRevision = storageRequest
-    const readReading = retainedPageRead(connection, JSON.stringify(['library-folder-reading', generation]), async () => {
+    const reading = engineRead(connection, 'fetchModelSettings')
+    const storage = engineRead(connection, 'fetchLibraryStorage')
+    const readReading = retainedPageRead(connection, reading.retained.key, async () => {
       const request = readingRequest
       try {
-        const settings = await engineRead(connection, 'fetchModelSettings')()
+        const settings = await reading()
         readingRevision = request
         return settings
       } catch (cause) {
         throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
       }
     }, () => readingRevision === readingRequest && !readingBusy())
-    const readStorage = retainedPageRead(connection, JSON.stringify(['library-storage', generation]), async () => {
+    const readStorage = retainedPageRead(connection, storage.retained.key, async () => {
       const request = storageRequest
       try {
-        const status = await engineRead(connection, 'fetchLibraryStorage')()
+        const status = await storage()
         storageRevision = request
         return status
       } catch (cause) {
