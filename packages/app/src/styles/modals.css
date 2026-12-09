@@ -87,9 +87,6 @@
   .subgraph-definition-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .subgraph-definition-facts div:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
-.modal-surface[data-modal='canvas-import'] { width: min(560px, 90vw); min-width: min(320px, 90vw); }
-.canvas-import-choice { min-height: 0; padding: var(--dinkster-space-16); overflow: auto; overflow-wrap: anywhere; }
-.canvas-import-choice > p { margin: 0; color: var(--dinkster-text-secondary); }
 .modal-surface[data-modal^='widget-'] {
   min-width: min(280px, calc(100vw - 16px));
   width: min(620px, calc(100vw - 16px));

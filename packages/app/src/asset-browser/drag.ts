@@ -10,6 +10,17 @@ export interface AssetDrag {
   readonly asset: CanonicalAssetRef
 }
 
+// Dragover protects payload bytes. Only this window's live source supplies a hover hint.
+let hoveringAsset: AssetDrag | undefined
+export const activeAssetDrag = (): AssetDrag | undefined => hoveringAsset
+export const endAssetDrag = (): void => { hoveringAsset = undefined }
+export function startAssetDrag(transfer: DataTransfer, data: AssetDrag): void {
+  hoveringAsset = data
+  transfer.clearData()
+  transfer.setData(ASSET_DRAG_TYPE, JSON.stringify(data))
+  transfer.effectAllowed = 'copy'
+}
+
 export function draggableMediaAsset(entry: CollectionEntry): CanonicalAssetRef | undefined {
   const item = assetItemOf(entry)
   if (!item) return undefined

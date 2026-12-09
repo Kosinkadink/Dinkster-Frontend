@@ -4,7 +4,7 @@ const example = (page: Page, id: string) => page.getByTestId(id)
 const field = (search: Locator) => search.getByRole('combobox', { name: 'Search Dinkster' })
 const current = (search: Locator) => search.locator('[role="option"][aria-selected="true"]')
 
-test('Up and Down move the current row through every group and the "more" row, wrapping at both ends', async ({ page }) => {
+test('Up and Down move through scrolling sections and wrap at both ends', async ({ page }) => {
   await page.goto('/#search')
   const search = example(page, 'search-typed')
   await field(search).focus()
@@ -12,12 +12,12 @@ test('Up and Down move the current row through every group and the "more" row, w
   await page.keyboard.press('ArrowDown')
   await expect(current(search)).toHaveText(/Gradient Image/)
   await page.keyboard.press('ArrowDown')
-  await expect(current(search)).toHaveText('5 more nodes')
-  await page.keyboard.press('ArrowDown')
+  await expect(current(search)).toHaveText(/Image List to Batch/)
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowDown')
   await expect(current(search)).toHaveText(/Image to video\s*Blueprint/)
   await expect(field(search)).toHaveAttribute('aria-activedescendant', (await current(search).getAttribute('id'))!)
 
-  for (let step = 0; step < 4; step += 1) await page.keyboard.press('ArrowUp')
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press('ArrowUp')
   await expect(current(search)).toHaveText(/Image Stats/)
   await page.keyboard.press('ArrowUp')
   await expect(current(search)).toHaveText(/Image to video\s*Edited/)
@@ -25,13 +25,18 @@ test('Up and Down move the current row through every group and the "more" row, w
   await expect(current(search)).toHaveText(/Image Stats/)
 })
 
-test('Enter chooses the current row: "more" opens the rest of its group, a command runs, a switch row flips', async ({ page }) => {
+test('Show all opens a section in place, a command runs, and a switch row flips', async ({ page }) => {
   await page.goto('/#search')
   const search = example(page, 'search-typed')
   await field(search).focus()
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('Enter')
+  const nodes = search.locator('[data-group="nodes"]')
+  const section = nodes.locator('.dinkster-search-section-rows')
+  const collapsedHeight = (await section.boundingBox())!.height
+  await nodes.getByRole('button', { name: 'Show all' }).click()
+  expect((await section.boundingBox())!.height).toBeGreaterThan(collapsedHeight)
+  await expect(nodes.getByRole('button', { name: 'Show fewer' })).toBeVisible()
   await expect(search.getByRole('group', { name: /^Nodes/ }).getByRole('option')).toHaveCount(8)
   await expect(current(search)).toHaveText(/Image List to Batch/)
 
@@ -90,7 +95,7 @@ test('the preview floats beside the list on a node or blueprint row and is gone 
   await search.getByRole('option', { name: /Upscale image 2x\s*Blueprint/ }).hover()
   await expect(preview.getByRole('heading')).toHaveText('Upscale image 2x')
   expect((await preview.boundingBox())!.y).toBe(panel.y)
-  for (const name of [/Live previews/, /Image to video\s*Film grain tests/, /Image to video\s*Edited/, /5 more nodes/]) {
+  for (const name of [/Live previews/, /Image to video\s*Film grain tests/, /Image to video\s*Edited/]) {
     await search.getByRole('option', { name }).hover()
     await expect(preview).toHaveCount(0)
   }
