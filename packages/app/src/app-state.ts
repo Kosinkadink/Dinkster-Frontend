@@ -5133,6 +5133,10 @@ export class AppState {
       if (this.persistWatchers.has(id)) continue
       const stopNoticeEdits = tab.store.onOp((op) => {
         if (this.tabs.get().find((candidate) => candidate.id === id) !== tab) return
+        if (op.patch.some(({ path }) => path.length === 0 || (path[0] === 'graphs' &&
+          (path.length <= 2 || (path[2] === 'nodes' &&
+            (path.length <= 4 || ['type', 'virtual', 'ext'].includes(String(path[4]))))))))
+          this.reportUnresolvedTypes(tab)
         // A shared acknowledgement repeats the stored edit, but is not another edit of the node.
         this.conversionNotices.update((notices) => notices.filter((notice) => notice.tab.id !== id ||
           !notice.owners.some(({ graphId, nodeId, value }) => JSON.stringify(tab.store.doc.graphs[graphId]?.nodes[nodeId]) !== value)))
