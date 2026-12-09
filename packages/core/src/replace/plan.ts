@@ -1027,6 +1027,10 @@ function planReplacementForCase(
       continue
     }
     choices.push({ address, choice })
+    // A selected type's settings survive a disconnected input. Validate its
+    // rows now so their values are retained until a wire is attached.
+    if (choiceAt(address.localId, address.port, targetDynamic)?.kind === 'typeChoice')
+      markTargetConnected(address)
   }
   for (const [targetInput, mapping] of Object.entries(matched.inputs ?? {})) {
     if ((mapping.kind !== 'link' && mapping.kind !== 'copy') || !isConnected(state, mapping.input))
