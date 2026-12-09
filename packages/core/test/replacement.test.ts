@@ -790,7 +790,11 @@ describe('planReplacement rewires', () => {
     expect(out.plan!.dropLinks).toEqual([])
   })
 
-  it('a bound port the rule does not map is a hard error, not a silent drop', () => {
+  it.each(['unmapped', 'construct', 'widgetTap'] as const)('rejects a boundary %s binding instead of silently changing its interface', (kind) => {
+    // Whole constructs and widget taps cannot follow an ordinary port mapping.
+    const binding = kind === 'unmapped' ? { kind: 'port' as const, ...port('old', 'in_mask') }
+      : kind === 'construct' ? { kind: 'construct' as const, ...port('old', 'in_image') }
+        : { kind: 'widgetTap' as const, node: asNodeId('old'), tap: asPortId('amount') }
     const d = doc(
       {
         g0: graph({
@@ -800,14 +804,14 @@ describe('planReplacement rewires', () => {
         g1: graph({
           id: 'g1',
           nodes: { old: node('old', 'OldNode') },
-          boundary: boundaryOf([{ id: 'bi', binds: { kind: 'port' as const, ...port('old', 'in_mask') } }], []),
+          boundary: boundaryOf([{ id: 'bi', binds: binding }], []),
         }),
       },
       'g0',
     )
     const out = planReplacement(d, 'g1', 'old', basicRule, resolve)
     expect(out.plan).toBeUndefined()
-    expect(out.diagnostics.some((x) => x.code === 'replace.boundary.unmapped')).toBe(true)
+    expect(out.diagnostics.some((x) => x.code === (kind === 'unmapped' ? 'replace.boundary.unmapped' : 'replace.boundary.dynamic'))).toBe(true)
   })
 
 })
@@ -1372,6 +1376,14 @@ describe('output family replacement', () => {
     expect(store.doc.graphs.g0!.nets.routed!.source).toEqual(port('old', 'items.1'))
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(original)
+
+    // An exposed output cannot become a dynamic member of the new interface.
+    const exposed = { ...original, graphs: { ...original.graphs, g0: { ...original.graphs.g0!,
+      boundary: boundaryOf([], [{ id: 'result', binds: { kind: 'port' as const, ...port('old', 'left') } }]),
+    } } }
+    const refused = planReplacement(exposed, 'g0', 'old', rule, outputResolve)
+    expect(refused.plan).toBeUndefined()
+    expect(refused.diagnostics.some((entry) => entry.code === 'replace.boundary.dynamicTarget')).toBe(true)
 
     const baseGraph = original.graphs.g0!
     const staleLink = {
