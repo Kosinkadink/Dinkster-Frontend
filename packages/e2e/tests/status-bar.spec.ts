@@ -9,8 +9,7 @@ test('status readings follow workflow state and open their explanatory panels', 
   await page.route('/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path.includes('/library/retention')) return route.fallback()
-    if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'status-fixture', schemaWire: 1 }, nodes: {}, packs: {} } })
-    if (path === '/api/workflows/plan') return route.fulfill({ json: { packs: [], assets: [], errors: [] } })
+    if (path === '/api/nodes') return route.fulfill({ json: { schemaVersion: 1, epoch: 1, dinkster: { version: 'status-fixture', schemaWire: 2 }, nodes: {}, packs: {} } })
     if (path === '/api/mounts') return route.fulfill({ json: { mounts: [] } })
     if (path === '/api/models/downloads') return route.fulfill({ json: { instance: 'status-fixture', jobs: [] } })
     if (path === '/api/history/runs') return route.fulfill({ json: { records: [] } })
@@ -28,11 +27,11 @@ test('status readings follow workflow state and open their explanatory panels', 
   } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.backends.get()[0]!.connection.status.get()
-    const tab = app.createWorkflow()
-    app.renameTab(tab.id, 'Portrait')
+    const tab = await app.createWorkflow()
+    await app.renameTab(tab.id, 'Portrait')
   })
   const capture = async (name: string) => {
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
@@ -50,7 +49,7 @@ test('status readings follow workflow state and open their explanatory panels', 
   await page.getByTestId('status-memory').click()
   await expect(page.getByTestId('resources-panel')).toBeVisible()
   await page.getByTestId('left-panel-toggle').click()
-  const workflowId = await page.evaluate(() => {
+  const workflowId = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const tab = app.activeTab()!
     const ref = { connection: app.backends.get()[0]!.id, prompt: 'status-running' }
@@ -61,8 +60,8 @@ test('status readings follow workflow state and open their explanatory panels', 
     app.store.apply({ kind: 'started', execution: ref, timestamp: 101 } as never)
     app.store.apply({ kind: 'nodeStates', execution: ref, timestamp: 102, snapshot: true,
       nodes: { first: { state: 'done' }, second: { state: 'running', value: 0.5 } } } as never)
-    const foreignTab = app.createWorkflow()
-    app.renameTab(foreignTab.id, 'Landscape')
+    const foreignTab = await app.createWorkflow()
+    await app.renameTab(foreignTab.id, 'Landscape')
     const foreign = { ...artifact, snapshot: foreignTab.store.doc }
     app.store.register({ connection: ref.connection, prompt: 'foreign-queued' }, foreign as never, 104)
     const other = app.addBackend('/status-other', 'Other backend', false, 'dinkster')!
@@ -126,6 +125,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     return app.openExecutionView({ connection: app.backends.get()[0]!.id, prompt: 'status-running' })
   })).toBe(true)
   await expect(page.getByTestId('status-run')).toContainText('Frozen')
+  await expect(page.getByTestId('status-run')).not.toContainText('Frozen:')
   await expect(page.getByTestId('status-run')).toContainText('75%')
   await expect(page.getByTestId('status-run').getByRole('img')).toHaveAccessibleName('1 running, 0 queued')
   await capture('frozen-running')
@@ -133,7 +133,7 @@ test('status readings follow workflow state and open their explanatory panels', 
     const app = window.__dinksterTest!.app
     app.store.apply({ kind: 'completed', execution: app.activeTab()!.execution!, timestamp: 48_101 } as never)
   })
-  await expect(page.getByTestId('status-run')).toContainText('Frozen')
+  await expect(page.getByTestId('status-run')).toContainText('Frozen:')
   await expect(page.getByTestId('status-run')).toContainText('completed in 48 s')
   await expect(page.getByTestId('status-run').getByRole('img')).toHaveCount(0)
   await capture('frozen-completed')

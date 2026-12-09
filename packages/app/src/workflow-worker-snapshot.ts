@@ -1,0 +1,155 @@
+import { applyOps, type Json, type JsonObject, type NodeSchema, type WirePatchOp, type WorkflowDocument } from '@dinkster/core'
+
+export interface WorkflowWorkerInput {
+  readonly document: WorkflowDocument | undefined
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+}
+
+export interface WorkflowWorkerSnapshot<Input extends WorkflowWorkerInput> {
+  readonly input: Partial<Omit<Input, 'document' | 'schemas'>>
+  readonly removedInputKeys?: readonly string[]
+  readonly lineage?: string
+  readonly document: { readonly value: WorkflowDocument | undefined } | { readonly patch: readonly WirePatchOp[] }
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly removedSchemas: readonly string[]
+}
+
+const MAX_RETAINED_LINEAGES = 16
+const patchCache = new WeakMap<WorkflowDocument, WeakMap<WorkflowDocument, readonly WirePatchOp[]>>()
+
+/** Immutable document branches that did not change never cross the worker boundary again. */
+function changes(before: Json, after: Json, path: readonly (string | number)[], patch: WirePatchOp[]): void {
+  if (before === after) return
+  if (Array.isArray(before) && Array.isArray(after) && before.length === after.length) {
+    for (let index = 0; index < before.length; index++) changes(before[index]!, after[index]!, [...path, index], patch)
+    return
+  }
+  if (before === null || after === null || typeof before !== 'object' || typeof after !== 'object' ||
+    Array.isArray(before) || Array.isArray(after)) {
+    patch.push({ op: 'replace', path, value: after })
+    return
+  }
+  for (const key of Object.keys(before)) if (!Object.hasOwn(after, key)) patch.push({ op: 'remove', path: [...path, key] })
+  for (const [key, value] of Object.entries(after)) {
+    if (!Object.hasOwn(before, key)) patch.push({ op: 'add', path: [...path, key], value })
+    else changes((before as JsonObject)[key]!, value, [...path, key], patch)
+  }
+}
+
+function documentPatch(before: WorkflowDocument, after: WorkflowDocument): readonly WirePatchOp[] {
+  if (before === after) return []
+  let fromBefore = patchCache.get(before)
+  const cached = fromBefore?.get(after)
+  if (cached !== undefined) return cached
+  const patch: WirePatchOp[] = []
+  // Only top-level branches whose references changed need traversal; if a
+  // deserialized copy shares no references, sending its value avoids building
+  // thousands of fine-grained leaf ops on the main thread.
+  const sharedBranch = before.graphs === after.graphs || before.view === after.view ||
+    Object.entries(after.graphs).some(([id, graph]) => before.graphs[id] === graph ||
+      (before.graphs[id] !== undefined && Object.entries(graph.nodes).some(([nid, node]) => before.graphs[id]!.nodes[nid] === node)))
+  if (!sharedBranch && Object.keys(after.graphs[after.root]?.nodes ?? {}).length > 32) {
+    return [{ op: 'replace', path: [], value: after as unknown as Json }]
+  }
+  changes(before as unknown as Json, after as unknown as Json, [], patch)
+  if (fromBefore === undefined) {
+    fromBefore = new WeakMap()
+    patchCache.set(before, fromBefore)
+  }
+  fromBefore.set(after, patch)
+  return patch
+}
+
+function retainLineageDocument(map: Map<string, WorkflowDocument>, lineage: string, doc: WorkflowDocument): void {
+  map.delete(lineage)
+  map.set(lineage, doc)
+  if (map.size > MAX_RETAINED_LINEAGES) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
+  }
+}
+
+/** One ordered transport stream per worker, shared by all of that worker's view slots. */
+export class WorkflowWorkerSender {
+  private readonly documents = new Map<string, WorkflowDocument>()
+  private readonly retainedInput = new Map<string, unknown>()
+  private schemas: ReadonlyMap<string, NodeSchema> = new Map()
+  private initialized = false
+
+  send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input): void {
+    const { document, schemas, ...rawInput } = source
+    const lineage = document?.lineage
+    const previous = lineage !== undefined ? this.documents.get(lineage) : undefined
+    const replace = !this.initialized || document === undefined || previous === undefined
+    const patch = replace ? undefined : documentPatch(previous, document)
+    const replaceRoot = !replace && patch!.length === 1 && patch![0]!.op === 'replace' && patch![0]!.path.length === 0
+
+    const input: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(rawInput)) {
+      if (!this.initialized || !this.retainedInput.has(key) || !Object.is(this.retainedInput.get(key), value)) {
+        input[key] = value
+      }
+    }
+    const removedInputKeys: string[] = []
+    for (const key of this.retainedInput.keys()) {
+      if (!Object.hasOwn(rawInput, key)) removedInputKeys.push(key)
+    }
+
+    const changedSchemas = new Map<string, NodeSchema>()
+    for (const [type, schema] of schemas) {
+      if (this.schemas.get(type) !== schema) changedSchemas.set(type, schema)
+    }
+    const removedSchemas: string[] = []
+    for (const type of this.schemas.keys()) {
+      if (!schemas.has(type)) removedSchemas.push(type)
+    }
+
+    const snapshot: WorkflowWorkerSnapshot<Input> = {
+      input: input as Partial<Omit<Input, 'document' | 'schemas'>>,
+      ...(removedInputKeys.length > 0 ? { removedInputKeys } : {}),
+      ...(lineage !== undefined ? { lineage } : {}),
+      document: replace || replaceRoot ? { value: document } : { patch: patch! },
+      schemas: changedSchemas,
+      removedSchemas,
+    }
+    port.postMessage({ id, ...snapshot })
+    if (document !== undefined && lineage !== undefined) retainLineageDocument(this.documents, lineage, document)
+    this.retainedInput.clear()
+    for (const [key, value] of Object.entries(rawInput)) this.retainedInput.set(key, value)
+    this.schemas = schemas
+    this.initialized = true
+  }
+}
+
+export class WorkflowWorkerReceiver {
+  private readonly documents = new Map<string, WorkflowDocument>()
+  private readonly retainedInput = new Map<string, unknown>()
+  private lastDocument: WorkflowDocument | undefined
+  private schemas: ReadonlyMap<string, NodeSchema> = new Map()
+
+  receive<Input extends WorkflowWorkerInput>(snapshot: WorkflowWorkerSnapshot<Input>): Input {
+    const lineage = snapshot.lineage
+    const base = (lineage !== undefined ? this.documents.get(lineage) : undefined) ?? this.lastDocument
+    const document = 'value' in snapshot.document ? snapshot.document.value
+      : applyOps(base as unknown as Json, snapshot.document.patch) as unknown as WorkflowDocument
+    if (document !== undefined && lineage !== undefined) retainLineageDocument(this.documents, lineage, document)
+    this.lastDocument = document
+
+    if (snapshot.removedInputKeys !== undefined) {
+      for (const key of snapshot.removedInputKeys) this.retainedInput.delete(key)
+    }
+    for (const [key, value] of Object.entries(snapshot.input)) {
+      this.retainedInput.set(key, value)
+    }
+
+    let schemas = this.schemas
+    if (snapshot.removedSchemas.length > 0 || snapshot.schemas.size > 0) {
+      const updated = new Map(schemas)
+      for (const type of snapshot.removedSchemas) updated.delete(type)
+      for (const [type, schema] of snapshot.schemas) updated.set(type, schema)
+      schemas = updated
+    }
+    this.schemas = schemas
+    return { ...Object.fromEntries(this.retainedInput), document, schemas } as unknown as Input
+  }
+}

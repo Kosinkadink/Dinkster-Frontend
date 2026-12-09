@@ -10,9 +10,9 @@
  * canvas/test/interaction.test.ts ("modifier parity across link endpoint
  * kinds").
  */
-import { expect, openRailPanel, test, type Page } from './fixtures.js'
+import { boundaryItems, type Boundary } from '@dinkster/core'
+import { expect, openRailPanel, test, subgraphMarkPoint, type Page } from './fixtures.js'
 
-const proofDir = '/tmp/audit-live-proof'
 const ADD_SLOT = '__add__'
 
 async function openFixture(page: Page): Promise<void> {
@@ -20,14 +20,14 @@ async function openFixture(page: Page): Promise<void> {
     const bridge = window.__dinksterTest!
     bridge.app.registerSchemas([{
       type: 'TapWidget', displayName: 'Tap Widget', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: true,
+      body: [{ kind: 'input', id: 'amount', type: { kind: 'concrete', name: 'FLOAT' }, optional: true,
         widget: { widgetType: 'FLOAT', options: {}, default: 1 } }],
     }, {
       type: 'FloatSource', displayName: 'Float Source', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'FLOAT' } }],
+      body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'FLOAT' } }],
     }, {
       type: 'FloatSink', displayName: 'Float Sink', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false }],
+      body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'FLOAT' }, optional: false }],
     }])
     const failures = (await bridge.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'audit-live-proof', root: 'g0',
@@ -41,10 +41,7 @@ async function openFixture(page: Page): Promise<void> {
           src: { id: 'src', type: 'FloatSource', values: {} },
         }, links: {
           tapLink: { id: 'tapLink', from: { node: 'tap', tap: 'amount' }, to: { node: 'sink', port: 'value' } },
-        }, nets: {}, reroutes: {}, boundary: {
-          inputs: [],
-          outputs: [{ id: 'result', binds: { kind: 'port', node: 'src', port: 'out' } }],
-        }, nextOrdinal: 40 },
+        }, nets: {}, reroutes: {}, boundary: { body: [{ kind: 'output', id: 'result', binds: { kind: 'port', node: 'src', port: 'out' } }] }, nextOrdinal: 40 },
       },
       view: { graphs: {
         g0: { nodes: { i0: { position: { x: 200, y: 160 } } } },
@@ -61,16 +58,8 @@ async function openFixture(page: Page): Promise<void> {
 }
 
 async function drillIntoSub(page: Page): Promise<void> {
-  const header = await page.evaluate(() => {
-    const r = window.__dinksterTest!.renderer!
-    const node = r.getScene().nodes.find((n) => n.id === 'i0')!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return {
-      x: rect.left + node.x + node.layout.width / 2,
-      y: rect.top + node.y + node.layout.headerHeight / 2,
-    }
-  })
-  await page.mouse.dblclick(header.x, header.y)
+  const mark = await subgraphMarkPoint(page, 'i0')
+  await page.mouse.dblclick(mark.x, mark.y)
   await openRailPanel(page, 'Boundary')
   await expect(page.getByTestId('boundary-panel')).toBeVisible()
   await page.evaluate(() => {
@@ -84,7 +73,7 @@ const subState = (page: Page) => page.evaluate(() => {
   const graph = doc.graphs['sub']! as unknown as {
     nodes: Record<string, unknown>
     links: Record<string, object>
-    boundary?: { inputs: readonly unknown[]; outputs: readonly unknown[] }
+    boundary?: Boundary
   }
   return {
     nodes: Object.keys(graph.nodes).sort(),
@@ -188,38 +177,40 @@ test.afterEach(() => {
 test('live: fresh tap drag re-points an existing boundary output', async ({ page }) => {
   const before = await subState(page)
   await drag(page, await tapPoint(page, 'tap'), await boundaryPoint(page, 'result'))
+  await expect.poll(async () => (await subState(page)).revision).toBeGreaterThan(before.revision)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
   expect(after.links).toEqual(before.links)
-  expect(after.boundary?.outputs).toEqual([{
-    id: 'result', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
+  expect(boundaryItems(after.boundary ?? undefined, 'outputs')).toEqual([{
+    kind: 'output', id: 'result', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
   }])
-  await expect(page.locator('[data-binding-kind="widgetTap"]')).toContainText('Widget output')
-  await page.screenshot({ path: `${proofDir}/live-d1-fresh-existing-pin.png` })
+  await page.screenshot({ path: test.info().outputPath('fresh-existing-pin.png') })
 })
 
 test('live: fresh tap drag creates a boundary output from the add slot', async ({ page }) => {
   const before = await subState(page)
   await drag(page, await tapPoint(page, 'tap'), await boundaryPoint(page, ADD_SLOT))
+  await expect.poll(async () => (await subState(page)).revision).toBeGreaterThan(before.revision)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
   expect(after.links).toEqual(before.links)
-  expect(after.boundary?.outputs).toContainEqual({
-    id: 'amount', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
+  expect(boundaryItems(after.boundary ?? undefined, 'outputs')).toContainEqual({
+    kind: 'output', id: 'amount', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
   })
-  await page.screenshot({ path: `${proofDir}/live-d2-fresh-add-slot.png` })
+  await page.screenshot({ path: test.info().outputPath('fresh-add-slot.png') })
 })
 
 test('live: Alt fan-out from a connected tap link exposes on the panel body', async ({ page }) => {
   const before = await subState(page)
   await drag(page, await inputPoint(page, 'sink'), await boundaryPoint(page, 'body'), 'Alt')
+  await expect.poll(async () => (await subState(page)).revision).toBeGreaterThan(before.revision)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
-  expect(after.boundary?.outputs).toEqual([{
-    id: 'result', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
+  expect(boundaryItems(after.boundary ?? undefined, 'outputs')).toEqual([{
+    kind: 'output', id: 'result', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
   }])
   expect(after.links.map((l) => l.id)).toContain('tapLink')
-  await page.screenshot({ path: `${proofDir}/live-d3-alt-fanout-body.png` })
+  await page.screenshot({ path: test.info().outputPath('alt-fanout-body.png') })
 })
 
 test('live: ordinary port output still exposes on the same boundary panel', async ({ page }) => {
@@ -229,9 +220,9 @@ test('live: ordinary port output still exposes on the same boundary panel', asyn
   await drag(page, from, to)
   await expect.poll(async () => {
     const state = await subState(page)
-    return (state.boundary?.outputs ?? []).length
+    return boundaryItems(state.boundary ?? undefined, 'outputs').length
   }).toBe(2)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
-  await page.screenshot({ path: `${proofDir}/live-d4-port-expose-control.png` })
+  await page.screenshot({ path: test.info().outputPath('port-expose-control.png') })
 })

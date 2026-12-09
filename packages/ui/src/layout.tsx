@@ -9,13 +9,21 @@ import {
   type Accessor,
   type JSX,
 } from 'solid-js'
-import { Menu, type LucideIcon } from 'lucide-solid'
+import type { LucideIcon } from 'lucide-solid'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Menu from 'lucide-solid/icons/menu'
 import components from '@dinkster/branding/components' with { type: 'json' }
 import symbolUrl from '../../../branding/svg/dinkster-symbol-color.svg?url'
 import wordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-dark.svg?url'
 import lightWordmarkUrl from '../../../branding/svg/dinkster-wordmark-color-light.svg?url'
+import shellSymbol from '../../../branding/svg/dinkster-symbol-color.svg?raw'
+import shellWordmark from '../../../branding/svg/dinkster-wordmark-color-dark.svg?raw'
 import { ProductIcon } from './controls.js'
 import { useProductStrings } from './strings.js'
+import { useFieldFocus } from './field-focus.js'
+import { ProductTooltip } from './tooltip.js'
+import { ProductScrollbar } from './scroll.js'
+import { attachDomTooltips, TooltipController, type DomTooltipTarget } from './tooltip-controller.js'
 
 export function ProductBrandMark() {
   return <img class="dinkster-brand-mark" src={symbolUrl} alt="" />
@@ -33,17 +41,66 @@ export function ProductWordmark(props: { theme?: 'dark' | 'light' }) {
 
 /** A standalone site flow has no shell navigation or top bar. */
 export function ProductAuthCard(props: {
-  title: string
+  title: string | undefined
   children: JSX.Element
   footer?: JSX.Element
 }) {
+  let card!: HTMLElement
+  let content!: HTMLDivElement
+  onMount(() => {
+    let height: number | undefined
+    let width: number | undefined
+    let animation: Animation | undefined
+    const observer = new ResizeObserver(() => {
+      const style = getComputedStyle(card)
+      const frame = content.getBoundingClientRect()
+      const next =
+        frame.height +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        parseFloat(style.borderTopWidth) +
+        parseFloat(style.borderBottomWidth)
+      const resized = width !== frame.width
+      width = frame.width
+      if (next === height && !resized) return
+      const from =
+        animation?.playState === 'running'
+          ? card.getBoundingClientRect().height
+          : height
+      animation?.cancel()
+      height = next
+      if (
+        from === undefined ||
+        resized ||
+        matchMedia('(prefers-reduced-motion: reduce)').matches
+      )
+        return
+      // Animate the measured change, then return to intrinsic height.
+      animation = card.animate(
+        [{ height: `${from}px` }, { height: `${next}px` }],
+        {
+          duration: 200,
+          easing: components.motion.easing,
+        },
+      )
+    })
+    observer.observe(content)
+    onCleanup(() => {
+      observer.disconnect()
+      animation?.cancel()
+    })
+  })
   return (
     <main class="dinkster-auth">
       <div class="dinkster-auth-column">
         <ProductWordmark />
-        <section class="dinkster-auth-card" aria-label={props.title}>
-          <h1 class="dinkster-title">{props.title}</h1>
-          {props.children}
+        <section ref={card} class="dinkster-auth-card" aria-label={props.title}>
+          <div ref={content} class="dinkster-auth-card-content">
+            <Show when={props.title}>
+              {(title) => <h1 class="dinkster-title">{title()}</h1>}
+            </Show>
+            {props.children}
+          </div>
         </section>
         {props.footer}
       </div>
@@ -51,8 +108,12 @@ export function ProductAuthCard(props: {
   )
 }
 
-export function ProductPanel(props: { children: JSX.Element }) {
-  return <div class="dinkster-panel">{props.children}</div>
+export function ProductPanel(props: { fill?: 'quiet'; children: JSX.Element }) {
+  return (
+    <div class="dinkster-panel" data-fill={props.fill}>
+      {props.children}
+    </div>
+  )
 }
 
 export function ProductWindowIdentity(props: {
@@ -94,13 +155,13 @@ export function ProductWindowIdentity(props: {
           <Show when={service() === 'custom'}>
             <span
               class="dinkster-window-identity-custom"
-              title={strings.customServices}
+              data-tooltip-label={strings.customServices}
             >
               {strings.customServiceShort}
             </span>
           </Show>
           <Show when={props.development}>
-            <span title={strings.developmentProject}>
+            <span data-tooltip-label={strings.developmentProject}>
               {strings.development}
             </span>
           </Show>
@@ -108,7 +169,7 @@ export function ProductWindowIdentity(props: {
         <span
           class="dinkster-window-identity-compact"
           role="note"
-          title={description()}
+          data-tooltip-label={description()}
           aria-label={description()}
         >
           {marking()}
@@ -144,6 +205,8 @@ export function ProductWindowToolbar(props: {
   platform: 'darwin' | 'win32' | 'linux'
   brand: JSX.Element
   search: JSX.Element
+  /** Controls drawn just left of the search action, which stays centred. */
+  navigation?: JSX.Element
   actions: JSX.Element | ((narrow: Accessor<boolean>) => JSX.Element)
   service?: string | undefined
   serviceKind?: 'qa' | 'custom' | undefined
@@ -153,21 +216,31 @@ export function ProductWindowToolbar(props: {
 }) {
   let host!: HTMLElement
   let search!: HTMLDivElement
+  let navigation: HTMLDivElement | undefined
   const [narrow, setNarrow] = createSignal(false)
   onMount(() => {
     const observer = new ResizeObserver(() => {
       const frame = host.getBoundingClientRect()
       const slot = search.getBoundingClientRect()
-      const action = search.firstElementChild as HTMLElement | null
+      const action = search.querySelector<HTMLElement>(
+        ':scope > .dinkster-window-action',
+      )
       const width = action?.getBoundingClientRect().width ?? 0
+      // Navigation precedes the action in the row and moves with it, so the action never centres
+      // closer to the slot's start than the navigation's width.
+      const reserved = navigation?.isConnected
+        ? navigation.getBoundingClientRect().width +
+          parseFloat(getComputedStyle(navigation).marginRight)
+        : 0
       const left = Math.max(
-        0,
+        reserved,
         Math.min(
           slot.width - width,
           frame.left + (frame.width - width) / 2 - slot.left,
         ),
       )
-      if (action) action.style.left = `${left}px`
+      if (action) action.style.left = `${left - reserved}px`
+      if (navigation) navigation.style.left = `${left - reserved}px`
       setNarrow(
         frame.width -
           parseFloat(getComputedStyle(host).paddingLeft) -
@@ -177,6 +250,7 @@ export function ProductWindowToolbar(props: {
     })
     observer.observe(host)
     observer.observe(search)
+    if (navigation) observer.observe(navigation)
     onCleanup(() => observer.disconnect())
   })
   return (
@@ -190,6 +264,14 @@ export function ProductWindowToolbar(props: {
       <div class="dinkster-window-toolbar">
         <div class="dinkster-window-toolbar-brand">{props.brand}</div>
         <div ref={search} class="dinkster-window-toolbar-search">
+          <Show when={props.navigation}>
+            <div
+              ref={navigation}
+              class="dinkster-window-toolbar-navigation"
+            >
+              {props.navigation}
+            </div>
+          </Show>
           {props.search}
         </div>
         <div class="dinkster-window-toolbar-actions">
@@ -217,7 +299,82 @@ export interface ProductNavigationItem {
   label: string
   href: string
   icon: LucideIcon
+  /** Pages under this item, listed in headings while the item is current. */
+  groups?: readonly ProductNavigationGroup[]
 }
+
+export interface ProductNavigationGroup {
+  label: string
+  items: readonly { label: string; href: string }[]
+}
+
+/** A heading that opens and closes its pages. Only the heading holding the
+ * current page starts open, and moving to a page opens its heading. */
+function ProductNavigationGroups(props: {
+  groups: readonly ProductNavigationGroup[]
+  currentHref: string
+  onSelect: (event: MouseEvent, href: string) => void
+}) {
+  const holding = () =>
+    props.groups.find((group) =>
+      group.items.some((item) => item.href === props.currentHref),
+    )?.label
+  const [open, setOpen] = createSignal<ReadonlySet<string>>(new Set())
+  createEffect(() => {
+    const label = holding()
+    if (label !== undefined && !open().has(label))
+      setOpen((current) => new Set([...current, label]))
+  })
+  const toggle = (label: string) =>
+    setOpen((current) => {
+      const next = new Set(current)
+      if (!next.delete(label)) next.add(label)
+      return next
+    })
+  return (
+    <For each={props.groups}>
+      {(group) => {
+        const listId = createUniqueId()
+        return (
+          <>
+            <button
+              type="button"
+              class="dinkster-nav-group"
+              aria-expanded={open().has(group.label)}
+              aria-controls={listId}
+              onClick={() => toggle(group.label)}
+            >
+              <ProductIcon icon={ChevronRight} />
+              {group.label}
+            </button>
+            <div
+              id={listId}
+              class="dinkster-nav-pages"
+              hidden={!open().has(group.label)}
+            >
+              <For each={group.items}>
+                {(item) => (
+                  <a
+                    class="dinkster-nav-page"
+                    href={item.href}
+                    aria-current={
+                      props.currentHref === item.href ? 'page' : undefined
+                    }
+                    onClick={(event) => props.onSelect(event, item.href)}
+                  >
+                    {item.label}
+                  </a>
+                )}
+              </For>
+            </div>
+          </>
+        )
+      }}
+    </For>
+  )
+}
+
+const mountedShells = new WeakMap<Document, number>()
 
 export function ProductShell(props: {
   title: string
@@ -225,14 +382,80 @@ export function ProductShell(props: {
   currentHref: string
   onNavigate: (href: string) => void
   account?: JSX.Element
+  /** The form the page content uses when it differs from the shell's, such
+   * as site-form components shown inside an app-form frame. */
+  contentDensity?: 'app' | 'site' | undefined
   children: JSX.Element
 }) {
+  useFieldFocus()
   const strings = useProductStrings()
+  let shell!: HTMLDivElement
+  const tooltips = new TooltipController()
+  const [tooltip, setTooltip] = createSignal(tooltips.visible)
+  tooltips.register({
+    id: 'shell.dom',
+    resolve(target, options) {
+      const dom = target as Partial<DomTooltipTarget>
+      return dom.kind === 'dom' && dom.label ? {
+        lines: [dom.label],
+        ...(dom.shortcut ? { shortcut: dom.shortcut } : {}),
+        ...(options.detailed && dom.detail ? { detail: dom.detail } : {}),
+      } : undefined
+    },
+  })
+  onMount(() => {
+    const document = shell.ownerDocument
+    mountedShells.set(document, (mountedShells.get(document) ?? 0) + 1)
+    document.documentElement.setAttribute('data-shell-topbar', '')
+    const detach = attachDomTooltips(shell, tooltips)
+    const unsubscribe = tooltips.subscribe(() => setTooltip(tooltips.visible))
+    onCleanup(() => {
+      detach()
+      unsubscribe()
+      tooltips.hide()
+      const remaining = mountedShells.get(document)! - 1
+      if (remaining === 0) {
+        mountedShells.delete(document)
+        document.documentElement.removeAttribute('data-shell-topbar')
+      } else mountedShells.set(document, remaining)
+    })
+  })
   const [open, setOpen] = createSignal(false)
+  const [paintReady, setPaintReady] = createSignal(false)
+  onMount(() => {
+    let disposed = false
+    const reveal = () => { if (!disposed) setPaintReady(true) }
+    const timeout = window.setTimeout(reveal, 200)
+    void Promise.all([
+      document.fonts.load('400 1em "Noto Sans"'),
+      document.fonts.load('700 1em "Noto Sans"'),
+      document.fonts.load('400 1em "Noto Sans Mono"'),
+    ]).then(reveal, reveal)
+    onCleanup(() => {
+      disposed = true
+      window.clearTimeout(timeout)
+    })
+  })
   const navigationId = createUniqueId()
   let navigationToggle!: HTMLButtonElement
   let sidebar!: HTMLElement
+  let nav!: HTMLElement
   let main!: HTMLElement
+  const select = (event: MouseEvent, href: string) => {
+    if (
+      event.button !== 0 ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.shiftKey
+    )
+      return
+    event.preventDefault()
+    const closing = open()
+    props.onNavigate(href)
+    setOpen(false)
+    if (closing) main.focus()
+  }
   createEffect(() => {
     if (!open()) return
     const dismiss = (event: PointerEvent) => {
@@ -252,7 +475,9 @@ export function ProductShell(props: {
   })
   return (
     <div
+      ref={shell}
       class="dinkster-shell"
+      data-paint-ready={paintReady()}
       data-navigation={props.navigation.length > 0}
       onKeyDown={(event) => {
         // A dialog or menu that is handling Escape keeps it.
@@ -285,8 +510,8 @@ export function ProductShell(props: {
                 <ProductIcon icon={Menu} />
               </button>
             </Show>
-            <ProductBrandMark />
-            <ProductWordmark />
+            <span class="dinkster-brand-mark" aria-hidden="true" innerHTML={shellSymbol.replaceAll('id="', 'id="shell-symbol-').replaceAll('url(#', 'url(#shell-symbol-')} />
+            <span class="dinkster-wordmark" role="img" aria-label="Dinkster" innerHTML={shellWordmark.replaceAll('id="', 'id="shell-wordmark-').replaceAll('url(#', 'url(#shell-wordmark-')} />
             <strong class="dinkster-brand-title">{props.title}</strong>
           </div>
           {props.account}
@@ -296,46 +521,68 @@ export function ProductShell(props: {
         <Show when={props.navigation.length > 0}>
           <aside class="dinkster-sidebar" data-open={open()} ref={sidebar}>
             <nav
+              ref={nav}
               id={navigationId}
               class="dinkster-nav"
               aria-label={strings.mainNavigation}
             >
               <For each={props.navigation}>
-                {(item) => (
-                  <a
-                    class="dinkster-nav-item"
-                    href={item.href}
-                    aria-current={
-                      props.currentHref === item.href ? 'page' : undefined
-                    }
-                    onClick={(event) => {
-                      if (
-                        event.button !== 0 ||
-                        event.ctrlKey ||
-                        event.metaKey ||
-                        event.altKey ||
-                        event.shiftKey
-                      )
-                        return
-                      event.preventDefault()
-                      const closing = open()
-                      props.onNavigate(item.href)
-                      setOpen(false)
-                      if (closing) main.focus()
-                    }}
-                  >
-                    <ProductIcon icon={item.icon} />
-                    {item.label}
-                  </a>
-                )}
+                {(item) => {
+                  const inside = () =>
+                    item.groups?.some((group) =>
+                      group.items.some(
+                        (page) => page.href === props.currentHref,
+                      ),
+                    ) ?? false
+                  return (
+                    <>
+                      <a
+                        class="dinkster-nav-item"
+                        href={item.href}
+                        aria-current={
+                          props.currentHref === item.href
+                            ? 'page'
+                            : inside()
+                              ? 'true'
+                              : undefined
+                        }
+                        onClick={(event) => select(event, item.href)}
+                      >
+                        <ProductIcon icon={item.icon} />
+                        {item.label}
+                      </a>
+                      <Show
+                        when={
+                          item.groups &&
+                          (props.currentHref === item.href || inside())
+                        }
+                      >
+                        <ProductNavigationGroups
+                          groups={item.groups!}
+                          currentHref={props.currentHref}
+                          onSelect={select}
+                        />
+                      </Show>
+                    </>
+                  )
+                }}
               </For>
             </nav>
+            <ProductScrollbar target={() => nav} />
           </aside>
+          <ProductScrollbar target={() => sidebar} />
         </Show>
-        <main class="dinkster-page" tabindex="-1" ref={main}>
+        <main
+          class="dinkster-page"
+          data-density={props.contentDensity}
+          tabindex="-1"
+          ref={main}
+        >
           {props.children}
         </main>
       </div>
+      <Show when={tooltip()}>{(tip) => <ProductTooltip tip={tip()} label={strings.contextHelp} />}</Show>
+      <ProductScrollbar page />
     </div>
   )
 }
@@ -363,13 +610,14 @@ export function ProductPage(props: {
 }
 
 export function ProductSection(props: {
+  id?: string
   title: string
   description?: string
   children: JSX.Element
 }) {
   const id = createUniqueId()
   return (
-    <section class="dinkster-stack" aria-labelledby={id}>
+    <section id={props.id} class="dinkster-stack" aria-labelledby={id}>
       <h2 id={id} class="dinkster-heading">
         {props.title}
       </h2>
@@ -381,40 +629,93 @@ export function ProductSection(props: {
   )
 }
 
-export function ProductList(props: { label: string; children: JSX.Element }) {
+export function ProductList(props: {
+  label: string
+  variant?: 'plain' | 'grouped'
+  children: JSX.Element
+}) {
   return (
-    <ul class="dinkster-list" aria-label={props.label}>
+    <ul class="dinkster-list" data-variant={props.variant} aria-label={props.label}>
       {props.children}
     </ul>
   )
 }
 
 export function ProductListRow(props: {
-  title: string
-  description?: string
+  title: JSX.Element
+  description?: JSX.Element
+  leading?: JSX.Element
+  trailing?: JSX.Element
   action?: JSX.Element
+  status?: JSX.Element
+  expanded?: boolean
+  /** Keeps the fold arrow's space but does not draw it, also on a row that does not fold, so this row's text lines up with rows that fold. */
+  quietFold?: boolean
+  onToggle?: (expanded: boolean) => void
+  onActivate?: () => void
+  ref?: (element: HTMLButtonElement) => void
+  tabIndex?: number
+  pressed?: boolean
+  children?: JSX.Element
+  testId?: string
+  dataAttributes?: Readonly<Record<`data-${string}`, string | undefined>>
 }) {
+  useFieldFocus()
+  const detailsId = createUniqueId()
+  const expandable = () => props.expanded !== undefined
+  const copy = () => <>
+    <Show when={expandable() || props.quietFold === true}><ProductIcon icon={ChevronRight} /></Show>
+    {props.leading}
+    <span class="dinkster-row-copy">
+      <span>{props.title}</span>
+      <Show when={props.description}>
+        {(description) => <span class="dinkster-metadata">{description()}</span>}
+      </Show>
+    </span>
+    <Show when={props.trailing}>{(trailing) => <span class="dinkster-row-trailing">{trailing()}</span>}</Show>
+  </>
   return (
-    <li class="dinkster-row">
-      <div class="dinkster-row-copy">
-        <span>{props.title}</span>
-        <Show when={props.description}>
-          <span class="dinkster-metadata">{props.description}</span>
+    <li {...props.dataAttributes} class="dinkster-row" data-testid={props.testId} data-expanded={props.expanded} data-quiet-fold={props.quietFold ? '' : undefined}>
+      <div class="dinkster-row-heading">
+        <Show when={props.onToggle || props.onActivate} fallback={<div class="dinkster-row-main">{copy()}</div>}>
+          <button
+            type="button"
+            class="dinkster-row-main"
+            ref={props.ref}
+            tabIndex={props.tabIndex}
+            aria-pressed={props.pressed}
+            aria-expanded={props.expanded}
+            aria-controls={expandable() ? detailsId : undefined}
+            onClick={() => props.onToggle ? props.onToggle(!props.expanded) : props.onActivate?.()}
+          >
+            {copy()}
+          </button>
         </Show>
+        <Show when={props.action}>{(action) => <div class="dinkster-row-action">{action()}</div>}</Show>
       </div>
-      {props.action}
+      <Show when={props.status}>{(status) => <div class="dinkster-row-status">{status()}</div>}</Show>
+      <Show when={expandable()}>
+        <div id={detailsId} class="dinkster-row-details" hidden={!props.expanded}>
+          <Show when={props.expanded}>{props.children}</Show>
+        </div>
+      </Show>
     </li>
   )
 }
 
 export function ProductTable<T>(props: {
   label: string
+  variant?: 'quiet'
   columns: readonly { label: string; cell: (row: T) => JSX.Element }[]
   rows: readonly T[]
 }) {
+  let scroll!: HTMLDivElement
   return (
+    <>
     <div
+      ref={scroll}
       class="dinkster-table-scroll"
+      data-variant={props.variant}
       role="region"
       aria-label={props.label}
       tabindex="0"
@@ -433,7 +734,7 @@ export function ProductTable<T>(props: {
             {(row) => (
               <tr>
                 <For each={props.columns}>
-                  {(column) => <td>{column.cell(row)}</td>}
+                  {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
                 </For>
               </tr>
             )}
@@ -441,15 +742,22 @@ export function ProductTable<T>(props: {
         </tbody>
       </table>
     </div>
+    <ProductScrollbar target={() => scroll} />
+    </>
   )
 }
 
-export function ProductEmptyState(props: {
+/** A short line under a table cell's value, such as why that value changes. */
+export function ProductTableNote(props: { tone?: 'warning'; children: JSX.Element }) {
+  return <span class="dinkster-table-note" data-tone={props.tone}>{props.children}</span>
+}
+
+export function ProductDialogEmptyState(props: {
   message: string
   action?: JSX.Element
 }) {
   return (
-    <div class="dinkster-empty">
+    <div class="dinkster-dialog-empty">
       <p class="dinkster-description">{props.message}</p>
       {props.action}
     </div>

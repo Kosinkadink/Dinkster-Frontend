@@ -1,9 +1,36 @@
 /** Geometry shared by widget painting and interaction for after-generate chips. */
 
-import { canvasPaintTokens } from './tokens.js'
+import { formatWidgetValue, isNumberWidget, t as translate, type Json } from '@dinkster/core'
+import type { LayoutRow } from './layout.js'
+import { measureWidth, rowLabelFloor } from './text-fit.js'
+import { canvasPaintTokens, type DesignTokens, type RowGeometry } from './tokens.js'
 
-/** Numeric steppers retain this zone at the right edge of a widget row. */
-export const WIDGET_EDGE_CONTROL_WIDTH = canvasPaintTokens.controller.edgeWidth
+/** Automatic numbers keep their readout before the name and edge controls. */
+export function automaticNumberLayout(
+  row: Extract<LayoutRow, { kind: 'widget' }>,
+  value: Json | undefined,
+  width: number,
+  tokens: DesignTokens,
+  ctx: CanvasRenderingContext2D,
+): { readonly stepperZone: number } | undefined {
+  if (value !== undefined || row.automatic === undefined || row.kept !== undefined
+    || !isNumberWidget(row.spec)
+    || (row.viewId !== 'core.number' && row.viewId !== 'core.slider')) return undefined
+  const paint = canvasPaintTokens.widget
+  const marks = (row.readOnly ? paint.readOnlyMark.size + paint.readOnlyMark.gap : 0)
+    + (row.subgraphMark === undefined ? 0 : paint.subgraphMark.size + paint.subgraphMark.gap)
+  const dot = row.automatic.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
+  const mode = row.controllerMode !== undefined && tokens.widgetEditing === 'in-row'
+    ? paint.modeIconLead + paint.modeIconSize + paint.modeIconGap : 0
+  const readout = Math.ceil(measureWidth(ctx, formatWidgetValue(row.automatic.value, row.spec)))
+    + measureWidth(ctx, translate('automaticField.auto')) + paint.valueWordGap + dot + mode + paint.textPadding * 2
+  const labelFloor = marks + rowLabelFloor(ctx, row.label) + tokens.rowGeometry.stepperLabelInset + paint.labelValueGap
+  const fieldRight = row.controllerMode !== undefined && tokens.widgetEditing !== 'in-row'
+    ? controllerChipTextRight(width, tokens.rowHeight, tokens.rowGeometry) : undefined
+  const stepperZone = labelFloor + readout <= (fieldRight ?? width - tokens.rowGeometry.stepperZone) - tokens.rowGeometry.stepperZone
+    ? tokens.rowGeometry.stepperZone : 0
+  return { stepperZone }
+}
 
 /** Half-extent shared by the numeric and combo edge glyphs. */
 export const EDGE_ACTION_GLYPH_HALF = canvasPaintTokens.controller.glyphHalf
@@ -17,10 +44,9 @@ export const CONTROLLER_CHIP_TEXT_GAP = canvasPaintTokens.controller.textGap
 /** Clearance between trailing controls; intentionally matches the text gap. */
 export const TRAILING_ACTION_GAP = CONTROLLER_CHIP_TEXT_GAP
 
-/** Row-local center for an action glyph in either unchanged edge zone. */
-export function edgeActionCenterX(rowWidth: number, side: 'leading' | 'trailing'): number {
-  const inset = WIDGET_EDGE_CONTROL_WIDTH / 2
-  return side === 'leading' ? inset : rowWidth - inset
+/** Row-local center for an action glyph in either edge zone. */
+export function edgeActionCenterX(rowWidth: number, side: 'leading' | 'trailing', geometry: RowGeometry): number {
+  return side === 'leading' ? geometry.stepperCenter : rowWidth - geometry.stepperCenter
 }
 
 /**
@@ -37,8 +63,8 @@ export interface ControllerChipRect {
 }
 
 /** Normal right edge for numeric values, immediately left of their stepper. */
-export function controllerChipTextRight(rowWidth: number, rowHeight: number): number {
-  return controllerChipRect(rowWidth, rowHeight).x - CONTROLLER_CHIP_TEXT_GAP
+export function controllerChipTextRight(rowWidth: number, rowHeight: number, geometry: RowGeometry): number {
+  return controllerChipRect(rowWidth, rowHeight, geometry).x - CONTROLLER_CHIP_TEXT_GAP
 }
 
 /** Stable text rails shared by ordinary and companion widget painters. */
@@ -47,22 +73,23 @@ export function widgetFieldBounds(
   rowHeight: number,
   numeric: boolean,
   controller: boolean,
+  geometry: RowGeometry,
 ): { left: number; right: number } {
   return {
-    left: numeric ? WIDGET_EDGE_CONTROL_WIDTH : canvasPaintTokens.controller.fieldInset,
+    left: numeric ? geometry.stepperZone : canvasPaintTokens.controller.fieldInset,
     right: controller
-      ? controllerChipTextRight(rowWidth, rowHeight)
-      : numeric ? rowWidth - WIDGET_EDGE_CONTROL_WIDTH : rowWidth - canvasPaintTokens.controller.fieldInset,
+      ? controllerChipTextRight(rowWidth, rowHeight, geometry)
+      : numeric ? rowWidth - geometry.stepperZone : rowWidth - canvasPaintTokens.controller.fieldInset,
   }
 }
 
 /** Row-local rectangle used for both painting and pointer hit testing. */
-export function controllerChipRect(rowWidth: number, rowHeight: number): ControllerChipRect {
+export function controllerChipRect(rowWidth: number, rowHeight: number, geometry: RowGeometry): ControllerChipRect {
   const size = Math.max(0, rowHeight - CONTROLLER_CHIP_VERTICAL_INSET * 2)
   return {
     x: Math.max(
-      WIDGET_EDGE_CONTROL_WIDTH,
-      rowWidth - WIDGET_EDGE_CONTROL_WIDTH - TRAILING_ACTION_GAP - size,
+      geometry.stepperZone,
+      rowWidth - geometry.stepperZone - TRAILING_ACTION_GAP - size,
     ),
     y: CONTROLLER_CHIP_VERTICAL_INSET,
     width: size,
@@ -76,8 +103,9 @@ export function controllerChipContains(
   localY: number,
   rowWidth: number,
   rowHeight: number,
+  geometry: RowGeometry,
 ): boolean {
-  const rect = controllerChipRect(rowWidth, rowHeight)
+  const rect = controllerChipRect(rowWidth, rowHeight, geometry)
   return localX >= rect.x && localX <= rect.x + rect.width
     && localY >= rect.y && localY <= rect.y + rect.height
 }

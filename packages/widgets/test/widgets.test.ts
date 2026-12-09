@@ -3,8 +3,11 @@
  * contract; these tests double as its first consumer alongside the canvas.
  */
 import { describe, expect, it } from 'vitest'
-import { createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
-import { createWidgetRegistry, formatCompactFloat, hexToHsv, hsvToHex, hsvToRgb, registerCoreWidgets, rgbToHsv, widgetRegistrationDoors } from '../src/index.js'
+import { createHostUiProviderContextV1, decodeHostUiContributionV1, effectiveWidgetDefault, formatWidgetValue, registerCatalog, resolveWidgetRepresentation, widgetRepresentationChoices, type PreviewRenderer, type SceneBuilder, type WidgetSpec } from '@dinkster/core'
+import { colorFieldDraft, createWidgetRegistry, formatCompactFloat, hexToHsv, hsvToHex, hsvToRgb, pickedColor, pickedRgba, registerCoreWidgets, resolveColorText, rgbToHsv, numberFieldFacts, widgetRegistrationDoors, workflowSwatches } from '../src/index.js'
+import english from '../../app/src/locales/en.json'
+
+registerCatalog('en', english)
 
 const spec = (widgetType: string, options: Record<string, unknown> = {}, dflt?: unknown): WidgetSpec => ({
   widgetType,
@@ -103,24 +106,85 @@ describe('color conversion', () => {
   })
 })
 
-describe('compact FLOAT precision', () => {
-  it.each([
-    [1, 0, '0.0'],
-    [0.1, 0, '0.0'],
-    [0.01, 0, '0.00'],
-    [1e-5, -1.2, '-1.20000'],
-    [2.5e-3, 9007199254740991, '9007199254740991.0000'],
-    [1e3, 1e21, '1000000000000000000000.0'],
-  ])('formats step %s and value %s as %s without changing the value', (step, value, expected) => {
-    const before = value
-    expect(formatCompactFloat(value, spec('FLOAT', { step }))).toBe(expected)
-    expect(value).toBe(before)
+describe('typed color text', () => {
+  const code = (text: string, withOpacity = false) => {
+    const result = resolveColorText(text, withOpacity)
+    return result.kind === 'color' ? result.code : undefined
+  }
+
+  it('reads hex with or without #, names, rgb() and bare RGB as one lower-case code', () => {
+    for (const text of ['36c', '#36c', '3366cc', '#3366CC', 'rgb(51, 102, 204)', 'RGB(51 102 204)', '51, 102, 204', '51 102 204', '  #3366cc  '])
+      expect(code(text), text).toBe('#3366cc')
+    expect(code('teal')).toBe('#008080')
+    expect(code('RebeccaPurple')).toBe('#663399')
+    expect(code('rgb(12, 200, 91)')).toBe('#0cc85b')
   })
 
-  it('uses one descriptor formatter for editable and display-only numeric states', () => {
+  it('rejects text that is not a color here instead of coercing it', () => {
+    for (const text of ['', '   ', 'cc6x', '#3366', '#3366c', '#3366cc8', 'currentColor', 'transparent', 'hsl(0 100% 50%)', 'var(--accent)', 'color(srgb 1 0 0)',
+      'rgb(256, 0, 0)', 'rgb(-1, 0, 0)', 'rgb(1.5, 0, 0)', 'rgb(51, 102)', 'rgb(51, 102, 204, 0.5)', '51, 102', 'rgba(51, 102, 204, 1.5)', 'rgba(51, 102, 204, 50%)'])
+      expect(resolveColorText(text, true), text).toEqual({ kind: 'invalid' })
+  })
+
+  it('keeps opacity as #rrggbbaa only on a field that declares it, six digits when fully opaque', () => {
+    expect(code('rgba(51, 102, 204, 0.5)', true)).toBe('#3366cc80')
+    expect(code('#3366cc80', true)).toBe('#3366cc80')
+    expect(code('rgba(51,102,204,0)', true)).toBe('#3366cc00')
+    expect(code('rgba(51,102,204,1)', true)).toBe('#3366cc')
+    expect(code('#3366CCFF', true)).toBe('#3366cc')
+    expect(code('rgba(12, 200, 91, .3)', true)).toBe('#0cc85b4d')
+  })
+
+  it('takes the color and drops the opacity on a field without it, saying so', () => {
+    expect(resolveColorText('#3366cc80', false)).toMatchObject({ kind: 'color', code: '#3366cc', droppedOpacity: true })
+    expect(resolveColorText('rgba(51, 102, 204, 0.5)', false)).toMatchObject({ kind: 'color', code: '#3366cc', droppedOpacity: true })
+    expect(resolveColorText('#3366ccff', false)).toMatchObject({ kind: 'color', code: '#3366cc', droppedOpacity: false })
+    expect(resolveColorText('#3366cc', false)).toMatchObject({ kind: 'color', code: '#3366cc', droppedOpacity: false })
+  })
+
+  it('holds the last valid color while the text is not a color, and stores it on Enter', () => {
+    expect(colorFieldDraft('cc6x', '#cc6633', false)).toEqual({ invalid: true, enter: '#cc6633', droppedOpacity: false, live: '#cc6633' })
+    expect(colorFieldDraft('teal', '#cc6633', false)).toEqual({ invalid: false, enter: '#008080', droppedOpacity: false, live: '#008080' })
+  })
+
+  it('keeps a grey, white or black at the hue the edit was at, and the RGB of a fully clear color', () => {
+    expect(pickedColor({ r: 128, g: 128, b: 128, a: 255 }, 220).h).toBe(220)
+    expect(pickedColor({ r: 0, g: 0, b: 0, a: 255 }, 35).h).toBe(35)
+    expect(pickedColor({ r: 51, g: 102, b: 204, a: 0 }, 35).h).toBeCloseTo(220, 5)
+    for (const color of [{ r: 12, g: 200, b: 91, a: 77 }, { r: 51, g: 102, b: 204, a: 0 }, { r: 255, g: 254, b: 1, a: 255 }])
+      expect(pickedRgba(pickedColor(color, 0))).toEqual(color)
+  })
+})
+
+describe('workflow swatches', () => {
+  it('puts the default first once, then used colors by count with ties in code order, eight in all', () => {
+    const used = ['#cc6633', '#CC6633', 'c63', '#008080', 'teal', '#ffffff', '#000000', '#3366cc', '#3366CC', 'not a color', '#ff7468', '#32e6c5', '#141c1d', '#abcdef']
+    expect(workflowSwatches('#3366cc', used, false)).toEqual([
+      '#3366cc', '#cc6633', '#008080', '#000000', '#141c1d', '#32e6c5', '#abcdef', '#ff7468',
+    ])
+  })
+
+  it('compares colors after normalizing for the field, and offers none for an unusable default', () => {
+    expect(workflowSwatches('#3366cc', ['#3366cc80', '#3366cc40', '#112233'], false)).toEqual(['#3366cc', '#112233'])
+    expect(workflowSwatches('#3366cc', ['#3366cc80', '#3366cc80', '#112233'], true)).toEqual(['#3366cc', '#3366cc80', '#112233'])
+    expect(workflowSwatches(undefined, ['#112233'], false)).toEqual(['#112233'])
+    expect(workflowSwatches('not a color', [], false)).toEqual([])
+  })
+})
+
+describe('compact FLOAT value', () => {
+  it('drops trailing zeros without hiding digits and keeps one decimal on whole values', () => {
+    expect(formatCompactFloat(0.7, spec('FLOAT', { step: 0.000001 }))).toBe('0.7')
+    expect(formatCompactFloat(0.405, spec('FLOAT', { step: 0.1 }))).toBe('0.405')
+    expect(formatCompactFloat(0.5019607843137255, spec('FLOAT', { precision: 2 }))).toBe('0.5019607843137255')
+    expect(formatCompactFloat(1, spec('FLOAT', { step: 0.01 }))).toBe('1.0')
+    expect(formatCompactFloat(-0.000000102, spec('FLOAT', { step: 0.1 }))).toBe('-1.02e-7')
     expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.1 }))).toBe('1.3')
-    expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.01 }))).toBe('1.30')
+    expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.01 }))).toBe('1.3')
     expect(formatWidgetValue(8, spec('FLOAT', { step: 0.1 }))).toBe('8.0')
+    expect(formatWidgetValue(80, spec('FLOAT', { step: 1 }))).toBe('80.0')
+    expect(formatWidgetValue(80.25, spec('FLOAT', { step: 1 }))).toBe('80.25')
+    expect(formatWidgetValue(80, spec('FLOAT', { step: 1, precision: 2 }))).toBe('80.0')
     expect(formatWidgetValue(8.7, spec('INT', { step: 1 }))).toBe('9')
   })
 
@@ -163,6 +227,27 @@ function expectCompactLayout(
     }
   }
 }
+
+describe('open row side part facts', () => {
+  const range = (widgetType: string, options: Record<string, unknown>) =>
+    numberFieldFacts(spec(widgetType, options)).find((fact) => fact.key === 'range')?.text
+
+  it('names one limit, both, or none', () => {
+    expect(range('INT', { min: 0 })).toBe('0 or more')
+    expect(range('INT', { max: 100 })).toBe('100 or less')
+    expect(range('FLOAT', { min: -1.5, max: 2.5 })).toBe('-1.5 to 2.5')
+    expect(range('INT', {})).toBeUndefined()
+    expect(range('INT', { min: 10, max: 1 })).toBeUndefined()
+  })
+
+  it('treats the whole-number type limits as no limit, exact or rounded from JSON', () => {
+    expect(range('INT', { min: 0, max: '18446744073709551615' })).toBe('0 or more')
+    expect(range('INT', { min: 0, max: JSON.parse('18446744073709551615') })).toBe('0 or more')
+    expect(range('INT', { min: '-9223372036854775808', max: '9223372036854775807' })).toBeUndefined()
+    expect(range('INT', { min: 0, max: '18446744073709551614' })).toBe('0 to 18446744073709551614')
+    expect(range('INT', { min: 0, max: 4294967295 })).toBe('0 to 4294967295')
+  })
+})
 
 describe('registry', () => {
   it('CL10 validates numeric, combo, and asset defaults', () => {
@@ -237,12 +322,12 @@ describe('registry', () => {
     expect(r.viewsFor('INT')).toEqual([alt, base])
   })
 
-  it('registers consumed core image, video, and model3d preview renderers by MIME channel', () => {
+  it('registers consumed core media preview renderers by MIME channel', () => {
     const r = registry()
     expect(r.previewRendererFor('image/png')?.mediaKind).toBe('image')
     expect(r.previewRendererFor('video/webm')?.mediaKind).toBe('video')
     expect(r.previewRendererFor('model/gltf-binary')?.mediaKind).toBe('model3d')
-    expect(r.previewRendererFor('audio/wav')).toBeUndefined()
+    expect(r.previewRendererFor('audio/wav')?.mediaKind).toBe('audio')
     expect(r.previewRendererFor('application/json')).toBeUndefined()
   })
 
@@ -291,6 +376,8 @@ describe('kind semantics', () => {
     expect(kind.defaultValue(spec('FLOAT', { min: 0.5 }))).toBe(0.5)
     expect(kind.defaultValue(spec('FLOAT', { min: 0.5 }, 2.25))).toBe(2.25)
     expect(kind.validate(-1, spec('FLOAT', { min: 0, max: 10 }))[0]?.code).toBe('widget.FLOAT.belowMin')
+    expect(kind.validate(-1, spec('FLOAT', { min: 0, max: 10, special: [{ value: -1, label: 'auto' }] }))).toEqual([])
+    expect(kind.validate(-1.5, spec('FLOAT', { min: 0, max: 10, special: [{ value: -1, label: 'auto' }] }))[0]?.code).toBe('widget.FLOAT.belowMin')
     expect(kind.validate(11, spec('FLOAT', { min: 0, max: 10 }))[0]?.code).toBe('widget.FLOAT.aboveMax')
   })
 
@@ -435,26 +522,6 @@ describe('display/submission default agreement', () => {
   })
 })
 
-describe('VIDEO_EDIT', () => {
-  it('accepts empty, partial, sentinel, and imported values without dropping unknown fields', () => {
-    const kind = registry().kind('VIDEO_EDIT')!
-    const widget = spec('VIDEO_EDIT', { features: ['trim', 'crop'] })
-    for (const value of [
-      {},
-      { trim: {} },
-      { trim: { start_time: 1.25, duration: 0 } },
-      { crop: { x: 100, y: 40, width: 0, height: -1 } },
-      { imported: { future: true }, trim: { vendor_field: 'keep' } },
-    ]) {
-      expect(kind.valueSchema.validate(value), JSON.stringify(value)).toBe(true)
-      expect(kind.validate(value, widget), JSON.stringify(value)).toEqual([])
-    }
-    expect(kind.valueSchema.validate([])).toBe(false)
-    expect(kind.validate({ trim: { duration: Number.NaN } }, widget)[0]!.code).toBe('widget.VIDEO_EDIT.invalidTrim')
-    expect(kind.validate({ crop: { x: 1.5 } }, widget)[0]!.code).toBe('widget.VIDEO_EDIT.invalidCrop')
-  })
-})
-
 describe('compact views', () => {
   it('COMPOSITOR displays stored recipe state without offering an editor', () => {
     const view = registry().viewsFor('COMPOSITOR').find((item) => item.id === 'core.compositor')!
@@ -505,14 +572,39 @@ describe('compact views', () => {
     expect(populated.ops.find((op) => op.op === 'text')?.args[2]).toBe('literal')
   })
 
-  it('COLOR compact row paints a swatch and exact stored text', () => {
+  it.each([
+    ['INT', 'core.number', {}],
+    ['FLOAT', 'core.number', {}],
+    ['FLOAT', 'core.slider', { display: 'slider', min: 0, max: 1 }],
+  ])('an empty %s in %s shows its hint or nothing, never the word null', (type, viewId, options) => {
+    const view = registry().viewsFor(type).find((v) => v.id === viewId)!
+    const valueText = (extra: Record<string, unknown>, value: unknown) => {
+      const { ops, builder } = recordingBuilder()
+      view.drawCompact(builder, value as never, spec(type, { ...options, ...extra }), {
+        focused: false, connected: false, readonly: false,
+      })
+      return ops.find((op) => op.op === 'text' && (op.args[3] as { role?: string }).role === 'widgetValue')!.args
+    }
+    expect(valueText({}, null)[2]).toBe('')
+    expect(valueText({ placeholder: 'Any size' }, null)).toEqual([1, 0, 'Any size', expect.objectContaining({ placeholder: true })])
+    expect(valueText({ placeholder: 'Any size' }, 0)[2]).toBe(type === 'INT' ? '0' : '0.0')
+    // A declared special value shows its label; any other value its number.
+    const special = { special: [{ value: 0, label: 'no limit' }] }
+    expect(valueText(special, 0)[2]).toBe('no limit')
+    expect(valueText(special, 1)[2]).toBe(type === 'INT' ? '1' : '1.0')
+  })
+
+  it('COLOR compact row asks for a square of the color directly before its exact stored text', () => {
     const view = registry().viewsFor('COLOR').find((candidate) => candidate.id === 'core.color')!
     const { ops, builder } = recordingBuilder()
     view.drawCompact(builder, '#00ff3380', spec('COLOR'), {
       focused: false, connected: false, readonly: false,
     })
-    expect(ops.some((op) => op.op === 'rect' && (op.args[4] as { fill?: string }).fill === '#00ff3380')).toBe(true)
-    expect(ops.some((op) => op.op === 'text' && op.args[2] === '#00ff3380')).toBe(true)
+    const value = ops.find((op) => op.op === 'text' && op.args[2] === '#00ff3380')
+    expect(value?.args[3]).toMatchObject({ role: 'widgetValue', align: 'right', swatch: '#00ff3380' })
+    const notAColor = recordingBuilder()
+    view.drawCompact(notAColor.builder, 'teal', spec('COLOR'), { focused: false, connected: false, readonly: false })
+    expect(notAColor.ops.find((op) => op.op === 'text')?.args[3]).not.toHaveProperty('swatch')
     expect(ops.some((op) => op.op === 'hitRegion')).toBe(true)
   })
 
@@ -609,8 +701,27 @@ describe('compact views', () => {
     for (const options of [{ display: 'slider' }, { display: 'slider', min: 2, max: 2 }, { display: 'slider', min: 3, max: 2 }, { min: -2, max: 3 }]) {
       expect(r.kind('FLOAT')!.defaultView(spec('FLOAT', options))).toBe('core.number')
     }
-    expect(formatCompactFloat(1.2, slider)).toBe('1.200')
-    expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('2')
+    expect(formatCompactFloat(1.2, slider)).toBe('1.2')
+    expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('1.8')
+  })
+
+  it('retains a dynamic Slider choice and explains every incompatible range without offering unbounded sliders', () => {
+    const r = registry()
+    for (const [options, fallback] of [
+      [{ min: -2, max: 3 }, false],
+      [{ min: -2 }, true],
+      [{ min: 3, max: 2 }, true],
+      [{ min: -1e308, max: 1e308 }, true],
+    ] as const) {
+      const resolved = resolveWidgetRepresentation({ ...spec('FLOAT', options), looked: { max: { formula: 'limit' } } }, 'slider')
+      expect(resolved.id).toBe('slider')
+      expect(r.kind('FLOAT')!.defaultView(resolved.spec)).toBe(fallback ? 'core.number' : 'core.slider')
+      expect(widgetRepresentationChoices(resolved.spec, resolved.id)?.note)
+        .toBe(fallback ? 'Showing Number until the range is known.' : undefined)
+    }
+    for (const declaration of [spec('FLOAT'), { ...spec('FLOAT'), looked: { min: { formula: 'limit' } } }]) {
+      expect(widgetRepresentationChoices(declaration, 'slider')).toBeUndefined()
+    }
   })
 
   it.each([

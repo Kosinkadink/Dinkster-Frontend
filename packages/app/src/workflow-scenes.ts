@@ -1,0 +1,101 @@
+import { buildScene, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import {
+  asNodeId, documentResolver, occurrenceDynamicView, setLocale, subgraphDefIdOf,
+  type NodeSchema, type SchemaResolver, type WorkflowDocument,
+} from '@dinkster/core'
+import type { ViewRead } from './workflow-view-worker.js'
+import { videoInputFacts } from './video-frames.js'
+import { deriveSceneOverlays } from './scene-overlays.js'
+
+export interface WorkflowScenesInput {
+  readonly document: WorkflowDocument
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
+  readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+  readonly locale: string
+  readonly seedControllerEnabled: boolean
+  readonly schemasPending: boolean
+  readonly current: { readonly path: readonly string[] } & (
+    | { readonly scene: Scene }
+    | { readonly graphId: string; readonly presentation: Pick<BuildSceneInput,
+      'buttonNoticeHeights' | 'fieldStatus' | 'missingNodeTitles' | 'editorControls' | 'occurrence'> }
+  )
+  readonly onlyCurrent?: boolean
+  readonly importMirrorPreviews?: boolean
+  readonly live: boolean
+  readonly widgetMeasureKey?: string
+  readonly listCountChoices?: BuildSceneInput['listCountChoices']
+  readonly listCountFallback?: BuildSceneInput['listCountFallback']
+}
+export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[]; readonly outputTexts?: OutputTextMap }[]
+
+/** Scene construction runs with captured host measurement and fact answers. */
+export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
+  factCache = new Map<string, ReturnType<typeof videoInputFacts>>()): WorkflowScenes {
+  setLocale(input.locale)
+  const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
+  const base = Object.assign((type: string) => input.schemas.get(type), {
+    typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
+  })
+  const resolve = documentResolver(input.document, base)
+  const fileFacts: NonNullable<BuildSceneInput['fileFacts']> = (digest) => ask('file', [digest]) as ReturnType<NonNullable<BuildSceneInput['fileFacts']>>
+  const inputFacts = new Map<string, ReturnType<NonNullable<BuildSceneInput['inputFacts']>>>()
+  const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
+  widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
+  widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
+  const result: { scene: Scene; path: readonly string[]; outputTexts?: OutputTextMap }[] = []
+  const currentGraph = 'scene' in input.current ? input.current.scene.graphId : input.current.graphId
+  const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
+    if (ancestors.has(graphId)) return
+    const isCurrent = graphId === currentGraph && JSON.stringify(path) === JSON.stringify(input.current.path)
+    const scene = isCurrent && 'scene' in input.current
+      ? input.current.scene : buildScene({
+        document: input.document, graphId, resolve, schemasPending: input.schemasPending,
+        ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
+        ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
+        listCountEstimateOf: (path, node, port) => ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>,
+        tokens: { ...defaultTokens, typeDisplayNames: input.typeDisplayNames },
+        seedControllerEnabled: input.seedControllerEnabled,
+        ...(path.length === 0 ? {} : { occurrence: {
+          owner: { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) },
+          plannerAvailable: false,
+        } }),
+        ...(isCurrent && 'presentation' in input.current ? input.current.presentation : {}),
+        measure: (text, role) => ask('measure', [text, role]) as number ?? 0,
+        widgetMeasure,
+        renderVirtualNode: (node) => ask('virtual', [node]) as ReturnType<NonNullable<BuildSceneInput['renderVirtualNode']>>,
+        ...(input.live ? {
+          lookupAnswers: (lookup, args) => ask('lookup', [lookup, args]) as ReturnType<NonNullable<BuildSceneInput['lookupAnswers']>>,
+          fileFacts,
+          inputFacts: (nodeId, field) => {
+            const key = JSON.stringify([graphId, nodeId, field])
+            if (!inputFacts.has(key)) {
+              const graph = input.document.graphs[graphId]
+              if (!factCache.has(key)) factCache.set(key, graph && videoInputFacts(graph, base, fileFacts, nodeId, field))
+              const chosen = factCache.get(key)
+              inputFacts.set(key, chosen && !chosen.pending?.length ? chosen
+                : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>)
+            }
+            return inputFacts.get(key)
+          },
+        } satisfies Partial<BuildSceneInput> : {}),
+        storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
+        occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
+      })
+    const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
+      scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],
+      instancePath: path, frozen: false, exactProducer: undefined, resolveSchema: resolve,
+      mirrorPreviews: input.importMirrorPreviews, previewRendererFor: () => undefined,
+      loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
+      values: undefined,
+    }).outputTexts
+    result.push({ scene, path, ...(outputTexts === undefined ? {} : { outputTexts }) })
+    if (input.onlyCurrent) return
+    for (const node of Object.values(input.document.graphs[graphId]?.nodes ?? {})) {
+      const child = subgraphDefIdOf(node.type)
+      if (child !== undefined) visit(child, [...path, node.id], new Set([...ancestors, graphId]))
+    }
+  }
+  visit(input.onlyCurrent ? currentGraph : input.document.root, input.onlyCurrent ? input.current.path : [], new Set())
+  return result
+}

@@ -1,4 +1,4 @@
-import { activeLocale, registerCatalog, setLocale, t, type MessageCatalog, type MessageParams } from '@dinkster/core'
+import { activeLocale, registerCatalog, setLocale, t, tNames, type MessageCatalog, type MessageParts, type MessageParams, type NameParams } from '@dinkster/core'
 import english from './locales/en.json'
 import chinese from './locales/zh.json'
 import { SettingsRegistry } from './settings.js'
@@ -20,6 +20,27 @@ export function useAppMessage(): (key: string, params?: MessageParams) => string
   }
 }
 
+/** Like `useAppMessage`, for sentences that name nodes, inputs and outputs. */
+export function useAppNames(): (key: string, params?: NameParams) => MessageParts {
+  const locale = useSignal(activeLocale)
+  return (key, params) => {
+    locale()
+    return tNames(key, params)
+  }
+}
+
+export function useModelKindLabel(form: 'plural' | 'singular' = 'plural'): (kind: string) => string {
+  const message = useAppMessage()
+  return (kind) => {
+    const name = kind.replace(/^model\//, '')
+    const canonical = ({ checkpoints: 'checkpoint', upscale_models: 'upscaler', upscale: 'upscaler', controlnets: 'controlnet', loras: 'lora' } as Record<string, string>)[name] ?? name
+    const key = `${form === 'singular' ? 'models.kind' : 'storagePanel.kind'}.${canonical}`
+    const label = message(key)
+    const fallback = canonical.replaceAll('_', ' ').replaceAll('-', ' ')
+    return label === key ? fallback.charAt(0).toUpperCase() + fallback.slice(1) : label
+  }
+}
+
 export function useAppMessageGroup<Prefix extends string>(prefix: Prefix): () => Readonly<Record<MessageGroupKey<Prefix>, string>> {
   const message = useAppMessage()
   const messages = new Proxy({}, {
@@ -35,7 +56,6 @@ export function registerLocaleSetting(settings: SettingsRegistry): void {
     category: 'dinkster',
     type: 'combo',
     defaultValue: 'auto',
-    get description() { return t('settings.language.description') },
     get options() {
       return [
         { value: 'auto', label: t('settings.language.option.auto') },

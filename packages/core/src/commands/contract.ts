@@ -28,6 +28,7 @@ import type { Diagnostic } from '../diagnostics.js'
 import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
 import { ownJson } from '../format/json.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
+import type { NumericCorrection } from './collab-protocol.js'
 import { applyOwnedOps, invertOps, type PatchOp } from './patch.js'
 
 // ---------------------------------------------------------------------------
@@ -38,6 +39,8 @@ import { applyOwnedOps, invertOps, type PatchOp } from './patch.js'
 export interface CommandInvocation {
   readonly command: string
   readonly params: Json
+  /** Session-local history ownership for an edit completed asynchronously. */
+  readonly historyGroup?: { readonly id: string; readonly continuation?: true }
   /**
    * Allocation scope for shared sessions (must satisfy isValidActorId).
    * Absent = solo/local allocation from nextOrdinal, byte-for-byte the
@@ -48,6 +51,8 @@ export interface CommandInvocation {
    * no translation); local sessions never set it.
    */
   readonly actor?: string
+  /** Presentation provenance for automatic corrections, not write authority. */
+  readonly numericCorrections?: readonly NumericCorrection[]
 }
 
 export type CommandOutcome =
@@ -76,6 +81,8 @@ export type SharedReplayPreparation =
  */
 export interface CommandDefinition {
   readonly id: string
+  /** Persist navigation presentation without consuming or clearing edit history. */
+  readonly history?: 'omit'
   /** Recorded history patches already contain their complete view changes. */
   readonly replaysHistory?: true
   /**
@@ -138,6 +145,7 @@ export interface TransactionRecord {
   readonly forward: readonly PatchOp[]
   readonly inverse: readonly PatchOp[]
   readonly timestamp: number
+  readonly historyGroup?: string
 }
 
 /**

@@ -1,6 +1,8 @@
-import { createSignal, For, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show, type JSX } from 'solid-js'
+import { Portal } from 'solid-js/web'
+import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import type { MenuActionItem, MenuSubmenuItem, PreviewMode, ResolvedMenuGroup } from '@dinkster/core'
-import { ProductRunIcon } from '@dinkster/ui'
+import { createProductMenuPresence, ProductMenu, ProductRefusal, ProductRunIcon, scrollTabRow, type ProductMenuItem } from '@dinkster/ui'
 import Workflow from 'lucide-solid/icons/workflow'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import PanelsTopLeft from 'lucide-solid/icons/panels-top-left'
@@ -18,12 +20,15 @@ export interface WorkflowTabItem {
   readonly id: string
   readonly title: string
   readonly editorKind?: string
+  readonly icon?: Parameters<typeof ProductRunIcon>[0]['icon']
 }
 
 export type TabRunState = 'idle' | 'queued' | 'running' | 'finished' | 'failed'
 
-const kindIcon = (kind: string | undefined) => {
-  switch (kind) {
+export const workflowTabIcon = (tab: WorkflowTabItem, frozen: boolean) => {
+  if (frozen) return Snowflake
+  if (tab.icon) return tab.icon
+  switch (tab.editorKind) {
     case undefined:
     case 'graph': return Workflow
     case 'app': return PanelsTopLeft
@@ -36,17 +41,31 @@ const kindIcon = (kind: string | undefined) => {
 export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly tabs: readonly T[]
   readonly activeId: string
+  /** Accessible name for a mixed strip of workflows and pages. */
+  readonly label?: string
   readonly draggedId?: string | undefined
   readonly insertionIndex?: number | undefined
+  readonly dropIndex?: number | undefined
   readonly runState?: ((tab: T) => TabRunState) | undefined
   readonly isDirty: (tab: T) => boolean
   readonly isFrozen: (tab: T) => boolean
+  /** The tab's tooltip when it says more than the title, such as a frozen run's job id and state. */
+  readonly tooltip?: ((tab: T) => string | undefined) | undefined
   readonly isShared: (tab: T) => boolean
   readonly renderLeading?: (tab: T) => JSX.Element
   readonly setRoot: (root: HTMLElement) => void
   readonly onActivate: (event: MouseEvent, tab: T) => void
   readonly onClose: (tab: T) => void
-  readonly onRename?: ((tab: T, title: string) => void) | undefined
+  readonly onRename?: ((tab: T, title: string) => void | string | Promise<void | string>) | undefined
+  readonly renameProblem?: ((tab: T) => string | undefined) | undefined
+  readonly clearRenameProblem?: ((tab: T) => void) | undefined
+  readonly canRename?: ((tab: T) => boolean) | undefined
+  readonly renameName?: ((tab: T) => string | undefined) | undefined
+  /** Whether this tab's name field should open for a Save As name. */
+  readonly saveAsRequested?: ((tab: T) => boolean) | undefined
+  readonly clearSaveAsRequest?: (() => void) | undefined
+  /** Save the tab under a new name; returns the problem to show in the field. */
+  readonly onSaveAs?: ((tab: T, title: string) => Promise<string | undefined>) | undefined
   readonly onDuplicate?: ((tab: T) => void) | undefined
   readonly onCloseOthers?: ((tab: T) => void) | undefined
   readonly targets?: readonly { readonly id: string; readonly label: string }[] | undefined
@@ -54,6 +73,7 @@ export interface WorkflowTabsProps<T extends WorkflowTabItem> {
   readonly onSetTarget?: ((tab: T, id: string) => void) | undefined
   readonly onPointerDown: (event: PointerEvent, tab: T) => void
   readonly onNew: () => void
+  readonly newItems?: readonly (ProductMenuItem & { readonly visible: boolean })[] | undefined
   readonly canShare: (tab: T) => boolean
   readonly onShare: (tab: T) => void
   readonly onPopOut?: ((tab: T) => void) | undefined
@@ -79,29 +99,70 @@ export const workflowTabDomId = (id: string): string => `workflow-tab-${encodeUR
 
 export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps<T>) {
   const message = useAppMessage()
+  const newItems = () => props.newItems?.filter((item) => item.visible) ?? []
   const [menu, setMenu] = createSignal<{ readonly tab: T; readonly x: number; readonly y: number }>()
+  const menuPresence = createProductMenuPresence(menu)
   const [renaming, setRenaming] = createSignal<string>()
+  const [renameValue, setRenameValue] = createSignal('')
+  const [renameError, setRenameError] = createSignal<string>()
+  const [renamePending, setRenamePending] = createSignal(false)
+  const [savingAs, setSavingAs] = createSignal(false)
+  let renameInput: HTMLInputElement | undefined
   const documentTab = (tab: T): boolean => tab.editorKind === undefined || tab.editorKind === 'graph' || tab.editorKind === 'app'
-  const canRename = (tab: T): boolean => documentTab(tab) && !props.isFrozen(tab) && props.onRename !== undefined
+  const canRename = (tab: T): boolean => (props.canRename?.(tab) ?? documentTab(tab)) && !props.isFrozen(tab) && props.onRename !== undefined
   const startRename = (tab: T): void => {
-    if (canRename(tab)) setRenaming(tab.id)
+    if (!canRename(tab)) return
+    setRenameError(undefined)
+    setSavingAs(false)
+    setRenameValue(props.renameName ? props.renameName(tab) ?? '' : tab.title)
+    setRenaming(tab.id)
   }
-  const finishRename = (tab: T, title: string): void => {
-    if (renaming() !== tab.id) return
-    setRenaming(undefined)
-    if (title.trim()) props.onRename?.(tab, title.trim())
+  createEffect(() => {
+    const tab = props.tabs.find((candidate) => props.saveAsRequested?.(candidate) === true)
+    if (!tab) return
+    props.clearSaveAsRequest?.()
+    if (!canRename(tab) || props.onSaveAs === undefined) return
+    setRenameError(undefined)
+    setSavingAs(true)
+    setRenameValue(`${tab.title} copy`)
+    setRenaming(tab.id)
+  })
+  createEffect(() => {
+    const tab = props.tabs.find((candidate) => props.renameProblem?.(candidate) !== undefined)
+    if (!tab) return
+    startRename(tab)
+    setRenameError(props.renameProblem?.(tab))
+    props.clearRenameProblem?.(tab)
+  })
+  const finishRename = async (tab: T, title: string, keepEditing = true): Promise<void> => {
+    if (renaming() !== tab.id || renamePending()) return
+    if (!title.trim() || !canRename(tab)) { setRenaming(undefined); return }
+    setRenamePending(true)
+    try {
+      const result = savingAs() ? props.onSaveAs?.(tab, title.trim()) : props.onRename?.(tab, title.trim())
+      const error = result instanceof Promise ? await result : result
+      if (renaming() !== tab.id) return
+      if (error && keepEditing) { setRenameError(error); return }
+      setRenaming(undefined)
+      if (keepEditing) focusTab(tab)
+    } catch (error) {
+      if (renaming() === tab.id) {
+        if (keepEditing) setRenameError(error instanceof Error ? error.message : 'The name could not be changed.')
+        else setRenaming(undefined)
+      }
+    } finally { setRenamePending(false) }
   }
   const menuGroups = (tab: T): readonly ResolvedMenuGroup[] => [
-    ...(documentTab(tab) ? [{
+    ...(documentTab(tab) || canRename(tab) ? [{
       group: 'workflow-document',
       items: [
         ...(canRename(tab) ? [{ id: 'workflow.rename', label: message('shell.workflowTabs.rename'),
           action: { kind: 'host', action: 'workflow.rename' } } satisfies MenuActionItem] : []),
-        { id: 'workflow.duplicate', label: message('shell.workflowTabs.duplicate'),
-          action: { kind: 'host', action: 'workflow.duplicate' }, disabled: props.onDuplicate === undefined },
+        ...(documentTab(tab) ? [{ id: 'workflow.duplicate', label: message('shell.workflowTabs.duplicate'),
+          action: { kind: 'host', action: 'workflow.duplicate' }, disabled: props.onDuplicate === undefined } satisfies MenuActionItem] : []),
       ],
     } satisfies ResolvedMenuGroup] : []),
-    {
+    ...(tab.editorKind !== 'page' ? [{
           group: 'workflow-placement',
           items: [
             ...(props.onSplitRight !== undefined
@@ -134,8 +195,14 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             { id: 'workflow.share', label: message('shell.workflowTabs.share'),
               action: { kind: 'host', action: 'workflow.share' }, disabled: !props.canShare(tab) },
           ],
-    },
-    {
+    } satisfies ResolvedMenuGroup] : props.canShare(tab) ? [{
+      group: 'workflow-placement',
+      items: [
+        { id: 'workflow.share', label: message('shell.workflowTabs.share'),
+          action: { kind: 'host', action: 'workflow.share' } },
+      ],
+    } satisfies ResolvedMenuGroup] : []),
+    ...(tab.editorKind !== 'page' ? [{
       group: 'workflow-settings',
       items: [
         ...(props.previews !== undefined && props.onSetPreviews !== undefined ? [{
@@ -158,7 +225,7 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
           } satisfies MenuActionItem)),
         } satisfies MenuSubmenuItem] : []),
       ],
-    },
+    } satisfies ResolvedMenuGroup] : []),
     {
       group: 'workflow-close',
       items: [
@@ -171,7 +238,8 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
     },
   ]
   const focusTab = (tab: T): void => {
-    document.getElementById(workflowTabDomId(tab.id))?.focus()
+    // Save as replaces the tab, so focus moves to the one that took its place.
+    (document.getElementById(workflowTabDomId(tab.id)) ?? document.getElementById(workflowTabDomId(props.activeId)))?.focus()
   }
   const invokeMenu = (tab: T, item: MenuActionItem): void => {
     setMenu(undefined)
@@ -239,13 +307,16 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
       ref={(root) => props.setRoot(root)}
       classList={{ 'workflow-tabs': true, 'tab-dragging': props.draggedId !== undefined }}
       data-testid="tab-bar"
-      aria-label={message('shell.workflowTabs.documents')}
+      aria-label={props.label ?? message('shell.workflowTabs.documents')}
     >
       {/* Keep close/new buttons outside the tablist without changing visual scroll order. */}
-      <div class="visually-hidden" role="tablist" aria-label={message('shell.workflowTabs.openWorkflows')}
+      <div class="visually-hidden" role="tablist" aria-label={props.label ?? message('shell.workflowTabs.openWorkflows')}
         aria-owns={props.tabs.map((tab) => workflowTabDomId(tab.id)).join(' ')} />
-      <div class="workflow-tablist">
-        <For each={props.tabs}>{(tab) => (
+      <div class="workflow-tablist" data-tooltip-session="workflow-tabs" data-tooltip-session-return on:wheel={scrollTabRow}>
+        <For each={props.tabs}>{(tab, index) => (<>
+          <Show when={props.dropIndex === index()}>
+            <div class="tab-drop-slot" aria-hidden="true" />
+          </Show>
           <div
             classList={{
               tab: true,
@@ -275,20 +346,34 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
             }}
           >
             {props.renderLeading?.(tab)}
-            <Show when={renaming() !== tab.id} fallback={<span class="tab-select">
+            <Show when={renaming() !== tab.id} fallback={<span class="tab-select tab-rename-field">
               <ProductRunIcon
-                icon={props.isFrozen(tab) ? Snowflake : kindIcon(tab.editorKind)}
+                icon={workflowTabIcon(tab, props.isFrozen(tab))}
                 running={props.runState?.(tab) === 'running'}
                 queued={props.runState?.(tab) === 'queued'}
                 result={props.runState?.(tab) === 'finished' ? 'finished' : props.runState?.(tab) === 'failed' ? 'failed' : undefined}
               />
               <ProductTextInput
                 class="tab-rename"
-                aria-label={message('shell.workflowTabs.rename')}
-                value={tab.title}
-                ref={(input) => queueMicrotask(() => { input.focus(); input.select() })}
+                aria-label={savingAs() ? message('command.workflow.saveAs') : message('shell.workflowTabs.rename')}
+                value={renameValue()}
+                invalid={renameError() !== undefined}
+                aria-describedby={renameError() ? `rename-error-${tab.id}` : undefined}
+                readOnly={renamePending()}
+                placeholder={tab.title}
+                onInput={(event) => { setRenameValue(event.currentTarget.value); setRenameError(undefined) }}
+                ref={(input) => { renameInput = input; queueMicrotask(() => { input.focus(); input.select() }) }}
                 onPointerDown={(event) => event.stopPropagation()}
-                onBlur={(event) => finishRename(tab, event.currentTarget.value)}
+                onBlur={(event) => {
+                  const input = event.currentTarget
+                  queueMicrotask(() => {
+                    // Replacing a tab's shared snapshot can replace its input without leaving the edit.
+                    if (!input.isConnected) return
+                    // Leaving a Save As name cancels it rather than adding a workflow.
+                    if (renameError() || renamePending() || savingAs()) setRenaming(undefined)
+                    else void finishRename(tab, input.value, false)
+                  })
+                }}
                 onKeyDown={(event) => {
                   event.stopPropagation()
                   if (event.key === 'Escape') {
@@ -298,16 +383,39 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
                   } else if (event.key === 'Enter') {
                     event.preventDefault()
                     finishRename(tab, event.currentTarget.value)
-                    focusTab(tab)
                   }
                 }}
               />
+              <Show when={renameError()}>{(error) => <Portal>
+                <ProductRefusal id={`rename-error-${tab.id}`} balanced
+                  ref={(element) => {
+                    const place = (): void => {
+                      if (!renameInput) return
+                      element.style.maxWidth = `${window.innerWidth - 16}px`
+                      const placement = placeFloatingSurface({
+                        surface: element.getBoundingClientRect(), anchor: renameInput.getBoundingClientRect(),
+                        bounds: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
+                        direction: 'block', margin: 8, gap: 6,
+                      })
+                      element.style.left = `${placement.left}px`
+                      element.style.top = `${placement.top}px`
+                    }
+                    queueMicrotask(place)
+                    window.addEventListener('resize', place)
+                    window.addEventListener('scroll', place, true)
+                    onCleanup(() => {
+                      window.removeEventListener('resize', place)
+                      window.removeEventListener('scroll', place, true)
+                    })
+                  }}>{error()}</ProductRefusal>
+              </Portal>}</Show>
             </span>}>
             <button
               id={workflowTabDomId(tab.id)}
               class="tab-select"
               role="tab"
-              data-tooltip-label={tab.title}
+              data-tooltip-label={props.tooltip?.(tab) ?? tab.title}
+              data-tooltip-picture={tab.editorKind === 'graph' || tab.id.startsWith('page:board:') ? '' : undefined}
               aria-label={label(tab)}
               aria-selected={tab.id === props.activeId}
               aria-controls={props.panelId ?? 'workflow-editor-panel'}
@@ -316,12 +424,12 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               onKeyDown={(event) => onTabKeyDown(event, tab)}
             >
               <ProductRunIcon
-                icon={props.isFrozen(tab) ? Snowflake : kindIcon(tab.editorKind)}
+                icon={workflowTabIcon(tab, props.isFrozen(tab))}
                 running={props.runState?.(tab) === 'running'}
                 queued={props.runState?.(tab) === 'queued'}
                 result={props.runState?.(tab) === 'finished' ? 'finished' : props.runState?.(tab) === 'failed' ? 'failed' : undefined}
               />
-              <span class="tab-title" onDblClick={() => startRename(tab)}>{tab.title}</span>
+              <span class="tab-title" data-tooltip-visible-label onDblClick={() => startRename(tab)}>{tab.title}</span>
             </button>
             </Show>
             <span classList={{
@@ -343,20 +451,30 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
               </button>
             </span>
           </div>
-        )}</For>
-        <Show when={props.showNew !== false}><button
-          class="tab-new"
-          data-testid="new-tab"
-          data-tooltip-label={message('shell.workflow.new')}
-          aria-label={message('shell.workflow.new')}
-          onClick={props.onNew}
-        >
-          <Icon icon={Plus} />
-        </button></Show>
+        </>)}</For>
+        <Show when={props.dropIndex === props.tabs.length}>
+          <div class="tab-drop-slot" aria-hidden="true" />
+        </Show>
+        <Show when={props.showNew !== false}>
+          <Show when={newItems().length > 0} fallback={<button
+            class="tab-new"
+            data-testid="new-tab"
+            data-tooltip-label={message('shell.workflow.new')}
+            aria-label={message('shell.workflow.new')}
+            onClick={props.onNew}
+          >
+            <Icon icon={Plus} />
+          </button>}>
+            <span class="tab-new-menu" data-testid="new-tab">
+              <ProductMenu label={message('templatesEntry.newTab')} items={newItems()} icon={Plus} iconOnly fill="quiet" />
+            </span>
+          </Show>
+        </Show>
       </div>
-      <Show when={menu()} keyed>{(current) => (
+      <Show when={menuPresence.value()} keyed>{(current) => (
         <ContextMenu
           menu={{ x: current.x, y: current.y, worldX: 0, worldY: 0, get groups() { return menuGroups(current.tab) } }}
+          closing={menuPresence.closing()}
           onInvoke={(item) => invokeMenu(current.tab, item)}
           onClose={(reason) => {
             setMenu(undefined)

@@ -1,4 +1,6 @@
 import { Show, createMemo, createSignal, type JSX } from 'solid-js'
+import Save from 'lucide-solid/icons/save'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import { ProductButton } from './controls.js'
 import { ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
@@ -20,6 +22,7 @@ export interface ProductFormState<T> {
 
 export function ProductForm<I extends ProductFormValues>(props: {
   initialValues: I
+  actions?: 'when-dirty'
   /** Resolve to save. Resolve `false` to keep the edits without the general
    * error, when the caller shows the reason under a field. Reject for a
    * failure that belongs to no field. */
@@ -51,6 +54,15 @@ export function ProductForm<I extends ProductFormValues>(props: {
       setPending(false)
     }
   }
+  const undo = () => (
+    <ProductButton
+      icon={Undo2}
+      disabled={!dirty() || pending()}
+      onClick={() => setValues(() => ({ ...baseline() }))}
+    >
+      {strings.undoChanges}
+    </ProductButton>
+  )
   return (
     // Field problems are shown by ProductField, not the browser's own bubble.
     <form
@@ -71,22 +83,21 @@ export function ProductForm<I extends ProductFormValues>(props: {
         dirty,
         pending,
       })}
-      <div class="dinkster-actions">
-        <ProductButton
-          type="submit"
-          fill="solid"
-          disabled={!dirty()}
-          pending={pending()}
-        >
-          {strings.save}
-        </ProductButton>
-        <ProductButton
-          disabled={!dirty() || pending()}
-          onClick={() => setValues(() => ({ ...baseline() }))}
-        >
-          {strings.undoChanges}
-        </ProductButton>
-      </div>
+      <Show when={props.actions !== 'when-dirty' || dirty()}>
+        <div class="dinkster-actions" data-layout={props.actions}>
+          <Show when={props.actions === 'when-dirty'}>{undo()}</Show>
+          <ProductButton
+            icon={Save}
+            type="submit"
+            fill="solid"
+            disabled={!dirty()}
+            pending={pending()}
+          >
+            {strings.save}
+          </ProductButton>
+          <Show when={props.actions !== 'when-dirty'}>{undo()}</Show>
+        </div>
+      </Show>
     </form>
   )
 }

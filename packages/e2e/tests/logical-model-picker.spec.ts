@@ -21,12 +21,19 @@ const mountEntries = {
 } as const
 
 async function installRoutes(page: Page): Promise<void> {
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/api/assets/catalog?*', (route) => route.fulfill({ status: 503, body: 'Catalog offline' }))
   await page.route('**/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'test', schemaWire: 1 },
+    dinkster: { version: 'test', schemaWire: 2 },
     nodes: {},
+  } }))
+  const imports = { id: 'imports', path: '/imports', mode: 'readwrite', state: 'ready', kind: 'media/image' }
+  await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
+    locations: ['left', 'right'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: [id] })),
+    settings: { version: 1, downloadLocation: null, locations: ['left', 'right'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'always-on' })) }, revision: '1', project: 'default',
+    changesAllowed: false, restartRequired: false, pendingRemovals: [],
   } }))
   await page.route('**/api/mounts**', async (route) => {
     const url = new URL(route.request().url())
@@ -34,7 +41,20 @@ async function installRoutes(page: Page): Promise<void> {
       await route.fulfill({ json: { mounts: [
         { id: 'left', mode: 'read', state: 'ready' },
         { id: 'right', mode: 'read', state: 'ready' },
+        imports,
       ] } })
+      return
+    }
+    if (url.pathname === '/api/mounts/locations' && !url.searchParams.has('digest')) {
+      await route.fulfill({ json: { mounts: [
+        { id: 'left', path: '/left', mode: 'read', state: 'ready' },
+        { id: 'right', path: '/right', mode: 'read', state: 'ready' },
+        imports,
+      ], activeMounts: [imports], importMount: 'imports' } })
+      return
+    }
+    if (url.pathname === '/api/mounts/imports/entries') {
+      await route.fulfill({ json: { entries: [] } })
       return
     }
     const match = url.pathname.match(/^\/api\/mounts\/(left|right)\/entries$/)
@@ -56,10 +76,9 @@ async function openWidget(page: Page, nodeId: string, inputId: string): Promise<
     return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + row.y + row.height / 2 }
   }, { nodeId, inputId })
   await page.mouse.click(point.x, point.y)
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
 
-test('uses one collection shell for grouped models and media', async ({ page }) => {
+test('groups model versions and stages exact assets before applying', async ({ page }) => {
   await installRoutes(page)
   await page.goto('/')
   await page.waitForFunction(() => window.__dinksterTest !== undefined)
@@ -74,12 +93,12 @@ test('uses one collection shell for grouped models and media', async ({ page }) 
     window.__dinksterTest!.app.registerSchemas([
       {
         type: 'ModelPickerProof', displayName: 'Model picker proof', category: 'test', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'model', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+        body: [{ kind: 'input', id: 'model', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', kind: 'model/checkpoint', options: { accept: ['application/x-safetensors'] }, default: null } }],
       },
       {
         type: 'MediaPickerProof', displayName: 'Media picker proof', category: 'test', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+        body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/png'] }, default: null } }],
       },
     ])
@@ -102,52 +121,58 @@ test('uses one collection shell for grouped models and media', async ({ page }) 
   })
 
   await openWidget(page, 'model', 'model')
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const modelEditor = page.getByTestId('asset-editor')
-  await expect(modelEditor.getByTestId('collection-panel')).toBeVisible()
-  await expect(modelEditor.getByRole('alert')).toContainText('Local assets: GET /api/assets/catalog failed: 503')
-  await expect(modelEditor.getByTestId('collection-items')).toHaveAttribute('data-mode', 'list')
-  await expect(modelEditor.getByTestId('collection-entry')).toHaveCount(3)
-  await expect(modelEditor.getByTestId('collection-group')).toHaveCount(1)
-  const search = modelEditor.getByTestId('collection-search')
+  await expect(modelEditor).toBeVisible()
+  const models = modelEditor.getByRole('list', { name: 'Models', exact: true })
+  await expect(models).toBeVisible()
+  const alpha = models.getByRole('button', { name: /^alpha\.safetensors\b/ })
+  const shared = models.getByRole('button', { name: /^shared\.safetensors\b/ })
+  await expect(alpha).toBeVisible()
+  await expect(shared).toContainText('2 versions')
+  await expect(shared).toHaveAttribute('aria-expanded', 'false')
+  const search = modelEditor.getByTestId('asset-models-search')
   await expect(search).toBeVisible()
-  await expect(search).toHaveAttribute('placeholder', 'Search models')
+  await expect(search).toHaveAttribute('placeholder', 'Search checkpoints')
   await search.fill('zeta')
-  await expect(modelEditor.getByTestId('collection-entry')).toHaveCount(1)
-  await expect(modelEditor.getByTestId('collection-group')).toHaveCount(0)
-  await expect(modelEditor.getByText('alpha.safetensors', { exact: true })).toBeVisible()
+  await expect(models.getByRole('button')).toHaveCount(1)
+  await expect(alpha).toBeVisible()
+  await expect(shared).toHaveCount(0)
   await search.fill('shared')
-  await expect(modelEditor.getByTestId('collection-group')).toHaveCount(1)
-  await expect(modelEditor.getByTestId('collection-entry')).toHaveCount(2)
+  await expect(alpha).toHaveCount(0)
+  await expect(shared).toContainText('2 versions')
   await search.fill('')
-  await expect(modelEditor.getByTestId('collection-entry')).toHaveCount(3)
-
-  const alpha = modelEditor.getByTestId('collection-entry').filter({ hasText: 'alpha.safetensors' })
-  const shared = modelEditor.getByTestId('collection-group').filter({ hasText: 'shared.safetensors' })
-  await expect(shared.getByTestId('collection-entry')).toHaveCount(2)
+  await expect(alpha).toBeVisible()
+  await shared.click()
+  await expect(shared).toHaveAttribute('aria-expanded', 'true')
+  const versions = models.getByRole('list', { name: 'shared.safetensors', exact: true })
+  await expect(versions.getByRole('button')).toHaveCount(2)
+  await expect(versions.getByRole('button', { name: /left.*200 B/ })).toBeVisible()
+  await expect(versions.getByRole('button', { name: /right.*300 B/ })).toBeVisible()
   await expect(shared.getByTestId('logical-model-conflict')).toHaveCount(0)
-  await expect(modelEditor.getByTestId('asset-upload-trigger')).toBeDisabled()
+  await expect(modelEditor.getByTestId('asset-upload-trigger')).toHaveCount(0)
   await expect(modelEditor).not.toContainText(/\bcompatible\b/i)
 
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   await alpha.click()
-  await expect(alpha).toHaveClass(/selected/)
-  await expect(alpha).toHaveAttribute('aria-selected', 'true')
+  await expect(alpha).toHaveAttribute('aria-pressed', 'true')
   const selection = modelEditor.getByTestId('asset-selection-summary')
   await expect(selection).toContainText('alpha.safetensors')
-  await selection.getByTestId('logical-model-variant-details').locator('summary').click()
-  const providers = selection.locator('.logical-model-providers')
-  await expect(providers).toHaveAttribute('aria-label', 'Providers')
+  await selection.getByTestId('asset-picked-model').getByText('Details', { exact: true }).click()
+  const providers = selection.getByText('model folder', { exact: true }).locator('..')
   await expect(providers).toContainText('left')
   await expect(providers).toContainText('right')
-  await page.screenshot({ path: test.info().outputPath('model-source-offline.png') })
+  await page.screenshot({ path: test.info().outputPath('model-selection-details.png') })
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.model!.values.model)).toBeNull()
 
-  await page.getByTestId('logical-model-refresh').click()
-  await expect(modelEditor.getByTestId('collection-entry')).toHaveCount(3)
-  await expect(modelEditor.getByTestId('collection-group')).toHaveCount(1)
+  await modelEditor.getByRole('button', { name: 'Options', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Refresh', exact: true }).click()
+  await expect(alpha).toBeVisible()
+  await expect(shared).toContainText('2 versions')
+  await expect(versions.getByRole('button')).toHaveCount(2)
 
-  await shared.getByTestId('collection-entry').nth(1).click()
+  await versions.getByRole('button', { name: /right.*300 B/ }).click()
   await page.getByTestId('asset-apply').click()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.model!.values.model)).toEqual({
     digest: C,
@@ -159,10 +184,12 @@ test('uses one collection shell for grouped models and media', async ({ page }) 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision + 1)
 
   await openWidget(page, 'media', 'image')
+  await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const mediaEditor = page.getByTestId('asset-editor')
+  await expect(mediaEditor).toBeVisible()
   await expect(mediaEditor.getByTestId('collection-panel')).toBeVisible()
+  await mediaEditor.getByTestId('asset-chooser-place').filter({ hasText: /^left$/ }).click()
   await expect(mediaEditor.getByTestId('collection-items')).toHaveAttribute('data-mode', 'grid')
   await expect(mediaEditor.getByTestId('asset-upload-trigger')).toBeEnabled()
-  await expect(mediaEditor.getByRole('status')).toContainText('Uploads up to 256 MiB per file')
   await expect(mediaEditor.getByRole('option', { name: /photo\.png/ })).toBeVisible()
 })

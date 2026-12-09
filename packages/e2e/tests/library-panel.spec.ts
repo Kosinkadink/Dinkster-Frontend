@@ -1,11 +1,11 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { expect, nativeTest as test, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test, type Locator, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_LIBRARY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
 
-type TemplateMode = 'ready' | 'loading' | 'empty' | 'error'
+type ListMode = 'ready' | 'loading' | 'empty' | 'error'
 
 const packs = Object.fromEntries(Array.from({ length: 32 }, (_, index) => {
   const suffix = String(index + 1).padStart(2, '0')
@@ -25,31 +25,25 @@ const nodes = Object.fromEntries(Object.keys(packs).map((pack, index) => [`fixtu
   displayName: `Fixture Node ${index + 1}`,
   pack,
   signature: `fixture-${index}`,
-  interface: [],
+  body: [],
 }]))
 
-const templates = Array.from({ length: 32 }, (_, index) => {
-  const suffix = String(index + 1).padStart(2, '0')
-  return {
-    pack: index === 15 ? Object.keys(packs)[15] : `pack-${suffix}`,
-    id: index === 15 ? `template/${'long-identity-'.repeat(5)}tail` : `template-${suffix}`,
-    name: index === 15 ? `Fixture Template ${suffix} with a deliberately long title for containment proof` : `Fixture Template ${suffix}`,
-    description: index === 15 ? 'Long metadata remains readable and selectable without overlapping the action or source controls.' : `Template fixture ${suffix}`,
-    tags: ['fixture', index % 2 === 0 ? 'image' : 'audio'],
-    assets: ['model'],
-    digest: `blake3:${(index + 80).toString(16).padStart(64, '0')}`,
-  }
-})
-
 async function installFixture(page: Page): Promise<{
-  setTemplateMode(mode: TemplateMode): void
-  releaseTemplates(): void
-  templateRequestCount(): number
+  setListMode(mode: ListMode): void
+  releaseList(): void
+  reading(): boolean
 }> {
-  let templateMode: TemplateMode = 'ready'
-  let templateRequests = 0
+  let listMode: ListMode = 'ready'
   let release: (() => void) | undefined
 
+  await page.routeWebSocket('**/api/events*', () => {})
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+  await page.route('/api/assets/guess', (route) => {
+    const request = route.request().postDataJSON() as { names: string[] }
+    return route.fulfill({ json: {
+      matches: request.names.map((query) => ({ query, candidates: [] })),
+    } })
+  })
   await page.route('/api/settings', (route) => route.fulfill({ json: {
     features: { templates: { enabled: true } },
     categories: { granted: [], available: [] },
@@ -61,52 +55,39 @@ async function installFixture(page: Page): Promise<{
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'library-panel-proof', schemaWire: 1 },
+    dinkster: { version: 'library-panel-proof', schemaWire: 2 },
     packs,
     nodes,
   } }))
-  await page.route('/api/library*', (route) => route.fulfill({ json: { records: [
-    {
-      id: `workflow/${'long-identity-'.repeat(4)}tail`,
-      scope: 'local',
-      name: 'Saved workflow with exact provenance',
-      digest: `blake3:${'d'.repeat(64)}`,
-      mediaType: 'application/vnd.dinkster.workflow+json',
-      labels: ['workflow', 'fixture'],
-      created: 1_755_345_600,
-      modified: 1_755_349_200,
-      revision: 7,
-      folder: 'proof/long/folder',
-    },
-  ] } }))
-  await page.route('/api/templates*', async (route) => {
-    templateRequests += 1
-    if (templateMode === 'loading') {
+  const workflow = {
+    id: `workflow/${'long-identity-'.repeat(4)}tail`,
+    scope: 'local',
+    name: 'Saved workflow with exact provenance',
+    digest: `blake3:${'d'.repeat(64)}`,
+    mediaType: 'application/vnd.dinkster.workflow+json',
+    labels: ['workflow', 'fixture'],
+    created: 1_755_345_600,
+    modified: 1_755_349_200,
+    revision: 7,
+    folder: 'proof/long/folder',
+  }
+  await page.route('/api/library*', async (route) => {
+    if (listMode === 'loading') {
       await new Promise<void>((resolve) => { release = resolve })
     }
-    if (templateMode === 'error') {
-      await route.fulfill({ status: 503, body: 'fixture template catalog unavailable' })
+    if (listMode === 'error') {
+      await route.fulfill({ status: 503, body: 'fixture library unavailable' })
       return
     }
-    const url = new URL(route.request().url())
-    const query = (url.searchParams.get('q') ?? '').toLocaleLowerCase()
-    const pack = url.searchParams.get('pack')
-    const filtered = templateMode === 'empty'
-      ? []
-      : templates.filter((template) =>
-          (pack === null || template.pack === pack) && JSON.stringify(template).toLocaleLowerCase().includes(query),
-        )
-    const secondPage = url.searchParams.get('cursor') === 'template-page-2'
-    await route.fulfill({ json: {
-      templates: secondPage ? filtered.slice(24) : filtered.slice(0, 24),
-      ...(!secondPage && filtered.length > 24 ? { cursor: 'template-page-2' } : {}),
-    } })
+    const query = (new URL(route.request().url()).searchParams.get('q') ?? '').toLocaleLowerCase()
+    const records = listMode === 'empty' || !JSON.stringify(workflow).toLocaleLowerCase().includes(query) ? [] : [workflow]
+    await route.fulfill({ json: { records } })
   })
 
   return {
-    setTemplateMode(mode) { templateMode = mode },
-    releaseTemplates() { release?.(); release = undefined },
-    templateRequestCount() { return templateRequests },
+    reading() { return release !== undefined },
+    setListMode(mode) { listMode = mode },
+    releaseList() { release?.(); release = undefined },
   }
 }
 
@@ -121,11 +102,30 @@ async function capture(page: Page, name: string): Promise<void> {
 }
 
 async function selectSource(page: Page, id: string): Promise<void> {
-  await page.locator(`[data-testid="collection-source"][data-source="${id}"]`).click()
+  await chooseLibrarySource(page, id)
 }
 
-test('Library direct content preserves provenance, states, overflow, and responsive access', async ({ page }) => {
+/** Scrolls to the end of the list until it holds `count` rows. */
+async function scrollToEnd(library: Locator, count: number): Promise<void> {
+  await expect.poll(async () => {
+    await library.getByTestId('collection-items').evaluate((element) => { element.scrollTop = element.scrollHeight })
+    return library.getByTestId('collection-entry').count()
+  }).toBe(count)
+}
+
+async function copyDetails(page: Page, expected: Record<string, unknown>): Promise<void> {
+  await page.evaluate(() => navigator.clipboard.writeText(''))
+  await page.getByTestId('library-detail-rail').getByRole('button', { name: 'Item actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect.poll(async () => {
+    const text = await page.evaluate(() => navigator.clipboard.readText())
+    return text === '' ? null : JSON.parse(text)
+  }).toMatchObject(expected)
+}
+
+test('Library content keeps diagnostics copyable, states, overflow, and responsive access', async ({ page }) => {
   const fixture = await installFixture(page)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
@@ -135,9 +135,12 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await page.getByTestId('dock-resize').focus()
   await page.keyboard.press('End')
   await expect(library.locator('.library-backend-context')).toContainText(/Dinkster - (connected|reconnecting)/)
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-  await library.getByTestId('collection-more').click()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(32)
+  await selectSource(page, 'packs')
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
+  await scrollToEnd(library, 32)
+  const lastPack = library.getByRole('option', { name: 'Fixture Pack 32', exact: true })
+  await lastPack.scrollIntoViewIfNeeded()
+  await expect(lastPack).toBeInViewport()
 
   const pack = library.getByRole('option', { name: /deliberately long identity/ })
   await pack.scrollIntoViewIfNeeded()
@@ -145,120 +148,113 @@ test('Library direct content preserves provenance, states, overflow, and respons
   await pack.focus()
   await expect(pack).toHaveAttribute('aria-selected', 'true')
   await pack.evaluate((element) => element.scrollIntoView({ block: 'start' }))
-  await expect(library.getByTestId('library-detail-rail')).toContainText('registry:fixture')
-  await expect(library.getByTestId('library-detail-rail')).toContainText(/long-identity-.*tail/)
-  const panelScroll = page.getByTestId('dock-zone-left').locator('.product-tabpanel:not([hidden])')
-  expect(await panelScroll.evaluate((element) => element.scrollTop > 0)).toBe(true)
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('registry:fixture')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText(/long-identity-.*tail/)
+  await copyDetails(page, {
+    packId: Object.keys(packs)[15],
+    source: 'registry:fixture',
+    version: '1.15.0',
+    artifactDigest: `blake3:${'10'.padStart(64, '0')}`,
+  })
+  await expect(pack).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await library.getByTestId('collection-search').focus()
   await capture(page, 'after-library-packs-selected-overflow-1600x950')
 
   await page.setViewportSize({ width: 1366, height: 768 })
-  fixture.setTemplateMode('loading')
-  await selectSource(page, 'templates')
-  await expect(library.getByTestId('library-source-transition')).toContainText('Loading templates')
+  fixture.setListMode('loading')
+  await selectSource(page, 'workflows')
+  await expect.poll(() => fixture.reading()).toBe(true)
+  await expect(library.getByRole('option', { name: /Saved workflow with exact provenance/ })).toBeVisible()
+  await expect(library.locator('[data-collection-state="loading"]')).toHaveCount(0)
   await expect(library.getByRole('option', { name: /Fixture Pack 01/ })).toBeHidden()
   const transitionSearch = library.getByTestId('collection-search')
-  await expect(transitionSearch).toHaveAttribute('aria-label', 'Search templates')
+  await expect(transitionSearch).toHaveAttribute('aria-label', 'Search workflows')
   const transitionDescriptionId = await transitionSearch.getAttribute('aria-describedby')
   const transitionResultsId = await transitionSearch.getAttribute('aria-controls')
   expect(transitionDescriptionId).not.toBeNull()
   expect(transitionResultsId).not.toBeNull()
-  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).toContainText('Loading templates')
-  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).not.toContainText('entry in Templates')
-  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('aria-label', 'Templates results')
-  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('aria-busy', 'true')
+  await expect(library.locator(`[id="${transitionDescriptionId}"]`)).toContainText('entry in Workflows')
+  await expect(library.locator(`[id="${transitionResultsId}"]`)).toHaveAttribute('role', 'listbox')
+  await expect(transitionSearch).toHaveAttribute('aria-busy', 'true')
   await expect(library.locator(`[id="${transitionResultsId}"]`)).not.toContainText('Fixture Pack 01')
-  await expect(library.getByTestId('collection-items')).toHaveAttribute('aria-hidden', 'true')
   await capture(page, 'after-library-source-transition-1366x768')
-  fixture.setTemplateMode('ready')
-  fixture.releaseTemplates()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-  await expect(transitionSearch).not.toHaveAttribute('aria-describedby', transitionDescriptionId!)
-  await expect(transitionSearch).not.toHaveAttribute('aria-controls', transitionResultsId!)
+  fixture.setListMode('ready')
+  fixture.releaseList()
+  await expect(transitionSearch).toHaveAttribute('aria-describedby', transitionDescriptionId!)
+  await expect(transitionSearch).toHaveAttribute('aria-controls', transitionResultsId!)
   await expect(library.getByTestId('collection-items')).not.toHaveAttribute('aria-hidden', 'true')
-  await library.getByTestId('collection-more').click()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(32)
-  const template = library.getByRole('option', { name: /deliberately long title/ })
-  await template.scrollIntoViewIfNeeded()
-  await template.click()
-  await template.focus()
-  await template.evaluate((element) => element.scrollIntoView({ block: 'start' }))
-  await expect(library.getByTestId('library-detail-action')).toHaveText('Open template')
-  await expect(library.getByTestId('library-detail-rail')).toContainText(`blake3:${(95).toString(16).padStart(64, '0')}`)
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await library.getByTestId('collection-search').focus()
-  await capture(page, 'after-library-templates-selected-1366x768')
-  await panelScroll.evaluate((element) => { element.scrollTop = element.scrollHeight })
-  await expect(library.getByTestId('library-detail-action')).toBeInViewport()
-  await library.getByTestId('library-detail-action').focus()
-  await capture(page, 'after-library-templates-detail-tail-1366x768')
 
-  await selectSource(page, 'workflows')
   const workflow = library.getByRole('option', { name: /Saved workflow with exact provenance/ })
   await expect(workflow).toBeVisible()
   await workflow.focus()
   await workflow.press('Home')
   await expect(workflow).toHaveAttribute('aria-selected', 'true')
-  await expect(library.getByTestId('library-detail-rail')).toContainText('application/vnd.dinkster.workflow+json')
-  await expect(library.getByTestId('library-detail-rail')).toContainText('rev 7')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('application/vnd.dinkster.workflow+json')
+  await expect(library.getByTestId('library-detail-rail')).not.toContainText('rev 7')
+  await copyDetails(page, {
+    id: `workflow/${'long-identity-'.repeat(4)}tail`,
+    digest: `blake3:${'d'.repeat(64)}`,
+    mediaType: 'application/vnd.dinkster.workflow+json',
+    revision: 7,
+  })
   await capture(page, 'after-library-workflow-provenance-1366x768')
 
-  await selectSource(page, 'templates')
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-
   const search = library.getByTestId('collection-search')
-  await search.fill('definitely-no-template')
-  await expect(library.locator('[data-collection-state="no-match"]')).toContainText('No matching templates')
+  await search.fill('definitely-no-workflow')
+  await expect(library.locator('[data-collection-state="no-match"]')).toContainText('No matching workflows')
   await search.focus()
   await capture(page, 'after-library-no-match-1366x768')
 
-  fixture.setTemplateMode('loading')
+  fixture.setListMode('loading')
   await search.fill('')
-  await expect(library.locator('[data-collection-state="loading"]')).toContainText('Loading templates')
+  await expect.poll(() => fixture.reading()).toBe(true)
+  await expect(workflow).toBeVisible()
+  await expect(library.locator('[data-collection-state="loading"]')).toHaveCount(0)
   await capture(page, 'after-library-loading-1366x768')
-  fixture.setTemplateMode('ready')
-  fixture.releaseTemplates()
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
+  fixture.setListMode('ready')
+  fixture.releaseList()
+  await expect(workflow).toBeVisible()
 
-  fixture.setTemplateMode('error')
+  fixture.setListMode('error')
   await selectSource(page, 'packs')
-  await selectSource(page, 'templates')
-  await expect(library.locator('[data-collection-state="error"]')).toContainText('GET /api/templates failed: 503')
+  await selectSource(page, 'workflows')
+  await expect(library.locator('[data-collection-state="error"]')).toContainText('Could not load workflows')
+  await expect(library.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
   await capture(page, 'after-library-error-1366x768')
 
-  fixture.setTemplateMode('empty')
-  await selectSource(page, 'packs')
-  await selectSource(page, 'templates')
-  await expect(library.locator('[data-collection-state="empty"]')).toContainText('No templates available')
+  fixture.setListMode('empty')
+  await library.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(library.locator('[data-collection-state="empty"]')).toContainText('No saved workflows')
   await capture(page, 'after-library-empty-1366x768')
-  fixture.setTemplateMode('ready')
+  fixture.setListMode('ready')
 
-  await selectSource(page, 'packs')
-  await selectSource(page, 'templates')
-  await expect(library.getByTestId('collection-entry')).toHaveCount(24)
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { connection: { disconnect(): void } }
-    app.connection.disconnect()
-  })
-  await expect(library.locator('.library-backend-context')).toContainText('disconnected')
-  await expect(library).toHaveAttribute('data-source', 'packs')
-  await expect(library.locator('[data-testid="collection-source"][data-source="templates"]')).toHaveCount(0)
-  await expect(library.locator('[data-testid="collection-source"][data-source="packs"]')).toHaveAttribute('aria-pressed', 'true')
   await page.setViewportSize({ width: 390, height: 844 })
-  const compactSource = library.getByTestId('library-source-select')
-  await expect(compactSource).toBeVisible()
-  await expect(library.locator('.library-source-tabs')).toBeHidden()
-  await compactSource.dispatchEvent('pointerdown', { pointerType: 'touch' })
-  await expect(library.locator('.library-backend-context')).toContainText('Dinkster - disconnected')
+  const sourceTabs = library.getByTestId('library-source-tabs')
+  await selectSource(page, 'packs')
+  await expect.poll(() => library.getByTestId('collection-entry').count()).toBeGreaterThanOrEqual(24)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
-  await capture(page, 'after-library-disconnected-narrow-390x844')
+  await capture(page, 'after-library-connected-narrow-390x844')
 
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.getByTestId('dock-resize').focus()
   await page.keyboard.press('Home')
   await page.evaluate(() => { document.documentElement.style.zoom = '2' })
-  await expect(compactSource).toBeVisible()
+  await expect(sourceTabs).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   await capture(page, 'after-library-zoom-200-1366x768')
+
+  await page.evaluate(() => { document.documentElement.style.zoom = '' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app as unknown as { connection: { disconnect(): void } }
+    app.connection.disconnect()
+  })
+  const libraryPanel = page.getByRole('tabpanel', { name: 'Library', exact: true })
+  await expect(libraryPanel.getByRole('status')).toContainText('Engine not connected')
+  await expect(libraryPanel.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  await expect(library).toBeHidden()
+  await expect(page.getByRole('contentinfo', { name: 'Application status' }).getByRole('button', { name: 'Local: disconnected', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
+  await capture(page, 'after-library-disconnected-narrow-390x844')
 })

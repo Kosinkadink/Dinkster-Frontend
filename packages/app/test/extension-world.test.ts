@@ -86,6 +86,39 @@ async function openNativeFixture(app: AppState): Promise<Tab> {
 
 describe('connection extension worlds', () => {
 
+  it('starts a pack enabled after loading with its saved switch off and retains feature preferences', async () => {
+    const { target, projected } = setup()
+    const world = new ExtensionWorld(asConnectionId('a'), digest, {
+      ...target,
+      initialGates: { packs: { demo: false }, categories: {}, contributions: { 'demo.other': false } },
+    })
+    const snapshot = snapshotFor('setting', 'app-workflow')
+    const entry = snapshot.extensions[0]!.frontend![0]!
+    const extended = { ...snapshot, extensions: [{ ...snapshot.extensions[0]!, frontend: [entry, { ...entry,
+      id: 'demo.other-entry', moduleUrl: `${entry.moduleUrl}.other`,
+      contributions: [{ id: 'demo.other', kind: 'setting' as const }],
+    }] }] }
+    const load = async () => ({ frontendExtension: { activate(context: FrontendActivationContext) {
+      for (const { id } of context.contributions) context.setting(id, {
+        id, name: id, type: 'boolean', defaultValue: true,
+      })
+    } } })
+    world.select(true)
+    await world.activate(extended, '', [], load)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.contribution']))
+    world.host.setContributionEnabled('demo.contribution', false)
+    world.host.setContributionEnabled('demo.other', true)
+    await vi.waitFor(() => expect([...projected]).toEqual(['demo.other']))
+    world.host.setPackEnabled('demo', false)
+    expect([...projected]).toEqual([])
+    world.host.setPackEnabled('demo', true)
+    expect([...projected]).toEqual(['demo.other'])
+    world.dispose()
+    expect([...projected]).toEqual([])
+  })
+
   it('projects node decorations only from the selected extension world', async () => {
     const { target, nodeDecorations } = setup()
     const world = new ExtensionWorld(asConnectionId('a'), digest, target)
@@ -172,7 +205,7 @@ describe('connection extension worlds', () => {
       id: 'demo.contribution', title: 'Callout', defaultValues: { text: '' },
       schema: {
         type: 'demo.contribution', virtual: true, displayName: 'Callout', category: 'Notes', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: true, widget: { widgetType: 'STRING', options: {} } }],
+        body: [{ kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: true, widget: { widgetType: 'STRING', options: {} } }],
       },
       render: (node) => ({ text: String(node.values['text'] ?? ''), format: 'plain' }),
     }
@@ -648,11 +681,11 @@ describe('submission-owned extension world lifetime', () => {
     if (action === 'cancel') app.assetConsent.set(undefined)
     else if (action === 'close tab') app.closeTab(tab.id)
     else if (action === 'replace tab') await app.openDocument(tab.store.doc, 'Replacement')
-    else if (action === 'deny') await request.retry([])
+    else if (action === 'deny') await request.retry!([])
     else app.dispose()
     expect(app.assetConsent.get()).toBeUndefined()
     expect(disposed).toHaveBeenCalledOnce()
-    await request.retry([])
+    await request.retry!([])
     expect(retry).toHaveBeenCalledTimes(action === 'deny' ? 1 : 0)
   })
 

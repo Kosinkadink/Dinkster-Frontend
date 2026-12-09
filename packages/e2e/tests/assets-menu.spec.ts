@@ -6,6 +6,45 @@ const digest = (character: string): string => `blake3:${character.repeat(64)}`
 const ZETA_DIGEST = `blake3:${'0123456789abcdef'.repeat(4)}`
 const AMBER_DIGEST = digest('b')
 
+test('every folder remains reachable after leaving Models with cached listings', async ({ page }) => {
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'assets', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.protocol)).toBe('dinkster')
+  await page.evaluate(() => {
+    const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
+    const mounts = [{ id: 'output', mode: 'readwrite', state: 'ready' },
+      { id: 'checkpoint', mode: 'read', state: 'ready', kind: 'model/checkpoint' }]
+    Object.assign(connection, {
+      listMounts: async () => mounts,
+      fetchMountSettings: async () => ({ mounts, outputMount: 'output', mountChangesAllowed: false }),
+      fetchModelSettings: async () => ({ locations: [{ id: 'models', path: '/test-models', mode: 'read',
+        visibility: 'always-on', enabled: true, active: true, mounts: ['checkpoint'] }],
+        settings: { version: 1, downloadLocation: null, locations: [] }, revision: '1',
+        project: 'default', changesAllowed: false, restartRequired: false, pendingRemovals: [] }),
+      listMountEntries: async (mount: string | undefined, request?: { mountIds?: readonly string[] }) =>
+        mount === 'checkpoint' || request?.mountIds?.includes('checkpoint') ? { entries: [{
+          name: 'base.safetensors', virtualPath: 'mounts/checkpoint/base.safetensors', size: 7,
+          digest: `blake3:${'1'.repeat(64)}`, mediaType: 'application/octet-stream', kind: 'model/checkpoint',
+        }] } : { entries: [], folders: Array.from({ length: 240 }, (_, index) => `Folder ${String(index).padStart(3, '0')}`) },
+    })
+  })
+  await page.getByTestId('assets-toggle').click()
+  const panel = page.getByTestId('assets-overlay')
+  await panel.getByRole('radio', { name: 'Text', exact: true }).click()
+  await expect(panel.getByRole('list', { name: 'Folders' })).toBeVisible()
+  await panel.getByRole('radio', { name: 'Models', exact: true }).click()
+  await expect(panel.getByText('base.safetensors', { exact: true })).toBeVisible()
+  await panel.getByRole('radio', { name: 'Text', exact: true }).click()
+  const folders = panel.getByRole('list', { name: 'Folders' })
+  await expect(folders).toBeVisible()
+  await folders.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await expect(folders.getByRole('button', { name: 'Folder 239', exact: true })).toBeVisible()
+})
+
 test('recorded local assets keep exact identity and provenance without reading missing bytes', async ({ page }, testInfo) => {
   const held = { digest: digest('1'), name: 'uploaded.png', size: 17, mediaType: 'image/png', virtualPath: 'mounts/imports/uploaded.png' }
   const missing = { ...held, digest: digest('2'), name: 'missing.png' }
@@ -18,7 +57,7 @@ test('recorded local assets keep exact identity and provenance without reading m
   })
   await page.route('/supervisor/status', (route) => void route.fulfill({ status: 502 }))
   await page.route('/api/nodes*', (route) => void route.fulfill({ json: { schemaVersion: 1, epoch: 1,
-    dinkster: { version: 'local-assets-test', schemaWire: 1 }, nodes: {},
+    dinkster: { version: 'local-assets-test', schemaWire: 2 }, nodes: {},
   } }))
   await page.route('**/api/mounts', (route) => void route.fulfill({ status: 503, body: 'Mount discovery offline' }))
   await page.route('**/api/assets/catalog?*', (route) => {
@@ -92,7 +131,7 @@ test('global Assets browse surface is aggregated, honest, persistent, and read-o
   await page.route('/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'assets-menu-e2e', schemaWire: 1 },
+    dinkster: { version: 'assets-menu-e2e', schemaWire: 2 },
     nodes: {},
   } }))
   await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [
@@ -205,7 +244,7 @@ test('mount scan progress stays visible while the scan is active', async ({ page
   await page.route('/api/nodes*', (route) => void route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
-    dinkster: { version: 'mount-scan-progress-e2e', schemaWire: 1 },
+    dinkster: { version: 'mount-scan-progress-e2e', schemaWire: 2 },
     nodes: {},
   } }))
   await page.route('**/api/mounts', (route) => void route.fulfill({ json: { mounts: [{

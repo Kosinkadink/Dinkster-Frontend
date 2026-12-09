@@ -1,6 +1,6 @@
 import type { Json } from '../format/document.js'
 import { diag } from '../diagnostics.js'
-import { isValidActorId } from '../ids.js'
+import { isValidActorId, uuidv4 } from '../ids.js'
 import { createSignal, type ReadonlySignal, type Signal } from '../reactive/signal.js'
 import {
   COLLAB_PROTOCOL_VERSION,
@@ -81,11 +81,6 @@ interface PendingEntry {
   readonly attempts: Attempt[]
   record?: HistoryRecord
 }
-
-const defaultActorId = (): string =>
-  typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `a${Date.now().toString(36)}${Math.floor(Math.random() * 0xffffffff).toString(36)}`
 
 function loadedDocument(value: unknown, context: string): ImageDocument {
   const loaded = loadImageDocument(value)
@@ -177,7 +172,7 @@ export class SharedImageDocumentSession implements ImageDocumentSession {
       throw new Error('ImageDocument remote admission requires connectSharedImageDocumentSession')
     }
     this.connection = connection
-    this.actorId = options?.actorId ?? defaultActorId()
+    this.actorId = options?.actorId ?? uuidv4()
     if (!isValidActorId(this.actorId)) throw new Error('invalid ImageDocument collaboration actor id')
     if (!isValidCollabRevision(snapshotRevision)) throw new Error('invalid ImageDocument snapshot revision')
     this.clock = options?.clock ?? Date.now

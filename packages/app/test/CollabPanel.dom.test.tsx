@@ -2,20 +2,25 @@
 
 import {
   createSignal as createCoreSignal,
+  emptyBoard,
   type CollabConnection,
   type CollabConnectionEvent,
   type CollabSessionDescriptor,
   type SharedSessionStatus,
 } from '@dinkster/core'
 import { render } from 'solid-js/web'
+import { createSignal, Show } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AppState, type CollabTabState, type Tab } from '../src/app-state.js'
 import type { CollabTransport } from '../src/collab.js'
 import { CollabPanel } from '../src/CollabPanel.js'
 import { SettingsRegistry } from '../src/settings.js'
+import { RequestFailure } from '@dinkster/client'
 
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 const nextTask = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)); await flush() }
+const confirmationButton = (root: HTMLElement, label: string): HTMLButtonElement =>
+  [...root.querySelectorAll<HTMLButtonElement>('[data-testid="collab-end-confirm"] button')].find((button) => button.textContent === label)!
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -50,7 +55,7 @@ function membership(
     descriptor: session,
     baseUrl: 'http://backend.test/a/long/collaboration/path',
     session: { status, doc: { lineage: session.documentId } },
-    presence: { remotes },
+    presence: { remotes, selfIdentity: createCoreSignal(undefined) },
   } as unknown as CollabTabState
 }
 
@@ -59,6 +64,7 @@ function mount(options: {
   readonly sessions?: readonly CollabSessionDescriptor[]
   readonly current?: CollabTabState
   readonly list?: () => Promise<readonly CollabSessionDescriptor[]>
+  readonly boardList?: () => Promise<readonly CollabSessionDescriptor[]>
   readonly join?: (sessionId: string) => Promise<string | undefined>
   readonly end?: (tabId: string) => Promise<string | undefined>
   readonly tab?: 'none'
@@ -72,7 +78,10 @@ function mount(options: {
   const collabTabs = createCoreSignal<ReadonlyMap<string, CollabTabState>>(
     options.current === undefined ? new Map() : new Map([[tab.id, options.current]]),
   )
-  const list = vi.fn(options.list ?? (async () => options.sessions ?? []))
+  const workflowList = options.list ?? (async () => options.sessions ?? [])
+  const list = vi.fn((source?: 'workflow' | 'board'): Promise<readonly CollabSessionDescriptor[]> => options.boardList
+    ? AppState.prototype.listCollabSessions.call(app, source)
+    : workflowList())
   const join = vi.fn(options.join ?? (async () => undefined))
   const leave = vi.fn((tabId: string) => {
     const next = new Map(collabTabs.get())
@@ -86,12 +95,18 @@ function mount(options: {
   const requestClose = vi.fn()
   const settings = new SettingsRegistry(undefined)
   settings.register({ id: 'canvas.grid.visible', name: 'Show canvas grid', type: 'boolean', defaultValue: true })
+  settings.register({ id: 'features.board.enabled', name: 'Enable Boards', type: 'boolean', defaultValue: options.boardList !== undefined })
+  const backend = { baseUrl: 'http://collab.test', connection: { principalGeneration: createCoreSignal(0) } }
   const app = {
     tabs,
     activeTabId,
     collabTabs,
+    boards: { entries: createCoreSignal([]), discover: options.boardList },
+    collabTransport: { list: workflowList },
+    backends: createCoreSignal([]),
+    backendsTick: createCoreSignal(0),
     collabActorId: 'local-actor-with-a-deliberately-long-identity',
-    collabBackend: () => options.backend === false ? undefined : {},
+    collabBackend: () => options.backend === false ? undefined : backend,
     listCollabSessions: list,
     joinCollabSession: join,
     leaveCollabSession: leave,
@@ -100,8 +115,9 @@ function mount(options: {
   } as unknown as AppState
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <CollabPanel app={app} requestClose={requestClose} />, root)
-  return { root, app, tabs, activeTabId, collabTabs, list, join, leave, end, requestClose, unmount }
+  const [open, setOpen] = createSignal(true)
+  const unmount = render(() => <Show when={open()}><CollabPanel app={app} requestClose={requestClose} /></Show>, root)
+  return { root, app, tabs, activeTabId, collabTabs, list, join, leave, end, requestClose, unmount, setOpen, backend }
 }
 
 const productionApps: AppState[] = []
@@ -118,7 +134,8 @@ function mountProductionRace() {
   let snapshotCount = 0
   let currentDescriptor: CollabSessionDescriptor | undefined
   let rejectEnd!: (reason: Error) => void
-  const pendingEnd = new Promise<void>((_resolve, reject) => { rejectEnd = reject })
+  let resolveEnd!: () => void
+  const pendingEnd = new Promise<void>((resolve, reject) => { resolveEnd = resolve; rejectEnd = reject })
   const connections: Array<{
     closed: boolean
     listeners: Set<(event: CollabConnectionEvent) => void>
@@ -157,6 +174,8 @@ function mountProductionRace() {
       snapshot = structuredClone(args.snapshot)
       currentDescriptor = {
         ...descriptor('production-watcher-session', args.documentId),
+        scope: args.scope,
+        ...(args.documentKind === undefined ? {} : { documentKind: args.documentKind }),
         revision: 0,
         snapshotRevision: 0,
       }
@@ -180,6 +199,7 @@ function mountProductionRace() {
     unmount,
     requestClose,
     rejectEnd,
+    resolveEnd,
     connectionCount: () => connections.length,
     snapshotCount: () => snapshotCount,
     connectionClosed: (index: number) => connections[index]?.closed,
@@ -193,6 +213,7 @@ function mountProductionRace() {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   for (const app of productionApps.splice(0)) app.dispose()
   document.body.replaceChildren()
   vi.restoreAllMocks()
@@ -200,18 +221,156 @@ afterEach(() => {
 })
 
 describe('CollabPanel', () => {
-  it('distinguishes initial loading, no backend, empty, and list failure', async () => {
+  it('discards the old backend discovery after retargeting and joins only the new backend Board', async () => {
+    localStorage.clear()
+    sessionStorage.clear()
+    const oldList = deferred<void>()
+    const boardA = emptyBoard()
+    const boardB = emptyBoard()
+    let scope = ''
+    const sessionFor = (baseUrl: string): CollabSessionDescriptor => ({
+      ...descriptor(baseUrl === 'http://discovery-a' ? 'board-a' : 'board-b',
+        baseUrl === 'http://discovery-a' ? boardA.lineage : boardB.lineage),
+      documentKind: 'board', scope, revision: 0, snapshotRevision: 0,
+    })
+    const transport: CollabTransport = {
+      list: async (baseUrl, requestedScope) => {
+        if (baseUrl === 'http://discovery-a') await oldList.promise
+        return requestedScope === scope ? [sessionFor(baseUrl)] : []
+      },
+      get: async (baseUrl, sessionId) => baseUrl === 'http://discovery-b' && sessionId === 'board-b'
+        ? sessionFor(baseUrl) : undefined,
+      create: async () => { throw new Error('Unexpected publication') },
+      end: async () => {},
+      connect: () => ({
+        sessionId: 'board-b',
+        fetchSnapshot: async () => ({ revision: 0, document: boardB }),
+        fetchOps: async () => ({ kind: 'ops', ops: [] }),
+        putSnapshot: async () => ({ kind: 'ok' }),
+        postOp: async () => ({ kind: 'error', message: 'Unexpected edit' }),
+        sendPresence: () => {},
+        onEvent: (listener) => {
+          queueMicrotask(() => listener({ kind: 'connected', descriptor: sessionFor('http://discovery-b') }))
+          return () => {}
+        },
+        close: () => {},
+      }),
+    }
+    const app = new AppState({ collabTransport: transport })
+    productionApps.push(app)
+    scope = app.boards.scope
+    const a = app.addBackend('http://discovery-a', 'A', false, 'dinkster')!
+    const b = app.addBackend('http://discovery-b', 'B', false, 'dinkster')!
+    const workflow = app.activeTab()!
+    app.setTabTarget(workflow.id, a.id)
+    app.settings.set('features.board.enabled', true)
+    const root = document.createElement('div')
+    document.body.append(root)
+    const unmount = render(() => <CollabPanel app={app} requestClose={() => {}} />, root)
+    try {
+      await flush()
+      app.setTabTarget(workflow.id, b.id)
+      oldList.resolve()
+      await vi.waitFor(() => expect(root.querySelector('[data-session-id="board-b"]')).not.toBeNull())
+      expect(root.querySelector('[data-session-id="board-a"]')).toBeNull()
+      root.querySelector<HTMLButtonElement>('[data-session-id="board-b"] [data-testid="collab-join"]')!.click()
+      await vi.waitFor(() => expect(app.activeTabId.get()).toBe(`page:board:${boardB.lineage}`))
+      expect(app.boards.entries.get().map((entry) => entry.session.doc)).toEqual([boardB])
+    } finally { oldList.resolve(); unmount() }
+  })
+
+  it('discovers, joins, leaves and ends a session-backed Board', async () => {
+    const mounted = mountProductionRace()
+    const { app, root } = mounted
+    app.settings.set('features.board.enabled', true)
+    const local = app.boards.open(emptyBoard(), 'References', app.collabBackend()!.baseUrl)
+    local.session.dispatch({ command: 'board.item.add', params: { items: [{
+      id: 'note', kind: 'note', text: 'Keep this note', rect: { x: 25, y: 40, width: 180, height: 90 },
+    }] } })
+    const shared = await app.boards.share(local.id)
+    app.pages.open(`board:${local.id}`)
+    await nextTask()
+    expect(root.querySelector('#collab-current-heading')?.textContent).toBe('This Board')
+    expect(root.querySelector('[data-testid="collab-status"]')?.textContent).toContain('Live')
+    root.querySelector<HTMLButtonElement>('[data-testid="collab-leave"]')!.click()
+    await nextTask()
+    expect(app.boards.entries.get()[0]!.shared).toBeUndefined()
+    expect(app.boards.entries.get()[0]!.session.doc.items.note).toMatchObject({ text: 'Keep this note' })
+    expect(shared.shared!.session.status.get()).toBe('closed')
+    app.pages.close(`page:board:${local.id}`)
+    app.boards.close(local.id)
+    root.querySelector<HTMLButtonElement>('[data-testid="collab-refresh"]')!.click()
+    await nextTask()
+    expect(root.querySelector('[data-testid="collab-session"]')?.textContent).toContain('Board - ')
+    expect(root.querySelector('[data-testid="collab-session"] .product-list-row-primary')?.textContent).toBe('References')
+    root.querySelector<HTMLButtonElement>('[data-testid="collab-join"]')!.click()
+    await nextTask()
+    expect(app.activeTabId.get()).toBe(`page:board:${local.id}`)
+    expect(root.querySelector('.collab-session-identity h3')?.textContent).toBe('References')
+    expect(app.boards.entries.get()[0]!.session.doc.items.note).toMatchObject({ text: 'Keep this note' })
+    root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
+    expect(root.querySelector('[data-testid="collab-end-confirm"]')).not.toBeNull()
+    confirmationButton(root, 'End session for everyone').click()
+    mounted.resolveEnd()
+    await nextTask()
+    expect(app.boards.entries.get()[0]!.shared).toBeUndefined()
+    expect(app.boards.entries.get()[0]!.session.doc.items.note).toMatchObject({ text: 'Keep this note' })
+    mounted.unmount()
+  })
+
+  it('delays first loading, restores known sessions, keeps unchanged rows and isolates principal and failed reads', async () => {
+    vi.useFakeTimers()
     const loadingList = deferred<readonly CollabSessionDescriptor[]>()
-    const loading = mount({ list: () => loadingList.promise })
+    let next = loadingList
+    const loading = mount({ list: () => next.promise })
+    expect(loading.root.querySelector('[data-testid="collab-loading"]')).toBeNull()
+    await vi.advanceTimersByTimeAsync(200)
     expect(loading.root.querySelector('[data-testid="collab-loading"]')).not.toBeNull()
-    expect(loading.root.querySelector('[data-testid="collab-loading"]')?.getAttribute('role')).toBe('status')
+    expect(loading.root.querySelector('[data-testid="collab-loading"] [role="status"]')).not.toBeNull()
     expect(loading.root.querySelector('[data-testid="collab-loading"]')?.getAttribute('aria-live')).toBe('polite')
     expect(loading.root.querySelector('[data-testid="collab-refresh"]')?.getAttribute('aria-disabled')).toBe('true')
-    loadingList.resolve([])
-    await flush()
+    loadingList.resolve([descriptor()])
+    await vi.advanceTimersByTimeAsync(300)
+    const first = () => loading.root.querySelector('[data-session-id="session-one"]')
+    expect(first()).not.toBeNull()
+    loading.setOpen(false)
+    next = deferred()
+    loading.setOpen(true)
+    const retained = first()
+    expect(retained).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(700)
+    expect(first()).toBe(retained)
+    expect(loading.root.querySelector('[data-testid="collab-loading"]')).toBeNull()
+    next.resolve([descriptor('inserted'), descriptor()])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading.root.querySelectorAll('[data-testid="collab-session"]')).toHaveLength(2)
+    expect(first()).toBe(retained)
+    next = deferred()
+    loading.root.querySelector<HTMLButtonElement>('[data-testid="collab-refresh"]')!.click()
+    next.reject(new Error('/private/list-failure'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(first()).toBe(retained)
+    expect(loading.root.textContent).not.toContain('/private/list-failure')
+    loading.setOpen(false)
+    next = deferred()
+    loading.setOpen(true)
+    expect(first()).toBeNull()
+    next.resolve([descriptor()])
+    await vi.advanceTimersByTimeAsync(0)
+    next = deferred()
+    loading.backend.connection.principalGeneration.set(1)
+    expect(first()).toBeNull()
+    const retired = next
+    next = deferred()
+    loading.backend.connection.principalGeneration.set(2)
+    retired.resolve([descriptor('retired')])
+    next.resolve([])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(loading.root.querySelector('[data-session-id="retired"]')).toBeNull()
     expect(loading.root.querySelector('[data-testid="collab-empty"]')?.textContent).toContain('No shared sessions')
     loading.unmount()
     loading.root.remove()
+    vi.useRealTimers()
 
     const unavailable = mount({ backend: false })
     await flush()
@@ -222,11 +381,46 @@ describe('CollabPanel', () => {
     unavailable.unmount()
     unavailable.root.remove()
 
-    const failed = mount({ list: async () => { throw new Error('backend unavailable') } })
+    const failed = mount({ list: async () => { throw new RequestFailure('GET', '/api/sessions', 503, 'backend unavailable') } })
     await flush()
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('backend unavailable')
-    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.getAttribute('role')).toBe('alert')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"]')?.textContent).toContain('Could not load shared workflows')
+    expect(failed.root.querySelector('[data-testid="collab-list-error"] [role="alert"]')).not.toBeNull()
     expect(failed.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
+  })
+
+  it('publishes either answered session source before its sibling and retains it through failure and recovery', async () => {
+    for (const late of ['workflow', 'board'] as const) {
+      let answer = deferred<readonly CollabSessionDescriptor[]>()
+      const workflow = descriptor('workflow-session')
+      const board = { ...descriptor('board-session'), documentKind: 'board' as const, title: 'Shared Board' }
+      const mounted = mount({
+        list: () => late === 'workflow' ? answer.promise : Promise.resolve([workflow]),
+        boardList: () => late === 'board' ? answer.promise : Promise.resolve([board]),
+      })
+      await nextTask()
+      const readyId = late === 'workflow' ? board.sessionId : workflow.sessionId
+      const ready = mounted.root.querySelector(`[data-session-id="${readyId}"]`)
+      expect(ready).not.toBeNull()
+      expect(mounted.root.querySelectorAll('[data-testid="collab-session"]')).toHaveLength(1)
+      expect(mounted.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
+      answer.reject(new Error('private source error'))
+      await nextTask()
+      expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
+      expect(mounted.root.querySelector('[data-testid="collab-list-error"]')).not.toBeNull()
+      expect(mounted.root.textContent).not.toContain('private source error')
+      expect(mounted.root.querySelector('[data-testid="collab-empty"]')).toBeNull()
+      answer = deferred()
+      mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-list-error"] button')!.click()
+      await nextTask()
+      expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
+      answer.resolve([late === 'workflow' ? workflow : board])
+      await nextTask()
+      expect(mounted.root.querySelectorAll('[data-testid="collab-session"]')).toHaveLength(2)
+      expect(mounted.root.querySelector(`[data-session-id="${readyId}"]`)).toBe(ready)
+      expect(mounted.root.querySelector('[data-testid="collab-list-error"]')).toBeNull()
+      mounted.unmount()
+      mounted.root.remove()
+    }
   })
 
   it('presents authoritative statuses, long identities, and bounded participant overflow', async () => {
@@ -243,7 +437,7 @@ describe('CollabPanel', () => {
     expect(mounted.root.querySelector('[data-testid="collab-session"]')?.textContent).toContain(longSession.documentId)
     expect(mounted.root.querySelectorAll('[data-testid="collab-participant"]')).toHaveLength(12)
     const participants = mounted.root.querySelector<HTMLElement>('[data-testid="collab-participants"]')!
-    expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('remote')
+    expect(participants.querySelector('[data-actor-id^="remote-11-"]')?.textContent).toContain('Guest')
     expect(participants.tabIndex).toBe(0)
     expect(participants.getAttribute('aria-label')).toBe('Participants in this collaboration session')
 
@@ -422,7 +616,7 @@ describe('CollabPanel', () => {
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
     await flush()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end-confirm-button"]')!.click()
+    confirmationButton(mounted.root, 'End session for everyone').click()
     mounted.emitClosed()
     await nextTask()
 
@@ -433,11 +627,11 @@ describe('CollabPanel', () => {
       'The collaboration session closed. The workflow is available locally.',
     )
 
-    mounted.rejectEnd(new Error('network lost after remote close'))
+    mounted.rejectEnd(new RequestFailure('DELETE', '/api/sessions/test', undefined))
     await nextTask()
 
     expect(mounted.root.querySelector('[data-testid="collab-end-error"]')?.textContent).toContain(
-      'network lost after remote close',
+      'The engine did not answer.',
     )
     expect(mounted.root.querySelector('[data-testid="collab-unshared"]')).toBe(document.activeElement)
     expect(mounted.root.querySelector('[role="status"]')?.textContent).toContain(
@@ -457,7 +651,7 @@ describe('CollabPanel', () => {
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!.click()
     await flush()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end-confirm-button"]')!.click()
+    confirmationButton(mounted.root, 'End session for everyone').click()
     await flush()
     expect(mounted.root.querySelector('[role="status"]')?.textContent).toContain(
       'The collaboration session ended for everyone. The workflow is available locally.',
@@ -486,20 +680,20 @@ describe('CollabPanel', () => {
     end.focus()
     end.click()
     await flush()
-    const confirm = mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end-confirm-button"]')!
-    expect(document.activeElement).toBe(confirm)
+    const confirm = confirmationButton(mounted.root, 'End session for everyone')
+    expect(document.activeElement).toBe(confirmationButton(mounted.root, 'Cancel'))
     expect(mounted.end).not.toHaveBeenCalled()
 
     confirm.click()
-    expect(confirm.textContent).toContain('Ending session')
+    expect(confirm.textContent).toBe('End session for everyone')
     expect(confirm.getAttribute('aria-busy')).toBe('true')
     ending.resolve('session owner refused the request')
     await flush()
-    expect(mounted.root.querySelector('[data-testid="collab-end-error"]')?.textContent).toContain('session owner refused')
+    expect(mounted.root.querySelector('[data-testid="collab-end-confirm"] [role="alert"]')?.textContent).toContain('session owner refused')
     expect(mounted.root.querySelector('[data-testid="collab-end-confirm"]')).not.toBeNull()
-    expect(document.activeElement).toBe(confirm)
+    expect(document.activeElement).toBe(confirmationButton(mounted.root, 'Cancel'))
 
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end-cancel"]')!.click()
+    confirmationButton(mounted.root, 'Cancel').click()
     await flush()
     const restored = mounted.root.querySelector<HTMLButtonElement>('[data-testid="collab-end"]')!
     expect(document.activeElement).toBe(restored)

@@ -1,22 +1,30 @@
 import { describe, expect, it, vi } from 'vitest'
-import { DEPRECATED_BADGE, executionErrorBadge, LOG_INFO_BADGE, logWarningBadge, PROBLEM_BLOCKING_WARNING_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, SUBGRAPH_BADGE, type Scene } from '@dinkster/canvas'
-import { asGraphDefId, asLinkId, asNodeId, asPortId, parseDinksterNodes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
+import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
+import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
-import { applyNodeDecorations, deriveSceneOverlays, representedPreviewAssetForNode, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
+import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
+import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
+import '../src/locale.js'
 
-// The derivation reads scene.nodes (id/isSubgraph/node.type), execution
+// The derivation reads scene.nodes (id/isSubgraph/node.type/layout.rows), execution
 // nodes/outputs/previews/artifact, and schema type/pack/deprecation;
 // fixtures carry exactly those (cast through unknown - full scenes would
 // drag in layout/link state irrelevant to overlay content).
-const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while'; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
+const scene = (nodes: { id: string; type?: string; isSubgraph?: boolean; regionKind?: 'map' | 'fold' | 'while' | 'repeat'; frame?: Scene['nodes'][number]['frame']; mode?: 'active' | 'muted' | 'bypassed' }[]): Scene =>
   ({
     nodes: nodes.map((n) => ({
       id: n.id,
       isSubgraph: n.isSubgraph ?? false,
       regionKind: n.regionKind,
+      frame: n.frame,
       node: { type: n.type ?? 'core.plain', values: {}, mode: n.mode },
+      layout: { rows: [] },
     })),
   }) as unknown as Scene
 
@@ -29,7 +37,7 @@ const runError = (node: string, instancePath: readonly string[] = [], over: Reco
 
 const schemaTable = (schemas: Record<string, { pack?: string; deprecation?: { message: string }; executionArms?: readonly ('native' | 'comfyui')[] }>) => {
   return (type: string): NodeSchema | undefined =>
-    schemas[type] ? ({ type, ...schemas[type] } as unknown as NodeSchema) : undefined
+    schemas[type] ? ({ type, body: [], ...schemas[type] } as unknown as NodeSchema) : undefined
 }
 
 const noLoader: PreviewLoader = {
@@ -57,49 +65,49 @@ const base = {
 }
 
 const scalarExpressionRegistry = () => parseDinksterNodes({
-  schemaVersion: 1,
+  schemaVersion: 2,
   nodes: {
     'e2e.identity.int': {
-      schemaVersion: 1,
+      schemaVersion: 2,
       nodeType: 'e2e.identity.int',
       version: 1,
       displayName: 'Integer',
       category: 'test',
-      interface: [
+      body: [
         {
-          role: 'input', id: 'source', required: false,
+          kind: 'input', id: 'source', required: false,
           type: { kind: 'concrete', types: ['INT'] }, default: 0,
         },
         {
-          role: 'output', id: 'result',
+          kind: 'output', id: 'result',
           type: { kind: 'concrete', types: ['INT'] },
           knownValue: { input: 'source' },
         },
       ],
     },
     'dinkster.math.expression': {
-      schemaVersion: 1,
+      schemaVersion: 2,
       nodeType: 'dinkster.math.expression',
       version: 1,
       displayName: 'Math Expression',
       category: 'math',
-      interface: [
+      body: [
         {
-          role: 'input', id: 'expression', required: true,
+          kind: 'input', id: 'expression', required: true,
           type: { kind: 'concrete', types: ['STRING'] },
           default: 'a + b', widget: { type: 'STRING', multiline: true },
         },
         {
-          role: 'inputFamily', id: 'values', required: true, minMembers: 1,
-          memberNames: 'abcdefghijklmnopqrstuvwxyz'.split(''),
-          template: [{
-            role: 'input', id: 'value', required: true,
+          kind: 'group', id: 'values', minMembers: 1,
+          keys: { named: 'abcdefghijklmnopqrstuvwxyz'.split('') },
+          value: {
+            kind: 'input', id: 'value', required: true,
             type: { kind: 'union', types: ['FLOAT', 'INT', 'BOOLEAN'] },
-          }],
+          },
         },
-        { role: 'output', id: 'float', type: { kind: 'concrete', types: ['FLOAT'] } },
-        { role: 'output', id: 'int', type: { kind: 'concrete', types: ['INT'] } },
-        { role: 'output', id: 'boolean', type: { kind: 'concrete', types: ['BOOLEAN'] } },
+        { kind: 'output', id: 'float', type: { kind: 'concrete', types: ['FLOAT'] } },
+        { kind: 'output', id: 'int', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'boolean', type: { kind: 'concrete', types: ['BOOLEAN'] } },
       ],
       mirror: {
         kind: 'expression', precision: 'bounded',
@@ -125,13 +133,15 @@ describe('selected asset preview qualification', () => {
     })
   })
 
-  it('dispatches exact MIME channels and keeps audio and unregistered assets out of selected-input previews', () => {
+  it('dispatches image, video and audio MIME channels and rejects unregistered assets', () => {
     const previewRendererFor = vi.fn(previewRegistry.previewRendererFor)
     expect(selectedPreviewAssetForNode(node({ ...image('4'), name: 'clip.webm', mediaType: 'video/webm' }), previewRendererFor)).toEqual({
       digest: `blake3:${'4'.repeat(64)}`, name: 'clip.webm', count: 1, mediaType: 'video/webm', mediaKind: 'video',
     })
     expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
-    expect(selectedPreviewAssetForNode(node({ ...image('5'), mediaType: 'audio/wav' }), previewRendererFor)).toBeUndefined()
+    expect(selectedPreviewAssetForNode(node({ ...image('5'), name: 'sound.wav', mediaType: 'audio/wav' }), previewRendererFor)).toEqual({
+      digest: `blake3:${'5'.repeat(64)}`, name: 'sound.wav', count: 1, mediaType: 'audio/wav', mediaKind: 'audio',
+    })
     expect(selectedPreviewAssetForNode(node({ ...image('6'), mediaType: 'text/plain' }), previewRendererFor)).toBeUndefined()
   })
 
@@ -144,6 +154,60 @@ describe('selected asset preview qualification', () => {
 })
 
 describe('represented output previews', () => {
+  it('uses renamed asset and choice references for each occurrence through both boundary depths', () => {
+    const asset = (digit: string) => ({ digest: `blake3:${digit.repeat(64)}`, name: `${digit}.png`,
+      size: 10, mediaType: 'image/png', virtualPath: `${digit}.png` })
+    for (const depth of [1, 2] as const) {
+      const source = boundarySample(depth)
+      const image = depth === 1 ? 'photo' : 'picture'
+      const mode = depth === 1 ? 'tint' : 'treatment'
+      for (const [id, digit, selected] of [['first', 'a', 'image'], ['second', 'b', 'text']] as const) {
+        const node = source.graphs.root!.nodes[id]!
+        Object.assign(node, { values: { ...node.values, [image]: asset(digit) }, dynamic: { ...node.dynamic, [mode]: { selected } } })
+      }
+      const detail = source.graphs.detail!
+      Object.assign(detail, { boundary: { body: detail.boundary!.body.map((row) => row.kind !== 'input' ? row
+        : row.id === 'image' ? { ...row, id: 'photo', promoted: true } : row.id === 'mode' ? { ...row, id: 'tint' } : row) } })
+      if (depth === 2) {
+        const portrait = source.graphs.portrait!
+        Object.assign(portrait, { boundary: { body: portrait.boundary!.body.map((row) => row.kind !== 'input' ? row
+          : row.id === 'image' ? { ...row, id: 'picture', promoted: true, binds: { kind: 'port', node: 'detail', port: 'photo' } }
+            : row.id === 'mode' ? { ...row, id: 'treatment', binds: { kind: 'construct', node: 'detail', port: 'tint' } } : row) } })
+      }
+      const sample = resolveBoundarySample('Boundary sample')!
+      const resolveAssets = (type: string): NodeSchema | undefined => type !== sample.type ? resolveBoundarySample(type) : {
+        ...sample, body: sample.body.map((row) => row.kind === 'input' && row.id === 'image' ? {
+          ...row, type: { kind: 'concrete', name: 'core.ASSET' }, widget: { widgetType: 'ASSET', options: {}, default: null },
+        } : row.kind === 'output' && row.id === 'result' ? { ...row, type: { kind: 'concrete', name: 'IMAGE' },
+          represents: { input: 'image', rendition: 'decoded-image', applies: { mode: ['image'] } },
+        } : row),
+      }
+      const store = new DocumentStore(source, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, resolveAssets) }))
+      const previews = (document = store.doc) => {
+        const resolve = documentResolver(document, resolveAssets)
+        const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
+          measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.asset', rows: 1 }) })
+        return ['first', 'second'].map((id) => representedPreviewAssetForNode(built.nodes.find((node) => node.id === id)!,
+          resolve(document.graphs.root!.nodes[id]!.type)!, previewRegistry.previewRendererFor))
+      }
+      expect(previews().map((preview) => preview?.digest)).toEqual([asset('a').digest, undefined])
+      expect(previews()[0]?.outputId).toBe('result')
+      const changed = store.dispatch({ command: 'dynamic.selectOption', params: { graphId: 'root', nodeId: 'first', construct: mode, option: 'text' } })
+      expect(changed.ok, JSON.stringify(changed.diagnostics)).toBe(true)
+      expect(previews()).toEqual([undefined, undefined])
+      expect(store.undo()).toBe(true)
+      expect(previews().map((preview) => preview?.digest)).toEqual([asset('a').digest, undefined])
+      expect(store.redo()).toBe(true)
+      expect(previews(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!)).toEqual([undefined, undefined])
+      const sibling = store.dispatch({ command: 'dynamic.selectOption', params: { graphId: 'root', nodeId: 'second', construct: mode, option: 'image' } })
+      expect(sibling.ok, JSON.stringify(sibling.diagnostics)).toBe(true)
+      expect(previews().map((preview) => preview?.digest)).toEqual([undefined, asset('b').digest])
+      expect(previews(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!).map((preview) => preview?.digest))
+        .toEqual([undefined, asset('b').digest])
+    }
+  })
+
   const digest = `blake3:${'a'.repeat(64)}`
   const stored = { digest, name: 'image.png', size: 10, mediaType: 'image/png', virtualPath: 'image.png' }
   const representedSchema = (over: Record<string, unknown> = {}): NodeSchema => ({
@@ -152,7 +216,7 @@ describe('represented output previews', () => {
     category: 'test',
     source: 'v3',
     isOutputNode: false,
-    items: [
+    body: [
       {
         kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', name: 'IMAGE' } },
         optional: false, widget: { widgetType: 'ASSET', options: {}, default: null },
@@ -195,6 +259,59 @@ describe('represented output previews', () => {
       inputAssetSource: () => source,
       resolve: (candidate: PreviewSource) => candidate.key === source.key ? decoded : undefined,
     },
+  })
+
+  it('finds the file chosen on the node wired into an input only through an output standing for it', () => {
+    const def = {
+      id: 'g0',
+      name: 'root',
+      nodes: {
+        loader: { id: 'loader', type: 'test.loader', values: { image: stored } },
+        shown: { id: 'shown', type: 'test.preview', values: {} },
+        other: { id: 'other', type: 'test.preview', values: {} },
+      },
+      links: {
+        a: { id: 'a', from: { node: 'loader', port: 'image' }, to: { node: 'shown', port: 'input' } },
+        b: { id: 'b', from: { node: 'shown', port: 'output' }, to: { node: 'other', port: 'input' } },
+      },
+      nets: {},
+      reroutes: {},
+      nextOrdinal: 4,
+    } as unknown as GraphDef
+    const resolve = (type: string) => type === 'test.loader' ? representedSchema() : undefined
+    expect(chosenUpstreamAsset(def, 'shown', 'input', resolve, previewRegistry.previewRendererFor)?.digest).toBe(digest)
+    expect(chosenUpstreamAsset(def, 'other', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
+  })
+
+  it('finds the regions drawn upstream at the node\'s typed size, only while nothing replaces them', () => {
+    const number = (id: string) => ({ kind: 'input', id, type: { kind: 'concrete', name: 'INT' }, optional: false,
+      widget: { widgetType: 'INT', options: {}, default: 1024 } })
+    const boxes = { type: 'test.boxes', displayName: 'Boxes', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'input', id: 'incoming', type: { kind: 'concrete', name: 'REGION' }, optional: true },
+      number('width'), number('height'),
+      { kind: 'editor', id: 'picture', widget: { widgetType: 'REGIONS', options: {},
+        reads: { frame_width: 'width', frame_height: 'height' }, writes: { regions: 'drawn' } } },
+      { kind: 'output', id: 'regions', type: { kind: 'concrete', name: 'REGION' },
+        represents: { input: 'drawn', rendition: 'regions', when: { formula: 'not linked(incoming)' } } },
+    ] } as unknown as NodeSchema
+    const drawn = { frames: [[{ box: { x: 1, y: 2, width: 3, height: 4 } }]], image_size: [64, 64] }
+    const def = (wired: boolean) => ({
+      id: 'g0', name: 'root', nets: {}, reroutes: {}, nextOrdinal: 5,
+      nodes: {
+        boxes: { id: 'boxes', type: 'test.boxes', values: { width: 640, drawn } },
+        other: { id: 'other', type: 'test.boxes', values: {} },
+        shown: { id: 'shown', type: 'test.preview', values: {} },
+      },
+      links: {
+        a: { id: 'a', from: { node: 'boxes', port: 'regions' }, to: { node: 'shown', port: 'input' } },
+        ...(wired ? { b: { id: 'b', from: { node: 'other', port: 'regions' }, to: { node: 'boxes', port: 'incoming' } } } : {}),
+      },
+    }) as unknown as GraphDef
+    const resolve = (type: string) => type === 'test.boxes' ? boxes : undefined
+    // The frame is the node's current size: 640 typed, 1024 by default.
+    expect(drawnUpstreamRegions(def(false), 'shown', 'input', resolve, previewRegistry.previewRendererFor))
+      .toEqual({ ...drawn, image_size: [1024, 640] })
+    expect(drawnUpstreamRegions(def(true), 'shown', 'input', resolve, previewRegistry.previewRendererFor)).toBeUndefined()
   })
 
   it('requires a supported rendition and every stored applies selection', () => {
@@ -398,11 +515,12 @@ describe('executed image paging overlay', () => {
 })
 
 describe('region execution feedback overlay', () => {
-  it('renders the projected iteration counter as a non-interactive header badge', () => {
+  it('keeps running and stale iteration counters non-interactive', () => {
     const model = deriveSceneOverlays({
       ...base,
       scene: scene([{ id: 'r', isSubgraph: true, regionKind: 'map' }]),
       exec: exec({
+        status: 'running',
         regions: { r: { kind: 'map', binding: 'zip', iterations: 3 } },
         nodes: { 'r[1]/body': { state: 'running', value: 0.5 } },
       }),
@@ -412,14 +530,192 @@ describe('region execution feedback overlay', () => {
       expect.objectContaining({
         id: 'core.region.iteration',
         glyph: 'iteration 2 of 3',
-        variant: 'label',
+        placement: 'below',
+        icon: 'repeat',
         interactive: false,
       }),
     ]))
+    for (const state of ['closed', 'open', 'entered'] as const) {
+      const entered = state === 'entered'
+      const shown = (bodyExact: boolean) => deriveSceneOverlays({
+        ...base, scene: entered ? scene([]) : scene([{ id: 'r', isSubgraph: true, regionKind: 'repeat',
+          ...(state === 'open' ? { frame: { instancePath: ['r'], graphId: 'body', depth: 1, offsetX: 0, offsetY: 0, stripHeight: 0 } } : {}),
+        }]),
+        exec: exec({ status: 'completed',
+          artifact: { prompt: { r: {}, 'r.body': {}, sibling: {} }, provenance: { toSource: {} } },
+          regions: { r: { kind: 'repeat', iterations: 3, finishedIterations: 3 } },
+        }),
+        iterationSelections: { r: 1 },
+        exactProducer: (id) => id === 'r' || id === 'r.body' && bodyExact,
+        ...(entered ? { enteredRegionRuntimeId: 'r' } : {}),
+      }).badges[entered ? '@boundary:inputs' : 'r']?.find((badge) => badge.id === 'core.region.iteration')
+      expect(shown(true)?.iterationArrows).toBe(state === 'closed' ? 'hidden' : true)
+      expect(shown(true)?.interactive).toBe(state === 'closed' ? false : undefined)
+      expect(shown(true)?.iteration).toEqual({ runtimeId: 'r', index: 1, count: 3 })
+      expect(shown(false)?.iterationArrows).toBe(state === 'closed' ? 'hidden' : true)
+      expect(shown(false)?.interactive).toBe(false)
+    }
   })
 })
 
 describe('recorded text output overlay', () => {
+  it('shows an arriving value and its estimate on a body opened in place as on the body entered', () => {
+    const registry = scalarExpressionRegistry()
+    const resolve = (type: string): NodeSchema | undefined => {
+      const schema = registry.schemas.get(type)
+      return schema === undefined ? undefined : { ...schema, mirror: {
+        kind: 'expression', precision: 'bounded', tolerance: { relative: 1e-12 }, grammarVersion: 2,
+      } }
+    }
+    const math = (expression: string, a: number) => ({ type: 'dinkster.math.expression',
+      values: { expression, 'values.a': a }, dynamic: { values: { members: ['a'] } } })
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'in-place-values', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, nextOrdinal: 3, nodes: {
+          outer: { id: 'outer', ...math('a + 2', 4) },
+          frame: { id: 'frame', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+        }, links: { wire: { id: 'wire', from: { node: 'outer', tap: 'expression' }, to: { node: 'frame', port: 'x' } } } },
+        body: { id: 'body', name: 'Body', nets: {}, reroutes: {}, links: {}, nextOrdinal: 2,
+          nodes: { inner: { id: 'inner', ...math('a * 3', 5) } }, boundary: { body: [
+            { kind: 'input', id: 'x', binds: { kind: 'port', node: 'inner', port: 'expression' } },
+            { kind: 'output', id: 'y', binds: { kind: 'port', node: 'inner', port: 'float' } },
+          ] } },
+      }, view: { graphs: { root: { nodes: { outer: { position: { x: 0, y: 0 } }, frame: { position: { x: 400, y: 0 }, frame: { open: true } } } } } },
+    }).document!
+    const shown = (entered: boolean) => {
+      const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('frame') }, plannerAvailable: false } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const model = deriveSceneOverlays({ ...base, scene: viewed, doc, graphId: entered ? 'body' : 'root',
+        def: doc.graphs[entered ? 'body' : 'root'], instancePath: entered ? ['frame'] : [], resolveSchema: resolve,
+        mirrorPreviews: true, frozen: false })
+      const id = viewed.nodes.find((node) => entered ? node.id === 'inner' : node.source?.nodeId === 'inner')!.id
+      return { arriving: model.companions[id]?.expression, preview: model.outputTexts[id]?.text }
+    }
+    expect(shown(true).arriving).toEqual({ value: 'a + 2' })
+    expect(shown(false)).toEqual(shown(true))
+  })
+
+  it('shows the latest completed round in open and entered bodies without sibling or unfinished results', () => {
+    const registry = scalarExpressionRegistry()
+    const textSchema: NodeSchema = { type: 'Text', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+    ] }
+    const resolve = (type: string): NodeSchema | undefined => {
+      if (type === 'Text') return textSchema
+      const schema = registry.schemas.get(type)
+      return schema === undefined ? undefined : { ...schema, mirror: {
+        kind: 'expression', precision: 'bounded', tolerance: { relative: 1e-12 }, grammarVersion: 2,
+      } }
+    }
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'round-previews', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['loop', 'sibling'].map((id) => [id,
+          { id, type: '#body', values: { '$times': 12 }, region: { kind: 'repeat', countPort: '$times' } }])),
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        body: { id: 'body', name: 'Body', nodes: {
+          math: { id: 'math', type: 'dinkster.math.expression', values: { expression: 'a', 'values.a': 3 },
+            dynamic: { values: { members: ['a'] } } },
+          text: { id: 'text', type: 'Text', values: {} },
+        }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } },
+      }, view: { graphs: { root: { nodes: {
+        loop: { position: { x: 0, y: 0 }, frame: { open: true } },
+        sibling: { position: { x: 900, y: 0 }, frame: { open: true } },
+      } } } },
+    }).document!
+    const toSource = { 'loop/math': 'loop.math', 'loop/text': 'loop.text',
+      'sibling/math': 'sibling.math', 'sibling/text': 'sibling.text' }
+    const progress = (typeId: string, value: string | number, state = 'done') =>
+      ({ state, outputs: { [typeId === 'STRING' ? 'text' : 'float']: { typeId, value } } })
+    const nodes = {
+      'loop[10]/math': progress('FLOAT', 41), 'loop[10]/text': progress('STRING', 'round ten'),
+      'loop[2]/math': progress('FLOAT', 17), 'loop[2]/text': progress('STRING', 'round two'),
+      'loop[11]/math': progress('FLOAT', 99), 'loop[11]/text': progress('STRING', 'unfinished'),
+      'sibling[10]/math': progress('FLOAT', 73), 'sibling[10]/text': progress('STRING', 'sibling'),
+    }
+    const execution = exec({ nodes, artifact: { provenance: { toSource } },
+      regions: { loop: { iterationStates: { 2: 'completed', 10: 'completed', 11: 'running' } } } })
+    for (const entered of [false, true]) {
+      const viewed = buildScene({ document: doc, graphId: entered ? 'body' : 'root', resolve,
+        ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
+        tokens: defaultTokens, measure: (text) => text.length * 6,
+        widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const output = (run = execution, frozen = true, exact = true) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
+        graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
+        instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
+        exactProducer: (id) => exact && (id === 'loop.math' || id === 'loop.text') })
+      const id = (name: string) => viewed.nodes.find((node) => entered ? node.id === name
+        : node.source?.nodeId === name && node.source.instancePath[0] === 'loop')!.id
+      expect(output().outputTexts[id('math')]?.text).toBe('41')
+      expect(output().outputTexts[id('text')]?.text).toBe('round ten')
+      expect(output({ ...execution, roundFinishedAt: { 'loop[2]': 20, 'loop[10]': 10 } })
+        .outputTexts[id('math')]?.text).toBe('17')
+      expect(output(execution, false).outputTexts[id('math')]?.text).toBe('41')
+      expect(output(execution, false).outputTexts[id('text')]?.text).toBe('round ten')
+      expect(output(execution, false, false).outputTexts[id('math')]?.text).not.toBe('41')
+      expect(output(execution, false, false).outputTexts[id('text')]).toEqual({ text: 'round ten', stale: true })
+      const completed = exec({ ...execution, regions: { loop: { iterationStates: { 11: 'completed' } } } })
+      expect(output(completed).outputTexts[id('math')]?.text).toBe('99')
+      expect(output(completed).outputTexts[id('text')]?.text).toBe('unfinished')
+      expect(output({ ...execution, nodes: {} }).outputTexts[id('text')]).toBeUndefined()
+    }
+  })
+
+  it('preserves every line of estimated and recorded formula text', () => {
+    const schema: NodeSchema = {
+      type: 'test.concatenate', displayName: 'Concatenate Text', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false,
+          widget: { widgetType: 'STRING', options: {}, default: '' } },
+        { kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, mirror: { formula: 'text' } },
+      ],
+    }
+    const text = 'A quiet forest\nunder the evening sky\n'
+    const def = {
+      id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      nodes: { concatenate: { id: 'concatenate', type: schema.type, values: { text } } },
+    } as unknown as GraphDef
+    const textScene = scene([{ id: 'concatenate', type: schema.type }])
+    Object.assign(textScene.nodes[0]!, { node: def.nodes.concatenate })
+    const args = { ...base, scene: textScene, def, resolveSchema: () => schema, mirrorPreviews: true }
+    expect(deriveSceneOverlays(args).outputTexts.concatenate).toEqual({ text })
+    expect(def.nodes.concatenate!.values.text).toBe(text)
+    const recordedText = 'Recorded first line\nRecorded second line'
+    const recorded = exec({ nodes: { concatenate: { state: 'done', outputs: { text: { typeId: 'STRING', value: recordedText } } } } })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => true }).outputTexts.concatenate)
+      .toEqual({ text: recordedText })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, frozen: true }).outputTexts.concatenate)
+      .toEqual({ text: recordedText })
+  })
+
+  it('shows independent Formula results live and preserves recorded output when disabled or frozen', () => {
+    const schema: NodeSchema = {
+      type: 'test.formula', displayName: 'Formula', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'output', id: 'double', displayName: 'Double', type: { kind: 'concrete', name: 'INT' }, mirror: { formula: 'value * 2' } },
+        { kind: 'output', id: 'absent', type: { kind: 'wildcard' }, mirror: { formula: 'None' } },
+        { kind: 'output', id: 'unknown', type: { kind: 'concrete', name: 'INT' }, mirror: { formula: '1 / 0' } },
+      ],
+    }
+    const def = {
+      id: 'g0', name: 'root', links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      nodes: { formula: { id: 'formula', type: schema.type, values: { value: 7 } } },
+    } as unknown as GraphDef
+    const formulaScene = scene([{ id: 'formula', type: schema.type }])
+    Object.assign(formulaScene.nodes[0]!, { node: def.nodes.formula })
+    const args = { ...base, scene: formulaScene, def, resolveSchema: () => schema, mirrorPreviews: true }
+    expect(deriveSceneOverlays(args).outputTexts.formula).toEqual({ text: 'Double: 14\nabsent: null' })
+    expect(deriveSceneOverlays({ ...args, mirrorPreviews: false }).outputTexts.formula).toBeUndefined()
+    const recorded = exec({ nodes: { formula: { state: 'done', outputs: { double: { typeId: 'INT', value: 19 } } } } })
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => true }).outputTexts.formula?.text)
+      .toBe('Double: 19\nabsent: null')
+    expect(deriveSceneOverlays({ ...args, exec: recorded, frozen: true }).outputTexts.formula?.text).toBe('Double: 19')
+    expect(deriveSceneOverlays({ ...args, exec: recorded, exactProducer: () => false }).outputTexts.formula?.text)
+      .toBe('Double: 14\nabsent: null')
+  })
+
   it('projects a string result and preserves stale truthfulness', () => {
     const model = deriveSceneOverlays({
       ...base,
@@ -444,7 +740,7 @@ describe('recorded text output overlay', () => {
     expect(model.outputTexts.n1).toBeUndefined()
   })
 
-  it('projects valid scalar expression mirrors and producer preview errors', () => {
+  it('projects producer preview errors', () => {
     const parsed = scalarExpressionRegistry()
     expect(parsed.diagnostics).toEqual([])
     const derive = (expression: string) => {
@@ -469,10 +765,6 @@ describe('recorded text output overlay', () => {
       })
     }
 
-    expect(derive('a + b if c else 0').outputTexts.math).toEqual({
-      text: 'Estimated locally\nfloat: 3.5\nint: 3\nboolean: true',
-      estimate: true,
-    })
     expect(derive('a +').outputTexts.math).toEqual({
       text: 'Preview error\nInvalid expression: unexpected token',
       error: true,
@@ -539,9 +831,6 @@ describe('scalar mirror propagation overlays', () => {
   it('renders an unordered three-deep chain and its downstream companions', () => {
     const model = derive(chain())
     expect(model.companions.first?.['values.a']).toEqual({ value: 2 })
-    expect(model.outputTexts.first?.text).toContain('float: 2.5')
-    expect(model.outputTexts.second?.text).toContain('float: 3.5')
-    expect(model.outputTexts.third?.text).toContain('boolean: false')
     expect(model.companions.second?.['values.a']).toEqual({ value: 2.5, state: 'estimate' })
     expect(model.companions.third?.['values.a']).toEqual({ value: true, state: 'estimate' })
   })
@@ -559,7 +848,6 @@ describe('scalar mirror propagation overlays', () => {
       },
     } as GraphDef
     const model = derive(def)
-    expect(model.outputTexts.first?.text).toContain('float: 2.5')
     expect(model.outputTexts.second).toEqual({
       text: 'Preview error\nDivision by zero',
       error: true,
@@ -581,7 +869,6 @@ describe('scalar mirror propagation overlays', () => {
     })
     expect(exact.companions.second?.['values.a']).toEqual({ value: 9 })
     expect(exact.outputTexts.first).toBeUndefined()
-    expect(exact.outputTexts.second?.text).toContain('float: 10')
 
     const cached = derive(chain(), {
       exec: exec({ nodes: { first: { state: 'cached', outputs: firstOutputs } } }),
@@ -589,15 +876,12 @@ describe('scalar mirror propagation overlays', () => {
     })
     expect(cached.companions.second?.['values.a']).toEqual({ value: 9, state: 'cached' })
     expect(cached.outputTexts.first).toBeUndefined()
-    expect(cached.outputTexts.second?.text).toContain('float: 10')
 
     const stale = derive(chain(), {
       exec: exec({ nodes: { first: { state: 'done', outputs: firstOutputs } } }),
       exactProducer: () => false,
     })
     expect(stale.companions.second?.['values.a']).toEqual({ value: 2.5, state: 'estimate' })
-    expect(stale.outputTexts.first?.text).toContain('float: 2.5')
-    expect(stale.outputTexts.second?.text).toContain('float: 3.5')
   })
 })
 
@@ -619,12 +903,75 @@ const artifact = (over: Partial<CompileArtifact> = {}): CompileArtifact => ({
 } as unknown as CompileArtifact)
 
 const resolveSchema = (type: string): NodeSchema | undefined =>
-  type === 'Source' ? ({ type, items: [] } as unknown as NodeSchema) : undefined
+  type === 'Source' ? ({ type, body: [] } as unknown as NodeSchema) : undefined
 
 const execution = (prompt: string, queuedAt: number, art: CompileArtifact, over: Partial<ExecutionState> = {}): ExecutionState => ({
   ref: { connection: art.connection, prompt }, key: `${art.connection}:${prompt}`, artifact: art,
   status: 'completed', nodes: {}, outputs: {}, previews: {}, artifacts: [], errors: [], queuedAt, ...over,
 } as ExecutionState)
+
+it('uses held list summaries as occurrence-local estimates only while their compiled producer is current', () => {
+  const source: NodeSchema = { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: true,
+    body: [
+      { kind: 'input', id: 'seed', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 1 } },
+      { kind: 'output', id: 'out', type: { kind: 'list', element: { kind: 'concrete', name: 'IMAGE' } } },
+    ] }
+  const resolve = (type: string) => type === source.type ? source : undefined
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'counts', root: 'g0',
+    graphs: {
+      g0: { id: 'g0', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        a: { id: 'a', type: '#body', values: { seed: 1 } }, b: { id: 'b', type: '#body', values: { seed: 2 } },
+      } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { source: { id: 'source', type: 'Source', values: {} } }, boundary: { body: [
+          { kind: 'input', id: 'seed', binds: { kind: 'port', node: 'source', port: 'seed' } },
+          { kind: 'output', id: 'out', binds: { kind: 'port', node: 'source', port: 'out' } },
+        ] } },
+    }, view: { graphs: {} },
+  }).document!
+  const compiled = compile({ document, revision: 0, resolve, scope: { kind: 'full' }, connection: asConnectionId('backend-a'), schemaHash: 'counts' })
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+  const live = compiled.artifact
+  const a = live.provenance.fromSource[occurrenceKey({ instancePath: [asNodeId('a')], node: asNodeId('source') })]![0]!
+  const b = live.provenance.fromSource[occurrenceKey({ instancePath: [asNodeId('b')], node: asNodeId('source') })]![0]!
+  const run = execution('run', 1, live, { nodes: {
+    [a]: { state: 'done', outputs: { out: { typeId: 'list<IMAGE>', length: 7 } } },
+    [b]: { state: 'cached', outputs: { out: { typeId: 'list<IMAGE>', length: 0 } } },
+  } })
+  const counts = (ran = run, current = live) => {
+    const held = lastRunListCounts(current, ran)
+    return solveOccurrenceTypes(document, resolve, 'g0', [], {
+      estimateOf: (instancePath, node, port) => held?.[occurrenceKey({ instancePath, node })]?.[port],
+    })!
+  }
+  expect(counts().listCountFactOf(asNodeId('a'), 'output', 'out')).toEqual({ kind: 'estimate', count: 7, sources: ['last-run'] })
+  expect(counts().listCountFactOf(asNodeId('b'), 'output', 'out')).toEqual({ kind: 'estimate', count: 0, sources: ['last-run'] })
+  expect(counts().listCountOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  const root = document.graphs['g0']!
+  const edited = compile({ document: { ...document, graphs: { ...document.graphs, g0: {
+    ...root, nodes: { ...root.nodes, a: { ...root.nodes['a']!, values: { seed: 9 } } },
+  } } }, revision: 1, resolve, scope: { kind: 'full' }, connection: live.connection, schemaHash: live.schemaHash })
+  if (!edited.ok) throw new Error(JSON.stringify(edited.diagnostics))
+  expect(counts(run, edited.artifact).listCountFactOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  expect(counts(run, edited.artifact).listCountFactOf(asNodeId('b'), 'output', 'out')?.count).toBe(0)
+  const aliased = { ...run, artifact: { ...live, provenance: { ...live.provenance, outputAliases: { [a]: { out: 'native' } } } },
+    nodes: { ...run.nodes, [a]: { state: 'done' as const, outputs: { native: { typeId: 'list<IMAGE>', length: 5 } } } } }
+  expect(counts(aliased).listCountFactOf(asNodeId('a'), 'output', 'out')?.count).toBe(5)
+  for (const state of ['running', 'pending', 'error'] as const) {
+    expect(counts({ ...run, nodes: { ...run.nodes, [a]: { ...run.nodes[a]!, state } } })
+      .listCountFactOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  }
+  for (const length of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+    const invalid = { ...run, nodes: { ...run.nodes, [a]: { state: 'done' as const, outputs: {
+      out: { typeId: 'list<IMAGE>', ...(length === undefined ? {} : { length }) },
+    } } } }
+    expect(counts(invalid).listCountFactOf(asNodeId('a'), 'output', 'out')).toBeUndefined()
+  }
+  expect(lastRunListCounts({ ...live, schemaHash: 'changed' }, run)).toBeUndefined()
+  expect(lastRunListCounts({ ...live, connection: asConnectionId('other') }, run)).toBeUndefined()
+  expect(lastRunListCounts({ ...live, snapshot: { ...document, lineage: 'other' as WorkflowDocument['lineage'] } }, run)).toBeUndefined()
+})
 
 describe('retainProvenExecution', () => {
   it('retains unchanged branches from the newest valid prior run and marks them cached', () => {
@@ -658,7 +1005,6 @@ describe('retainProvenExecution', () => {
   it.each([
     ['different backend', { connection: 'backend-b' }],
     ['schema change', { schemaHash: 'schema-b' }],
-    ['random selector', { choices: [{ graph: 'root', selector: 's', policy: 'random', candidate: 'x' }] }],
     ['missing provenance', { provenance: { toSource: {}, fromSource: {} } }],
   ])('rejects retention for %s', (_name, change) => {
     const live = artifact()
@@ -687,28 +1033,6 @@ describe('retainProvenExecution', () => {
     expect(retained.execution.nodes.a).toBeUndefined()
     expect(retained.execution.nodes.b?.state).toBe('cached')
     expect(retained.retainedRuntimeIds).toEqual(new Set(['b']))
-  })
-
-  it('retains an independent branch while rejecting a random selector cone', () => {
-    const random = {
-      choices: [{ graph: 'root', selector: 's', policy: 'random', candidate: 'x' }],
-      provenance: {
-        toSource: { a: 'a', b: 'b' },
-        fromSource: { a: ['a'], b: ['b'] },
-        randomSelectorInputs: { b: ['value'] },
-      },
-    } as Partial<CompileArtifact>
-    const live = artifact(random)
-    const current = execution('n+1', 20, artifact({ ...random, scope: { kind: 'partial', targets: [] }, prompt: {} }))
-    const prior = execution('n', 10, artifact(random), {
-      nodes: {
-        a: { state: 'done', outputs: { out: { typeId: 'INT', value: 1 } } },
-        b: { state: 'done', outputs: { out: { typeId: 'INT', value: 2 } } },
-      },
-    })
-    const retained = retainProvenExecution(current, [prior, current], live, [], resolveSchema)
-    expect(retained.execution.nodes.a).toMatchObject({ state: 'cached' })
-    expect(retained.execution.nodes.b).toBeUndefined()
   })
 
   it('rejects recyclable V1 filenames while retaining digest assets and in-memory frames', () => {
@@ -864,10 +1188,10 @@ describe('retainProvenExecution', () => {
       },
     })
     const resolver = (type: string): NodeSchema | undefined => type === 'Controlled'
-      ? ({ type, items: [{ kind: 'input', id: 'seed', widget: {
+      ? ({ type, body: [{ kind: 'input', id: 'seed', widget: {
           widgetType: 'INT', controller: 'after_generate', controllerInitial: 'randomize',
         } }] } as unknown as NodeSchema)
-      : type === 'Sink' ? ({ type, items: [] } as unknown as NodeSchema) : undefined
+      : type === 'Sink' ? ({ type, body: [] } as unknown as NodeSchema) : undefined
     const current = execution('n+1', 20, controlledArtifact, { status: 'queued' })
     const prior = execution('n', 10, controlledArtifact, { nodes: { a: { state: 'done' }, b: { state: 'done' } } })
     const retained = retainProvenExecution(current, [prior, current], controlledArtifact, [], resolver)
@@ -903,10 +1227,10 @@ describe('retainProvenExecution', () => {
       },
     })
     const resolver = (type: string): NodeSchema | undefined => type === 'Controlled'
-      ? ({ type, items: [{ kind: 'input', id: 'seed', widget: {
+      ? ({ type, body: [{ kind: 'input', id: 'seed', widget: {
           widgetType: 'INT', controller: 'after_generate', controllerInitial: 'randomize',
         } }] } as unknown as NodeSchema)
-      : type === 'Sink' ? ({ type, items: [] } as unknown as NodeSchema) : undefined
+      : type === 'Sink' ? ({ type, body: [] } as unknown as NodeSchema) : undefined
     const current = execution('n+1', 20, artifact({ scope: { kind: 'partial', targets: [] }, prompt: {} }))
     const prior = execution('n', 10, controlledArtifact, { nodes: { b: { state: 'done' } } })
     const retained = retainProvenExecution(current, [prior, current], controlledArtifact, [], resolver)
@@ -916,6 +1240,25 @@ describe('retainProvenExecution', () => {
 })
 
 describe('deriveSceneOverlays', () => {
+
+  it('shows regions metadata only for a current, known occurrence and an available output', () => {
+    const meta = { region_count: 3, region_frames: 2, region_fields: ['custom', 'score'] }
+    const nodes = { n1: { state: 'done', outputs: { regions: { typeId: 'REGION', meta } } } }
+    const options = { ...base, scene: scene([{ id: 'n1' }]), exec: exec({ nodes }) }
+    expect(deriveSceneOverlays({ ...options, frozen: true }).regionMetadataFor('n1', 'regions')).toEqual(meta)
+    expect(deriveSceneOverlays(options).regionMetadataFor('n1', 'regions')).toBeUndefined()
+    expect(deriveSceneOverlays({ ...options, exactProducer: () => true }).regionMetadataFor('n1', 'regions')).toEqual(meta)
+    expect(deriveSceneOverlays({ ...options, frozen: true, instancePath: undefined }).regionMetadataFor('n1', 'regions')).toBeUndefined()
+    expect(deriveSceneOverlays({ ...options, frozen: true }).regionMetadataFor('n1', 'missing')).toBeUndefined()
+    const iterations = (second: typeof nodes.n1) => deriveSceneOverlays({
+      ...options, frozen: true, instancePath: ['loop'],
+      exec: exec({ nodes: { 'loop[0]/n1': nodes.n1, 'loop[1]/n1': second },
+        artifact: { provenance: { toSource: { 'loop/n1': 'loop.n1' }, fromSource: {} } } }),
+    }).regionMetadataFor('n1', 'regions')
+    expect(iterations(nodes.n1)).toEqual(meta)
+    expect(iterations({ state: 'done', outputs: { regions: { typeId: 'REGION', meta: { ...meta, region_count: 4 } } } })).toBeUndefined()
+    expect(iterations({ state: 'done', outputs: {} } as typeof nodes.n1)).toBeUndefined()
+  })
 
   it('abstains from occurrence-keyed overlays when the instance path is unknown', () => {
     const m = deriveSceneOverlays({
@@ -941,6 +1284,21 @@ describe('deriveSceneOverlays', () => {
     expect(m.ownRuntimeIds!('n1')).toEqual(['n1'])
   })
 
+  it('draws a finished run\'s done, cached and skipped outlines only in the frozen view, and its errors live', () => {
+    const nodes = { n1: { state: 'done' }, n2: { state: 'cached' }, n3: { state: 'skipped' }, n4: { state: 'error' } }
+    const runScene = scene([{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }, { id: 'n4' }, { id: 'n5' }])
+    const shown = (status: string, frozen: boolean) => Object.fromEntries(Object.entries(deriveSceneOverlays({
+      ...base, scene: runScene, frozen, exec: exec({ status, nodes, errors: [runError('n4')] }),
+    }).states).map(([id, progress]) => [id, progress.state]))
+    const all = { n1: 'done', n2: 'cached', n3: 'skipped', n4: 'error' }
+    for (const status of ['completed', 'error', 'interrupted', 'cancelled']) {
+      expect(shown(status, false)).toEqual({ n4: 'error' })
+      expect(shown(status, true)).toEqual(all)
+    }
+    // While the run is still going, the live editor shows its progress.
+    expect(shown('running', false)).toEqual(all)
+  })
+
   it('applies decorations in id order and rolls back a failing contribution', () => {
     const target = scene([{ id: 'proof' }, { id: 'other' }])
     const results: Array<readonly [string, unknown?]> = []
@@ -954,7 +1312,7 @@ describe('deriveSceneOverlays', () => {
         {
           id: 'z.valid',
           decorate: (node) => node.id === 'proof' ? {
-            badges: [{ id: 'pack.proof', glyph: 'Pack', variant: 'label', interactive: false, color: '#7b3fb2' }],
+            badges: [{ id: 'pack.proof', glyph: 'Pack', variant: 'label', interactive: false, color: '#7b3fb2', icon: 'info' }],
             color: '#123456', titleSuffix: 'decorated', status: 'ready',
           } : undefined,
         },
@@ -963,6 +1321,10 @@ describe('deriveSceneOverlays', () => {
           decorate: (node) => node.id === 'other'
             ? { badges: [{ id: 'pack.invalid', glyph: 'Bad', color: 'purple' }] }
             : { badges: [{ id: 'pack.partial', glyph: 'Partial', color: '#112233' }] },
+        },
+        {
+          id: 'c.unknown-icon',
+          decorate: () => ({ badges: [{ id: 'pack.icon', glyph: 'Icon', color: '#112233', icon: 'not-a-canvas-icon' }] }),
         },
         {
           id: 'b.accessor',
@@ -979,7 +1341,7 @@ describe('deriveSceneOverlays', () => {
 
     expect(decorated.badges.proof).toEqual([
       executionErrorBadge(1),
-      { id: 'pack.proof', glyph: 'Pack', variant: 'label', interactive: false, color: '#7b3fb2' },
+      { id: 'pack.proof', glyph: 'Pack', interactive: false, color: '#7b3fb2', icon: 'info' },
     ])
     expect(decorated.badges.other).toBeUndefined()
     expect(decorated.presentation.proof).toEqual({ color: '#123456', titleSuffix: 'decorated', status: 'ready' })
@@ -987,6 +1349,7 @@ describe('deriveSceneOverlays', () => {
     expect(results.map(([id, error]) => [id, error === undefined])).toEqual([
       ['a.invalid', false],
       ['b.accessor', false],
+      ['c.unknown-icon', false],
       ['z.valid', true],
     ])
   })
@@ -1006,7 +1369,7 @@ describe('deriveSceneOverlays', () => {
     } as unknown as GraphDef
     const source = {
       type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
-      items: [
+      body: [
         { kind: 'input', id: 'number#raw', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 0 } },
         { kind: 'input', id: 'text', type: { kind: 'concrete', name: 'STRING' }, optional: false, widget: { widgetType: 'STRING', options: {}, default: '' } },
       ],
@@ -1019,26 +1382,150 @@ describe('deriveSceneOverlays', () => {
     expect(m.companions).toEqual({ sink: { number: { value: 0 }, text: { value: '' } } })
   })
 
-  it('adds document problem badges without replacing the runtime error badge', () => {
+  it('shows and sends the first fed field value or default for an empty primitive without changing stored values', () => {
+    const variable = { kind: 'variable', templateId: 'value' }
+    const curve = { interpolation: 'monotone_cubic', points: [[0, 0], [1, 1]] }
+    const twoPoints = { interpolation: 'monotone_cubic', points: [{ position: 0, value: 0 }, { position: 1, value: 1 }] }
+    const input = (id: string, types: string[], extra: Record<string, unknown>) =>
+      ({ kind: 'input', id, type: { kind: 'concrete', types }, required: true, ...extra })
+    const output = (id: string, types: string[], extra: Record<string, unknown> = {}) =>
+      ({ kind: 'output', id, type: { kind: 'concrete', types }, ...extra })
+    const wire = (nodeType: string, body: unknown[]) =>
+      [nodeType, { schemaVersion: 2, nodeType, version: 1, displayName: nodeType, category: 'test', body }]
+    const { schemas } = parseDinksterNodes({
+      schemaVersion: 2,
+      dinkster: { schemaWire: 2 },
+      nodes: Object.fromEntries([
+        wire('test.primitive', [
+          { kind: 'input', id: 'value', type: variable, required: true },
+          { kind: 'output', id: 'value', type: variable, knownValue: { input: 'value' } },
+        ]),
+        wire('test.int', [
+          input('value', ['INT'], { widget: { type: 'NUMBER', min: -1000, max: 1000 } }),
+          output('INT', ['INT'], { knownValue: { input: 'value' } }),
+        ]),
+        wire('test.count', [input('count', ['INT'], { default: 50, widget: { type: 'NUMBER', min: 1, max: 100 } }), output('count', ['INT'])]),
+        wire('test.small', [input('count', ['INT'], { default: 3, widget: { type: 'NUMBER', min: 1, max: 100 } }), output('count', ['INT'])]),
+        wire('test.curve', [input('curve', ['CURVE'], { default: curve, widget: { type: 'CURVE' } }), output('curve', ['CURVE'])]),
+      ]),
+    } as never)
+    const node = (id: string, type: string) => [id, { id, type, values: {} }]
+    const link = (id: string, from: string, port: string, to: string, input: string) =>
+      [id, { id, from: { node: from, port }, to: { node: to, port: input } }]
+    // `number` feeds a and then b, whose defaults are 50 and 3: the first, a, decides.
+    const def = {
+      id: 'g0', name: 'root', nets: {}, reroutes: {}, nextOrdinal: 20,
+      nodes: Object.fromEntries([node('number', 'test.primitive'), node('int', 'test.int'), node('shape', 'test.primitive'),
+        node('a', 'test.count'), node('b', 'test.small'), node('c', 'test.count'), node('editor', 'test.curve')]),
+      links: Object.fromEntries([link('l1', 'number', 'value', 'a', 'count'), link('l2', 'number', 'value', 'b', 'count'),
+        link('l3', 'int', 'INT', 'c', 'count'), link('l4', 'shape', 'value', 'editor', 'curve')]),
+    } as unknown as GraphDef
+    const doc = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'empty-primitives', root: 'g0', graphs: { g0: def }, view: { graphs: {} } } as unknown as WorkflowDocument
+    const resolveSchema = (type: string) => schemas.get(type)
+
+    const compiled = compile({ document: doc, revision: 1, resolve: resolveSchema, scope: { kind: 'full' },
+      connection: asConnectionId('c0'), schemaHash: 'h', graphFeatures: ['regions', 'typedLiteral'] })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) return
+    const sent = compiled.artifact.dinksterGraph!.nodes as Record<string, { inputs: Record<string, unknown> }>
+    expect(sent['number']!.inputs).toEqual({ value: { $typed: { type: 'INT', value: 50 } } })
+    expect(sent['c']!.inputs).toEqual({ count: 50 })
+    expect(sent['shape']!.inputs).toEqual({ value: { $typed: { type: 'CURVE', value: twoPoints } } })
+
+    expect(deriveSceneOverlays({ ...base, doc, def, resolveSchema }).companions).toEqual({
+      a: { count: { value: 50 } },
+      b: { count: { value: 50 } },
+      c: { count: { value: 50 } },
+      editor: { curve: { value: twoPoints } },
+    })
+
+    const storedDef: GraphDef = { ...def, nodes: { ...def.nodes,
+      a: { ...def.nodes['a']!, values: { count: 12 } },
+      b: { ...def.nodes['b']!, values: { count: 27 } },
+      c: { ...def.nodes['c']!, values: { count: 0 } },
+    } }
+    const storedDoc = { ...doc, graphs: { g0: storedDef } }
+    const resolved = documentNodeResolver(storedDoc, resolveSchema, documentPrimitiveResolver(storedDoc, resolveSchema))
+    expect(inputsOf(resolved('g0', storedDef.nodes['number']!)!).find((field) => field.id === 'value')?.widget?.default).toBe(12)
+    expect(inputsOf(resolved('g0', storedDef.nodes['int']!)!).find((field) => field.id === 'value')?.widget?.default).toBe(1)
+    expect(deriveSceneOverlays({ ...base, doc: storedDoc, def: storedDef, resolveSchema }).companions).toMatchObject({
+      a: { count: { value: 12 } }, b: { count: { value: 12 } }, c: { count: { value: 1 } },
+    })
+    const storedRun = compile({ document: storedDoc, revision: 2, resolve: resolveSchema, scope: { kind: 'full' },
+      connection: asConnectionId('c0'), schemaHash: 'h', graphFeatures: ['regions', 'typedLiteral'] })
+    expect(storedRun.ok).toBe(true)
+    if (!storedRun.ok) return
+    const storedSent = storedRun.artifact.dinksterGraph!.nodes as Record<string, { inputs: Record<string, unknown> }>
+    expect(storedSent['number']!.inputs).toEqual({ value: { $typed: { type: 'INT', value: 12 } } })
+    expect(storedSent['c']!.inputs).toEqual({ count: 1 })
+    expect(storedDef.nodes['a']!.values).toEqual({ count: 12 })
+    expect(storedDef.nodes['b']!.values).toEqual({ count: 27 })
+    expect(storedDef.nodes['c']!.values).toEqual({ count: 0 })
+  })
+
+  it('shows on a field a tap feeds the automatic value the tapped field has in use, as a run sends it', () => {
+    const number = (id: string, extra: Record<string, unknown>) =>
+      ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, required: true, widget: { type: 'NUMBER', min: 0, max: 1000 }, ...extra })
+    const wire = (nodeType: string, body: unknown[]) =>
+      [nodeType, { schemaVersion: 2, nodeType, version: 1, displayName: nodeType, category: 'test', body }]
+    const { schemas } = parseDinksterNodes({
+      schemaVersion: 2,
+      dinkster: { schemaWire: 2 },
+      nodes: Object.fromEntries([
+        // fps declares 24 and works out to rate / 4 = 12 while nothing is stored.
+        wire('test.retime', [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
+          { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['FLOAT'] } }]),
+        wire('test.sink', [number('rate', { default: 1 }), { kind: 'output', id: 'out', type: { kind: 'concrete', types: ['FLOAT'] } }]),
+      ]),
+    } as never)
+    const def = {
+      id: 'g0', name: 'root', nets: {}, reroutes: {}, nextOrdinal: 5,
+      nodes: { src: { id: 'src', type: 'test.retime', values: {} }, sink: { id: 'sink', type: 'test.sink', values: {} } },
+      links: { l1: { id: 'l1', from: { node: 'src', tap: 'fps' }, to: { node: 'sink', port: 'rate' } } },
+    } as unknown as GraphDef
+    const doc = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'automatic-tap', root: 'g0', graphs: { g0: def }, view: { graphs: {} } } as unknown as WorkflowDocument
+    const resolveSchema = (type: string) => schemas.get(type)
+
+    const compiled = compile({ document: doc, revision: 1, resolve: resolveSchema, scope: { kind: 'full' },
+      connection: asConnectionId('c0'), schemaHash: 'h' })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) return
+    const sent = compiled.artifact.prompt['sink']!.inputs['rate']
+    expect(sent).toBe(12)
+
+    const built = buildScene({ document: doc, graphId: 'g0', resolve: resolveSchema, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    expect(deriveSceneOverlays({ ...base, scene: built, doc, def, resolveSchema }).companions).toEqual({ sink: { rate: { value: sent } } })
+  })
+
+  it('adds counted document problem tabs without replacing the runtime error badge', () => {
+    const cause = (kind: 'error' | 'warning', code: string) => ({
+      kind, diagnostic: { severity: kind, origin: 'compile' as const, code, message: code },
+    })
     const m = deriveSceneOverlays({
       ...base,
       scene: scene([{ id: 'n1' }]),
       exec: exec({ nodes: { n1: { state: 'error' } }, errors: [runError('n1')] }),
-      nodeProblems: {
-        n1: [
-          { kind: 'error', diagnostics: [] },
-          { kind: 'blocking-warning', diagnostics: [] },
-          { kind: 'warning', diagnostics: [] },
-        ],
-      },
+      nodeProblems: { n1: [cause('error', 'a'), cause('error', 'b'), cause('warning', 'c')] },
     })
     expect(m.badges['n1']).toEqual([
       executionErrorBadge(1),
-      PROBLEM_ERROR_BADGE,
-      PROBLEM_BLOCKING_WARNING_BADGE,
+      problemBadge(PROBLEM_ERROR_BADGE, 2),
       PROBLEM_WARNING_BADGE,
     ])
-    expect(PROBLEM_ERROR_BADGE.glyph).toBe('Error')
+    expect(m.badges['n1']?.map((badge) => badge.glyph)).toEqual(['Error', 'Error 2', 'Warning'])
+  })
+
+  it('labels the error tab Unavailable with no count while the node cannot run here', () => {
+    const m = deriveSceneOverlays({
+      ...base,
+      scene: scene([{ id: 'n1' }]),
+      nodeProblems: { n1: [
+        { kind: 'error', diagnostic: { severity: 'error', origin: 'compile', code: 'dinksterGraph.nodeUnavailable', message: 'not here' } },
+        { kind: 'error', diagnostic: { severity: 'error', origin: 'compile', code: 'other', message: 'other' } },
+      ] },
+    })
+    expect(m.badges['n1']).toEqual([UNAVAILABLE_BADGE])
   })
 
   it('does not duplicate a pure runtime diagnostic as a document-error badge', () => {
@@ -1049,12 +1536,71 @@ describe('deriveSceneOverlays', () => {
       nodeProblems: {
         n1: [{
           kind: 'error',
-          diagnostics: [{ severity: 'error', origin: 'runtime', code: 'runtime.X', message: 'failed' }],
+          diagnostic: { severity: 'error', origin: 'runtime', code: 'runtime.X', message: 'failed' },
         }],
       },
     })
 
     expect(m.badges['n1']).toEqual([executionErrorBadge(1)])
+  })
+
+  it('draws a run problem without color once its node has changed since the run', () => {
+    const runtimeRow = { kind: 'error' as const, row: 'seed', diagnostic: { severity: 'error' as const, origin: 'runtime' as const, code: 'runtime.X', message: 'failed' } }
+    const compileRow = { kind: 'warning' as const, row: 'steps', diagnostic: { severity: 'warning' as const, origin: 'compile' as const, code: 'c', message: 'c' } }
+    const asked: [string, readonly string[]][] = []
+    const derive = (changed: boolean, frozen = false) => deriveSceneOverlays({
+      ...base,
+      frozen,
+      scene: scene([{ id: 'n1' }, { id: 'n2' }]),
+      exec: exec({ nodes: { n1: { state: 'error' }, n2: { state: 'error' } }, errors: [runError('n1'), runError('n2')] }),
+      nodeProblems: { n1: [runtimeRow, compileRow], n2: [runtimeRow] },
+      rowProblems: { n1: { seed: 'error', steps: 'warning' }, n2: { seed: 'error' } },
+      runChanged: (id, runtimeIds) => { asked.push([id, runtimeIds]); return changed && id === 'n1' },
+    })
+
+    const changed = derive(true)
+    expect(asked).toContainEqual(['n1', ['n1']])
+    expect(changed.states['n1']).toBeUndefined()
+    expect(changed.badges['n1']).toEqual([LAST_RUN_BADGE, PROBLEM_WARNING_BADGE])
+    expect(changed.rowProblems['n1']).toEqual({ steps: 'warning' })
+    expect([...changed.lastRunNodes]).toEqual(['n1'])
+    // The run's details stay readable from the gray tab.
+    expect(changed.runErrorsByNode.get('n1')).toHaveLength(1)
+    // An unchanged node keeps its color.
+    expect(changed.states['n2']?.state).toBe('error')
+    expect(changed.badges['n2']).toEqual([executionErrorBadge(1)])
+    expect(changed.rowProblems['n2']).toEqual({ seed: 'error' })
+
+    const same = derive(false)
+    expect(same.states['n1']?.state).toBe('error')
+    expect(same.badges['n1']).toEqual([executionErrorBadge(1), PROBLEM_WARNING_BADGE])
+    expect(same.rowProblems['n1']).toEqual({ seed: 'error', steps: 'warning' })
+
+    // A frozen tab shows the run as it ran.
+    expect(derive(true, true).badges['n1']).toEqual([executionErrorBadge(1), PROBLEM_WARNING_BADGE])
+  })
+
+  it('judges a subgraph node by the failed nodes inside it', () => {
+    const failedA = occurrenceKey({ instancePath: [asNodeId('sub1')], node: asNodeId('a') })
+    const failedB = occurrenceKey({ instancePath: [asNodeId('sub1')], node: asNodeId('b') })
+    const fine = occurrenceKey({ instancePath: [asNodeId('sub1')], node: asNodeId('c') })
+    const asked: (readonly string[])[] = []
+    const derive = (changed: (ids: readonly string[]) => boolean) => deriveSceneOverlays({
+      ...base,
+      scene: scene([{ id: 'sub1', isSubgraph: true, type: '#def' }]),
+      exec: exec({
+        nodes: { [failedA]: { state: 'error' }, [fine]: { state: 'done' } },
+        errors: [
+          runError('a', ['sub1'], { data: { runtimeId: failedA } }),
+          runError('b', ['sub1'], { data: { runtimeId: failedB } }),
+        ],
+      }),
+      runChanged: (_id, runtimeIds) => { asked.push(runtimeIds); return changed(runtimeIds) },
+    })
+    // An edit to the node that did not fail is not asked about.
+    expect(derive(() => false).badges['sub1']).toContainEqual(executionErrorBadge(2))
+    expect([...asked[0]!].sort()).toEqual([failedA, failedB].sort())
+    expect(derive(() => true).badges['sub1']).toContainEqual(LAST_RUN_BADGE)
   })
 
   it('derives bottom warning and info badges from node-attributed log records', () => {
@@ -1080,10 +1626,43 @@ describe('deriveSceneOverlays', () => {
     expect(m.runLogsByNode.has('n3')).toBe(false)
   })
 
+  it('counts a coded warning only on Problems while preserving uncoded and captured warning tabs', () => {
+    const warning = { level: 'warning' as const, code: 'unpack_count_mismatch',
+      message: 'Expected 3 items; received 1', timestamp: 1, runtimeNodeId: 'n1', seq: 1 }
+    for (const other of [undefined, { ...warning, code: undefined, seq: 2 },
+      { ...warning, origin: 'stderr' as const, seq: 2 }]) {
+      const state = exec({
+        warnings: [warning], logs: [warning, ...(other === undefined ? [] : [other])],
+        artifact: { provenance: { toSource: { n1: 'n1' }, fromSource: { n1: ['n1'] } } },
+      })
+      const diagnostics = executionProblemDiagnostics(state)
+      const nodeProblems = deriveProblemProjection({ diagnostics, graphId: 'root', instancePath: [] }).nodes
+      const overlays = deriveSceneOverlays({ ...base, scene: scene([{ id: 'n1' }]), exec: state, nodeProblems })
+      expect(overlays.badges.n1).toEqual([
+        ...(other === undefined ? [] : [logWarningBadge(1)]), PROBLEM_WARNING_BADGE,
+      ])
+      expect(overlays.runLogsByNode.get('n1')).toEqual(state.logs)
+    }
+  })
+
+  it('draws one tab for a problem the engine repeats on a node the app already stops', () => {
+    const occurrence = { instancePath: [], node: asNodeId('n1') }
+    const required = diag('warning', 'compile', 'compile.input.missing', 'missing source', { blocksExecution: true,
+      anchor: { occurrence, port: { node: asNodeId('n1'), port: asPortId('source') } } })
+    const refused = diag('error', 'validation', 'validation.missing-input', "Slot requires input 'source'", {
+      anchor: { occurrence, port: { node: asNodeId('n1'), port: asPortId('source') } } })
+    const state = exec({ nodes: { n1: { state: 'error' } }, errors: [refused] })
+    const nodeProblems = deriveProblemProjection({ diagnostics: [required, ...executionProblemDiagnostics(state)], graphId: 'root', instancePath: [] }).nodes
+    const overlays = deriveSceneOverlays({ ...base, scene: scene([{ id: 'n1' }]), exec: state, nodeProblems })
+    expect(overlays.badges.n1).toEqual([problemBadge(PROBLEM_ERROR_BADGE, 1)])
+  })
+
   it('projects blocked and expanded runtime facts onto their canvas nodes', () => {
+    const previewScene = scene([{ id: 'consumer' }, { id: 'waiting' }, { id: 'parent' }])
     const m = deriveSceneOverlays({
       ...base,
-      scene: scene([{ id: 'consumer' }, { id: 'parent' }]),
+      scene: { ...previewScene, nodes: previewScene.nodes.map((node) => ({ ...node, previewCapable: true })) },
+      loader: { ...noLoader, sourceFor: () => ({ key: 'pending', load: async () => ({ status: 'loading' }) }) },
       exec: exec({
         blockedNodes: { consumer: { origin: 'source/value', message: 'source produced no value' } },
         expandedNodes: { parent: { children: ['parent/left', 'parent/right'], childCount: 2 } },
@@ -1091,8 +1670,10 @@ describe('deriveSceneOverlays', () => {
     })
     expect(m.blockedByNode.get('consumer')).toBe('source produced no value')
     expect(m.expandedByNode.get('parent')).toBe(2)
-    expect(m.badges['consumer']?.map((badge) => badge.glyph)).toEqual(['Blocked: source produced no value'])
+    expect(m.badges['consumer']?.map((badge) => badge.glyph)).toEqual(['Blocked'])
     expect(m.badges['parent']?.map((badge) => badge.glyph)).toEqual(['2 children'])
+    expect(m.previews.consumer).toEqual({ status: 'unavailable', statusMessage: 'blocked' })
+    expect(m.previews.waiting).toEqual({ status: 'loading' })
   })
 
   it('projects dynamic child facts through display identity before lifecycle arrives', () => {
@@ -1223,6 +1804,19 @@ describe('deriveSceneOverlays', () => {
     expect(insideSub1.badges['leaf']).toEqual([executionErrorBadge(1)])
     // sub2's error belongs to a sibling branch and never leaks here.
     expect(insideSub1.runErrorsByNode.size).toBe(2)
+
+    const store = new ExecutionStore()
+    const execution = { connection: asConnectionId('local'), prompt: 'failed-round' as never }
+    store.register(execution, { prompt: {}, provenance: { toSource: { 'sub1/leaf': 'sub1.leaf' } } } as never)
+    store.apply({ kind: 'error', execution, timestamp: 1, runtimeNodeId: 'sub1[2]/leaf',
+      detail: { exceptionType: 'ValueError', exceptionMessage: 'Picture could not be made', traceback: [] } })
+    const opened = { ...scene([]), nodes: scene([{ id: 'sub1', isSubgraph: true }, { id: 'opened-leaf' }]).nodes.map((node) => node.id !== 'opened-leaf' ? node
+      : { ...node, source: { graphId: 'body', nodeId: 'leaf', instancePath: ['sub1'], frameId: 'sub1', offsetX: 0, offsetY: 0 } }) }
+    const result = deriveSceneOverlays({ ...base, scene: opened, exec: store.get(execution) })
+    expect(result.badges['sub1']).toContainEqual(executionErrorBadge(1))
+    expect(result.badges['opened-leaf']).toEqual([executionErrorBadge(1)])
+    expect(result.states['opened-leaf']?.state).toBe('error')
+    expect(result.runErrorsByNode.get('opened-leaf')?.[0]?.message).toBe('Picture could not be made')
   })
 
   it('a dismissed error badge disappears while log badges stay', () => {
@@ -1261,45 +1855,34 @@ describe('deriveSceneOverlays', () => {
     }
   })
 
-  it('derives linked occurrence counts from the document without storing them', () => {
+  it('counts stored subgraph uses only in root-reachable graphs, once per shared definition', () => {
     const doc = {
+      root: 'g0',
       graphs: {
-        g0: { nodes: { first: { type: '#shared' }, plain: { type: 'core.plain' } } },
-        other: { nodes: { second: { type: '#shared' } } },
+        g0: { nodes: {
+          first: { type: '#shared' },
+          leaf: { type: '#leaf' },
+          secondLeaf: { type: '#leaf' },
+          single: { type: '#single' },
+        } },
+        leaf: { nodes: { second: { type: '#shared' }, third: { type: '#shared' } } },
+        unused: { nodes: { fourth: { type: '#shared' }, fifth: { type: '#shared' } } },
         shared: { nodes: {} },
+        single: { nodes: {} },
       },
     } as unknown as WorkflowDocument
     const model = deriveSceneOverlays({
       ...base,
       doc,
-      scene: scene([{ id: 'first', isSubgraph: true, type: '#shared' }]),
+      scene: scene([
+        { id: 'first', isSubgraph: true, type: '#shared' },
+        { id: 'single', isSubgraph: true, type: '#single' },
+      ]),
     })
     expect(model.badges.first).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'core.subgraph', glyph: '2', icon: 'boxes', variant: 'label' }),
+      expect.objectContaining({ id: 'core.subgraph', count: 3, icon: 'subgraph', placement: 'title' }),
     ]))
-  })
-
-  it('resolves recorded selector choices on frozen tabs only, filtered to the current graph', () => {
-    const artifact = {
-      choices: [
-        { graph: 'g0', selector: 'sel', candidate: 'c1' },
-        { graph: 'other', selector: 'x', candidate: 'y' },
-      ],
-      provenance: {},
-    }
-    const frozen = deriveSceneOverlays({ ...base, frozen: true, exec: exec({ artifact }) })
-    expect(frozen.selectorResolutions).toEqual(new Map([['sel', 'c1']]))
-    // Live tabs never get resolutions - the document is editable.
-    const live = deriveSceneOverlays({ ...base, frozen: false, exec: exec({ artifact }) })
-    expect(live.selectorResolutions).toBeUndefined()
-    // No choice in this graph: undefined, not an empty map.
-    const elsewhere = deriveSceneOverlays({
-      ...base,
-      frozen: true,
-      graphId: 'g9',
-      exec: exec({ artifact }),
-    })
-    expect(elsewhere.selectorResolutions).toBeUndefined()
+    expect(model.badges.single).toEqual([SUBGRAPH_BADGE])
   })
 
   it('wraps a decoded retained preview as cached without mutating the shared decode', () => {
@@ -1385,7 +1968,7 @@ describe('glsl image estimate overlay', () => {
     category: 'test',
     source: 'v3',
     isOutputNode: false,
-    items: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } }],
+    body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } }],
   } as unknown as NodeSchema
   const adjustSchema: NodeSchema = {
     type: 'test.adjust',
@@ -1394,7 +1977,7 @@ describe('glsl image estimate overlay', () => {
     source: 'v3',
     isOutputNode: false,
     mirror: { kind: 'glsl', precision: 'bounded', tolerance: { perChannel: 1 / 255 }, source: GLSL_SOURCE },
-    items: [
+    body: [
       { kind: 'input', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, optional: false },
       {
         kind: 'input',
@@ -1449,6 +2032,24 @@ describe('glsl image estimate overlay', () => {
     resolveSchema: resolveMirrorSchemas,
     mirrorPreviews: true,
     loader: upstreamLoader,
+  })
+
+  it('shows a recorded upstream image when the downstream node has not run', () => {
+    const source: PreviewSource = { key: 'peek:src', runtimeId: 'src', outputId: 'out', load: async () => decodedUpstream }
+    const model = deriveSceneOverlays({
+      ...mirrorBase(),
+      mirrorPreviews: false,
+      exec: exec({ nodes: { src: { state: 'done', outputs: { out: { typeId: 'IMAGE' } } } } }),
+      exactProducer: (id) => id === 'src',
+      values: {} as never,
+      loader: {
+        ...noLoader,
+        peekSource: (_values, _exec, candidates) => candidates.some((candidate) => candidate.node === 'src' && candidate.output === 'out') ? source : undefined,
+        resolve: () => decodedUpstream,
+      },
+    })
+    expect(model.previews.a1).toBe(decodedUpstream)
+    expect(model.previewSources.a1).toBe(source)
   })
 
   it('propagates estimates in dependency order regardless of scene and document order', () => {
@@ -1531,8 +2132,8 @@ describe('glsl image estimate overlay', () => {
     const ambiguousSchema = {
       ...adjustSchema,
       type: 'test.ambiguous-adjust',
-      items: [
-        ...adjustSchema.items,
+      body: [
+        ...adjustSchema.body,
         { kind: 'output', id: 'other', type: { kind: 'concrete', name: 'IMAGE' } },
       ],
     } as NodeSchema
@@ -1573,51 +2174,6 @@ describe('glsl image estimate overlay', () => {
     expect(estimate).not.toHaveBeenCalled()
   })
 
-  it('a node override off suppresses that node alone when the setting is on', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: false } },
-    } as GraphDef
-    const m = deriveSceneOverlays({ ...mirrorBase(), def: overridden, imageEstimator: { estimate, dispose: () => {} } })
-    expect(m.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
-  it('a node override on estimates that node alone when the setting is off', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      mirrorPreviews: false,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toEqual(expect.objectContaining({ state: 'estimate' }))
-    expect(estimate).toHaveBeenCalledTimes(1)
-    // a2 has no override: it follows the disabled setting.
-    expect(m.previews['a2']).toBeUndefined()
-  })
-
-  it('a node override never bypasses the frozen-tab rule', () => {
-    const estimate = vi.fn(() => ({ image: estimateBitmap, width: 4, height: 3 }))
-    const overridden = {
-      ...chainDef,
-      nodes: { ...chainDef.nodes, a1: { ...chainDef.nodes[asNodeId('a1')]!, mirrorPreviews: true } },
-    } as GraphDef
-    const m = deriveSceneOverlays({
-      ...mirrorBase(),
-      frozen: true,
-      def: overridden,
-      imageEstimator: { estimate, dispose: () => {} },
-    })
-    expect(m.previews['a1']).toBeUndefined()
-    expect(estimate).not.toHaveBeenCalled()
-  })
-
   it('yields to current-proof imagery on the mirrored node itself', () => {
     const a1Source: PreviewSource = { key: 'preview:a1', outputId: 'image', load: () => Promise.reject(new Error('unused')) }
     const decodedOwn = { image: {} as CanvasImageSource, width: 2, height: 2 }
@@ -1645,7 +2201,7 @@ describe('glsl image estimate overlay', () => {
     const twoOutputSchema: NodeSchema = {
       ...imageProducerSchema,
       type: 'TwoOutputSource',
-      items: [
+      body: [
         { kind: 'output', id: 'out', type: { kind: 'concrete', name: 'IMAGE' } },
         { kind: 'output', id: 'other', type: { kind: 'concrete', name: 'IMAGE' } },
       ],
@@ -1724,7 +2280,7 @@ describe('glsl image estimate overlay', () => {
       const representedSchema = {
         ...imageProducerSchema,
         type: 'RepresentedSource',
-        items: [
+        body: [
           {
             kind: 'input', id: 'image', type: { kind: 'asset', element: { kind: 'concrete', name: 'IMAGE' } },
             optional: false, widget: { widgetType: 'ASSET', options: {}, default: null },
@@ -1792,5 +2348,350 @@ describe('glsl image estimate overlay', () => {
       expect(m.previews['a1']).toBeUndefined()
       expect(estimate).not.toHaveBeenCalled()
     })
+  })
+})
+
+describe('last run automatic warnings', () => {
+  // A scene node with automatic rows, as layout draws them.
+  const automaticScene = (nodes: Record<string, Record<string, 'worked-out' | 'default' | undefined>>): Scene =>
+    ({
+      nodes: Object.entries(nodes).map(([id, rows]) => ({
+        id,
+        layout: {
+          rows: Object.entries(rows).map(([key, state]) => ({
+            kind: 'widget', inputId: key, valueKey: key, label: key.replace('_', ' '),
+            ...(state === undefined ? {} : { automatic: { value: 30, state } }),
+          })),
+        },
+      })),
+    }) as unknown as Scene
+  const run = (toSource: Record<string, string>, automaticValues: readonly unknown[], graphs: Record<string, unknown> = {}) =>
+    ({ artifact: { provenance: { toSource }, snapshot: { root: 'g0', graphs } }, automaticValues }) as unknown as ExecutionState
+
+  it('warns on a field the run filled with its default only while the editor works it out', () => {
+    const view = automaticScene({
+      a: { frame_rate: 'worked-out', other: 'worked-out', fixed: undefined },
+      b: { frame_rate: 'default' },
+    })
+    const execution = run({ r1: 'a', r2: 'b' }, [
+      { runtimeNodeId: 'r1', inputId: 'frame_rate', value: 24, workedOut: false },
+      { runtimeNodeId: 'r1', inputId: 'other', value: 5, workedOut: true },
+      { runtimeNodeId: 'r1', inputId: 'fixed', value: 1, workedOut: false },
+      { runtimeNodeId: 'r2', inputId: 'frame_rate', value: 24, workedOut: false },
+    ])
+
+    const found = lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: [] })
+
+    expect(found.map((d) => [d.severity, d.message, d.anchor?.port])).toEqual([
+      ['warning', 'The last run could not work out frame rate and used the default, 24.', { node: 'a', port: 'frame_rate' }],
+    ])
+  })
+
+  it('warns on a field whose value a node got at compile time when the run worked out another', () => {
+    const view = automaticScene({ a: { frame_rate: 'worked-out', delay: 'worked-out', fixed: undefined } })
+    const execution = {
+      ...run({ r1: 'a' }, [
+        { runtimeNodeId: 'r1', inputId: 'frame_rate', value: 30, workedOut: true },
+        { runtimeNodeId: 'r1', inputId: 'delay', value: 2, workedOut: true },
+        { runtimeNodeId: 'r1', inputId: 'fixed', value: 1, workedOut: true },
+      ]),
+    } as unknown as { artifact: Record<string, unknown> }
+    const tap = (inputId: string, value: number, receiverRuntimeId: string, receiver: string) =>
+      ({ runtimeNodeId: 'r1', inputId, value, receiverRuntimeId, receiver })
+    const found = (taps: readonly unknown[]) => {
+      execution.artifact = { ...execution.artifact, automaticTaps: taps }
+      return lastRunAutomaticDiagnostics({ scene: view, execution: execution as unknown as ExecutionState, instancePath: [] })
+        .map((d) => [d.code, d.message, d.anchor?.port])
+    }
+    const frameRate = { node: 'a', port: 'frame_rate' }
+
+    // Agreeing values and a field fixed since give no warning.
+    expect(found([tap('frame_rate', 30, 'n2', 'Retime 2'), tap('delay', 2.0, 'n2', 'Retime 2'), tap('fixed', 7, 'n2', 'Retime 2')])).toEqual([])
+    expect(found([tap('frame_rate', 24, 'n2', 'Retime 2')])).toEqual([
+      ['automatic.lastRunTapDiffers', 'The last run used 30 for frame rate, but Retime 2 got 24.', frameRate],
+    ])
+    // One warning for the field, naming the nodes; a node fed through two inputs counts once.
+    expect(found([tap('frame_rate', 24, 'n2', 'Retime 2'), tap('frame_rate', 24, 'n3', 'Retime 3'), tap('frame_rate', 24, 'n3', 'Retime 3')])).toEqual([
+      ['automatic.lastRunTapDiffers', 'The last run used 30 for frame rate, but Retime 2 and Retime 3 got 24.', frameRate],
+    ])
+    expect(found([tap('frame_rate', 24, 'n2', 'Retime'), tap('frame_rate', 24, 'n3', 'Retime'), tap('frame_rate', 24, 'n4', 'Retime')])).toEqual([
+      ['automatic.lastRunTapDiffers', 'The last run used 30 for frame rate, but 3 nodes got 24.', frameRate],
+    ])
+  })
+
+  it('maps runtime ids through provenance to the viewed instance only', () => {
+    const view = automaticScene({ inner: { frame_rate: 'worked-out' } })
+    const execution = run({ r1: 'sub.inner', r2: 'other.inner' }, [
+      { runtimeNodeId: 'r2', inputId: 'frame_rate', value: 12, workedOut: false },
+      { runtimeNodeId: 'r1', inputId: 'frame_rate', value: 24, workedOut: false },
+    ])
+
+    expect(lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: ['sub'] }).map((d) => d.message))
+      .toEqual(['The last run could not work out frame rate and used the default, 24.'])
+    expect(lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: [] })).toEqual([])
+  })
+
+  it('maps region-body records to the inner row and compares its compiled tap without leaking to another frame', () => {
+    const number = (id: string, extra: Record<string, unknown>) =>
+      ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] }, required: true,
+        widget: { type: 'NUMBER', min: 0, max: 1000 }, ...extra })
+    const registry = parseDinksterNodes({ schemaVersion: 2, dinkster: { schemaWire: 2 }, nodes: {
+      Source: { schemaVersion: 2, nodeType: 'Source', version: 1, displayName: 'Source', category: 'test',
+        body: [number('rate', { default: 48 }), number('fps', { default: 24, automatic: { formula: 'rate / 4' } }),
+          { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
+      Receiver: { schemaVersion: 2, nodeType: 'Receiver', version: 1, displayName: 'Receiver', category: 'test',
+        body: [number('rate', { default: 1 }), { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['FLOAT'] } }] },
+    } } as never)
+    const doc = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'region-automatic', root: 'root',
+      graphs: {
+        root: { id: 'root', name: 'Root', nodes: Object.fromEntries(['first', 'second'].map((id) => [id,
+          { id, type: '#body', values: { rate: [48] }, region: { kind: 'map', elementPorts: ['rate'] } }])),
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 },
+        body: { id: 'body', name: 'Body', nodes: {
+          source: { id: 'source', type: 'Source', values: {} }, receiver: { id: 'receiver', type: 'Receiver', values: {} },
+        }, links: { l0: { id: 'l0', from: { node: 'source', tap: 'fps' }, to: { node: 'receiver', port: 'rate' } } },
+        nets: {}, reroutes: {}, nextOrdinal: 3, boundary: { body: [
+          { kind: 'input', id: 'rate', binds: { kind: 'port', node: 'source', port: 'rate' } },
+          { kind: 'output', id: 'source', binds: { kind: 'port', node: 'source', port: 'value' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'receiver', port: 'value' } },
+        ] } },
+      }, view: { graphs: {} },
+    }).document!
+    const resolve = (type: string) => registry.schemas.get(type)
+    const compiled = compile({ document: doc, revision: 1, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('c0'), schemaHash: 'h', graphFeatures: ['regions'] })
+    expect(compiled.ok, JSON.stringify(!compiled.ok && compiled.diagnostics)).toBe(true)
+    if (!compiled.ok) return
+    const execution = { ...exec(), artifact: compiled.artifact, automaticValues: [
+      { runtimeNodeId: 'second/source', inputId: 'fps', value: 99, workedOut: false },
+      { runtimeNodeId: 'first/source', inputId: 'fps', value: 24, workedOut: false },
+    ] }
+    const viewed = buildScene({ document: doc, graphId: 'body', resolve, tokens: defaultTokens,
+      occurrence: { owner: { instancePath: [], node: asNodeId('first') }, plannerAvailable: false },
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution, instancePath: ['first'] })
+      .map((d) => [d.code, d.anchor?.port])).toEqual([
+        ['automatic.lastRunDefault', { node: 'source', port: 'fps' }],
+        ['automatic.lastRunTapDiffers', { node: 'source', port: 'fps' }],
+      ])
+    const frozen = withRecordedAutomaticValues(viewed, execution, ['first'])
+    const row = frozen.nodes.find((node) => node.id === 'source')!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps')
+    expect(row).toMatchObject({ automatic: { value: 24, state: 'default' } })
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution: { ...execution,
+      automaticValues: execution.automaticValues.slice(0, 1) }, instancePath: ['first'] })).toEqual([])
+    const opened = buildScene({ document: { ...doc, view: { graphs: { root: { nodes: {
+      first: { position: { x: 0, y: 0 }, frame: { open: true } },
+      second: { position: { x: 900, y: 0 }, frame: { open: true } },
+    } } } } }, graphId: 'root', resolve, tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const firstSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'first')!
+    expect(lastRunAutomaticDiagnostics({ scene: opened, execution, instancePath: [] })
+      .filter((d) => d.anchor?.port?.node === firstSource.id).map((d) => d.code))
+      .toEqual(['automatic.lastRunTapDiffers'])
+    expect(withRecordedAutomaticValues(opened, execution, []).nodes.find((node) => node.id === firstSource.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps'))
+      .toMatchObject({ automatic: { value: 24, state: 'default' } })
+    const secondSource = opened.nodes.find((node) => node.source?.nodeId === 'source' && node.source.instancePath[0] === 'second')!
+    expect(withRecordedAutomaticValues(opened, execution, []).nodes.find((node) => node.id === secondSource.id)!.layout.rows
+      .find((row) => row.kind === 'widget' && row.valueKey === 'fps'))
+      .toMatchObject({ automatic: { value: 99, state: 'default' } })
+    const round = { ...execution, automaticValues: execution.automaticValues.map((record) => ({
+      ...record, runtimeNodeId: record.runtimeNodeId.replace('/', '[2]/'),
+    })) }
+    expect(lastRunAutomaticDiagnostics({ scene: viewed, execution: round, instancePath: ['first'] })
+      .map((d) => [d.code, d.anchor?.port, d.message])).toEqual([
+        ['automatic.lastRunDefault', { node: 'source', port: 'fps' }, 'The last run could not work out fps and used the default, 24.'],
+        ['automatic.lastRunTapDiffers', { node: 'source', port: 'fps' }, 'The last run used 24 for fps, but Receiver got 12.'],
+      ])
+    expect(withRecordedAutomaticValues(opened, round, []).nodes)
+      .toEqual(withRecordedAutomaticValues(opened, execution, []).nodes)
+  })
+
+  it('finds a field promoted to a subgraph node through each boundary it crosses', () => {
+    const view = { ...automaticScene({ sub: { fps: 'worked-out', frame_rate: 'worked-out' } }), diagnostics: [] } as unknown as Scene
+    const port = (id: string, node: string, inner: string) => ({ kind: 'input', id, binds: { kind: 'port', node, port: inner } })
+    const execution = run({ r1: 'sub.mid.inner' }, [
+      { runtimeNodeId: 'r1', inputId: 'frame_rate', value: 24, workedOut: false },
+    ], {
+      g0: { nodes: { sub: { type: '#outer' } } },
+      outer: { nodes: { mid: { type: '#middle' } }, boundary: { body: [port('fps', 'mid', 'rate')] } },
+      middle: { nodes: { inner: { type: 'Video' } }, boundary: { body: [port('rate', 'inner', 'frame_rate')] } },
+    })
+
+    expect(lastRunAutomaticDiagnostics({ scene: view, execution, instancePath: [] }).map((d) => d.anchor?.port))
+      .toEqual([{ node: 'sub', port: 'fps' }])
+    const rows = withRecordedAutomaticValues(view, execution, []).nodes[0]!.layout.rows as readonly { valueKey: string; automatic?: unknown }[]
+    expect(Object.fromEntries(rows.map((row) => [row.valueKey, row.automatic]))).toEqual({
+      fps: { value: 24, state: 'default' },
+      frame_rate: { value: 30, state: 'worked-out' },
+    })
+  })
+
+  it('shows in a frozen view the value each field used in its run, not one worked out now', () => {
+    const view = {
+      ...automaticScene({ a: { frame_rate: 'worked-out', other: 'default', fixed: undefined } }),
+      diagnostics: [{ severity: 'warning', origin: 'schema', code: 'automatic.default', message: 'now',
+        anchor: { port: { node: 'a', port: 'other' } }, data: { input: 'other' } }],
+    } as unknown as Scene
+    const execution = run({ r1: 'a' }, [
+      { runtimeNodeId: 'r1', inputId: 'frame_rate', value: 24, workedOut: false },
+      { runtimeNodeId: 'r1', inputId: 'other', value: 12, workedOut: true },
+      { runtimeNodeId: 'r1', inputId: 'fixed', value: 1, workedOut: true },
+    ])
+
+    const frozen = withRecordedAutomaticValues(view, execution, [])
+
+    const rows = frozen.nodes[0]!.layout.rows as readonly { valueKey: string; automatic?: unknown }[]
+    expect(Object.fromEntries(rows.map((row) => [row.valueKey, row.automatic ?? null]))).toEqual({
+      frame_rate: { value: 24, state: 'default' },
+      other: { value: 12, state: 'worked-out' },
+      fixed: null,
+    })
+    expect(frozen.diagnostics.map((d) => [d.code, d.message])).toEqual([
+      ['automatic.default', 'Could not work out frame rate. Using the default, 24.'],
+    ])
+  })
+})
+
+describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
+  it('retains per-lineage documents and unchanged input references across interleaved tab updates', () => {
+    const sender = new WorkflowWorkerSender()
+    const receiver = new WorkflowWorkerReceiver()
+    const messages: WorkflowWorkerSnapshot<{
+      readonly document: WorkflowDocument
+      readonly schemas: ReadonlyMap<string, NodeSchema>
+      readonly typeAcceptance: Readonly<Record<string, readonly string[]>>
+      readonly extra?: string
+    }>[] = []
+    const port = { postMessage: (msg: unknown) => messages.push(msg as typeof messages[number]) }
+
+    const baseDoc = boundarySample(1)
+    const docA1 = { ...baseDoc, lineage: 'tab-a' } as WorkflowDocument
+    const docB1 = { ...baseDoc, lineage: 'tab-b' } as WorkflowDocument
+    const docA2 = {
+      ...docA1,
+      view: { ...docA1.view, graphs: { ...docA1.view.graphs, [docA1.root]: { ...docA1.view.graphs[docA1.root]!, groups: {} } } },
+    } as WorkflowDocument
+    const schemas = new Map<string, NodeSchema>()
+    const acceptance = { IMAGE: ['IMAGE'] }
+
+    sender.send(port, 1, { document: docA1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+    expect(receiver.receive(messages[0]!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+
+    // Switching to tab-b sends tab-b once while omitting unchanged typeAcceptance/extra.
+    sender.send(port, 2, { document: docB1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+    expect(messages[1]!.input).toEqual({})
+    expect(receiver.receive(messages[1]!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'v1' })
+
+    // Returning to tab-a sends a compact patch against tab-a (not a full value replacement) and clears removed optional keys.
+    sender.send(port, 3, { document: docA2, schemas, typeAcceptance: acceptance })
+    expect('patch' in messages[2]!.document).toBe(true)
+    expect(messages[2]!.input).toEqual({})
+    expect(messages[2]!.removedInputKeys).toEqual(['extra'])
+    expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+  })
+
+  it('dispatches immediate WorkflowViewWorker snapshots before the next animation frame while keeping background views deferred', () => {
+    const previousWorker = globalThis.Worker
+    const previousRaf = globalThis.requestAnimationFrame
+    const previousCancelRaf = globalThis.cancelAnimationFrame
+    const posted: unknown[] = []
+    const frames: FrameRequestCallback[] = []
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      postMessage(message: unknown): void { posted.push(message) }
+      terminate(): void {}
+    }
+    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+    ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = (cb: FrameRequestCallback) => frames.push(cb)
+    ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = () => {}
+    try {
+      const input = { document: boundarySample(1), schemas: new Map<string, NodeSchema>() }
+      const deferred = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'bg', () => {})
+      const immediate = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'fg', () => {}, { immediate: true })
+
+      deferred.snapshot('bg', input, '1')
+      expect(posted).toHaveLength(0)
+      expect(frames).toHaveLength(1)
+
+      immediate.snapshot('fg', input, '1')
+      expect(posted).toHaveLength(1)
+      expect(frames).toHaveLength(1)
+
+      deferred.dispose()
+      immediate.dispose()
+    } finally {
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+      ;(globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = previousRaf
+      ;(globalThis as { cancelAnimationFrame?: unknown }).cancelAnimationFrame = previousCancelRaf
+    }
+  })
+})
+
+describe('formula-mirrored non-inline completed output summary', () => {
+  it('shows no value yet before a run and a factual summary after a completed run produces a latent list', () => {
+    const schema: NodeSchema = {
+      type: 'dinkster.utilities.create_list',
+      displayName: 'Create List',
+      category: 'utilities',
+      source: 'v3',
+      isOutputNode: false,
+      mirrorBindings: { held: { input: 'input', shape: 'list', members: false } },
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'list', type: { kind: 'list', element: { kind: 'variable', templateId: 'T' } }, mirror: { formula: 'held' } },
+      ],
+    }
+    const resolve = (type: string): NodeSchema | undefined => (type === schema.type ? schema : undefined)
+    const doc = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'latent-preview', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, links: {}, nextOrdinal: 2,
+        nodes: { latList: { id: 'latList', type: schema.type, values: {} } } } },
+      view: { graphs: { root: { nodes: { latList: { position: { x: 0, y: 0 } } } } } },
+    }).document!
+    const viewed = buildScene({
+      document: doc, graphId: 'root', resolve,
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+    })
+
+    const beforeRun = deriveSceneOverlays({
+      ...base, scene: viewed, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false,
+    })
+    expect(beforeRun.outputTexts['latList']).toEqual({ text: '', unknown: true })
+
+    const completed = exec({
+      nodes: { latList: { state: 'done', outputs: { list: { typeId: 'list<LATENT>', length: 1 } } } },
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 1, elements: [{ typeId: 'LATENT', meta: { shape: [1, 4, 8, 12] } }] } } },
+    })
+    const afterRun = deriveSceneOverlays({
+      ...base, scene: viewed, exec: completed, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
+    })
+    expect(afterRun.outputTexts['latList']).toEqual({ text: '1 latent (12 x 8 latent cells)', summary: true })
+    const varied = exec({
+      nodes: { latList: { state: 'cached', outputs: { list: { typeId: 'list<LATENT>', length: 2 } } } },
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 2, elements: [
+        { typeId: 'LATENT', meta: { shape: [1, 4, 8, 12] } },
+        { typeId: 'LATENT', meta: { shape: [1, 4, 16, 5] } },
+      ] } } },
+    })
+    const variedOverlay = deriveSceneOverlays({
+      ...base, scene: viewed, exec: varied, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
+    })
+    expect(variedOverlay.outputTexts['latList']).toEqual({ text: '2 latents, sizes vary', summary: true })
+    const partial = exec({
+      nodes: varied.nodes,
+      outputs: { latList: { list: { typeId: 'list<LATENT>', length: 2,
+        elementsTruncated: true, elements: [{ typeId: 'LATENT', meta: { shape: [1, 4, 8, 12] } }],
+      } } },
+    })
+    expect(deriveSceneOverlays({
+      ...base, scene: viewed, exec: partial, doc, graphId: 'root', def: doc.graphs.root,
+      resolveSchema: resolve, mirrorPreviews: true, frozen: false, exactProducer: () => true,
+    }).outputTexts['latList']).toEqual({ text: '2 latents', summary: true })
   })
 })

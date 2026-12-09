@@ -1,5 +1,6 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { planSubgraphDefinitionCleanup, type SubgraphDefinitionCleanupEntry } from '@dinkster/core'
+import { ProductButton, ProductDisclosure, ProductScrollbar } from '@dinkster/ui'
 import type { AppState } from './app-state.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
@@ -11,7 +12,7 @@ function DefinitionRow(props: {
   readonly definition: (id: string) => SubgraphDefinitionCleanupEntry | undefined
 }) {
   return (
-    <li class="subgraph-definition-row" data-definition-id={props.entry.id}>
+    <li class="subgraph-definition-row dinkster-list-row" data-definition-id={props.entry.id}>
       <div class="subgraph-definition-header">
         <span class="subgraph-definition-identity"><strong>{props.entry.name}</strong><code>{props.entry.id}</code></span>
         <span class="subgraph-definition-state" data-state={props.state}>
@@ -71,7 +72,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
   }
 
   return (
-    <div class="subgraph-definitions" data-testid="subgraph-definitions">
+    <><div class="subgraph-definitions" data-testid="subgraph-definitions">
       <Show when={plan()} fallback={
         <div data-state="unavailable">
           <ProductEmptyState title="No editable workflow" hint="Open an editable workflow to review its subgraph definitions." />
@@ -98,7 +99,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                 </p>
               </Show>
               <ul
-                class="subgraph-definition-list"
+                class="subgraph-definition-list dinkster-list-rows"
                 data-testid="unused-subgraph-list"
                 aria-label={`${current().removable.length} unreachable subgraph definition${current().removable.length === 1 ? '' : 's'}`}
                 aria-describedby={current().removable.length > 2 ? 'subgraph-unused-scroll-hint' : undefined}
@@ -108,17 +109,17 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                   <DefinitionRow entry={entry} state="unreachable" definition={definition} />
                 }</For>
               </ul>
+              <ProductScrollbar />
               <ProductActionFooter status={<span>
                 {current().removable.length} definition{current().removable.length === 1 ? '' : 's'}, {removableNodeCount()} body node{removableNodeCount() === 1 ? '' : 's'}, and {removableRelatedItemCount()} related saved item{removableRelatedItemCount() === 1 ? '' : 's'} will be removed.
               </span>}>
-                <button type="button" class="danger" data-testid="confirm-subgraph-cleanup" disabled={applying()} onClick={removeUnused}>
+                <ProductButton intent="remove" data-testid="confirm-subgraph-cleanup" disabled={applying()} onClick={removeUnused}>
                   Remove {current().removable.length} unused definition{current().removable.length === 1 ? '' : 's'}
-                </button>
+                </ProductButton>
               </ProductActionFooter>
             </Show>
           </section>
-          <details class="subgraph-retained-definitions">
-            <summary>Retained definitions ({current().retained.length})</summary>
+          <ProductDisclosure surface="retained-definitions" title={`Retained definitions (${current().retained.length})`}>
             <Show when={current().retained.length > 0} fallback={
               <ProductEmptyState title="No retained definitions" hint="No reusable subgraph definitions are reachable from the workflow root." />
             }>
@@ -128,7 +129,7 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                 </p>
               </Show>
               <ul
-                class="subgraph-definition-list"
+                class="subgraph-definition-list dinkster-list-rows"
                 aria-label={`${current().retained.length} retained subgraph definition${current().retained.length === 1 ? '' : 's'}`}
                 aria-describedby={current().retained.length > 2 ? 'subgraph-retained-scroll-hint' : undefined}
                 tabIndex={0}
@@ -137,10 +138,11 @@ export function SubgraphDefinitionsDialog(props: { readonly app: AppState }) {
                   <DefinitionRow entry={entry} state="reachable" definition={definition} />
                 }</For>
               </ul>
+              <ProductScrollbar />
             </Show>
-          </details>
+          </ProductDisclosure>
         </>}}
       </Show>
-    </div>
+    </div><ProductScrollbar /></>
   )
 }

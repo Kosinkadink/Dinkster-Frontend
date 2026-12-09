@@ -1,11 +1,11 @@
 import {
+  formatByteSize,
   localCollectionSource,
   type AssetRef,
   type CollectionEntry,
   type CollectionSource,
   type SearchField,
 } from '@dinkster/core'
-import { formatSize } from './helpers.js'
 import type { LogicalModel, LogicalModelVariant } from './logical-model.js'
 
 const shortDigest = (digest: string): string => `${digest.slice(0, 15)}...`
@@ -14,6 +14,32 @@ const digestLike = (value: string): boolean => /^(blake3:)?[0-9a-f]{64}$/i.test(
 
 export const logicalModelVariantName = (variant: LogicalModelVariant): string =>
   variant.localRef?.name ?? (digestLike(variant.variantId) ? shortDigest(variant.variantId) : variant.variantId)
+
+/**
+ * A version's name among its model's versions: its precision, else its model
+ * folder, else the folder it sits in inside that folder ("sdxl"), whichever
+ * tells it apart; else its whole path.
+ */
+export function modelVersionName(
+  model: LogicalModel,
+  variant: LogicalModelVariant,
+  folders: (version: LogicalModelVariant) => string = (version) => [...new Set(version.providers.map((provider) => provider.label))].join(', '),
+  fileOf: (version: LogicalModelVariant) => string = modelVersionFile,
+): string {
+  const distinct = (name: (version: LogicalModelVariant) => string | undefined) => {
+    const value = name(variant)
+    return value && model.variants.every((other) => other === variant || name(other) !== value) ? value : undefined
+  }
+  const subfolder = (version: LogicalModelVariant) => fileOf(version).split('/').slice(0, -1).join('/')
+  return distinct((version) => version.precision) || distinct(folders) || distinct(subfolder) || fileOf(variant) || logicalModelVariantName(variant)
+}
+
+export const modelVersionFile = (variant: LogicalModelVariant): string =>
+  variant.localRef?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || variant.localRef?.name || ''
+
+export const modelOtherNames = (aliases: readonly string[], variant: LogicalModelVariant, name: string, file: string): readonly string[] =>
+  [...new Set(aliases)].filter((alias) => !/^(?:mounts|model-files)\//.test(alias)
+    && alias !== name && alias !== file && alias !== variant.localRef?.name)
 
 export interface LogicalModelPickDetail {
   readonly modelName: string
@@ -47,7 +73,7 @@ const logicalModelEntryRef = (entry: CollectionEntry | undefined): LogicalModelE
 const variantEntry = (model: LogicalModel, variant: LogicalModelVariant, grouped: boolean): CollectionEntry => ({
   id: `logical-model-variant:${JSON.stringify([model.logicalId, variant.variantId, variant.digest ?? null])}`,
   title: grouped ? logicalModelVariantName(variant) : model.displayName,
-  badges: [variant.availability, ...(variant.size !== undefined ? [formatSize(variant.size)] : [])],
+  badges: [variant.availability, ...(variant.size !== undefined ? [formatByteSize(variant.size)] : [])],
   ref: {
     kind: 'logical-model-variant',
     detail: { modelName: model.displayName, aliases: model.aliases, variant },

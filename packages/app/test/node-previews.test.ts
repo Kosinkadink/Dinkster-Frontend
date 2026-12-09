@@ -8,8 +8,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { NodePreview } from '@dinkster/canvas'
 import { DinksterValuesClient, type ExecutionState, type FetchLike } from '@dinkster/client'
-import { asConnectionId, asPromptId } from '@dinkster/core'
+import { asConnectionId, asPromptId, elaborateInterface, hasPreviewSurface, type NodeSchema } from '@dinkster/core'
 import { createPreviewLoader, deriveNodePreviewSurface, type PreviewLoader, type PreviewSource } from '../src/node-previews.js'
+import '../src/locale.js'
 
 const exec = (over: {
   /** Flat one-frame-per-node shorthand, stored under the frame's stream key. */
@@ -448,7 +449,7 @@ describe('sourceFor', () => {
     expect(loaded.download).toEqual({ src: loaded.src, name: 'mesh.glb' })
   })
 
-  it('scopes saved media URL and failure caches to the execution backend', async () => {
+  it('scopes saved media URLs to the execution backend', async () => {
     const digest = `blake3:${'8'.repeat(64)}`
     const artifact = {
       nodeId: 'save',
@@ -482,9 +483,6 @@ describe('sourceFor', () => {
     await flush()
     expect(l.resolve(backendB)?.download?.src).toBe(`http://backend-b/api/assets/${digest}`)
 
-    l.markUnavailable!(backendA)
-    expect(l.unavailable!(backendA)).toBe(true)
-    expect(l.unavailable!(backendB)).toBe(false)
     expect(l.resolve(backendB)?.download?.src).toBe(`http://backend-b/api/assets/${digest}`)
     expect(l.sourceFor(execution('backend-b'), ['save'], false)?.key).toBe(backendB.key)
   })
@@ -526,6 +524,40 @@ describe('peekSource negative cache', () => {
   const values = {} as DinksterValuesClient
   const candidates = [{ node: 'n1', output: 'image' }]
 
+  it('pages every image of a list in item-then-batch order with its own dimensions', async () => {
+    const shapes = [[2, 32, 48, 3], [1, 64, 96, 3], [3, 80, 120, 3]]
+    const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+      const query = new URL(url)
+      const element = query.searchParams.get('element')
+      if (element === null) return Response.json({ available: true,
+        descriptor: { typeId: 'list<comfy.IMAGE>', fingerprint: 'list', length: 3 }, renditions: [],
+      })
+      const item = Number(element)
+      if (!query.searchParams.has('rendition')) return Response.json({ available: true,
+        descriptor: { typeId: 'comfy.IMAGE', fingerprint: `item-${item}`, meta: { shape: shapes[item] } },
+        renditions: [{ kind: 'png', mime: 'image/png', default: true, parameters: ['batch'] }],
+      })
+      return new Response(new Uint8Array([item, Number(query.searchParams.get('batch'))]), {
+        headers: { 'Content-Type': 'image/png', 'X-Dinkster-Fingerprint': `item-${item}`, 'X-Dinkster-Rendition': 'png' },
+      })
+    } })
+    vi.stubGlobal('createImageBitmap', vi.fn(async (blob: Blob) => {
+      const [item, batch] = new Uint8Array(await blob.arrayBuffer())
+      return { width: shapes[item!]![2], height: shapes[item!]![1], item, batch }
+    }))
+    const l = loader()
+    try {
+      const expected = [[0, 0], [0, 1], [1, 0], [2, 0], [2, 1], [2, 2]]
+      for (const [index, [item, batch]] of expected.entries()) {
+        const source = l.peekSource(client, exec({}), candidates, 'scene', index)!
+        const preview = await source.load()
+        expect(preview).toMatchObject({ count: 6, width: shapes[item!]![2], height: shapes[item!]![1], image: { item, batch } })
+        expect(source.imageBatch?.count).toBe(6)
+        expect(source.imageBatch?.imageAt(index)).toMatchObject({ listPath: [item], batchIndex: batch })
+      }
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
   it('keeps a refused batch page on the selected output and allows paging back', async () => {
     const requests: URL[] = []
     const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
@@ -565,6 +597,27 @@ describe('peekSource negative cache', () => {
     l.resolve({ key: s.key, load: () => Promise.reject(Object.assign(new Error('net'), { transient: true })) })
     await flush()
     expect(l.peekSource(values, exec({}), candidates, 'scene1')).toBeDefined()
+  })
+
+  it('explains missing iteration results without calling transport failures evictions or sharing another iteration\'s refusal', async () => {
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn: async (url) => {
+      const node = new URL(url).searchParams.get('nodeId')
+      const unavailable = node === 'repeat[0]/image'
+      return new Response(JSON.stringify({ available: false,
+        reason: unavailable ? 'evicted' : 'http-error', error: 'unavailable',
+      }), { status: unavailable ? 410 : 503, headers: { 'Content-Type': 'application/json' } })
+    } })
+    const l = loader()
+    try {
+      const missing = l.peekSource(client, exec({}), [{ node: 'repeat[0]/image', output: 'IMAGE', declaredIntent: true }], 'image')!
+      l.resolve(missing)
+      await vi.waitFor(() => expect(missing.refusal).toBe("This iteration's result was not kept. Run again to see it."))
+      const transport = l.peekSource(client, exec({}), [{ node: 'repeat[1]/image', output: 'IMAGE', declaredIntent: true }], 'image')!
+      l.resolve(transport)
+      await flush()
+      expect(transport.refusal).toBeUndefined()
+      expect(l.unavailable!(transport)).toBe(false)
+    } finally { l.dispose() }
   })
 
   it.each([409, 404] as const)('retries a temporarily unavailable preferred output but keeps a permanent fallback: %s', async (status) => {
@@ -634,6 +687,7 @@ describe('peekSource negative cache', () => {
       expect(source).toBeDefined()
       await expect(source!.load()).resolves.toEqual({
         image: bitmap,
+        mime: 'image/png',
         src: 'blob:image',
         download: { src: 'blob:image', name: 'image.png' },
         width: 64,
@@ -682,6 +736,26 @@ describe('peekSource negative cache', () => {
     }
   })
 
+  it('offers a sound output for download as one WAV fetched only when pressed', async () => {
+    const requests: string[] = []
+    const valuesClient = new DinksterValuesClient({
+      baseUrl: 'http://backend', clientId: 'client-1', fetchFn: async (url) => {
+        const rendition = new URL(url).searchParams.get('rendition')
+        if (rendition !== null) requests.push(rendition)
+        return rendition !== null
+          ? new Response(bytesOfMedia('audio/wav').buffer as ArrayBuffer, { status: 200, headers: { 'Content-Type': 'audio/wav', 'X-Dinkster-Fingerprint': 'fp', 'X-Dinkster-Rendition': rendition } })
+          : new Response(JSON.stringify({ available: true, descriptor: { typeId: 'AUDIO', fingerprint: 'fp', meta: { duration: 2 } }, renditions: [{ kind: 'wav', mime: 'audio/wav' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      },
+    })
+    const loaded = await loader().peekSource(valuesClient, exec({}), [{ node: 'n1', output: 'sound' }], 'scene1')!.load()
+    expect(loaded).toMatchObject({ kind: 'audio', download: { name: 'sound.wav' } })
+    expect(requests).toEqual([])
+    const blob = await loaded.download!.load!(new AbortController().signal)
+    expect(requests).toEqual(['wav'])
+    expect(blob.type).toBe('audio/wav')
+    expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytesOfMedia('audio/wav'))
+  })
+
   it('a comfy.IMAGE with no declared rendition stays previewless but retryable', async () => {
     const fetchFn = vi.fn<FetchLike>(async () => new Response(JSON.stringify({
       available: true,
@@ -718,6 +792,38 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     selectedAsset: undefined,
     loader: l,
     outputKey: 'n1',
+  })
+
+  it('shows only the selected scoped output text, including stored group members', () => {
+    const schema: NodeSchema = { type: 'test.scoped-preview', displayName: 'Scoped preview', category: 'test', source: 'v3', isOutputNode: false, body: [{
+      kind: 'choice', id: 'result_kind', required: true, default: 'plain', shared: [], options: [
+        { key: 'plain', rows: [{ kind: 'output', id: 'result', type: { kind: 'concrete', name: 'STRING' }, preview: true }] },
+        { key: 'grouped', rows: [{ kind: 'group', id: 'results', grows: 'button', minMembers: 0,
+          keys: { kind: 'named', names: ['first', 'second'] },
+          value: { kind: 'output', id: 'value', type: { kind: 'concrete', name: 'STRING' }, preview: true } }] },
+      ],
+    }] }
+    const e = { ...exec({}), nodes: { n1: { state: 'done' as const, outputs: {
+      'result_kind.result': { typeId: 'STRING', value: 'Plain result' },
+      'result_kind.results.second': { typeId: 'STRING', value: 'Second member result' },
+      unrelated: { typeId: 'STRING', value: 'Not the preview' },
+    } } } }
+    const l = loader()
+    const args = { ...surfaceArgs(e, l, false), schema, frozen: true, runtimeIdsOf: () => ['n1'] }
+    try {
+      expect(hasPreviewSurface(schema)).toBe(true)
+      expect(deriveNodePreviewSurface({ ...args, elaborated: elaborateInterface(schema, {
+        values: {}, dynamic: { result_kind: { selected: 'plain' } },
+      }) }).text).toEqual({ text: 'Plain result' })
+      expect(deriveNodePreviewSurface({ ...args, elaborated: elaborateInterface(schema, {
+        values: {}, dynamic: { result_kind: { selected: 'grouped' }, 'result_kind.results': { members: ['second'] } },
+      }) }).text).toEqual({ text: 'Second member result' })
+      expect(deriveNodePreviewSurface({ ...args, elaborated: elaborateInterface(schema, {
+        values: {}, dynamic: { result_kind: { selected: 'grouped' }, 'result_kind.results': { members: [] } },
+      }) }).text).toBeUndefined()
+    } finally {
+      l.dispose()
+    }
   })
 
   it('keeps completed native imagery authoritative over a late frame, but shows running and frame-only previews', async () => {
@@ -895,5 +1001,88 @@ describe('represented asset source precedence', () => {
     expect(surface.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(surface.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
     expect(surface.executedOutput).toBeUndefined()
+  })
+})
+
+describe('non-inline STRING text preview loading', () => {
+  it('loads a completed non-inline STRING preview output via GET /api/values text rendition and abstains on multi-occurrence disagreement', async () => {
+    const longText = `tensor(${'x'.repeat(300)})`
+    const schema: NodeSchema = {
+      type: 'dinkster.utilities.preview_any',
+      displayName: 'Preview as Text',
+      category: 'utilities',
+      source: 'v3',
+      isOutputNode: true,
+      body: [
+        { kind: 'output', id: 'STRING', type: { kind: 'concrete', name: 'STRING' }, preview: true },
+        { kind: 'input', id: 'source', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'source', type: { kind: 'variable', templateId: 'T' } },
+      ],
+    }
+    const values = new DinksterValuesClient({
+      baseUrl: 'http://backend',
+      clientId: 'c1',
+      fetchFn: async (input) => {
+        const url = new URL(input)
+        const nodeId = url.searchParams.get('nodeId')
+        const rendition = url.searchParams.get('rendition')
+        if (rendition === null) {
+          return Response.json({
+            available: true,
+            descriptor: { typeId: 'STRING', fingerprint: `fp-${nodeId}` },
+            renditions: [{ kind: 'text', mime: 'text/plain', version: 'v1' }],
+          })
+        }
+        const body = nodeId === 'r[1]/p1' ? `different(${'y'.repeat(300)})` : longText
+        return new Response(body, {
+          status: 200,
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Dinkster-Fingerprint': `fp-${nodeId}`, 'X-Dinkster-Rendition': 'text' },
+        })
+      },
+    })
+    let decodedTicks = 0
+    const l = loader({ onDecoded: () => { decodedTicks += 1 } })
+    const completedExec = {
+      ...exec({}),
+      status: 'completed',
+      nodes: {
+        p1: { state: 'cached', outputs: { STRING: { typeId: 'STRING' }, source: { typeId: 'list<IMAGE>', length: 1 } } },
+        'r[0]/p1': { state: 'done', outputs: { STRING: { typeId: 'STRING' } } },
+        'r[1]/p1': { state: 'done', outputs: { STRING: { typeId: 'STRING' } } },
+      },
+    } as unknown as ExecutionState
+
+    const singleArgs = {
+      nodeId: 'p1',
+      isSubgraph: false,
+      schema,
+      exec: completedExec,
+      runtimeIds: ['p1'],
+      runtimeIdsOf: () => ['p1'],
+      running: false,
+      frozen: false,
+      exactProducer: () => true,
+      companionSources: new Map(),
+      values,
+      selectedAsset: undefined,
+      loader: l,
+      outputKey: 'p1',
+    }
+    expect(deriveNodePreviewSurface(singleArgs)).toEqual({})
+    await vi.waitFor(() => expect(decodedTicks).toBe(1))
+    expect(deriveNodePreviewSurface(singleArgs)).toEqual({ text: { text: longText } })
+    expect(deriveNodePreviewSurface({ ...singleArgs, exactProducer: () => false })).toEqual({ text: { text: longText, stale: true } })
+
+    const disagreeArgs = {
+      ...singleArgs,
+      nodeId: 'pMulti',
+      runtimeIds: ['r[0]/p1', 'r[1]/p1'],
+      runtimeIdsOf: () => ['r[0]/p1', 'r[1]/p1'],
+      outputKey: 'pMulti',
+    }
+    expect(deriveNodePreviewSurface(disagreeArgs)).toEqual({})
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(deriveNodePreviewSurface(disagreeArgs)).toEqual({})
+    l.dispose()
   })
 })

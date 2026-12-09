@@ -1,13 +1,14 @@
 /**
- * Data lens derivation (data-lens.ts): node bodies re-skinned with the
- * bound execution's recorded data. Same honesty rules as companions -
- * exactness oracle for live values, 'varies' for disagreeing occurrences,
- * abstention for unknown instance paths - plus type/length descriptors for
- * values that never inline. Presentation only; nothing here mutates.
+ * Results lens derivation (data-lens.ts): each node's header mark and its
+ * readable output rows from the bound execution. Same honesty rules as
+ * companions - exactness oracle for live values, 'varies' for disagreeing
+ * occurrences, abstention for unknown instance paths. Presentation only;
+ * nothing here mutates.
  */
 import { describe, expect, it } from 'vitest'
 import type { NodeProgress } from '@dinkster/core'
-import { deriveDataPanels, recordedTextOutputForNode } from '../src/data-lens.js'
+import { deriveDataPanels, nodeResultFor, recordedTextOutputForNode } from '../src/data-lens.js'
+import '../src/locale.js'
 
 const node = (id: string) => ({ id, isSubgraph: false })
 const done = (outputs?: NodeProgress['outputs']): NodeProgress => ({
@@ -16,31 +17,44 @@ const done = (outputs?: NodeProgress['outputs']): NodeProgress => ({
 })
 const int = (v: number) => ({ typeId: 'INT', value: v })
 
-describe('deriveDataPanels: attribution honesty', () => {
-
-  it('a node with no recorded occurrence reads "not run"', () => {
-    const panels = deriveDataPanels({
-      nodes: [node('a')],
-      execNodes: {},
-      runtimeIdsOf: (id) => [id],
-      frozen: true,
-    })
-    expect(panels['a']).toEqual([{ label: '', text: 'not run', tone: 'muted' }])
+describe('Results: a node that did not run', () => {
+  it('has no mark and no rows, recorded or not attributable', () => {
+    for (const context of [
+      { execNodes: { other: done() }, runtimeIdsOf: (id: string) => [id], frozen: true },
+      { execNodes: { a: done({ out: int(1) }) }, frozen: true },
+    ]) {
+      expect(nodeResultFor(node('a'), context)).toBeUndefined()
+      expect(deriveDataPanels({ ...context, nodes: [node('a')] })['a']).toEqual([])
+    }
   })
-
 })
 
 describe('deriveDataPanels: output rows', () => {
-  it('inline scalars display as value rows; frozen tabs are exact', () => {
+  it.each([false, true])('shows nothing for an unmade output and "varies" when only some occurrences made it (subgraph: %s)', (isSubgraph) => {
+    const args = {
+      nodes: [{ id: 'a', isSubgraph, layout: { pins: [{ portId: 'images', direction: 'out' as const, label: 'video frames' }] } }],
+      execNodes: { a: { state: 'done', outputs: { fps: { typeId: 'FLOAT', value: 24 } }, unmadeOutputs: ['images'] } satisfies NodeProgress },
+      runtimeIdsOf: () => ['a'],
+      frozen: true,
+    }
+    expect(deriveDataPanels(args)['a']).toEqual([{ label: 'fps', port: 'fps', text: '24', tone: 'value' }])
+    const mixed = { ...args, runtimeIdsOf: () => ['a', 'b'], execNodes: {
+      ...args.execNodes, b: done({ images: { typeId: 'IMAGE', length: 2 }, fps: { typeId: 'FLOAT', value: 24 } }),
+    } }
+    expect(deriveDataPanels(mixed)['a']).toContainEqual({ label: 'video frames', port: 'images', text: 'varies', tone: 'muted' })
+  })
+
+  it('inline scalars display as value rows named as their pins; frozen tabs are exact', () => {
+    const pin = { portId: 'other_text', direction: 'out' as const, label: 'other text' }
     const panels = deriveDataPanels({
-      nodes: [node('a')],
-      execNodes: { a: done({ out: int(42), other: { typeId: 'STRING', value: 'hi' } }) },
+      nodes: [{ ...node('a'), layout: { pins: [pin, { ...pin, portId: 'out', label: 'out field', widgetTap: true as const }] } }],
+      execNodes: { a: done({ out: int(42), other_text: { typeId: 'STRING', value: 'hi' } }) },
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
     expect(panels['a']).toEqual([
-      { label: 'out', text: '42', tone: 'value' },
-      { label: 'other', text: 'hi', tone: 'value' },
+      { label: 'out', port: 'out', text: '42', tone: 'value' },
+      { label: 'other text', port: 'other_text', text: 'hi', tone: 'value' },
     ])
   })
 
@@ -51,23 +65,23 @@ describe('deriveDataPanels: output rows', () => {
       runtimeIdsOf: (id: string) => [id],
       frozen: false,
     }
-    expect(deriveDataPanels(args)['a']).toEqual([{ label: 'out', text: '42', tone: 'stale' }])
+    expect(deriveDataPanels(args)['a']).toEqual([{ label: 'out', port: 'out', text: '42', tone: 'stale' }])
     expect(deriveDataPanels({ ...args, exactProducer: () => true })['a']).toEqual([
-      { label: 'out', text: '42', tone: 'value' },
+      { label: 'out', port: 'out', text: '42', tone: 'value' },
     ])
     expect(deriveDataPanels({ ...args, exactProducer: () => false })['a']).toEqual([
-      { label: 'out', text: '42', tone: 'stale' },
+      { label: 'out', port: 'out', text: '42', tone: 'stale' },
     ])
   })
 
-  it('non-inline outputs show their type descriptor with list length', () => {
+  it('a list reads as its count and a value that is neither shows nothing', () => {
     const panels = deriveDataPanels({
       nodes: [node('a')],
-      execNodes: { a: done({ imgs: { typeId: 'list<std.image>', length: 4 } }) },
+      execNodes: { a: done({ imgs: { typeId: 'list<IMAGE>', length: 48 }, model: { typeId: 'MODEL' } }) },
       runtimeIdsOf: (id) => [id],
       frozen: true,
     })
-    expect(panels['a']).toEqual([{ label: 'imgs', text: 'list<std.image> [4]', tone: 'muted' }])
+    expect(panels['a']).toEqual([{ label: 'imgs', port: 'imgs', text: '48 items', shortText: '48', tone: 'value' }])
   })
 
   it('projects exactly one unambiguous string through the data-lens truth source', () => {
@@ -79,6 +93,41 @@ describe('deriveDataPanels: output rows', () => {
     }
     expect(recordedTextOutputForNode(node('a'), context)).toEqual({ text: 'hello', stale: true })
     expect(recordedTextOutputForNode(node('a'), { ...context, frozen: true })).toEqual({ text: 'hello' })
+  })
+
+  it('keeps exact numeric strings in Data rows without treating them as text results', () => {
+    const digits = '18446744073709551615'
+    const context = {
+      execNodes: { a: done({ result: { typeId: 'INT', value: digits } }) },
+      runtimeIdsOf: (id: string) => [id],
+      frozen: true,
+    }
+    for (const typeId of ['INT', 'FLOAT', 'BOOLEAN']) {
+      const numeric = { ...context, execNodes: { a: done({ result: { typeId, value: digits } }) } }
+      expect(recordedTextOutputForNode(node('a'), numeric)).toBeNull()
+      expect(deriveDataPanels({ ...numeric, nodes: [node('a')] })['a']).toEqual([
+        { label: 'result', port: 'result', text: digits, tone: 'value' },
+      ])
+    }
+    expect(recordedTextOutputForNode(node('a'), {
+      ...context,
+      execNodes: { a: done({ result: { typeId: 'STRING', value: digits } }) },
+    })).toEqual({ text: digits })
+    expect(recordedTextOutputForNode(node('a'), {
+      ...context,
+      execNodes: { a: done({
+        result: { typeId: 'INT', value: digits },
+        text: { typeId: 'STRING', value: 'literal text' },
+      }) },
+    })).toEqual({ text: 'literal text' })
+    expect(recordedTextOutputForNode(node('a'), {
+      ...context,
+      execNodes: {
+        a: done({ result: { typeId: 'STRING', value: digits } }),
+        other: done({ result: { typeId: 'INT', value: digits } }),
+      },
+      runtimeIdsOf: () => ['a', 'other'],
+    })).toBeNull()
   })
 
   it('suppresses ambiguous multiple-string and disagreeing-occurrence outputs', () => {
@@ -112,17 +161,14 @@ describe('deriveDataPanels: output rows', () => {
 describe('deriveDataPanels: multiple occurrences', () => {
   const two = (id: string) => (id === 'a' ? ['a', 'a[1]'] : [id])
 
-  it('agreeing occurrences show the value plus a runs row', () => {
-    const panels = deriveDataPanels({
-      nodes: [node('a')],
+  it('agreeing occurrences show the value and count their runs on the mark', () => {
+    const context = {
       execNodes: { a: done({ out: int(7) }), 'a[1]': done({ out: int(7) }) },
       runtimeIdsOf: two,
       frozen: true,
-    })
-    expect(panels['a']).toEqual([
-      { label: 'runs', text: '2', tone: 'muted' },
-      { label: 'out', text: '7', tone: 'value' },
-    ])
+    }
+    expect(deriveDataPanels({ ...context, nodes: [node('a')] })['a']).toEqual([{ label: 'out', port: 'out', text: '7', tone: 'value' }])
+    expect(nodeResultFor(node('a'), context)).toEqual({ mark: 'ran', runs: 2, words: 'ran' })
   })
 
   it('disagreeing occurrences say "varies", never one arbitrary iteration', () => {
@@ -132,77 +178,6 @@ describe('deriveDataPanels: multiple occurrences', () => {
       runtimeIdsOf: two,
       frozen: true,
     })
-    expect(panels['a']).toContainEqual({ label: 'out', text: 'varies', tone: 'muted' })
-  })
-
-  it('mixed occurrence states surface as "varies"', () => {
-    const panels = deriveDataPanels({
-      nodes: [node('a')],
-      execNodes: { a: done(), 'a[1]': { state: 'running' } },
-      runtimeIdsOf: two,
-      frozen: true,
-    })
-    expect(panels['a']).toContainEqual({ label: 'state', text: 'varies', tone: 'muted' })
-  })
-})
-
-describe('deriveDataPanels: state rows', () => {
-  it('non-done states surface; done is the silent default', () => {
-    const panels = deriveDataPanels({
-      nodes: [node('c'), node('r'), node('d')],
-      execNodes: { c: { state: 'cached', outputs: { out: int(1) } }, r: { state: 'running' }, d: done() },
-      runtimeIdsOf: (id) => [id],
-      frozen: true,
-    })
-    expect(panels['c']).toContainEqual({ label: 'state', text: 'cached', tone: 'muted' })
-    expect(panels['r']).toEqual([{ label: 'state', text: 'running', tone: 'muted' }])
-    expect(panels['d']).toEqual([{ label: '', text: 'no recorded outputs', tone: 'muted' }])
-  })
-
-  it('skipped nodes show the engine reason', () => {
-    const panels = deriveDataPanels({
-      nodes: [node('a')],
-      execNodes: { a: { state: 'skipped', skipReason: 'absent input' } },
-      runtimeIdsOf: (id) => [id],
-      frozen: true,
-    })
-    expect(panels['a']).toEqual([{ label: 'skipped', text: 'absent input', tone: 'muted' }])
-  })
-
-  it('describes lazy demand and cache misses as activity, not node state', () => {
-    const panels = deriveDataPanels({
-      nodes: [node('lazy'), node('miss')],
-      execNodes: { miss: { state: 'running' } },
-      activities: [
-        {
-          kind: 'lazy_demand',
-          nodeId: 'lazy',
-          round: 1,
-          status: 'waiting',
-          requestedInputs: ['on_true', 'on_false'],
-          newInputs: ['on_false'],
-          demandedInputs: ['on_true', 'on_false'],
-          producerNodes: ['producer'],
-        },
-        {
-          kind: 'cache_miss',
-          nodeId: 'miss',
-          reason: 'inputs-changed',
-          changedInputs: ['seed'],
-        },
-      ],
-      runtimeIdsOf: (id) => [id],
-      frozen: true,
-    })
-    expect(panels['lazy']).toContainEqual({
-      label: 'activity',
-      text: 'waiting on lazy inputs: on_true, on_false',
-      tone: 'muted',
-    })
-    expect(panels['miss']).toContainEqual({
-      label: 'activity',
-      text: 'cache miss (inputs changed)',
-      tone: 'muted',
-    })
+    expect(panels['a']).toContainEqual({ label: 'out', port: 'out', text: 'varies', tone: 'muted' })
   })
 })

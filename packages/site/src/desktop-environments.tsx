@@ -1,5 +1,8 @@
-import { For, Show, createSignal, onMount } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
 import { render } from 'solid-js/web'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { formatByteSize, uuidv4 } from '@dinkster/core'
+import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import {
   ProductButton,
   ProductCheckbox,
@@ -10,15 +13,20 @@ import {
   ProductField,
   ProductList,
   ProductListRow,
-  ProductLoading,
   ProductNotice,
+  ProductRefusal,
+  ProductPanelMessage,
   ProductPage,
+  ProductPageLoad,
+  PageLoadError,
+  createPageLoad,
   ProductSection,
   ProductSelect,
   ProductShell,
   ProductTextArea,
   ProductTextInput,
   ProductToast,
+  type ProductToastNotification,
 } from '@dinkster/ui'
 import '@dinkster/ui/styles.css'
 import type {
@@ -43,7 +51,6 @@ const defaults = {
   kind: 'release',
   operation: 'setup',
   engine: 'main',
-  gpus: '',
   port: '3639',
   variant: '',
   mirrors: '',
@@ -73,11 +80,6 @@ const lines = (value: string) =>
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean)
-const devices = (value: string) =>
-  value
-    .split(',')
-    .map((id) => id.trim())
-    .filter(Boolean)
 const isWsl = (value: string) =>
   /^\/\/wsl(?:\.localhost|\$)\/dinkster-desktop-/i.test(
     value.replaceAll('\\', '/'),
@@ -85,18 +87,79 @@ const isWsl = (value: string) =>
 
 function Environments() {
   const bridge = window.dinksterProjects
-  const [environments, setEnvironments] = createSignal<
-    readonly DesktopEnvironment[]
-  >([])
+  const page = createPageLoad<readonly DesktopEnvironment[]>()
+  const environments = () => page.value() ?? []
+  const [revealed, setRevealed] = createSignal(false)
+  createEffect(() => {
+    if (page.value() !== undefined || page.error()) setRevealed(true)
+  })
   const [values, setValues] = createSignal({ ...defaults })
+  const [assignedGpus, setAssignedGpus] = createSignal<readonly string[]>([])
   const [remote, setRemote] = createSignal({
     name: '',
     url: '',
     channel: 'stable',
   })
-  const [busy, setBusy] = createSignal(false)
+  const [activeOperation, setActiveOperation] = createSignal<string>()
+  const busy = () => activeOperation() !== undefined || page.pending()
+  const held = () => ({ 'data-desktop-held': '', tabIndex: busy() ? -1 : undefined, disabled: page.value() === undefined })
+  const [refusal, setRefusal] = createSignal<{ x: number; y: number }>()
+  createEffect(() => {
+    if (!busy()) setRefusal(undefined)
+    else if (document.activeElement instanceof HTMLElement &&
+      document.activeElement.matches('[data-desktop-held]:is(input, textarea, [role="combobox"])')) document.activeElement.blur()
+  })
+  onMount(() => {
+    const guard = (event: Event) => {
+      if (!busy() || !(event.target instanceof Element)) return
+      const target = event.target
+      if (target.closest('.dinkster-refusal')) return
+      const label = target.closest('label')
+      const control = target.closest<HTMLElement>('[data-desktop-held]') ??
+        label?.querySelector<HTMLElement>('[data-desktop-held]') ??
+        (label?.htmlFor ? document.getElementById(label.htmlFor)?.closest<HTMLElement>('[data-desktop-held]') : undefined) ??
+        (target.closest('.dinkster-dialog') ? target.closest<HTMLElement>('button') : undefined)
+      if (!control || control.matches(':disabled')) return
+      if (event.type === 'focusin') { control.blur(); event.stopImmediatePropagation(); return }
+      if (event instanceof KeyboardEvent && event.key === 'Tab') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      if (control.getAttribute('aria-busy') === 'true') return
+      if (event.type === 'pointerdown' || (event instanceof MouseEvent && event.detail === 0 && event.type === 'click') ||
+        (event instanceof KeyboardEvent && ['Enter', ' '].includes(event.key) && !event.repeat)) {
+        const box = control.getBoundingClientRect()
+        setRefusal(event instanceof MouseEvent && (event.type === 'pointerdown' || event.detail !== 0)
+          ? { x: event.clientX, y: event.clientY } : { x: box.left, y: box.bottom })
+      }
+    }
+    const events = ['pointerdown', 'click', 'keydown', 'beforeinput', 'focusin']
+    for (const name of events) document.addEventListener(name, guard, true)
+    onCleanup(() => { for (const name of events) document.removeEventListener(name, guard, true) })
+  })
   const [error, setError] = createSignal<string>()
-  const [notification, setNotification] = createSignal<{ message: string }>()
+  const [notification, setNotification] = createSignal<ProductToastNotification>()
+  createEffect(() => {
+    if (page.value() !== undefined && page.error()) {
+      const notice: ProductToastNotification = {
+        message: 'Could not refresh environments.',
+        tone: 'error',
+        persistent: true,
+        action: {
+          label: 'Try again',
+          icon: RotateCcw,
+          get pending() { return page.pending() },
+          retain: true,
+          onSelect: () => {
+            if (busy()) return
+            void page.load(() => readEnvironments()).then(() => {
+              if (!page.error() && notification() === notice) setNotification(undefined)
+            })
+          },
+        },
+      }
+      setNotification(notice)
+    }
+  })
   const [removing, setRemoving] = createSignal<DesktopEnvironment>()
   const [bindingBaseline, setBindingBaseline] = createSignal('')
   const [fieldErrors, setFieldErrors] = createSignal<
@@ -129,7 +192,7 @@ function Environments() {
     environment?: DesktopEnvironment
   }>()
   const [advanced, setAdvanced] = createSignal(false)
-  let identity = `project-${crypto.randomUUID()}`
+  let identity = `project-${uuidv4()}`
   let sandboxCheck = 0
   const field = (key: Field) => values()[key].trim()
   const bindingState = () =>
@@ -139,7 +202,7 @@ function Environments() {
       channel: field('channel'),
       kind: field('kind'),
       engine: field('engine'),
-      gpus: field('gpus'),
+      gpus: assignedGpus(),
       port: field('port'),
       developmentEngine: field('developmentEngine'),
       developmentInference: field('developmentInference'),
@@ -174,9 +237,9 @@ function Environments() {
     setValues((current) => ({
       ...current,
       [key]: value,
-      ...(gpus === undefined ? {} : { gpus: gpus.join(',') }),
     }))
-    if (['root', 'channel', 'mirrors', 'gpus'].includes(key)) clearHardware()
+    if (gpus !== undefined) setAssignedGpus(gpus)
+    if (['root', 'channel', 'mirrors'].includes(key)) clearHardware()
     if (key === 'root') resetSandbox()
     if (key === 'host') {
       setValues((current) => ({ ...current, root: '' }))
@@ -191,9 +254,10 @@ function Environments() {
   }
   const perform = async (
     action: (host: EnvironmentBridge) => Promise<unknown>,
+    operation: string,
   ) => {
     if (busy()) return
-    setBusy(true)
+    setActiveOperation(operation)
     setNotification(undefined)
     try {
       if (!bridge)
@@ -201,20 +265,28 @@ function Environments() {
       await action(bridge)
       setError(undefined)
     } catch (cause) {
-      setError(
+      if (cause !== page.error()) setError(
         cause instanceof Error
           ? cause.message
           : 'The environment operation failed. Review the environment before retrying.',
       )
     } finally {
-      setBusy(false)
+      setActiveOperation(undefined)
     }
   }
-  const refresh = async (host: EnvironmentBridge) =>
-    setEnvironments((await host.list()).projects)
-  onMount(() => {
-    void perform(refresh)
-  })
+  const readEnvironments = async (host = bridge) => {
+    try {
+      if (!host) throw new Error('Desktop bridge unavailable')
+      return (await host.list()).projects
+    } catch {
+      throw new PageLoadError('Could not load environments')
+    }
+  }
+  const refresh = async (host: EnvironmentBridge) => {
+    await page.load(() => readEnvironments(host))
+    if (page.error()) throw page.error()
+  }
+  void page.load(() => readEnvironments())
 
   const checkSandbox = async (host: EnvironmentBridge) => {
     const check = ++sandboxCheck
@@ -258,7 +330,6 @@ function Environments() {
           ? 'update'
           : 'setup',
       engine: engine?.id ?? 'main',
-      gpus: engine?.kind === 'local' ? engine.gpus.join(',') : '',
       port: String(engine?.kind === 'local' ? (engine.port ?? 3639) : 3639),
       developmentEngine: project?.development?.engine ?? '',
       developmentInference: project?.development?.inference ?? '',
@@ -268,6 +339,7 @@ function Environments() {
       developmentFrontendGit: project?.development?.frontendSource ?? '',
       developmentFrontendDev: project?.development?.frontendDev ?? '',
     })
+    setAssignedGpus(engine?.kind === 'local' ? engine.gpus : [])
     setSandbox(project?.sandboxPacks === true)
     setAllowRemoteDev(project?.development?.allowFrontendDevRemote === true)
     setFieldErrors({})
@@ -324,7 +396,7 @@ function Environments() {
           id: engine,
           name: engine,
           kind: 'local',
-          gpus: devices(field('gpus')),
+          gpus: assignedGpus(),
           port: Number(field('port')),
         },
       ],
@@ -444,7 +516,7 @@ function Environments() {
       operation: 'catalog',
       channel: field('channel') as 'stable' | 'nightly',
       mirrors: lines(field('mirrors')),
-      gpus: devices(field('gpus')),
+      gpus: assignedGpus(),
     })
     setVariants(
       result.plan.choices.map((choice) => ({
@@ -457,11 +529,9 @@ function Environments() {
     setValues((current) => ({
       ...current,
       variant: result.plan.selected ?? '',
-      gpus:
-        result.plan.selected && result.plan.gpus
-          ? result.plan.gpus.join(',')
-          : current.gpus,
     }))
+    if (result.plan.selected && result.plan.gpus)
+      setAssignedGpus(result.plan.gpus)
     setHardware(
       [
         ...result.hardware.gpus.map(
@@ -499,8 +569,9 @@ function Environments() {
           props.multiline ? (
             <ProductTextArea
               {...attrs}
+              spellcheck={false}
               value={values()[props.field]}
-              disabled={busy()}
+              {...held()}
               rows={3}
               placeholder={props.placeholder}
               maxLength={props.maxLength}
@@ -512,7 +583,7 @@ function Environments() {
             <ProductTextInput
               {...attrs}
               value={values()[props.field]}
-              disabled={busy()}
+              {...held()}
               placeholder={props.placeholder}
               maxLength={props.maxLength}
               onInput={(event) =>
@@ -540,13 +611,10 @@ function Environments() {
           <ProductSelect
             {...attrs}
             value={values()[props.field]}
-            disabled={busy()}
-            onChange={(event) => change(props.field, event.currentTarget.value)}
-          >
-            <For each={props.options}>
-              {([value, label]) => <option value={value}>{label}</option>}
-            </For>
-          </ProductSelect>
+            {...held()}
+            onChange={(value) => change(props.field, value)}
+            options={props.options.map(([value, label]) => ({ value, label }))}
+          />
         )}
       </ProductField>
     )
@@ -557,6 +625,21 @@ function Environments() {
   ] as const
   const selectedVariant = () =>
     variants().find((choice) => choice.variant === field('variant'))
+  function Refusal() {
+    return <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced popover="manual"
+      ref={(element) => queueMicrotask(() => {
+        const place = placeFloatingSurface({ surface: element.getBoundingClientRect(),
+          anchor: { left: point.x, right: point.x, top: point.y, bottom: point.y },
+          bounds: { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight },
+          direction: 'block', margin: 12, gap: 6 })
+        element.style.left = `${place.left}px`
+        element.style.top = `${place.top}px`
+        element.style.width = `${place.width}px`
+        element.style.maxHeight = `${place.maxHeight}px`
+      })} onDismiss={() => setRefusal(undefined)}>
+      Desktop is still working. Try again when it is done.
+    </ProductRefusal>}</Show>
+  }
   return (
     <ProductShell
       title="Dinkster Desktop"
@@ -568,6 +651,7 @@ function Environments() {
         title="Environments"
         description="Projects live in the library. Manage the environment they run on here, or connect to a remote engine."
       >
+        <div class="dinkster-stack">
         <Show when={error()}>
           {(message) => (
             <ProductErrorBanner onDismiss={() => setError(undefined)}>
@@ -575,23 +659,21 @@ function Environments() {
             </ProductErrorBanner>
           )}
         </Show>
-        <Show when={busy()}>
-          <ProductLoading label="Waiting for Desktop to finish the environment operation..." />
-        </Show>
         <ProductSection title="Saved environments">
+          <ProductPageLoad page={{ ...page, error: () => page.value() === undefined ? page.error() : undefined }} read={() => readEnvironments()}
+            loadingLabel="Loading environments..." arrival="fade">
           <ProductList label="Saved environments">
             <For
               each={environments()}
               fallback={
                 <ProductListRow
-                  title={
-                    busy() ? 'Loading environments...' : 'No environments yet'
-                  }
+                  title="No environments yet"
                 />
               }
             >
               {(environment) => (
                 <ProductListRow
+                  dataAttributes={{ 'data-environment': '' }}
                   title={environment.name}
                   description={
                     environment.sourceStatus === 'unpublished'
@@ -606,18 +688,19 @@ function Environments() {
                         {(engine) => (
                           <>
                             <ProductButton
-                              disabled={busy()}
+                              {...held()}
+                              pending={activeOperation() === `open:${environment.id}:${engine.id}`}
                               onClick={() =>
                                 void perform(async (host) => {
                                   await host.open(environment.id, engine.id)
-                                })
+                                }, `open:${environment.id}:${engine.id}`)
                               }
                             >
                               Open {engine.name}
                             </ProductButton>
                             <Show when={engine.kind === 'local'}>
                               <ProductButton
-                                disabled={busy()}
+                                {...held()}
                                 onClick={() => select(environment, engine.id)}
                               >
                                 Manage {engine.name}
@@ -628,7 +711,7 @@ function Environments() {
                       </For>
                       <ProductButton
                         intent="remove"
-                        disabled={busy()}
+                        {...held()}
                         onClick={() => setRemoving(environment)}
                       >
                         Remove binding
@@ -639,7 +722,9 @@ function Environments() {
               )}
             </For>
           </ProductList>
+          </ProductPageLoad>
         </ProductSection>
+        <Show when={revealed()}>
         <ProductSection
           title="Local environment"
           description="Review the plan before any install, update, restore, move or collection. A review makes no changes."
@@ -649,29 +734,17 @@ function Environments() {
               <ProductSelect
                 {...attrs}
                 value={values().selected}
-                disabled={busy()}
-                onChange={(event) =>
+                {...held()}
+                placeholder="Unavailable"
+                onChange={(value) =>
                   select(
                     environments().find(
-                      (entry) => entry.id === event.currentTarget.value,
+                      (entry) => entry.id === value,
                     ),
                   )
                 }
-              >
-                <option value="" selected={!values().selected}>
-                  New local environment
-                </option>
-                <For each={environments().filter((entry) => entry.root)}>
-                  {(entry) => (
-                    <option
-                      value={entry.id}
-                      selected={values().selected === entry.id}
-                    >
-                      {entry.name}
-                    </option>
-                  )}
-                </For>
-              </ProductSelect>
+                options={page.value() === undefined ? [] : [{ value: '', label: 'New local environment' }, ...environments().filter((entry) => entry.root).map((entry) => ({ value: entry.id, label: entry.name }))]}
+              />
             )}
           </ProductField>
           <Text field="name" label="Environment name" maxLength={128} />
@@ -741,10 +814,12 @@ function Environments() {
                   </ProductNotice>
                   <div class="dinkster-actions">
                     <ProductButton
-                      disabled={busy()}
+                      {...held()}
+                      pending={activeOperation() === 'Check WSL2'}
                       onClick={() =>
                         void perform(async (host) =>
                           setWslDetail((await host.wslStatus()).detail),
+                          'Check WSL2',
                         )
                       }
                     >
@@ -752,17 +827,20 @@ function Environments() {
                     </ProductButton>
                     <ProductButton
                       intent="add"
-                      disabled={busy()}
+                      {...held()}
+                      pending={activeOperation() === 'Prepare private distribution'}
                       onClick={() =>
                         void perform(async (host) =>
                           setWslDetail((await host.prepareWsl()).detail),
+                          'Prepare private distribution',
                         )
                       }
                     >
                       Prepare private distribution
                     </ProductButton>
                     <ProductButton
-                      disabled={busy()}
+                      {...held()}
+                      pending={activeOperation() === 'Use Linux environment folder'}
                       onClick={() =>
                         void perform(async (host) =>
                           change(
@@ -771,6 +849,7 @@ function Environments() {
                               field('selected') || identity,
                             ),
                           ),
+                          'Use Linux environment folder',
                         )
                       }
                     >
@@ -778,7 +857,8 @@ function Environments() {
                     </ProductButton>
                     <ProductButton
                       intent="add"
-                      disabled={busy()}
+                      {...held()}
+                      pending={activeOperation() === 'Copy Windows model folder'}
                       onClick={() =>
                         void perform(async (host) => {
                           const path = await host.copyWslModels()
@@ -786,7 +866,7 @@ function Environments() {
                             setNotification({
                               message: `Models copied to ${path}. Add this Linux folder in the engine's model folder settings.`,
                             })
-                        })
+                        }, 'Copy Windows model folder')
                       }
                     >
                       Copy Windows model folder
@@ -796,18 +876,14 @@ function Environments() {
               </Show>
               <Text field="engine" label="Engine name" maxLength={64} />
               <Text
-                field="gpus"
-                label="Assigned NVIDIA devices"
-                description="Comma-separated device identifiers. Empty means explicit CPU assignment, not automatic CPU selection."
-              />
-              <Text
                 field="port"
                 label="Supervisor port"
                 description="A whole number from 1 to 65535. Additional engines need distinct ports."
               />
               <ProductButton
-                disabled={busy()}
-                onClick={() => void perform(inspect)}
+                {...held()}
+                pending={activeOperation() === 'Inspect hardware and variants'}
+                onClick={() => void perform(inspect, 'Inspect hardware and variants')}
               >
                 Inspect hardware and variants
               </ProductButton>
@@ -831,7 +907,7 @@ function Environments() {
                   <ProductNotice>
                     {choice().reason}
                     {choice().downloadBytes !== undefined
-                      ? ` Download: ${choice().downloadBytes!.toLocaleString()} bytes (reported by dinkster-env).`
+                      ? ` Download: ${formatByteSize(choice().downloadBytes!)} (reported by dinkster-env).`
                       : ''}
                   </ProductNotice>
                 )}
@@ -860,7 +936,8 @@ function Environments() {
                 <ProductCheckbox
                   label="Sandbox local pack workers"
                   checked={sandbox()}
-                  disabled={busy() || (!sandboxReady() && !sandbox())}
+                  {...held()}
+                  disabled={!sandboxReady() && !sandbox()}
                   onChange={(event) => {
                     invalidate()
                     setSandbox(event.currentTarget.checked)
@@ -874,8 +951,9 @@ function Environments() {
                   workers are not sandboxed by this setting.
                 </ProductNotice>
                 <ProductButton
-                  disabled={busy()}
-                  onClick={() => void perform(checkSandbox)}
+                  {...held()}
+                  pending={activeOperation() === 'Check sandbox availability'}
+                  onClick={() => void perform(checkSandbox, 'Check sandbox availability')}
                 >
                   Check sandbox availability
                 </ProductButton>
@@ -952,7 +1030,7 @@ function Environments() {
               <ProductCheckbox
                 label="Explicitly allow a non-loopback frontend dev server"
                 checked={allowRemoteDev()}
-                disabled={busy()}
+                {...held()}
                 onChange={(event) => {
                   invalidate()
                   setAllowRemoteDev(event.currentTarget.checked)
@@ -1016,14 +1094,16 @@ function Environments() {
           </Show>
           <div class="dinkster-actions">
             <ProductButton
-              disabled={busy()}
-              onClick={() => void perform(requestReview)}
+              {...held()}
+              pending={activeOperation() === 'Review environment plan'}
+              onClick={() => void perform(requestReview, 'Review environment plan')}
             >
               Review environment plan
             </ProductButton>
             <ProductButton
+              pending={activeOperation() === 'Save existing binding'}
+              {...held()}
               disabled={
-                busy() ||
                 !field('name') ||
                 !field('root') ||
                 bindingState() === bindingBaseline()
@@ -1037,12 +1117,12 @@ function Environments() {
                   await refresh(host)
                   setValues((current) => ({ ...current, selected: project.id }))
                   setBindingBaseline(bindingState())
-                  identity = `project-${crypto.randomUUID()}`
+                  identity = `project-${uuidv4()}`
                   setNotification({
                     message:
                       'Binding saved. Opening it starts the existing snapshot without installing packages.',
                   })
-                })
+                }, 'Save existing binding')
               }
             >
               Save existing binding
@@ -1063,10 +1143,11 @@ function Environments() {
                 value={environmentDetails(planned().result)}
               />
               <div class="dinkster-actions">
-                <Show when={planned().token}>
+                <Show when={planned().token || activeOperation() === 'Confirm and apply'}>
                   <ProductButton
                     fill="solid"
-                    pending={busy()}
+                    {...held()}
+                    pending={activeOperation() === 'Confirm and apply'}
                     onClick={() =>
                       void perform(async (host) => {
                         const approved = review()
@@ -1100,20 +1181,20 @@ function Environments() {
                         if (saved && result.operation !== 'cleanup')
                           select(saved, field('engine'))
                         setReview({ result })
-                        identity = `project-${crypto.randomUUID()}`
+                        identity = `project-${uuidv4()}`
                         setNotification({
                           message:
                             result.operation === 'cleanup'
                               ? `Cleanup request returned ${result.status}. Review retained snapshots and warnings.`
                               : 'Environment operation completed. Open the engine to start working.',
                         })
-                      })
+                      }, 'Confirm and apply')
                     }
                   >
                     Confirm and apply
                   </ProductButton>
                 </Show>
-                <ProductButton disabled={busy()} onClick={invalidate}>
+                <ProductButton {...held()} onClick={invalidate}>
                   Dismiss
                 </ProductButton>
               </div>
@@ -1131,7 +1212,7 @@ function Environments() {
                 {...attrs}
                 value={remote().name}
                 maxLength={128}
-                disabled={busy()}
+                {...held()}
                 onInput={(event) =>
                   setRemote({ ...remote(), name: event.currentTarget.value })
                 }
@@ -1144,7 +1225,7 @@ function Environments() {
                 {...attrs}
                 type="url"
                 value={remote().url}
-                disabled={busy()}
+                {...held()}
                 onInput={(event) =>
                   setRemote({ ...remote(), url: event.currentTarget.value })
                 }
@@ -1156,24 +1237,23 @@ function Environments() {
               <ProductSelect
                 {...attrs}
                 value={remote().channel}
-                disabled={busy()}
-                onChange={(event) =>
-                  setRemote({ ...remote(), channel: event.currentTarget.value })
+                {...held()}
+                onChange={(value) =>
+                  setRemote({ ...remote(), channel: value })
                 }
-              >
-                <For each={channels}>
-                  {([value, label]) => <option value={value}>{label}</option>}
-                </For>
-              </ProductSelect>
+                options={channels.map(([value, label]) => ({ value, label }))}
+              />
             )}
           </ProductField>
           <ProductButton
             intent="add"
-            disabled={busy() || !remote().name.trim() || !remote().url.trim()}
+            {...held()}
+            disabled={!remote().name.trim() || !remote().url.trim()}
+            pending={activeOperation() === 'Save remote binding'}
             onClick={() =>
               void perform(async (host) => {
                 await host.save({
-                  id: `project-${crypto.randomUUID()}`,
+                  id: `project-${uuidv4()}`,
                   name: remote().name.trim(),
                   channel: remote().channel as 'stable' | 'nightly',
                   engines: [
@@ -1191,12 +1271,14 @@ function Environments() {
                   message:
                     'Remote binding saved. Open the engine to start working.',
                 })
-              })
+              }, 'Save remote binding')
             }
           >
             Save remote binding
           </ProductButton>
         </ProductDisclosure>
+        </Show>
+        </div>
         <ProductToast
           notification={notification()}
           onDismiss={() => setNotification(undefined)}
@@ -1206,19 +1288,16 @@ function Environments() {
             <ProductDialog
               title="Remove environment binding"
               pending={busy()}
+              holdDismissal
               onDismiss={() => {
                 if (!busy()) setRemoving(undefined)
               }}
-            >
-              <ProductNotice>
-                Remove the saved binding for {environment().name}? Environment
-                files, projects and snapshots are not deleted.
-              </ProductNotice>
-              <div class="dinkster-actions">
+              action={
                 <ProductButton
                   intent="remove"
                   fill="solid"
-                  pending={busy()}
+                  {...held()}
+                  pending={activeOperation() === 'Remove binding'}
                   onClick={() =>
                     void perform(async (host) => {
                       invalidate()
@@ -1230,21 +1309,22 @@ function Environments() {
                       setNotification({
                         message: 'Environment binding removed.',
                       })
-                    })
+                    }, 'Remove binding')
                   }
                 >
                   Remove binding
                 </ProductButton>
-                <ProductButton
-                  disabled={busy()}
-                  onClick={() => setRemoving(undefined)}
-                >
-                  Cancel
-                </ProductButton>
-              </div>
+              }
+            >
+              <ProductNotice>
+                Remove the saved binding for {environment().name}? Environment
+                files, projects and snapshots are not deleted.
+              </ProductNotice>
+              <Refusal />
             </ProductDialog>
           )}
         </Show>
+        <Show when={!removing()}><Refusal /></Show>
       </ProductPage>
     </ProductShell>
   )
@@ -1329,7 +1409,7 @@ function environmentDetails(result: EnvironmentResult): string {
   if (result.space) {
     const space = result.space
     const bytes = (value: number | null) =>
-      value === null ? 'unavailable' : `${value.toLocaleString()} bytes`
+      value === null ? 'unavailable' : formatByteSize(value)
     label.push(
       `Environment: ${space.project}`,
       `Shared store: ${space.store ?? 'unavailable'}`,

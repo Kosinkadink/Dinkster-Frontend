@@ -8,10 +8,19 @@ const repository = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const stylesheet = resolve(repository, 'packages/ui/styles.css')
 const primitiveTags = new Map(
   [
-    ['controls.tsx', new Set(['button', 'input', 'textarea', 'select'])],
+    ['controls.tsx', new Set(['button', 'input', 'textarea'])],
+    ['color-input.tsx', new Set(['button'])],
+    ['select.tsx', new Set(['button', 'input'])],
+    ['canvas-field.tsx', new Set(['button', 'input'])],
+    ['canvas-list.tsx', new Set(['button', 'input'])],
+    ['fixes-notice.tsx', new Set(['button'])],
+    ['canvas-save-target.tsx', new Set(['button', 'input'])],
+    ['problem-box.tsx', new Set(['button'])],
     ['layout.tsx', new Set(['button'])],
     ['menu.tsx', new Set(['button'])],
+    ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
+    ['search.tsx', new Set(['button', 'input'])],
   ].map(([file, tags]) => [resolve(repository, 'packages/ui/src', file), tags]),
 )
 const controls = new Set(['button', 'input', 'textarea', 'select', 'dialog'])
@@ -19,6 +28,14 @@ const colorLiteral =
   /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\s*\(/iu
 const colorProperty =
   /^(?:color|background(?:-color)?|(?:border|outline)(?:-(?:top|right|bottom|left|block|inline|start|end|color|width|style))*|fill|stroke|(?:box|text)-shadow|accent-color|caret-color|text-decoration-color)$/u
+const sharedFontShorthand =
+  /^(?:(?:normal|italic|var\(--dinkster-weight-(?:regular|bold)\))\s+)?var\(--dinkster-type-[\w-]+-size\)(?:\s*\/\s*(?:var\(--dinkster-type-[\w-]+-line\)|(?:\d*\.)?\d+))?\s+var\(--dinkster-font-(?:family|mono)\)$/u
+// #1026 excludes the node/widget inventory, not host selectors in these files.
+const nodeWidgetFonts = new Map([
+  ['packages/app/src/styles/canvas.css', /^\.node-(?:output-|model3d-)/u],
+  ['packages/app/src/styles/editors.css', /^\.(?:curve-|glsl-)/u],
+  ['packages/app/src/video-preview.css', /^\.video-preview\b/u],
+])
 const memberName = (node) =>
   ts.isPropertyAccessExpression(node)
     ? node.name.text
@@ -27,6 +44,7 @@ const memberName = (node) =>
       ? node.argumentExpression.text
       : undefined
 const geometry = new Set([
+  'zIndex',
   'left',
   'top',
   'right',
@@ -37,6 +55,8 @@ const geometry = new Set([
   'maxHeight',
   'minWidth',
   'minHeight',
+  'scale',
+  'webkitLineClamp',
 ])
 
 export async function checkDesignSystem(args = []) {
@@ -66,35 +86,50 @@ export async function checkDesignSystem(args = []) {
     for (const match of rule.selector.matchAll(/\.([a-zA-Z_][\w-]*)/gu))
       classes.add(match[1])
   })
-  const checkDeclarations = (tree, path) => {
-    tree.walkAtRules('import', (rule) =>
-      report(
-        path,
-        rule.source.start.line,
-        'Stylesheet imports are outside the shared stylesheet',
-      ),
+  const checkDeclarations = (tree, path, fontsOnly = false) => {
+    const nodeWidget =
+      fontsOnly &&
+      nodeWidgetFonts.get(ts.normalizePath(relative(repository, path)))
+    tree.walkAtRules(
+      'import',
+      (rule) =>
+        !fontsOnly &&
+        report(
+          path,
+          rule.source.start.line,
+          'Stylesheet imports are outside the shared stylesheet',
+        ),
     )
     tree.walkDecls((declaration) => {
       const property = declaration.prop.toLowerCase()
       const value = declaration.value
       const line = declaration.source.start.line
-      if (property.startsWith('--'))
+      if (
+        nodeWidget &&
+        declaration.parent.type === 'rule' &&
+        declaration.parent.selector
+          .split(',')
+          .every((selector) => nodeWidget.test(selector.trim()))
+      )
+        return
+      if (!fontsOnly && property.startsWith('--'))
         report(
           path,
           line,
           'Define tokens in branding/tokens, not the component stylesheet',
         )
-      if (colorLiteral.test(value))
+      if (!fontsOnly && colorLiteral.test(value))
         report(path, line, 'Literal color; use a shared token')
       if (property === 'font-size' || property === 'font') {
         if (
           !/^(?:var\(--dinkster-[\w-]+\)|inherit|initial|unset|revert)$/u.test(
             value,
-          )
+          ) &&
+          !(property === 'font' && sharedFontShorthand.test(value))
         )
           report(path, line, 'Literal font size; use a shared type token')
       }
-      if (colorProperty.test(property)) {
+      if (!fontsOnly && colorProperty.test(property)) {
         // After token references, only color-independent CSS grammar remains.
         const rest = value
           .replace(/var\(--dinkster-[\w-]+\)/gu, '')
@@ -110,18 +145,51 @@ export async function checkDesignSystem(args = []) {
   }
   checkDeclarations(css, stylesheet)
 
-  async function visitDirectory(directory) {
+  async function visitDirectory(directory, shortcutsOnly = false) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       if (['node_modules', 'dist', '.git'].includes(entry.name)) continue
       const path = resolve(directory, entry.name)
-      if (entry.isDirectory()) await visitDirectory(path)
-      else if (/\.(?:[cm]?[jt]sx?|css|html)$/u.test(entry.name))
-        await checkFile(path)
+      if (entry.isDirectory()) await visitDirectory(path, shortcutsOnly)
+      else if (/\.(?:[cm]?[jt]sx?|css|html|json)$/u.test(entry.name))
+        await checkFile(path, shortcutsOnly)
     }
   }
 
-  async function checkFile(path) {
+  async function checkFile(path, shortcutsOnly) {
     const text = await readFile(path, 'utf8')
+    if (path.endsWith('.json')) {
+      // #1383 excludes the old consent dialog; #1345 owns the storage redraw.
+      const deferred = new Set([
+        'modelConsent.bytes',
+        'storageSettings.bytes',
+        'storageSettings.cleared',
+      ])
+      const appCatalog = /^packages\/app\/src\/locales\/(?:en|zh)\.json$/u.test(
+        ts.normalizePath(relative(repository, path)),
+      )
+      for (const [key, value] of Object.entries(JSON.parse(text)))
+        if (
+          typeof value === 'string' &&
+          /\{[^{}]+\}\s*(?:bytes\b|\u5b57\u8282)/iu.test(value) &&
+          !(appCatalog && deferred.has(key))
+        )
+          report(
+            path,
+            1,
+            'Byte sizes must use formatByteSize from @dinkster/core',
+          )
+      return
+    }
+    if (shortcutsOnly && path.endsWith('.css')) {
+      if (
+        ts
+          .normalizePath(relative(repository, path))
+          .startsWith('packages/app/src/')
+      )
+        checkDeclarations(postcss.parse(text, { from: path }), path, true)
+      return
+    }
+    if (shortcutsOnly && !/\.[cm]?[jt]sx?$/u.test(path)) return
     if (path.endsWith('.css')) {
       if (path !== stylesheet)
         report(path, 1, 'Styles belong in packages/ui/styles.css')
@@ -142,10 +210,116 @@ export async function checkDesignSystem(args = []) {
       text,
       ts.ScriptTarget.Latest,
       true,
-      ts.ScriptKind.TSX,
+      path.endsWith('.tsx') || path.endsWith('.jsx')
+        ? ts.ScriptKind.TSX
+        : ts.ScriptKind.TS,
     )
     const line = (node) =>
       source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
+    const shortcutSource = resolve(repository, 'packages/ui/src/shortcut.tsx')
+    const checkRenderedShortcut = (node) => {
+      if (ts.isStringLiteralLike(node) || ts.isJsxText(node)) {
+        if (/\b(?:Ctrl|Cmd|Alt|Shift|Meta)\+/iu.test(node.text))
+          report(path, line(node), 'Shortcut text must use ProductShortcut')
+      } else if (ts.isConditionalExpression(node)) {
+        checkRenderedShortcut(node.whenTrue)
+        checkRenderedShortcut(node.whenFalse)
+      } else if (ts.isParenthesizedExpression(node)) {
+        checkRenderedShortcut(node.expression)
+      } else if (
+        ts.isBinaryExpression(node) &&
+        [
+          ts.SyntaxKind.AmpersandAmpersandToken,
+          ts.SyntaxKind.BarBarToken,
+          ts.SyntaxKind.QuestionQuestionToken,
+          ts.SyntaxKind.PlusToken,
+        ].includes(node.operatorToken.kind)
+      ) {
+        if (node.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken)
+          checkRenderedShortcut(node.left)
+        checkRenderedShortcut(node.right)
+      }
+    }
+    const visitShortcut = (node) => {
+      if (path !== resolve(repository, 'packages/core/src/byte-size.ts')) {
+        const unit = /^(?:[KMGT]i?B|B)$/u
+        const unitTable =
+          ts.isArrayLiteralExpression(node) &&
+          node.elements.filter(
+            (element) =>
+              ts.isStringLiteralLike(element) && unit.test(element.text),
+          ).length > 1
+        const calculatedSize =
+          ts.isTemplateExpression(node) &&
+          node.templateSpans.some(
+            (span) =>
+              /^\s*(?:[KMGT]i?B|B)\b/u.test(span.literal.text) ||
+              (path.endsWith('.tsx') && /^\s*bytes\b/u.test(span.literal.text)),
+          )
+        const concatenatedSize =
+          ts.isBinaryExpression(node) &&
+          node.operatorToken.kind === ts.SyntaxKind.PlusToken &&
+          ts.isStringLiteralLike(node.right) &&
+          /^(?:[KMGT]i?B|B|bytes)$/u.test(node.right.text.trim())
+        const renderedBytes =
+          ts.isJsxText(node) &&
+          /^\s*bytes\b/u.test(node.text) &&
+          node.parent.children.some(
+            (child, index, children) =>
+              child === node &&
+              index > 0 &&
+              ts.isJsxExpression(children[index - 1]),
+          )
+        const localizedBytes =
+          ts.isStringLiteralLike(node) &&
+          /\{[^{}]+\}\s*bytes\b/iu.test(node.text)
+        const localFormatter =
+          (ts.isFunctionDeclaration(node) || ts.isVariableDeclaration(node)) &&
+          node.name &&
+          /^(?:formatByteSize|formatBytes|formatScanBytes|formatSize)$/u.test(
+            node.name.getText(source),
+          ) &&
+          (ts.isFunctionDeclaration(node) ||
+            (node.initializer &&
+              (ts.isArrowFunction(node.initializer) ||
+                ts.isFunctionExpression(node.initializer))))
+        if (
+          unitTable ||
+          calculatedSize ||
+          concatenatedSize ||
+          localFormatter ||
+          renderedBytes ||
+          localizedBytes
+        )
+          report(
+            path,
+            line(node),
+            'Byte sizes must use formatByteSize from @dinkster/core',
+          )
+      }
+      if (path !== shortcutSource) {
+        if (
+          (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) &&
+          node.tagName.getText(source) === 'kbd'
+        )
+          report(path, line(node), 'Shortcut keys must use ProductShortcut')
+        if (
+          ts.isStringLiteralLike(node) &&
+          /\bdinkster-(?:key|window-action-shortcut)\b/u.test(node.text)
+        )
+          report(path, line(node), 'Shortcut chips belong to ProductShortcut')
+        if (ts.isJsxText(node)) checkRenderedShortcut(node)
+        else if (
+          ts.isJsxExpression(node) &&
+          (ts.isJsxElement(node.parent) || ts.isJsxFragment(node.parent)) &&
+          node.expression
+        )
+          checkRenderedShortcut(node.expression)
+      }
+      ts.forEachChild(node, visitShortcut)
+    }
+    visitShortcut(source)
+    if (shortcutsOnly) return
     const classExpression = (node) => {
       if (ts.isStringLiteralLike(node))
         checkClasses(node.text, path, line(node))
@@ -247,7 +421,16 @@ export async function checkDesignSystem(args = []) {
         memberName(node.expression) === 'style'
       ) {
         const name = memberName(node)
-        if (!geometry.has(name))
+        // Anchor names tie a drawn scrollbar to its element; they are not typed DOM properties.
+        const anchorLink =
+          ['setProperty', 'removeProperty'].includes(name) &&
+          ts.isCallExpression(node.parent) &&
+          node.parent.expression === node &&
+          ts.isStringLiteralLike(node.parent.arguments[0]) &&
+          ['anchor-name', 'position-anchor'].includes(
+            node.parent.arguments[0].text,
+          )
+        if (!geometry.has(name) && !anchorLink)
           report(
             path,
             line(node),
@@ -313,6 +496,9 @@ export async function checkDesignSystem(args = []) {
         report(path, line, `Class ${name} is not in the shared stylesheet`)
   }
   for (const directory of sources) await visitDirectory(directory)
+  if (!args.length)
+    for (const name of ['app', 'canvas', 'client', 'core', 'widgets'])
+      await visitDirectory(resolve(repository, `packages/${name}/src`), true)
   if (problems.length) throw new Error(problems.join('\n'))
 }
 

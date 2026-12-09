@@ -22,6 +22,13 @@ describe('i18n', () => {
   it('selects plural categories with interpolation', () => {
     expect(tPlural('items', 1, { name: 'Ada' })).toBe('1 item for Ada')
     expect(tPlural('items', 2, { name: 'Ada' })).toBe('2 items for Ada')
+    for (const locale of ['en', 'zh']) {
+      registerCatalog(locale, { items: '{count, plural, =0 {Empty for {name}} =1 {Single for {name}} one {Category one} other {# items for {name}}}' })
+      setLocale(locale)
+      expect(tPlural('items', 0, { name: 'Ada' })).toBe('Empty for Ada')
+      expect(tPlural('items', 1, { name: 'Ada' })).toBe('Single for Ada')
+      expect(tPlural('items', 2, { name: 'Ada' })).toBe('2 items for Ada')
+    }
   })
 
   it('falls back by base language, English, and then key', () => {

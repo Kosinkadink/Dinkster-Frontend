@@ -9,7 +9,7 @@
  */
 import { mkdirSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
 const editorProofDir = process.env['DINKSTER_EXTENSION_EDITOR_PROOF_DIR']
@@ -180,7 +180,7 @@ const activeWidgetView = (page: Page) => page.evaluate(() =>
 const registerExtensionSchema = (page: Page) => page.evaluate(() => {
   window.__dinksterTest!.app.registerSchemas([{
     type: 'extensionMenuTest', displayName: 'Extension menu test', category: 'test', source: 'v3', isOutputNode: false,
-    items: [{
+    body: [{
       kind: 'input', id: 'stars', type: { kind: 'concrete', name: 'demo.widget.stars' }, optional: false,
       widget: { widgetType: 'demo.widget.stars', options: { display_name: 'Rating' }, default: 3 },
     }],
@@ -260,29 +260,28 @@ test('pack doors render a center editor and right panel through host UI', async 
 })
 
 test('installed pack lists in the Extensions panel and its menu item serves', async ({ page }) => {
-  await expect(page.getByTestId('extensions-empty')).toContainText('No extension packs')
+  await expect(page.getByTestId('extensions-empty')).toHaveText('No extensions')
   expect(await installDemoPack(page)).toEqual([])
 
   const panel = page.getByTestId('extensions-panel')
   await expect(panel).toBeVisible()
   await expect(panel.getByTestId('extension-pack')).toHaveAttribute('data-pack', 'demo')
   await expect(panel.getByTestId('extension-contribution')).toHaveCount(4)
-  await expect(panel.getByTestId('extension-category')).toHaveCount(4)
   expect(await hasWidgetKind(page)).toBe(true)
 
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
   await page.keyboard.press('Escape')
 
-  const menuCategoryToggle = panel.locator('[data-category="menu"]').getByTestId('extension-category-toggle')
-  await menuCategoryToggle.click()
-  await expect(menuCategoryToggle).toBeFocused()
-  await expect(menuCategoryToggle).toHaveAttribute('aria-checked', 'false')
+  const menuToggle = panel.locator('[data-contribution="demo.menu.hello"]').getByRole('switch')
+  await menuToggle.click()
+  await expect(menuToggle).toBeFocused()
+  await expect(menuToggle).toHaveAttribute('aria-checked', 'false')
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await menuCategoryToggle.click()
-  await expect(menuCategoryToggle).toHaveAttribute('aria-checked', 'true')
+  await menuToggle.click()
+  await expect(menuToggle).toHaveAttribute('aria-checked', 'true')
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -337,6 +336,7 @@ test('fixture WidgetView opens a bounded host-rendered editor and dispatches dec
 
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
   await page.getByTestId('extensions-toggle').click()
+  await expect(page.locator('.body > :is(.dock-panel, .rail)')).toHaveCount(0)
   await page.setViewportSize({ width: 360, height: 640 })
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -120, y: 80, scale: 1 }))
   await page.mouse.click(...xy(await widgetPoint(page, 'n0', 'stars')))
@@ -456,12 +456,13 @@ test('declarative status failures surface once in Problems and clear independent
     }).map((item) => item.code)
   })
   expect(diagnostics).toEqual(['extension.activate-failed', 'extension.rollback-complete'])
-  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('Activation failed')
-  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('injected activation failure')
+  await expect(page.locator('[data-pack="demo.broken"]')).toContainText('Could not start.')
+  await expect(page.locator('[data-pack="demo.broken"] [role="switch"]')).toHaveCount(0)
   await expect(page.locator('[data-host-ui-contribution="demo.monitor.status"]')).toContainText('monitor ready')
   await expect(page.locator('[data-host-ui-contribution="demo.broken.status"]')).toHaveCount(0)
   await expect(page.locator('[data-contribution="demo.vhs.preview-enabled"]')).toHaveAttribute('data-active', 'true')
   await expect(page.locator('[data-host-ui-contribution="demo.provider-failure.status"] [role=alert]')).toBeVisible()
+  await openRailPanel(page, 'Problems')
   const providerProblems = page.getByTestId('problems-panel').getByText(/Host UI provider proof failure/)
   await expect(providerProblems).toHaveCount(1)
 
@@ -504,8 +505,8 @@ async function installSnapshot(page: Page, options: { source?: string; privilege
   await page.route(`${baseUrl}/api/**`, async (route) => {
     const path = new URL(route.request().url()).pathname
     if (path === `${baseUrl}/api/nodes`) return route.fulfill({ json: {
-      schemaVersion: 1, epoch: 1, extensionSnapshotDigest: digest, dinkster: { version: 'proof', schemaWire: 1 },
-      nodes: { 'video-preview.initialize': { schemaVersion: 1, displayName: 'Video preview initialization', interface: [] } },
+      schemaVersion: 1, epoch: 1, extensionSnapshotDigest: digest, dinkster: { version: 'proof', schemaWire: 2 },
+      nodes: { 'video-preview.initialize': { schemaVersion: 2, displayName: 'Video preview initialization', body: [] } },
     } })
     if (path === `${baseUrl}/api/extensions/snapshot`) return route.fulfill({ body, contentType: 'application/json' })
     if (path === `${baseUrl}/api/extensions/${previewPack}/routes/preview-policy`) {
@@ -593,25 +594,25 @@ test('event-consumer alone never imports presentation or calls its route', async
   expect(fixture.assetRequests()).toBe(0)
   expect(fixture.routeRequests()).toBe(0)
   await expect(page.locator(`[data-host-ui-contribution="${previewPack}.preview.status"]`)).toHaveCount(0)
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('lacks a required frontend privilege')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
 })
 
 test('missing event privilege prevents imports but does not block native schemas', async ({ page }) => {
   const fixture = await installSnapshot(page, { privileges: ['app-workflow'] })
   expect(fixture.assetRequests()).toBe(0)
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('lacks a required frontend privilege')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
   expect(await page.evaluate(() => window.__dinksterTest!.app.backendForTab(window.__dinksterTest!.app.activeTab()!).registry.get()!.schemas.has('video-preview.initialize'))).toBe(true)
 })
 
 test('snapshot activation failure rolls back a staged event consumer', async ({ page }) => {
   await installSnapshot(page, { source: previewModule.replace('context.onDispose', "throw new Error('proof activation failure'); context.onDispose") })
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('proof activation failure')
-  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
+  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveCount(0)
   await captureEditorProof(page, 'snapshot-activation-rollback')
 })
 
 test('module digest mismatch rejects asset bytes without executing them', async ({ page }) => {
   await installSnapshot(page, { corruptAsset: true })
-  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('digest mismatch')
-  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveAttribute('data-active', 'false')
+  await expect(page.locator(`[data-pack="${previewPack}"]`)).toContainText('Could not start.')
+  await expect(page.locator(`[data-contribution="${previewContribution}"]`)).toHaveCount(0)
 })

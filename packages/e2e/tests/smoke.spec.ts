@@ -17,7 +17,8 @@ test('queues the basic workflow and tracks it to completion with outputs', async
     const app = window.__dinksterTest!.app
     const document = structuredClone(app.activeTab()!.store.doc)
     document.graphs.g0!.nodes.n0!.type = 'dinkster.image.empty_image'
-    document.graphs.g0!.nodes.n1!.type = 'dinkster.image.preview_image'
+    document.graphs.g0!.nodes.n1!.type = 'dinkster.utilities.preview'
+    document.graphs.g0!.links.l2!.to = { node: 'n1', port: 'input' }
     return app.openDocument(document, 'Basic')
   })).toEqual([])
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
@@ -30,7 +31,7 @@ test('queues the basic workflow and tracks it to completion with outputs', async
     timeout: 10_000,
   })
   await expect(page.getByTestId('runs-panel').locator('.output-thumbnail img').first()).toHaveJSProperty('naturalWidth', 64)
-  await expect(page.getByTestId('problems-panel')).toContainText('None.')
+  await expect(page.getByTestId('problems-panel')).toContainText('No problems in this workflow')
 })
 
 test('subgraph tab queues its flattened prompt and routes state by lineage', async ({ page }) => {
@@ -82,7 +83,7 @@ test('completion before submit acknowledgment retains and hydrates outputs', asy
   })
   await waitForWorkspaceReady(page)
   await page.evaluate(() => {
-    window.__dinksterTest!.app.backends.get()[0]!.connection.onLiveCompletion(() => {
+    window.__dinksterTest!.app.backends.get()[0]!.connection.onLiveTerminal(() => {
       document.documentElement.dataset['completedJobObserved'] = 'true'
     })
   })

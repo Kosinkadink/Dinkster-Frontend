@@ -1,25 +1,31 @@
 import { canvasPaintTokens } from '@dinkster/canvas'
-import { defaultRenditionOf } from '@dinkster/client'
+import { Check, CircleX, Eraser, Images, X } from 'lucide-solid'
+import { defaultRenditionOf, RequestFailure } from '@dinkster/client'
 import { asNodeId, asPortId, buildRerouteIndex, companionSourcesOf, isAssetRefValue, occurrencesForView, portRefKey } from '@dinkster/core'
+import { ProductColorInput, ProductScrollbar } from '@dinkster/ui'
 import { createSignal, onCleanup, onMount, Show, type Component } from 'solid-js'
 import { viewInstancePath } from '../app-state.js'
 import { liveExactnessFor } from '../companion-display.js'
-import { ProductButton, ProductColorInput, ProductFileInput } from '../ProductControls.js'
+import { ProductButton, ProductFileInput } from '../ProductControls.js'
 import { ProductActionFooter, ProductField, ProductNotice } from '../ProductForm.js'
 import { ProductNumberInput } from '../ProductNumberInput.js'
 import { useAppMessage } from '../locale.js'
+import { failureMessage } from '../request-failure.js'
 import { activeProjectId } from '../projects.js'
+import { useSignal } from '../solid-adapter.js'
 import { UploadDestination } from '../UploadDestination.js'
 import { readUploadDestination, saveUploadDestination } from '../upload-destination.js'
-import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
+import { partRow, WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
 import './painter-widget-editor.css'
 
 const PainterImplementation: Component<WidgetEditorImplementationProps> = (props) => {
   const message = useAppMessage()
   const ed = props.editor.ed
   const backend = props.editor.app.backendForTab(ed.tab)
+  const backends = useSignal(props.editor.app.backends)
   const project = activeProjectId()
   const [destination, setDestination] = createSignal(readUploadDestination(String(backend.id), project))
+  const [destinationAvailable, setDestinationAvailable] = createSignal(false)
   const revision = ed.tab.store.revision
   const target = ed.target
   const graphId = target.kind === 'input' ? target.familyOwner?.graphId ?? ed.graphId : ed.graphId
@@ -27,8 +33,11 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
   const node = target.kind === 'input'
     ? graph?.nodes[target.familyOwner?.nodeId ?? target.nodeId]
     : undefined
-  const dimension = (name: string): number => {
-    const value = node?.values[name] ?? canvasPaintTokens.editor.painter.defaultDimension
+  // The rows the painter reads, by the part names its widget declares.
+  const rowOf = (part: string): string | undefined => partRow(target, part)
+  const dimension = (part: string): number => {
+    const row = rowOf(part)
+    const value = (row === undefined ? undefined : node?.values[row]) ?? canvasPaintTokens.editor.painter.defaultDimension
     return typeof value === 'number' && Number.isSafeInteger(value) && 64 <= value && 4096 >= value ? value : canvasPaintTokens.editor.painter.defaultDimension
   }
   let width = dimension('width')
@@ -73,11 +82,14 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       if (backend.protocol !== 'dinkster' || !canvas.getContext('2d')) throw new Error(message('painterWidget.unavailable'))
       const sources = graph && node && companionSourcesOf(graph, undefined, undefined,
         props.editor.app.registryForTab?.(ed.tab)?.resolve).get(node.id)
-      const imageSource = sources?.get('image')
-      const colorSource = sources?.get('bg_color')
+      const imageRow = rowOf('image')
+      const colorRow = rowOf('bg_color')
+      const imageSource = imageRow === undefined ? undefined : sources?.get(imageRow)
+      const colorSource = colorRow === undefined ? undefined : sources?.get(colorRow)
       if (graph && node) {
         const index = buildRerouteIndex(graph)
-        for (const input of ['image', 'bg_color']) {
+        for (const input of [imageRow, colorRow]) {
+          if (input === undefined) continue
           const key = portRefKey({ node: node.id, port: asPortId(input) })
           if ((index.inputDriverOf.has(key) || index.netSourceOf.has(key)) && !sources?.has(input)) {
             throw new Error(message('painterWidget.sourceUnavailable'))
@@ -85,7 +97,8 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         }
       }
       const source = imageSource ?? (colorSource?.kind === 'producer' ? colorSource : undefined)
-      let background = colorSource?.kind === 'literal' ? colorSource.value : node?.values.bg_color ?? canvasPaintTokens.editor.painter.backgroundColor
+      let background = colorSource?.kind === 'literal' ? colorSource.value
+        : (colorRow === undefined ? undefined : node?.values[colorRow]) ?? canvasPaintTokens.editor.painter.backgroundColor
       if (source !== undefined) {
         const unavailable = (): Error => { return new Error(message('painterWidget.sourceUnavailable')) }
         if (source.kind !== 'producer') throw unavailable()
@@ -167,7 +180,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
         await load()
       }
       ready = true
-    })().catch((reason: unknown) => { if (live) setError(reason instanceof Error ? reason.message : String(reason)) })
+    })().catch((reason: unknown) => { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : message('painterWidget.unavailable')) })
       .finally(() => { if (live) setBusy(false) })
   })
   const pickFile = async (file: File): Promise<void> => {
@@ -221,7 +234,7 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       requireCurrent()
       try { saveUploadDestination(String(backend.id), project, choice) } catch { /* Storage failure does not discard a successful upload. */ }
       props.commitValue(ref)
-    } catch (reason) { if (live) setError(reason instanceof Error ? reason.message : String(reason)) }
+    } catch (reason) { if (live) setError(reason instanceof RequestFailure ? failureMessage(reason, message('painterWidget.unavailable')) : reason instanceof Error ? reason.message : String(reason)) }
     finally { if (live) setBusy(false) }
   }
 
@@ -229,14 +242,14 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
     <div class="painter-content">
     <div class="painter-toolbar">
       <ProductField controlId="painter-color" label={message('painterWidget.color')} layout="compact">
-        <ProductColorInput id="painter-color" value={color()} disabled={busy()} onInput={(event) => setColor(event.currentTarget.value)} />
+        <ProductColorInput id="painter-color" value={color()} disabled={busy()} onChange={setColor} />
       </ProductField>
       <ProductField controlId="painter-size" label={message('painterWidget.size')} layout="compact">
         <ProductNumberInput id="painter-size" value={size()} min={1} max={512} integer disabled={busy()} onCommit={(raw) => setSize(Math.max(1, Math.min(512, Number(raw) || 1)))} />
       </ProductField>
-      <ProductButton disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
-      <ProductButton disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
+      <ProductButton icon={Eraser} disabled={busy()} aria-pressed={erase()} onClick={() => setErase(!erase())}>{message('painterWidget.erase')}</ProductButton>
+      <ProductButton icon={CircleX} disabled={busy()} onClick={() => { canvas.getContext('2d')?.clearRect(0, 0, width, height); ready = baseReady; if (baseReady) setError(undefined) }}>{message('painterWidget.clear')}</ProductButton>
+      <ProductButton icon={Images} disabled={busy()} onClick={() => fileInput.click()}>{message('painterWidget.choose')}</ProductButton>
       <ProductFileInput ref={fileInput} accept="image/*" onChange={(event) => {
         const file = event.currentTarget.files?.[0]
         if (file) void pickFile(file)
@@ -250,18 +263,20 @@ const PainterImplementation: Component<WidgetEditorImplementationProps> = (props
       onPointerUp={(event) => { if (canvas.hasPointerCapture(event.pointerId)) canvas.releasePointerCapture(event.pointerId); point = undefined }}
       onPointerCancel={() => { point = undefined }} onLostPointerCapture={() => { point = undefined }} />
     </div>
-    <UploadDestination connection={backend.connection} machine={backend.label} value={destination()} disabled={busy()} onChange={setDestination} />
+    <UploadDestination connection={backend.connection} machine={backend.label} multipleMachines={backends().length > 1} value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
     <Show when={error()}>{(detail) => <ProductNotice tone="error">{detail()}</ProductNotice>}</Show>
     </div>
+    <ProductScrollbar />
     <ProductActionFooter>
-      <ProductButton onClick={props.close}>{message('common.cancel')}</ProductButton>
-      <ProductButton variant="primary" disabled={busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
+      <ProductButton icon={X} onClick={props.close}>{message('common.cancel')}</ProductButton>
+      <ProductButton icon={Check} variant="primary" disabled={!destinationAvailable() || busy()} loading={busy()} onClick={() => void apply()}>{message('common.apply')}</ProductButton>
     </ProductActionFooter>
+    <ProductScrollbar inside />
   </div>
 }
 
 export const PainterWidgetEditor: Component<WidgetEditorProps> = (props) => {
   const message = useAppMessage()
   return <WidgetEditorController {...props} implementation={PainterImplementation}
-    modal={{ type: 'PAINTER', help: <>{message('painterWidget.help')}</> }} />
+    modal={{ type: 'PAINTER', title: props.ed.label, help: <>{message('painterWidget.help')}</> }} />
 }

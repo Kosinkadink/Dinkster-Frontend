@@ -34,9 +34,8 @@ async function exposureAffordancePoint(page: Page, inputId: string): Promise<{ x
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
-    const numeric = inputId === 'count'
     return {
-      x: rect.left + (node.x + node.layout.width - (row.inset ?? 0) - (numeric ? 25 : 13)) * viewport.scale + viewport.x,
+      x: rect.left + (node.x + node.layout.width - (row.inset ?? 0) - 13) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
   }, inputId)
@@ -44,9 +43,9 @@ async function exposureAffordancePoint(page: Page, inputId: string): Promise<{ x
 
 const menuItem = (page: Page, id: string) => page.locator(`[data-item-id="${id}"]`)
 
-async function selectView(page: Page, name: 'Graph' | 'App view'): Promise<void> {
+async function selectView(page: Page, name: 'Graph' | 'App'): Promise<void> {
   await page.getByTestId('views-switcher').click()
-  await page.getByRole('menuitemradio', { name }).click()
+  await page.getByRole('menuitemradio', { name, exact: true }).click()
 }
 
 async function enterArrange(page: Page): Promise<void> {
@@ -66,11 +65,12 @@ test.beforeEach(async ({ page }, testInfo) => {
   if (mockRename) {
     await page.route(/\/api\/.*/, (route) => route.fulfill({ status: 503, json: {} }))
     await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
-      schemaVersion: 1, epoch: 1, dinkster: { version: 'rename-fixture', schemaWire: 1 }, nodes: {},
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'rename-fixture', schemaWire: 2 }, nodes: {},
     } }))
     await page.routeWebSocket('**/api/events?*', () => {})
   }
   await page.goto('/')
+  await waitForWorkspaceReady(page)
   if (mockRename) {
     await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get() !== undefined)).toBe(true)
   } else {
@@ -79,7 +79,6 @@ test.beforeEach(async ({ page }, testInfo) => {
       return backend.schemaState.get().status === 'ready' && backend.workerCatalog.get().status === 'ready'
     })).toBe(true)
   }
-  await waitForWorkspaceReady(page)
   await page.evaluate(async (remoteRoute) => {
     const widget = (id: string, widgetType: string, defaultValue: unknown, options: Record<string, unknown> = {}) => ({
       kind: 'input', id, type: { kind: 'concrete', name: widgetType === 'COMBO' ? 'COMBO' : widgetType }, optional: false,
@@ -87,9 +86,9 @@ test.beforeEach(async ({ page }, testInfo) => {
     })
     window.__dinksterTest!.app.registerSchemas([{
       type: 'AppViewTest', displayName: 'App View Test', category: 'test', source: 'v3', isOutputNode: false,
-      items: [
+      body: [
         widget('count', 'INT', 5, { min: 0, max: 100, step: 5 }),
-        widget('title', 'STRING', 'old'),
+        widget('title', 'STRING', 'old', { placeholder: 'Title hint' }),
         widget('enabled', 'BOOLEAN', false),
         widget('choice', 'COMBO', 'alpha', { options: ['alpha', 'beta', 'gamma'] }),
         widget('color', 'COLOR', '#112233'),
@@ -97,7 +96,6 @@ test.beforeEach(async ({ page }, testInfo) => {
           ...widget('remoteChoice', 'COMBO', 'old'),
           widget: { widgetType: 'COMBO', options: {}, default: 'old', remote: { route: remoteRoute } },
         },
-        widget('asset', 'ASSET', null, { accept: ['image/png'] }),
       ],
     }])
     await window.__dinksterTest!.app.openDocument({
@@ -130,7 +128,7 @@ test('expose -> app view -> edit -> the same document write; remove restores emp
   await page.keyboard.press('Escape')
 
   // Switch the tab to the app projection: same tab, no canvas.
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await expect(page.getByTestId('app-view')).toBeVisible()
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   await expect(page.getByTestId('app-view-row')).toHaveCount(1)
@@ -163,7 +161,7 @@ test('expose -> app view -> edit -> the same document write; remove restores emp
 
 test('use mode is the default clean form; arrange mode reveals the row tools per tab', async ({ page }) => {
   await exposeViaMenu(page, 'count')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
 
   // Use mode by default: no authoring tools, values still editable.
   await expect(page.getByTestId('app-view-arrange-toggle')).toHaveAttribute('aria-pressed', 'false')
@@ -185,7 +183,7 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
   // The mode is tab state, not layout data: it survives an editor-kind
   // round trip and never lands in the document.
   await selectView(page, 'Graph')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await expect(page.getByTestId('app-view-arrange-toggle')).toHaveAttribute('aria-pressed', 'true')
   expect(Object.keys((await activeDoc(page)).ext ?? {})).toEqual(['dinkster.exposed'])
 
@@ -210,7 +208,7 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
     const tab = window.__dinksterTest!.app.tabs.get().find((candidate) => candidate.id === 'app-view-second')
     return tab !== undefined && 'status' in tab.store
   })
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await expect(page.getByTestId('app-view-arrange-toggle')).toHaveAttribute('aria-pressed', 'false')
   await page.evaluate(() => window.__dinksterTest!.app.activeTabId.set('app-view-test'))
   await expect(page.getByTestId('app-view-arrange-toggle')).toHaveAttribute('aria-pressed', 'true')
@@ -224,8 +222,18 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
 
 test('exposure lens marks the exposed set and toggles App view rows', async ({ page }) => {
   await exposeViaMenu(page, 'count')
+  await page.evaluate(() => {
+    const state = window as unknown as { exposureMenuCalls: number }
+    state.exposureMenuCalls = 0
+    const registry = window.__dinksterTest!.app.menuRegistry
+    const resolve = registry.resolve.bind(registry)
+    registry.resolve = (...args) => {
+      state.exposureMenuCalls++
+      return resolve(...args)
+    }
+  })
   await page.getByTestId('lens-switcher').click()
-  await page.getByRole('menuitemradio', { name: /Exposure/ }).click()
+  await page.getByRole('menuitemradio', { name: /App inputs/ }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-lens', 'exposure')
 
   const indicators = await page.evaluate(() => {
@@ -249,85 +257,24 @@ test('exposure lens marks the exposed set and toggles App view rows', async ({ p
   await titleToggle.focus()
   await titleToggle.press('Enter')
   expect((await exposedList(page))!.map((entry) => entry.inputId)).toEqual(['count', 'title'])
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await expect(page.getByTestId('app-view-row')).toHaveCount(2)
 
   await selectView(page, 'Graph')
   const point = await exposureAffordancePoint(page, 'title')
   await page.mouse.click(point.x, point.y)
   expect((await exposedList(page))!.map((entry) => entry.inputId)).toEqual(['count'])
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await expect(page.getByTestId('app-view-row')).toHaveCount(1)
+  expect(await page.evaluate(() => (window as unknown as { exposureMenuCalls: number }).exposureMenuCalls)).toBe(0)
 })
 
-test('custom WidgetView drawCompact renders in the graph and App view adapter', async ({ page }) => {
-  await page.evaluate(async () => {
-    ;(window as unknown as { __appViewDraws: number }).__appViewDraws = 0
-    const app = window.__dinksterTest!.app
-    const diagnostics = app.extensions.register({
-      id: 'app-view-literal-proof',
-      displayName: 'App view literal proof',
-      contributions: [
-        { id: 'app-view-literal-proof.kind', category: 'widgetKind' },
-        { id: 'app-view-literal-proof.view', category: 'widgetView' },
-      ],
-    }, (api) => {
-      api.widgetKind('app-view-literal-proof.kind', {
-        type: 'app-view-literal-proof.kind',
-        valueSchema: { version: 1, validate: (value: unknown) => typeof value === 'number' },
-        defaultValue: () => 7,
-        validate: () => [],
-        defaultView: () => 'app-view-literal-proof.view',
-      })
-      api.widgetView('app-view-literal-proof.view', {
-        id: 'app-view-literal-proof.view', kind: 'app-view-literal-proof.kind', isCompatible: () => true,
-        measure: () => ({ rows: 1 }),
-        drawCompact(builder: { text(x: number, y: number, text: string, style: object): void }) {
-          ;(window as unknown as { __appViewDraws: number }).__appViewDraws++
-          builder.text(0, 0, 'literal proof', {})
-        },
-      })
-    })
-    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
-    app.registerSchemas([{
-      type: 'AppViewLiteralTest', displayName: 'App View Literal Test', category: 'test', source: 'v3', isOutputNode: false,
-      items: [{
-        kind: 'input', id: 'literal', type: { kind: 'concrete', name: 'app-view-literal-proof.kind' }, optional: false,
-        widget: { widgetType: 'app-view-literal-proof.kind', options: {}, default: 7 },
-      }],
-    }])
-    await app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'app-view-literal-test', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: { widgets: { id: 'widgets', type: 'AppViewLiteralTest', values: {} } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: { widgets: { position: { x: 100, y: 100 } } } } } },
-    }, 'App View Literal Test')
-    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
-  // Wait out the async workspace-authority tab promotion (see beforeEach).
-  await page.waitForFunction(() => {
-    const tab = window.__dinksterTest!.app.tabs.get().find((candidate) => candidate.id === 'app-view-literal-test')
-    return tab !== undefined && 'status' in tab.store
-  })
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __appViewDraws: number }).__appViewDraws)).toBeGreaterThan(0)
-  const graphDraws = await page.evaluate(() => (window as unknown as { __appViewDraws: number }).__appViewDraws)
-
-  await exposeViaMenu(page, 'literal')
-  await selectView(page, 'App view')
-  await expect(page.getByTestId('app-view-widget-preview')).toHaveAttribute('data-widget-view', 'app-view-literal-proof.view')
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __appViewDraws: number }).__appViewDraws)).toBeGreaterThan(graphDraws)
-  await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('app-view-literal-proof.view', false))
-  await expect(page.getByTestId('app-view-widget-preview')).toHaveCount(0)
-  await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('app-view-literal-proof.view', true))
-  await expect(page.getByTestId('app-view-widget-preview')).toHaveAttribute('data-widget-view', 'app-view-literal-proof.view')
-})
-
-test('control coverage: string/boolean/combo edit inline; ASSET renders read-only with a hint', async ({ page }) => {
+test('control coverage: string/boolean/combo edit inline', async ({ page }) => {
   await exposeViaMenu(page, 'title')
   await exposeViaMenu(page, 'enabled')
   await exposeViaMenu(page, 'choice')
-  await exposeViaMenu(page, 'asset')
-  await selectView(page, 'App view')
-  await expect(page.getByTestId('app-view-row')).toHaveCount(4)
+  await selectView(page, 'App')
+  await expect(page.getByTestId('app-view-row')).toHaveCount(3)
 
   // Initial combo selection shows the stored typed value before interaction.
   const combo = page.getByTestId('app-view-combo')
@@ -336,6 +283,7 @@ test('control coverage: string/boolean/combo edit inline; ASSET renders read-onl
   await expect(combo).toHaveAttribute('data-selected-id', '0')
   expect(await combo.evaluate((element) => element.tagName)).toBe('BUTTON')
 
+  await expect(page.getByTestId('app-view-text')).toHaveAttribute('placeholder', 'Title hint')
   await page.getByTestId('app-view-text').fill('new text')
   await page.getByTestId('app-view-text').blur()
   const boolean = page.getByTestId('app-view-boolean')
@@ -366,26 +314,12 @@ test('control coverage: string/boolean/combo edit inline; ASSET renders read-onl
   await expect(page.getByRole('option', { name: 'zeta' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByRole('option', { name: 'zeta' })).toHaveAttribute('aria-disabled', 'true')
   await combo.press('Escape')
-
-  // ASSET is not form-editable in v1: read-only value + canvas hint.
-  await expect(page.getByTestId('app-view-readonly')).toHaveCount(1)
-  await expect(page.getByTestId('app-view-readonly')).toContainText('edit on the canvas')
-  const readOnly = page.getByTestId('app-view-readonly')
-  const hint = await readOnly.getAttribute('data-tooltip-label')
-  expect(hint).toContain('edit on the canvas')
-  await expect(readOnly).not.toHaveAttribute('title')
-  const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await readOnly.hover()
-  await expect(page.getByTestId('app-tooltip')).toHaveText(hint!, { timeout: 1_500 })
-  await readOnly.focus()
-  await expect(page.getByTestId('app-tooltip')).toHaveText(hint!)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
 })
 
 test('rename and reorder are document commands; stale rows stay removable', async ({ page }) => {
   await exposeViaMenu(page, 'count')
   await exposeViaMenu(page, 'title')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await enterArrange(page)
 
   // Rename the first entry; the label override persists in the document.
@@ -416,7 +350,7 @@ test('drag reorder dispatches params.move with the dragged row and drop index', 
   await exposeViaMenu(page, 'count')
   await exposeViaMenu(page, 'title')
   await exposeViaMenu(page, 'enabled')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
   await enterArrange(page)
 
   await page.getByTestId('app-view-drag-handle').nth(2).dragTo(page.getByTestId('app-view-row').first())
@@ -431,7 +365,7 @@ test('drag reorder dispatches params.move with the dragged row and drop index', 
 
 test('COLOR edits inline through the shared document commit path', async ({ page }) => {
   await exposeViaMenu(page, 'color')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
 
   await page.getByTestId('app-view-color').click()
   await page.getByRole('textbox', { name: 'Hex color' }).fill('#336699')
@@ -445,7 +379,7 @@ test('remote COMBO fetches on open, preserves an OOV placeholder, and commits a 
   await page.route(`**${REMOTE_ROUTE}*`, (route) =>
     void route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(['alpha', 'beta']) }))
   await exposeViaMenu(page, 'remoteChoice')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
 
   const combo = page.getByTestId('app-view-combo')
   await combo.click()
@@ -463,7 +397,7 @@ test('remote COMBO fetches on open, preserves an OOV placeholder, and commits a 
 test('remote COMBO failure stays editable with the authoritative OOV value and fetch error', async ({ page }) => {
   await page.route(`**${REMOTE_ROUTE}*`, (route) => void route.fulfill({ status: 500, body: 'nope' }))
   await exposeViaMenu(page, 'remoteChoice')
-  await selectView(page, 'App view')
+  await selectView(page, 'App')
 
   const combo = page.getByTestId('app-view-combo')
   await combo.click()

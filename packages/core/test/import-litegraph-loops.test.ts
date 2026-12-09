@@ -2,42 +2,106 @@ import { describe, expect, it } from 'vitest'
 import { compile } from '../src/compile/compile.js'
 import type { Json, JsonObject } from '../src/format/document.js'
 import { importLitegraph } from '../src/format/import-litegraph.js'
-import { asConnectionId } from '../src/ids.js'
+import { asConnectionId, asNodeId } from '../src/ids.js'
 import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
+import { solveGraphTypes } from '../src/schema/solve.js'
 import type {
+  BodyRow,
   InputSpec,
-  InterfaceItem,
   NodeSchema,
   TypeExpr,
 } from '../src/schema/model.js'
 import { historicalSchemas } from './fixtures/historical-schemas.js'
+import { boundaryItems } from '../src/format/document.js'
+import { isImportRule } from '../src/replace/import-model.js'
+
+it('rejects unreadable import rule kinds without throwing', () => {
+  const accessor = Object.defineProperty({}, 'kind', { enumerable: true, get() { throw Error('accessor') } })
+  const proxy = new Proxy({}, { getOwnPropertyDescriptor() { throw Error('reflection') } })
+  expect(isImportRule(accessor)).toBe(false)
+  expect(isImportRule(proxy)).toBe(false)
+})
+
+it('selects a Repeat import recipe only for a proven concrete source kind', () => {
+  const input = (id: string, type: unknown = { kind: 'wildcard' }) => ({ kind: 'input', id, type, required: true })
+  const output = (id: string, type: unknown = { kind: 'wildcard' }) => ({ kind: 'output', id, type })
+  const concrete = (name: string) => ({ kind: 'concrete', types: [name] })
+  const provider = parseDinksterSchema('recipe', {
+    body: [], replacements: [{
+      kind: 'repeat', from: 'Close', open: 'Open', pairing: { kind: 'link', input: 'flow', output: 'flow' },
+      openBody: [output('flow', concrete('FLOW_CONTROL')), output('value', concrete('INT'))],
+      sourceBody: [input('flow', concrete('FLOW_CONTROL')), input('processed', concrete('INT')), output('result')],
+      cases: [{
+        when: { kind: 'inputTypeIs', node: 'close', input: 'processed', type: 'INT' },
+        repeat: { count: { kind: 'constant', value: 3 },
+          index: [{ node: 'open', output: 'value' }],
+          outputs: [{ id: 'result', source: { node: 'close', input: 'processed' }, mode: 'last', target: { node: 'close', output: 'result' } }] },
+      }, { unsupported: 'The source kind is not proved.' }],
+    }],
+  })
+  expect(provider.diagnostics).toEqual([])
+  const schema = provider.schema!
+  for (const [type, converted] of [
+    [concrete('INT'), true],
+    [concrete('LATENT'), false],
+    [{ kind: 'wildcard' }, false],
+    [{ kind: 'union', types: ['INT', 'MASK'] }, false],
+    [{ kind: 'list', element: concrete('INT') }, false],
+  ] as const) {
+    const parsedBody = parseDinksterSchema('Body', { body: [input('value'), output('out', type)] })
+    expect(parsedBody.diagnostics).toEqual([])
+    const body = parsedBody.schema!
+    const parsedSink = parseDinksterSchema('Sink', { body: [input('value')], outputNode: true })
+    expect(parsedSink.diagnostics).toEqual([])
+    const sink = parsedSink.schema!
+    const installed = [schema, body, sink]
+    const imported = importLitegraph({ nodes: [
+      { id: 1, type: 'Open', outputs: [{ name: 'flow' }, { name: 'value' }] },
+      { id: 2, type: 'Body', inputs: [{ name: 'value', link: 2 }], outputs: [{ name: 'out' }] },
+      { id: 3, type: 'Close', inputs: [{ name: 'flow', link: 1 }, { name: 'processed', link: 3 }], outputs: [{ name: 'result' }] },
+      { id: 4, type: 'Sink', inputs: [{ name: 'value', link: 4 }] },
+    ], links: [[1, 1, 0, 3, 0, 'FLOW_CONTROL'], [2, 1, 1, 2, 0, '*'], [3, 2, 0, 3, 1, '*'], [4, 3, 0, 4, 0, '*']] },
+    type => installed.find(s => s.type === type), undefined,
+    schema.importRules!.map(rule => ({ rule, schema, interfaces: installed })), installed)
+    const graph = imported.document!.graphs.g0!
+    if (converted) {
+      expect(imported.diagnostics.filter(d => d.code.startsWith('import.repeat.'))).toEqual([])
+      expect(graph.nodes.n3!.region).toMatchObject({ kind: 'repeat' })
+    } else {
+      expect(graph.nodes.n1!.type).toBe('Open')
+      expect(graph.nodes.n2!.type).toBe('Body')
+      expect(graph.nodes.n3!.type).toBe('Close')
+      expect(Object.keys(graph.links)).toHaveLength(4)
+      expect(imported.diagnostics.some(d => d.message === 'The source kind is not proved.')).toBe(true)
+    }
+  }
+})
 
 const nativeListSchemas = new Map<string, NodeSchema>([
   [
     'CreateList',
     parseDinksterSchema('CreateList', {
-      schemaVersion: 1,
-      interface: [
+      schemaVersion: 2,
+      body: [
         {
-          role: 'inputFamily',
+          kind: 'group',
           id: 'inputs',
-          required: true,
           minMembers: 1,
-          maxMembers: 10,
-          memberPrefix: 'input',
-          template: [
-            {
-              role: 'input',
-              id: 'input',
-              required: true,
-              type: { kind: 'wildcard' },
-            },
-          ],
+          optionalAfterMinimum: true,
+          grows: 'link',
+          keys: { numbered: { prefix: 'input', start: 0, pad: 0 } },
+          value: {
+            kind: 'input',
+            id: 'input',
+            required: true,
+            acceptsList: true,
+            type: { kind: 'variable', templateId: 'T' },
+          },
         },
         {
-          role: 'output',
+          kind: 'output',
           id: 'list',
-          type: { kind: 'list', element: { kind: 'wildcard' } },
+          type: { kind: 'list', element: { kind: 'variable', templateId: 'T' } },
         },
       ],
     }).schema!,
@@ -45,16 +109,16 @@ const nativeListSchemas = new Map<string, NodeSchema>([
   [
     'GetItemFromList',
     parseDinksterSchema('GetItemFromList', {
-      schemaVersion: 1,
-      interface: [
+      schemaVersion: 2,
+      body: [
         {
-          role: 'input',
+          kind: 'input',
           id: 'list',
           required: true,
           type: { kind: 'wildcard' },
         },
         {
-          role: 'input',
+          kind: 'input',
           id: 'index',
           required: true,
           default: 0,
@@ -62,9 +126,9 @@ const nativeListSchemas = new Map<string, NodeSchema>([
           type: { kind: 'concrete', types: ['INT'] },
         },
         {
-          role: 'output',
+          kind: 'output',
           id: 'item',
-          displayName: '*',
+          label: '*',
           type: { kind: 'wildcard' },
         },
       ],
@@ -82,7 +146,7 @@ const helperSchemas = new Map<string, NodeSchema>([
       category: 'test',
       source: 'v3',
       isOutputNode: false,
-      items: [
+      body: [
         {
           kind: 'input',
           id: 'start',
@@ -122,7 +186,7 @@ const helperSchemas = new Map<string, NodeSchema>([
       category: 'test',
       source: 'v3',
       isOutputNode: false,
-      items: [
+      body: [
         {
           kind: 'input',
           id: 'a',
@@ -151,7 +215,7 @@ const helperSchemas = new Map<string, NodeSchema>([
       category: 'test',
       source: 'v3',
       isOutputNode: false,
-      items: [
+      body: [
         {
           kind: 'input',
           id: 'list',
@@ -174,7 +238,7 @@ const helperSchemas = new Map<string, NodeSchema>([
       category: 'test',
       source: 'v3',
       isOutputNode: false,
-      items: [
+      body: [
         {
           kind: 'input',
           id: 'a',
@@ -215,7 +279,7 @@ const helperSchemas = new Map<string, NodeSchema>([
       category: 'test',
       source: 'v3',
       isOutputNode: false,
-      items: [
+      body: [
         {
           kind: 'input',
           id: 'condition',
@@ -240,10 +304,6 @@ const helperSchemas = new Map<string, NodeSchema>([
           type: { kind: 'variable', templateId: 'T' },
         },
       ],
-      selector: {
-        input: 'condition',
-        branches: { false: 'on_false', true: 'on_true' },
-      },
     },
   ],
 ])
@@ -265,7 +325,7 @@ const typeExpr = (value: unknown): TypeExpr =>
     : { kind: 'concrete', name: value }
 
 const fixtureSchema = (node: JsonObject): NodeSchema => {
-  const items: InterfaceItem[] = []
+  const items: BodyRow[] = []
   for (const input of Array.isArray(node['inputs']) ? node['inputs'] : []) {
     if (input === null || typeof input !== 'object' || Array.isArray(input))
       continue
@@ -346,96 +406,111 @@ const fixtureSchema = (node: JsonObject): NodeSchema => {
     ...((node['type'] as string) === 'Issue408ExpandIncrement'
       ? { mayExpandGraph: true }
       : {}),
-    items,
+    body: items,
   }
 }
 
 describe('explicit imported list utilities', () => {
-  it.each([0, -1])(
-    'imports heterogeneous native collections using index %s',
-    (index) => {
-      const sink = parseDinksterSchema('Sink', {
-        schemaVersion: 1,
-        outputNode: true,
-        interface: [
-          {
-            role: 'input',
-            id: 'value',
-            required: true,
-            type: { kind: 'concrete', types: [index === 0 ? 'INT' : 'STRING'] },
-          },
-        ],
-      }).schema!
-      const resolve = (type: string) =>
-        type === 'Sink' ? sink : coreSchemas.get(type)
-      const workflow: JsonObject = {
-        nodes: [
-          {
-            id: 1,
-            type: 'PrimitiveInt',
-            outputs: [{ name: 'INT' }],
-            widgets_values: [7],
-          },
-          {
-            id: 2,
-            type: 'PrimitiveString',
-            outputs: [{ name: 'STRING' }],
-            widgets_values: ['label'],
-          },
-          {
-            id: 3,
-            type: 'CreateList',
-            inputs: [{ name: 'inputs.input0' }, { name: 'inputs.input1' }],
-            outputs: [{ name: 'list' }],
-          },
-          {
-            id: 4,
-            type: 'GetItemFromList',
-            inputs: [{ name: 'list' }],
-            outputs: [{ name: '*' }],
-            widgets_values: [index],
-          },
-          { id: 5, type: 'Sink', inputs: [{ name: 'value' }] },
-        ],
-        links: [
-          [1, 1, 0, 3, 0, 'INT'],
-          [2, 2, 0, 3, 1, 'STRING'],
-          [3, 3, 0, 4, 0, '*'],
-          [4, 4, 0, 5, 0, '*'],
-        ],
-      }
-      const imported = importLitegraph(workflow, resolve)
-      expect(
-        imported.diagnostics.filter((item) => item.severity === 'error'),
-      ).toEqual([])
-      expect(imported.document!.graphs.g0!.nodes.n3!.type).toBe('CreateList')
-      expect(imported.document!.graphs.g0!.nodes.n4!.type).toBe(
-        'GetItemFromList',
-      )
-      const compiled = compile({
-        document: imported.document!,
-        revision: 1,
-        resolve,
-        scope: { kind: 'full' },
-        connection: asConnectionId('tuple-import'),
-        schemaHash: 'tuple',
-        graphFeatures: ['regions', 'typedLiteral'],
+  const listWorkflow = (second: 'PrimitiveInt' | 'PrimitiveString' | 'LoadImage', index: number): JsonObject => ({
+    nodes: [
+      { id: 1, type: 'PrimitiveInt', outputs: [{ name: 'INT' }], widgets_values: [7] },
+      second === 'PrimitiveInt'
+        ? { id: 2, type: 'PrimitiveInt', outputs: [{ name: 'INT' }], widgets_values: [9] }
+        : second === 'PrimitiveString'
+          ? { id: 2, type: 'PrimitiveString', outputs: [{ name: 'STRING' }], widgets_values: ['label'] }
+          : { id: 2, type: 'LoadImage', outputs: [{ name: 'IMAGE' }], widgets_values: ['example.png'] },
+      {
+        id: 3,
+        type: 'CreateList',
+        inputs: [{ name: 'inputs.input0' }, { name: 'inputs.input1' }],
+        outputs: [{ name: 'list' }],
+      },
+      {
+        id: 4,
+        type: 'GetItemFromList',
+        inputs: [{ name: 'list' }],
+        outputs: [{ name: '*' }],
+        widgets_values: [index],
+      },
+      { id: 5, type: 'Sink', inputs: [{ name: 'value' }] },
+    ],
+    links: [
+      [1, 1, 0, 3, 0, 'INT'],
+      [2, 2, 0, 3, 1, second === 'PrimitiveInt' ? 'INT' : second === 'PrimitiveString' ? 'STRING' : 'IMAGE'],
+      [3, 3, 0, 4, 0, '*'],
+      [4, 4, 0, 5, 0, '*'],
+    ],
+  })
+  const intSink = parseDinksterSchema('Sink', {
+    schemaVersion: 2,
+    outputNode: true,
+    body: [{ kind: 'input', id: 'value', required: true, type: { kind: 'concrete', types: ['INT'] } }],
+  }).schema!
+  const listResolve = (type: string) => (type === 'Sink' ? intSink : coreSchemas.get(type))
+
+  it.each([0, -1])('imports a ComfyUI CreateList of one type as a typed list, reading index %s', (index) => {
+    const imported = importLitegraph(listWorkflow('PrimitiveInt', index), listResolve)
+    expect(imported.diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    expect(graph.nodes.n3!.type).toBe('CreateList')
+    expect(graph.nodes.n4!.type).toBe('GetItemFromList')
+    const solved = solveGraphTypes(graph, listResolve)
+    expect([...solved.linkVerdicts.values()]).toEqual(['ok', 'ok', 'ok', 'ok'])
+    expect(solved.portTypeOf(asNodeId('n3'), 'output', 'list')).toEqual({
+      kind: 'list',
+      element: { kind: 'concrete', name: 'INT' },
+    })
+    const compiled = compile({
+      document: imported.document!,
+      revision: 1,
+      resolve: listResolve,
+      scope: { kind: 'full' },
+      connection: asConnectionId('list-import'),
+      schemaHash: 'list',
+      graphFeatures: ['regions', 'typedLiteral'],
+    })
+    expect(compiled.ok, compiled.ok ? undefined : JSON.stringify(compiled.diagnostics)).toBe(true)
+    if (compiled.ok) {
+      expect(compiled.artifact.dinksterGraph!.nodes.n3).toMatchObject({ nodeType: 'CreateList' })
+      expect(compiled.artifact.dinksterGraph!.nodes.n4).toMatchObject({
+        nodeType: 'GetItemFromList',
+        inputs: { list: { $link: { node: 'n3', output: 'list' } }, index },
       })
-      expect(
-        compiled.ok,
-        compiled.ok ? undefined : JSON.stringify(compiled.diagnostics),
-      ).toBe(true)
-      if (compiled.ok) {
-        expect(compiled.artifact.dinksterGraph!.nodes.n3).toMatchObject({
-          nodeType: 'CreateList',
-        })
-        expect(compiled.artifact.dinksterGraph!.nodes.n4).toMatchObject({
-          nodeType: 'GetItemFromList',
-          inputs: { list: { $link: { node: 'n3', output: 'list' } }, index },
-        })
-      }
-    },
-  )
+    }
+  })
+
+  it.each(['PrimitiveString', 'LoadImage'] as const)('refuses an imported CreateList joining INT and %s', (second) => {
+    const imported = importLitegraph(listWorkflow(second, 0), listResolve)
+    expect(imported.diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+    const graph = imported.document!.graphs.g0!
+    expect(graph.nodes.n3!.type).toBe('CreateList')
+    const solved = solveGraphTypes(graph, listResolve)
+    const into = (port: string) =>
+      Object.values(graph.links).find(({ to }) => 'port' in to && to.node === 'n3' && to.port === port)!.id
+    expect(solved.linkVerdicts.get(into('inputs.input0'))).toBe('mismatch')
+    expect(solved.linkVerdicts.get(into('inputs.input1'))).toBe('mismatch')
+    expect(solved.resolutionOf(asNodeId('n3'), 'T')).toEqual({ kind: 'conflict' })
+    expect(solved.portTypeOf(asNodeId('n3'), 'output', 'list')).toEqual({
+      kind: 'list',
+      element: { kind: 'variable', templateId: 'T' },
+    })
+    const compiled = compile({
+      document: imported.document!,
+      revision: 1,
+      resolve: listResolve,
+      scope: { kind: 'full' },
+      connection: asConnectionId('list-import'),
+      schemaHash: 'list',
+      graphFeatures: ['regions', 'typedLiteral'],
+    })
+    expect(compiled.ok).toBe(false)
+    if (!compiled.ok) {
+      expect(compiled.diagnostics).toContainEqual(expect.objectContaining({
+        code: 'compile.typeVariableConflict',
+        anchor: expect.objectContaining({ occurrence: expect.objectContaining({ node: 'n3' }) }),
+      }))
+    }
+  })
 
   it.each([
     [false, 0, false],
@@ -450,13 +525,13 @@ describe('explicit imported list utilities', () => {
       const element: TypeExpr = heterogeneous ? { kind: 'wildcard' } : integer
       const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
       const list: TypeExpr = { kind: 'list', element: variable }
-      const schema = (type: string, items: InterfaceItem[]): NodeSchema => ({
+      const schema = (type: string, items: BodyRow[]): NodeSchema => ({
         type,
         displayName: type,
         category: 'test',
         source: 'v3',
         isOutputNode: false,
-        items,
+        body: items,
       })
       const schemas = new Map<string, NodeSchema>([
         [
@@ -491,20 +566,15 @@ describe('explicit imported list utilities', () => {
           ]),
         ],
         [
-          'std.list.concat',
-          schema('std.list.concat', [
+          'CreateList',
+          schema('CreateList', [
             {
-              kind: 'input',
-              id: 'lists',
-              type: { kind: 'wildcard' },
-              optional: false,
-              dynamic: {
-                kind: 'autogrow',
-                template: [
-                  { kind: 'input', id: 'lists', type: list, optional: false },
-                ],
-                naming: { kind: 'prefix', prefix: 'lists', min: 1 },
-              },
+              kind: 'group',
+              id: 'inputs',
+              value: { kind: 'input', id: 'input', type: variable, acceptsList: true, optional: false },
+              keys: { kind: 'numbered', prefix: 'input', start: 0, pad: 0 },
+              grows: 'link',
+              minMembers: 1,
             },
             { kind: 'output', id: 'list', type: list },
           ]),
@@ -582,7 +652,7 @@ describe('explicit imported list utilities', () => {
           source: 'v3',
           category: 'test',
           isOutputNode: false,
-          items: [
+          body: [
             {
               kind: 'output',
               id: 'values',
@@ -599,7 +669,7 @@ describe('explicit imported list utilities', () => {
           source: 'v3',
           category: 'test',
           isOutputNode: true,
-          items: [
+          body: [
             { kind: 'input', id: 'value', type: integer, optional: false },
           ],
         },
@@ -658,7 +728,7 @@ describe('explicit imported list utilities', () => {
         source: 'v3',
         category: 'test',
         isOutputNode: false,
-        items: [
+        body: [
           {
             kind: 'output',
             id: 'values',
@@ -670,7 +740,7 @@ describe('explicit imported list utilities', () => {
       const add = schemas.get('std.math.add_ints')!
       schemas.set(add.type, {
         ...add,
-        items: add.items.map((item) =>
+        body: add.body.map((item) =>
           item.kind === 'input'
             ? { ...item, widget: { widgetType: 'INT', options: {} } }
             : item,
@@ -723,12 +793,12 @@ describe('explicit imported list utilities', () => {
         elementPorts: ['a', 'b'],
       })
       expect(
-        document.graphs['list-map-n4']!.boundary!.inputs.every(
+        boundaryItems(document.graphs['list-map-n4']!.boundary, 'inputs').every(
           (input) => !input.promoted,
         ),
       ).toBe(true)
       expect(
-        document.graphs['list-map-n3']!.boundary!.inputs.find(
+        boundaryItems(document.graphs['list-map-n3']!.boundary, 'inputs').find(
           (input) => input.id === 'b',
         )?.promoted,
       ).toBe(true)
@@ -758,7 +828,7 @@ describe('explicit imported list utilities', () => {
         source: 'v3',
         category: 'test',
         isOutputNode: false,
-        items: [
+        body: [
           {
             kind: 'output',
             id: 'values',
@@ -770,7 +840,7 @@ describe('explicit imported list utilities', () => {
       const add = schemas.get('std.math.add_ints')!
       schemas.set(add.type, {
         ...add,
-        items: add.items.map((item) =>
+        body: add.body.map((item) =>
           item.kind === 'input' && item.id === 'b'
             ? { ...item, widget: { widgetType: 'INT', options: {} } }
             : item,
@@ -876,11 +946,11 @@ describe('explicit imported list utilities', () => {
       const list: TypeExpr = { kind: 'list', element: integer }
       const schema = (
         type: string,
-        items: InterfaceItem[],
+        items: BodyRow[],
         output = false,
       ): NodeSchema => ({
         type,
-        items,
+        body: items,
         source: 'v3',
         displayName: type,
         category: 'test',
@@ -892,7 +962,7 @@ describe('explicit imported list utilities', () => {
         type,
         optional: false,
       })
-      const output = (id: string, type: TypeExpr): InterfaceItem => ({
+      const output = (id: string, type: TypeExpr): BodyRow => ({
         kind: 'output',
         id,
         type,

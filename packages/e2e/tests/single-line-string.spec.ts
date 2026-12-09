@@ -7,17 +7,8 @@ test.beforeEach(async ({ page }) => {
       json: {
         schemaVersion: 1,
         epoch: 1,
-        dinkster: { version: 'string-layout-fixture', schemaWire: 1 },
+        dinkster: { version: 'string-layout-fixture', schemaWire: 2 },
         nodes: {},
-      },
-    }),
-  )
-  await page.route('**/api/workflows/plan', (route) =>
-    route.fulfill({
-      json: {
-        packs: [],
-        assets: [],
-        errors: [],
       },
     }),
   )
@@ -45,7 +36,7 @@ test.describe('single-line STRING device-pixel layout', () => {
           category: 'test',
           source: 'v3',
           isOutputNode: false,
-          items: [
+          body: [
             {
               kind: 'input',
               id: 'text',
@@ -310,4 +301,168 @@ test.describe('single-line STRING device-pixel layout', () => {
       )
       .toBe(long)
   })
+})
+
+test('opening a text and leaving it without typing stores nothing, whatever line breaks the field cannot show', async ({ page }) => {
+  // A text box gives back "\n" for "\r\n", so the text the field shows
+  // differs from the stored one.
+  const windows = 'one\r\ntwo\r\nthree'
+  await page.evaluate(async ({ windows }) => {
+    const string = { kind: 'concrete', name: 'STRING' }
+    window.__dinksterTest!.app.registerSchemas([{
+      type: 'TextLeaveProof', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'text', type: string, optional: false, widget: { widgetType: 'STRING', options: { multiline: true }, default: '' } },
+        { kind: 'input', id: 'other', type: string, optional: false, widget: { widgetType: 'STRING', options: {}, default: '' } },
+      ],
+    }])
+    await window.__dinksterTest!.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'text-leave-proof', root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'root',
+        nodes: { n1: { id: 'n1', type: 'TextLeaveProof', values: { text: windows, other: 'x' } } },
+        links: {}, nets: {}, reroutes: {},
+        nextOrdinal: 2,
+      } },
+      view: { graphs: { g0: { nodes: { n1: { position: { x: 420, y: 120 } } } } } },
+    }, 'Text Leave Proof')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    const app = window.__dinksterTest!.app as unknown as { queue: () => Promise<void> }
+    app.queue = async () => {}
+  }, { windows })
+
+  const state = () => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    const graph = tab.store.doc.graphs.g0!
+    return { revision: tab.store.revision, text: graph.nodes.n1!.values.text }
+  })
+  const point = () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const viewport = renderer.getViewport()
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'text')!
+    const world = { x: node.x + node.layout.width / 2, y: node.y + row.y + row.height / 2 }
+    return { x: rect.left + world.x * viewport.scale + viewport.x, y: rect.top + world.y * viewport.scale + viewport.y }
+  })
+  const editor = page.getByTestId('widget-editor')
+  const open = async () => {
+    const at = await point()
+    await page.mouse.click(at.x, at.y)
+    await expect(editor.locator('textarea')).toBeFocused()
+  }
+  const clickAway = () => page.mouse.click(1200, 760)
+  const before = await state()
+  expect(before).toMatchObject({ text: windows })
+
+  const leaves: ReadonlyArray<readonly [string, () => Promise<void>]> = [
+    ['click away', clickAway],
+    ['Tab', () => page.keyboard.press('Tab')],
+    ['Ctrl+Enter', () => page.keyboard.press('Control+Enter')],
+  ]
+  for (const representation of ['multiline', 'single-line']) {
+    if (representation === 'single-line') await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      app.dispatchTo(app.activeTab()!, { command: 'view.setWidgetRepresentation', params: {
+        graphId: 'g0', nodeId: 'n1', inputId: 'text', representation: 'single-line',
+      } })
+    })
+    for (const [how, leave] of leaves) {
+      const start = await state()
+      await open()
+      await leave()
+      if (how === 'Tab') {
+        await expect(page.locator('.widget-in-row-field input')).toBeFocused()
+        await page.keyboard.press('Escape')
+      }
+      await expect(editor).toHaveCount(0)
+      const after = await state()
+      expect.soft(after, `${representation} text left by ${how}`).toEqual(start)
+      // Put a lost text back so each way of leaving is judged on its own.
+      if (after.revision !== start.revision) await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+    }
+  }
+  expect((await state()).text).toBe(windows)
+
+  const painted = await page.evaluate(() => {
+    const texts: string[] = []
+    const restores = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
+      const original = prototype.fillText
+      prototype.fillText = function (text, x, y, maxWidth) {
+        texts.push(text)
+        if (maxWidth === undefined) return original.call(this, text, x, y)
+        return original.call(this, text, x, y, maxWidth)
+      }
+      return () => { prototype.fillText = original }
+    })
+    try {
+      const renderer = window.__dinksterTest!.renderer! as unknown as { invalidate(): void; renderNow(): void }
+      renderer.invalidate()
+      renderer.renderNow()
+    } finally {
+      for (const restore of restores) restore()
+    }
+    return texts
+  })
+  expect(painted).toContain('one...')
+
+  const start = await state()
+  await open()
+  await page.keyboard.press('Enter')
+  await expect(editor).toHaveCount(0)
+  expect(await state()).toEqual(start)
+
+  await open()
+  await expect(editor).toHaveAttribute('data-editor-surface', 'in-row')
+  await expect(editor.getByText('3 lines', { exact: true })).toBeVisible()
+  expect(await editor.locator('.dinkster-canvas-side-representation-line').evaluate((element) => {
+    const text = (selector: string) => {
+      const range = document.createRange()
+      range.selectNodeContents(element.querySelector(selector)!)
+      return range.getBoundingClientRect()
+    }
+    return text('.dinkster-canvas-closed-row-value').left - text('.dinkster-canvas-field-label').right
+  })).toBeGreaterThanOrEqual(12)
+  const field = editor.locator('textarea')
+  await expect(field).toHaveValue('one\ntwo\nthree')
+  await page.keyboard.press('Control+Home')
+  await page.screenshot({ path: test.info().outputPath('single-line-open.png'), animations: 'disabled' })
+  expect(await field.evaluate((element: HTMLTextAreaElement) => {
+    const style = getComputedStyle(element)
+    return { rows: element.rows, scrollbar: style.scrollbarWidth,
+      oneRow: element.clientHeight < element.scrollHeight && element.clientHeight === parseFloat(style.lineHeight) }
+  })).toEqual({ rows: 1, scrollbar: 'none', oneRow: true })
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.press('ArrowDown')
+  expect(await field.evaluate((element: HTMLTextAreaElement) => element.selectionStart)).toBe(4)
+  await page.keyboard.press('Control+Home')
+  await field.hover()
+  await page.mouse.wheel(0, 100)
+  await expect.poll(() => field.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
+  await clickAway()
+  expect((await state()).text).toBe(windows)
+  await page.screenshot({ path: test.info().outputPath('single-line-closed.png'), animations: 'disabled' })
+
+  await open()
+  await editor.getByRole('button', { name: 'Display' }).click()
+  await page.getByRole('option', { name: 'Multiline', exact: true }).click()
+  await expect(editor).toHaveCount(0)
+  expect((await state()).text).toBe(windows)
+  await open()
+  await clickAway()
+  expect((await state()).text).toBe(windows)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.dispatchTo(app.activeTab()!, { command: 'view.setWidgetRepresentation', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'text', representation: 'single-line',
+    } })
+  })
+  expect((await state()).text).toBe(windows)
+
+  // A typed change is still stored.
+  await open()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type('!')
+  await clickAway()
+  await expect.poll(async () => (await state()).text).toBe('one\ntwo\nthree!')
 })

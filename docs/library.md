@@ -1,6 +1,7 @@
 # Library
 
-The left-dock Library browses Packs, Templates, and Workflows in that order.
+The left-dock Library browses Workflows, Boards, Blueprints and Packs in that order;
+starter templates open from their own Templates page.
 Execution history and stored runs live in the right-side Runs panel, not in
 Library. The Library header names the backend
 that owns the current tab and shows its exact protocol and connection state.
@@ -10,7 +11,7 @@ server-side ranking and cursor semantics.
 In shared grid views, selected metadata and actions stay below the preview
 inside their tile rather than wrapping into a second column.
 
-Packs, Templates, and Workflows use the Library content language. Rows expose
+Packs and Workflows use the Library content language. Rows expose
 readable names and badges without hiding exact identifiers or provenance.
 Selecting a row reveals its complete metadata and explicit actions in a detail
 rail when space permits, or inline at narrow widths. Long identifiers wrap and

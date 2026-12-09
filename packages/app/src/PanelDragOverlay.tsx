@@ -1,4 +1,5 @@
 import { For, Show, type Component, type JSX } from 'solid-js'
+import PanelLeft from 'lucide-solid/icons/panel-left'
 import { DOCK_ZONE_IDS, type DockZoneId } from './dock-layout.js'
 import {
   panelDragTargetGeometry,
@@ -27,7 +28,7 @@ const targetLabel = (target: PanelDragTarget): string | undefined => {
   return `Dock in ${target.zone} zone`
 }
 
-/** One fixed top layer owns the canvas shield, ghost bars, highlight, caret, and cursor ghost. */
+/** One fixed top layer owns the canvas shield, landing areas, and cursor ghost. */
 export function PanelDragOverlay(props: {
   readonly drag: PanelDragModel
   readonly ghostTitle: string
@@ -56,9 +57,14 @@ export function PanelDragOverlay(props: {
       </For>
       <Show when={props.drag.preview} keyed>
         {(preview) => {
-          const geometry = panelDragTargetGeometry(props.drag.snapshot, props.drag.panelId, preview.target)
+          const geometry = panelDragTargetGeometry(props.drag.snapshot, preview.target)
+          const target = preview.target
+          const hasSlot = preview.allowed && target.kind === 'tab'
+            && props.drag.snapshot.zones[target.zone].sections
+              .some((section) => section.section === target.section && section.tabStrip.slots.length > 0)
           return (
             <>
+              <Show when={!hasSlot}>
               <div
                 class="panel-drag-target"
                 data-testid="panel-drag-target"
@@ -71,9 +77,7 @@ export function PanelDragOverlay(props: {
                   <span class="panel-drag-target-label">{label()}</span>
                 )}</Show>
               </div>
-              <Show when={geometry.caret}>{(caret) => (
-                <div class="panel-drag-caret" data-testid="panel-drag-caret" style={rectStyle(caret())} />
-              )}</Show>
+              </Show>
             </>
           )
         }}
@@ -81,7 +85,7 @@ export function PanelDragOverlay(props: {
       <Show when={props.drag.started && !props.drag.rolledBack}>
         <TabDragGhost
           title={props.ghostTitle}
-          icon={props.ghostIcon}
+          icon={props.ghostIcon ?? PanelLeft}
           x={props.drag.point.x}
           y={props.drag.point.y}
           refused={props.drag.preview?.allowed === false}

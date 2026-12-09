@@ -39,7 +39,7 @@
       "nodes": {
         "add": {
           "id": "add",
-          "type": "dinkster.utilities.comfy_math_expression",
+          "type": "dinkster.utilities.math_expression",
           "values": { "expression": "a + b" },
           "dynamic": { "values": { "members": ["a", "b"] } }
         },
@@ -69,8 +69,9 @@
       "nets": {},
       "reroutes": {},
       "boundary": {
-        "inputs": [
+        "body": [
           {
+            "kind": "input",
             "id": "item",
             "binds": {
               "kind": "port",
@@ -79,16 +80,16 @@
             }
           },
           {
+            "kind": "input",
             "id": "total",
             "binds": {
               "kind": "port",
               "node": "total",
               "port": "value"
             }
-          }
-        ],
-        "outputs": [
+          },
           {
+            "kind": "output",
             "id": "result",
             "binds": {
               "kind": "port",

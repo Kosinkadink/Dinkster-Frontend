@@ -1,18 +1,18 @@
-import { defaultValuesOf, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { initialValuesOf, graphAtInstancePath, type AssetRef, type CommandInvocation, type Json, type JsonObject, type NodeSchema, type WorkflowDocument, inputsOf, type InputSpec } from '@dinkster/core'
 import { readLatentMetadata, type LatentMetadata } from './latent-metadata.js'
 import { mediaAcceptsFile } from './asset-browser/helpers.js'
+import { EMBEDDED_DINKSTER_WORKFLOW_KEY, readEmbeddedWorkflow } from './embedded-workflow.js'
 
-const MAX_FILE_BYTES = 64 * 1024 * 1024
-const MAX_LATENT_FILE_BYTES = 1024 * 1024 * 1024
 const MAX_JSON_BYTES = 8 * 1024 * 1024
-const MAX_PNG_CHUNKS = 512
-const MAX_PNG_CHUNK_BYTES = 16 * 1024 * 1024
+const MAX_PNG_TEXT_BYTES = 16 * 1024 * 1024
 const MAX_WORKFLOW_BYTES = 1024 * 1024
 const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10] as const
 
 export type FileDropClassification =
   | { readonly kind: 'workflow'; readonly document: unknown }
   | { readonly kind: 'image'; readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
+  | { readonly kind: 'video'; readonly mediaType: 'video/mp4' | 'video/webm'; readonly embeddedWorkflow?: unknown; readonly embeddedPrompt?: JsonObject }
+  | { readonly kind: 'audio'; readonly mediaType: 'audio/wav' | 'audio/flac' | 'audio/mpeg' | 'audio/ogg' | 'audio/mp4' }
   | { readonly kind: 'latent'; readonly metadata: LatentMetadata }
   | { readonly kind: 'rejected'; readonly code: string; readonly message: string }
 
@@ -33,36 +33,18 @@ for (let index = 0; index < CRC32_TABLE.length; index += 1) {
   CRC32_TABLE[index] = value >>> 0
 }
 
-const crc32 = (bytes: Uint8Array): number => {
-  let crc = 0xffffffff
+const updateCrc32 = (crc: number, bytes: Uint8Array): number => {
   for (const byte of bytes) crc = CRC32_TABLE[(crc ^ byte) & 0xff]! ^ (crc >>> 8)
-  return (crc ^ 0xffffffff) >>> 0
+  return crc
 }
 
-/** Synchronous one-shot gate for mutually exclusive embedded-PNG actions. */
-export function singleUseFileDropChoice(clear: () => void): { readonly run: (action: () => void) => boolean } {
-  let consumed = false
-  return {
-    run: (action) => {
-      if (consumed) return false
-      consumed = true
-      clear()
-      action()
-      return true
-    },
-  }
-}
-
-/** One lock gate shared by the CanvasHost drop entry and its focused tests. */
-export function startCanvasFileDrop(locked: boolean, start: () => void): boolean {
-  if (locked) return false
-  start()
-  return true
-}
-
-/** Cancel a pending drop as soon as its graph is deleted or navigated away from. */
+/** Cancel a pending import when its graph or concrete destination is lost. */
 export function watchFileDropGraphOwner(p: {
   readonly graphId: string
+  readonly instancePath: readonly string[] | undefined
+  readonly instancePathSignal: { readonly subscribe: (listener: (path: readonly string[]) => void) => () => void }
+  readonly navigationGraphId?: string
+  readonly graphStillOwned?: (document: WorkflowDocument) => boolean
   readonly document: { readonly subscribe: (listener: (document: WorkflowDocument) => void) => () => void }
   readonly graphStack: { readonly subscribe: (listener: (stack: readonly string[]) => void) => () => void }
   readonly cancel: () => void
@@ -76,37 +58,59 @@ export function watchFileDropGraphOwner(p: {
     p.cancel()
   }
   const stopDocument = p.document.subscribe((document) => {
-    if (document.graphs[p.graphId] === undefined) cancel(true)
+    if (document.graphs[p.graphId] === undefined || p.graphStillOwned?.(document) === false ||
+        (p.instancePath !== undefined && graphAtInstancePath(document, p.instancePath)?.id !== (p.navigationGraphId ?? p.graphId))) cancel(true)
   })
   const stopStack = p.graphStack.subscribe((stack) => {
-    if (stack.at(-1) !== p.graphId) cancel(false)
+    if (stack.at(-1) !== (p.navigationGraphId ?? p.graphId)) cancel(false)
+  })
+  const stopPath = p.instancePathSignal.subscribe((path) => {
+    if (JSON.stringify(path) !== JSON.stringify(p.instancePath)) cancel(false)
   })
   return () => {
     live = false
     stopDocument()
     stopStack()
+    stopPath()
   }
 }
 
-const pngWorkflow = (bytes: Uint8Array): { readonly ok: true; readonly workflow?: unknown; readonly prompt?: JsonObject } | { readonly ok: false; readonly message: string } => {
+const pngWorkflow = async (file: Pick<File, 'size' | 'slice'>): Promise<{ readonly ok: true; readonly workflow?: unknown; readonly prompt?: JsonObject } | { readonly ok: false; readonly message: string }> => {
   let offset: number = PNG_SIGNATURE.length
   let chunks = 0
   let workflow: unknown | undefined
+  let dinkster: unknown | undefined
   let prompt: JsonObject | undefined
+  const metadataKeyword = (keyword: string | undefined): boolean =>
+    keyword === 'workflow' || keyword === 'prompt' || keyword === EMBEDDED_DINKSTER_WORKFLOW_KEY
   let sawHeader = false
   let sawImageData = false
-  while (offset < bytes.length) {
-    if (++chunks > MAX_PNG_CHUNKS) return { ok: false, message: 'PNG contains too many chunks' }
-    if (offset + 12 > bytes.length) return { ok: false, message: 'PNG has a truncated chunk header' }
-    const view = new DataView(bytes.buffer, bytes.byteOffset + offset, 4)
+  while (offset < file.size) {
+    chunks += 1
+    if (offset + 12 > file.size) return { ok: false, message: 'PNG has a truncated chunk header' }
+    const prefix = await file.slice(offset, offset + 8).arrayBuffer()
+    if (prefix.byteLength !== 8) return { ok: false, message: 'PNG has a truncated chunk header' }
+    const view = new DataView(prefix)
     const length = view.getUint32(0)
-    if (length > MAX_PNG_CHUNK_BYTES) return { ok: false, message: 'PNG chunk exceeds the safe size limit' }
+    const typeBytes = new Uint8Array(prefix, 4, 4)
+    const type = String.fromCharCode(...typeBytes)
+    if (type === 'IHDR' && length !== 13) return { ok: false, message: 'PNG must begin with a valid IHDR chunk' }
+    const text = type === 'tEXt' || type === 'iTXt'
+    if (text && length > MAX_PNG_TEXT_BYTES) return { ok: false, message: 'PNG text exceeds the safe size limit' }
     const end = offset + 12 + length
-    if (end > bytes.length) return { ok: false, message: 'PNG has a truncated chunk' }
-    const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8))
-    const data = bytes.subarray(offset + 8, offset + 8 + length)
-    const expectedCrc = new DataView(bytes.buffer, bytes.byteOffset + offset + 8 + length, 4).getUint32(0)
-    if (crc32(bytes.subarray(offset + 4, offset + 8 + length)) !== expectedCrc) return { ok: false, message: 'PNG chunk checksum is invalid' }
+    if (end > file.size) return { ok: false, message: 'PNG has a truncated chunk' }
+    const data = new Uint8Array(type === 'IHDR' || text ? length : 0)
+    let crc = updateCrc32(0xffffffff, typeBytes)
+    for (let cursor = offset + 8; cursor < end - 4; cursor += 64 * 1024) {
+      const pieceEnd = Math.min(cursor + 64 * 1024, end - 4)
+      const piece = new Uint8Array(await file.slice(cursor, pieceEnd).arrayBuffer())
+      if (piece.byteLength !== pieceEnd - cursor) return { ok: false, message: 'PNG has a truncated chunk' }
+      crc = updateCrc32(crc, piece)
+      if (data.length !== 0) data.set(piece, cursor - offset - 8)
+    }
+    const checksum = await file.slice(end - 4, end).arrayBuffer()
+    if (checksum.byteLength !== 4) return { ok: false, message: 'PNG has a truncated chunk' }
+    if (((crc ^ 0xffffffff) >>> 0) !== new DataView(checksum).getUint32(0)) return { ok: false, message: 'PNG chunk checksum is invalid' }
     if (chunks === 1) {
       if (type !== 'IHDR' || length !== 13) return { ok: false, message: 'PNG must begin with a valid IHDR chunk' }
       const header = new DataView(data.buffer, data.byteOffset, data.byteLength)
@@ -126,13 +130,13 @@ const pngWorkflow = (bytes: Uint8Array): { readonly ok: true; readonly workflow?
     if (type === 'tEXt') {
       const separator = data.indexOf(0)
       keyword = separator < 0 ? undefined : new TextDecoder().decode(data.subarray(0, separator))
-      if (keyword === 'workflow' || keyword === 'prompt') {
+      if (metadataKeyword(keyword)) {
         workflowBytes = data.subarray(separator + 1)
       }
     } else if (type === 'iTXt') {
       const keywordEnd = data.indexOf(0)
       keyword = keywordEnd < 0 ? undefined : new TextDecoder().decode(data.subarray(0, keywordEnd))
-      if (keyword === 'workflow' || keyword === 'prompt') {
+      if (metadataKeyword(keyword)) {
         if (keywordEnd + 3 > data.length) return { ok: false, message: 'PNG workflow text is malformed' }
         const compressed = data[keywordEnd + 1]
         const compressionMethod = data[keywordEnd + 2]
@@ -153,10 +157,11 @@ const pngWorkflow = (bytes: Uint8Array): { readonly ok: true; readonly workflow?
     }
     if (workflowBytes !== undefined) {
       if (workflowBytes.byteLength > MAX_WORKFLOW_BYTES) return { ok: false, message: `PNG ${keyword} text exceeds the safe size limit` }
-      if (keyword === 'workflow' ? workflow !== undefined : prompt !== undefined) return { ok: false, message: `PNG contains more than one ${keyword} text entry` }
+      if ((keyword === 'workflow' ? workflow : keyword === 'prompt' ? prompt : dinkster) !== undefined) return { ok: false, message: `PNG contains more than one ${keyword} text entry` }
       try {
         const decoded = decodeJson(workflowBytes)
         if (keyword === 'workflow') workflow = decoded
+        else if (keyword === EMBEDDED_DINKSTER_WORKFLOW_KEY) dinkster = decoded
         else {
           if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded)) return { ok: false, message: 'PNG prompt must be a JSON object' }
           prompt = decoded as JsonObject
@@ -167,7 +172,8 @@ const pngWorkflow = (bytes: Uint8Array): { readonly ok: true; readonly workflow?
     }
     offset = end
     if (type === 'IEND') {
-      if (length !== 0 || offset !== bytes.length || !sawHeader || !sawImageData) return { ok: false, message: 'PNG has an invalid IEND or no image data' }
+      if (length !== 0 || offset !== file.size || !sawHeader || !sawImageData) return { ok: false, message: 'PNG has an invalid IEND or no image data' }
+      workflow = dinkster ?? workflow
       return { ok: true, ...(workflow !== undefined ? { workflow } : {}), ...(prompt !== undefined ? { prompt } : {}) }
     }
   }
@@ -175,25 +181,25 @@ const pngWorkflow = (bytes: Uint8Array): { readonly ok: true; readonly workflow?
 }
 
 interface Classifier {
-  readonly classify: (bytes: Uint8Array) => FileDropClassification | undefined
+  readonly classify: (bytes: Uint8Array, file: Pick<File, 'size' | 'slice'>) => FileDropClassification | undefined | Promise<FileDropClassification | undefined>
 }
 
 /** Ordered, data-only ingress registry. Entries classify bytes and never dispatch plugin code. */
 const CLASSIFIERS: readonly Classifier[] = [
   {
-    classify: (bytes) => {
+    classify: async (bytes, file) => {
       let first = 0
       while (first < bytes.length && [9, 10, 13, 32].includes(bytes[first]!)) first += 1
-      if (bytes[first] !== 0x7b && bytes[first] !== 0x5b) return undefined
-      if (bytes.byteLength > MAX_JSON_BYTES) return rejected('fileDrop.jsonTooLarge', 'Workflow JSON exceeds the safe size limit')
-      try { return { kind: 'workflow', document: decodeJson(bytes) } }
+      if (first < bytes.length && bytes[first] !== 0x7b && bytes[first] !== 0x5b) return undefined
+      if (file.size > MAX_JSON_BYTES) return rejected('fileDrop.jsonTooLarge', 'Workflow JSON exceeds the safe size limit')
+      try { return { kind: 'workflow', document: decodeJson(new Uint8Array(await file.slice(0, file.size).arrayBuffer())) } }
       catch { return rejected('fileDrop.invalidJson', 'Dropped workflow is not valid UTF-8 JSON') }
     },
   },
   {
-    classify: (bytes) => {
+    classify: async (bytes, file) => {
       if (!startsWith(bytes, PNG_SIGNATURE)) return undefined
-      const metadata = pngWorkflow(bytes)
+      const metadata = await pngWorkflow(file)
       return metadata.ok
         ? { kind: 'image', mediaType: 'image/png', ...(metadata.workflow !== undefined ? { embeddedWorkflow: metadata.workflow } : {}), ...(metadata.prompt !== undefined ? { embeddedPrompt: metadata.prompt } : {}) }
         : rejected('fileDrop.invalidPngMetadata', metadata.message)
@@ -201,144 +207,102 @@ const CLASSIFIERS: readonly Classifier[] = [
   },
   { classify: (bytes) => startsWith(bytes, [0xff, 0xd8, 0xff]) ? { kind: 'image', mediaType: 'image/jpeg' } : undefined },
   { classify: (bytes) => startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes.subarray(8), [0x57, 0x45, 0x42, 0x50]) ? { kind: 'image', mediaType: 'image/webp' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x52, 0x49, 0x46, 0x46]) && startsWith(bytes.subarray(8), [0x57, 0x41, 0x56, 0x45]) ? { kind: 'audio', mediaType: 'audio/wav' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x66, 0x4c, 0x61, 0x43]) ? { kind: 'audio', mediaType: 'audio/flac' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x49, 0x44, 0x33]) || (bytes[0] === 0xff && ((bytes[1] ?? 0) & 0xe0) === 0xe0 && ((bytes[1] ?? 0) & 0x06) !== 0) ? { kind: 'audio', mediaType: 'audio/mpeg' } : undefined },
+  {
+    classify: (bytes) => {
+      if (!startsWith(bytes, [0x4f, 0x67, 0x67, 0x53]) || bytes.length < 28) return undefined
+      const packet = bytes.subarray(27 + bytes[26]!)
+      return startsWith(packet, [0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64]) || startsWith(packet, [1, 0x76, 0x6f, 0x72, 0x62, 0x69, 0x73])
+        ? { kind: 'audio', mediaType: 'audio/ogg' } : undefined
+    },
+  },
+  { classify: (bytes) => startsWith(bytes.subarray(4), [0x66, 0x74, 0x79, 0x70, 0x4d, 0x34, 0x41, 0x20]) ? { kind: 'audio', mediaType: 'audio/mp4' } : undefined },
+  { classify: (bytes) => bytes.length >= 12 && startsWith(bytes.subarray(4), [0x66, 0x74, 0x79, 0x70]) ? { kind: 'video', mediaType: 'video/mp4' } : undefined },
+  { classify: (bytes) => startsWith(bytes, [0x1a, 0x45, 0xdf, 0xa3]) ? { kind: 'video', mediaType: 'video/webm' } : undefined },
 ]
 
-export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'slice' | 'arrayBuffer'>): Promise<FileDropClassification> {
+export async function classifyDroppedFile(file: Pick<File, 'name' | 'size' | 'slice'>): Promise<FileDropClassification> {
+  if (!Number.isSafeInteger(file.size) || file.size <= 0) return rejected('fileDrop.invalidSize', 'Dropped file is empty or has an invalid size')
   if (/\.(?:latent|safetensors)$/i.test(file.name)) {
-    if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_LATENT_FILE_BYTES) {
-      return rejected('fileDrop.invalidLatentSize', 'Dropped latent is empty or exceeds the safe size limit')
-    }
     const result = await readLatentMetadata(file)
     return result.ok
       ? { kind: 'latent', metadata: result.metadata }
       : rejected('fileDrop.invalidLatent', result.message)
   }
-  if (!Number.isSafeInteger(file.size) || file.size <= 0 || file.size > MAX_FILE_BYTES) {
-    return rejected('fileDrop.invalidSize', 'Dropped file is empty or exceeds the safe size limit')
-  }
   let bytes: Uint8Array
-  try { bytes = new Uint8Array(await file.arrayBuffer()) }
+  try { bytes = new Uint8Array(await file.slice(0, 64 * 1024).arrayBuffer()) }
   catch { return rejected('fileDrop.readFailed', 'Dropped file could not be read') }
-  for (const classifier of CLASSIFIERS) {
-    const result = classifier.classify(bytes)
-    if (result !== undefined) return result
-  }
+  try {
+    for (const classifier of CLASSIFIERS) {
+      const result = await classifier.classify(bytes, file)
+      if (result === undefined) continue
+      if ((result.kind === 'image' || result.kind === 'video') && result.mediaType !== 'image/png') {
+        const embedded = await readEmbeddedWorkflow(file, result.mediaType)
+        if (embedded?.workflow !== undefined) {
+          return { ...result, embeddedWorkflow: embedded.workflow, ...(embedded.prompt !== undefined ? { embeddedPrompt: embedded.prompt } : {}) }
+        }
+      }
+      return result
+    }
+  } catch { return rejected('fileDrop.readFailed', 'Dropped file could not be read') }
   return rejected('fileDrop.unsupported', 'Unsupported dropped file type')
 }
 
-export type ImageInsertOutcome = 'inserted' | 'upload-failed' | 'invalid-asset' | 'stale-tab' | 'stale-graph' | 'frozen' | 'schema-missing' | 'rejected'
-export type LatentInsertOutcome = ImageInsertOutcome
+/** The catalog node and its file field that a dropped file of this type becomes. */
+export interface DropLoader {
+  readonly schema: NodeSchema
+  readonly input: InputSpec
+}
 
-const loaderForMediaType = (
-  schemas: Iterable<NodeSchema>,
-  mediaType: string,
-  name: string,
-): { readonly schema: NodeSchema; readonly input: Extract<NodeSchema['items'][number], { kind: 'input' }> } | undefined => {
-  let fallback: { readonly schema: NodeSchema; readonly input: Extract<NodeSchema['items'][number], { kind: 'input' }> } | undefined
+const assetAccept = (item: InputSpec): readonly string[] | undefined => {
+  const accept = item.widget?.options['accept']
+  return Array.isArray(accept) && accept.every((value) => typeof value === 'string') ? accept : undefined
+}
+
+const visibleAssetField = (item: InputSpec): item is InputSpec & { readonly widget: NonNullable<InputSpec['widget']> } =>
+  item.hidden !== true && item.widget?.widgetType === 'ASSET'
+
+/**
+ * The loader whose one visible file field takes this media type. A loader
+ * naming the type exactly wins over one taking its whole family, and a field
+ * that declares another media kind never takes it.
+ */
+export function dropLoader(schemas: Iterable<NodeSchema>, mediaType: string, name: string): DropLoader | undefined {
+  let fallback: DropLoader | undefined
+  const family = mediaType.slice(0, mediaType.indexOf('/'))
+  const kind = ['image', 'audio', 'video'].includes(family) ? `media/${family}` : undefined
   for (const schema of schemas) {
-    const matching = schema.items.filter((item): item is Extract<NodeSchema['items'][number], { kind: 'input' }> => {
-      if (item.kind !== 'input' || item.hidden === true || item.widget?.widgetType !== 'ASSET') return false
-      const accept = item.widget.options['accept']
-      return Array.isArray(accept) && accept.every((value) => typeof value === 'string') &&
-        mediaAcceptsFile(accept, mediaType, name)
+    const matching = inputsOf(schema).filter((item) => {
+      if (!visibleAssetField(item) || item.widget.place === true || item.widget.selection === true) return false
+      if (kind !== undefined && item.widget.kind !== undefined && item.widget.kind !== kind) return false
+      const accept = assetAccept(item)
+      return accept !== undefined && mediaAcceptsFile(accept, mediaType, name)
     })
     if (matching.length !== 1) continue
     const candidate = { schema, input: matching[0]! }
-    const accept = matching[0]!.widget!.options['accept'] as readonly string[]
-    if (mediaAcceptsFile(accept.filter((pattern) => !pattern.endsWith('/*')), mediaType, name)) return candidate
+    if (mediaAcceptsFile(assetAccept(matching[0]!)!.filter((pattern) => !pattern.endsWith('/*')), mediaType, name)) return candidate
     fallback ??= candidate
   }
   return fallback
 }
 
-/** Upload and atomically insert a catalog loader for the image MIME type. */
-export async function insertDroppedImage(p: {
-  readonly file: File
-  readonly mediaType: 'image/png' | 'image/jpeg' | 'image/webp'
-  readonly graphId: string
-  readonly position: { readonly x: number; readonly y: number }
-  readonly tabStillOpen: () => boolean
-  readonly graphStillOwned: () => boolean
-  readonly currentGraphId: () => string
-  readonly frozen: () => boolean
-  readonly document: () => WorkflowDocument
-  readonly schemas: () => Iterable<NodeSchema> | undefined
-  readonly predictedNodeId: () => string | undefined
-  readonly upload: (body: File) => Promise<AssetRef>
-  readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-  readonly onInserted: (nodeId: string) => void
-}): Promise<ImageInsertOutcome> {
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  let asset: AssetRef
-  try { asset = await p.upload(p.file) }
-  catch { return 'upload-failed' }
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  if (!/^blake3:[0-9a-f]{64}$/.test(asset.digest) || asset.name === '' ||
-    !Number.isSafeInteger(asset.size) || asset.size < 0 || asset.mediaType !== p.mediaType ||
-    typeof asset.virtualPath !== 'string') return 'invalid-asset'
-  const schemas = p.schemas()
-  const loader = schemas === undefined ? undefined : loaderForMediaType(schemas, p.mediaType, asset.name)
-  if (loader === undefined) return 'schema-missing'
-  const { schema, input: assetInput } = loader
-  const nodeId = p.predictedNodeId()
-  if (nodeId === undefined) return 'stale-graph'
-  const values = { ...(defaultValuesOf(schema) as Record<string, Json>), [assetInput.id]: asset as unknown as Json }
-  const invocation: CommandInvocation = {
-    command: 'batch',
-    params: { invocations: [{ command: 'node.add', params: { graphId: p.graphId, type: schema.type, position: p.position, values } }] } as unknown as Json,
+/** The loader whose one visible folder field reads files of this type, as several dropped pictures become. */
+export function dropFolderLoader(schemas: Iterable<NodeSchema>, mediaType: string): DropLoader | undefined {
+  for (const schema of schemas) {
+    const matching = inputsOf(schema).filter((item) => visibleAssetField(item) &&
+      item.widget.place === true && mediaAcceptsFile(assetAccept(item) ?? [], mediaType, ''))
+    if (matching.length === 1) return { schema, input: matching[0]! }
   }
-  if (!await p.dispatch(invocation)) return 'rejected'
-  p.onInserted(nodeId)
-  return 'inserted'
+  return undefined
 }
 
-const validLatentAsset = (asset: AssetRef): boolean =>
-  /^blake3:[0-9a-f]{64}$/.test(asset.digest) && asset.name !== '' &&
-  Number.isSafeInteger(asset.size) && asset.size >= 0 &&
-  asset.mediaType === 'application/x-comfy-latent' && typeof asset.virtualPath === 'string'
-
-/** Upload and atomically insert a catalog loader for the latent MIME type. */
-export async function insertDroppedLatent(p: {
-  readonly file: File
-  readonly graphId: string
-  readonly position: { readonly x: number; readonly y: number }
-  readonly tabStillOpen: () => boolean
-  readonly graphStillOwned: () => boolean
-  readonly currentGraphId: () => string
-  readonly frozen: () => boolean
-  readonly document: () => WorkflowDocument
-  readonly schemas: () => Iterable<NodeSchema> | undefined
-  readonly predictedNodeId: () => string | undefined
-  readonly upload: (file: File) => Promise<AssetRef>
-  readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-  readonly onInserted: (nodeId: string) => void
-}): Promise<LatentInsertOutcome> {
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  let asset: AssetRef
-  try { asset = await p.upload(p.file) }
-  catch { return 'upload-failed' }
-  if (!p.tabStillOpen()) return 'stale-tab'
-  if (!p.graphStillOwned() || p.currentGraphId() !== p.graphId || p.document().graphs[p.graphId] === undefined) return 'stale-graph'
-  if (p.frozen()) return 'frozen'
-  if (!validLatentAsset(asset)) return 'invalid-asset'
-  const schemas = p.schemas()
-  const loader = schemas === undefined ? undefined : loaderForMediaType(schemas, asset.mediaType, asset.name)
-  if (loader === undefined) return 'schema-missing'
-  const { schema, input: assetInput } = loader
-  const nodeId = p.predictedNodeId()
-  if (nodeId === undefined) return 'stale-graph'
-  const values = { ...(defaultValuesOf(schema) as Record<string, Json>), [assetInput.id]: asset as unknown as Json }
-  const invocation: CommandInvocation = {
+/** One undo step that adds the loader at `position` holding `value`. */
+export function dropLoaderInvocation(graphId: string, position: { readonly x: number; readonly y: number }, loader: DropLoader, value: Json): CommandInvocation {
+  const values = { ...(initialValuesOf(loader.schema) as Record<string, Json>), [loader.input.id]: value }
+  return {
     command: 'batch',
-    params: { invocations: [{ command: 'node.add', params: { graphId: p.graphId, type: schema.type, position: p.position, values } }] } as unknown as Json,
+    params: { invocations: [{ command: 'node.add', params: { graphId, type: loader.schema.type, position, values } }] } as unknown as Json,
   }
-  if (!await p.dispatch(invocation)) return 'rejected'
-  p.onInserted(nodeId)
-  return 'inserted'
 }

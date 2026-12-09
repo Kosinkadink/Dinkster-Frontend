@@ -2,12 +2,10 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { AssetGuessCandidate, MissingAsset } from '@dinkster/client'
-import { registerCatalog, setLocale } from '@dinkster/core'
+import type { MissingAsset } from '@dinkster/client'
+import { setLocale } from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
 import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
-import { ImportAssetResolutionDialog } from '../src/ImportAssetResolutionDialog.js'
-import { installImportAssetResolution } from '../src/dialog-requests.js'
 import '../src/locale.js'
 
 const digest = (character: string) => `blake3:${character.repeat(64)}`
@@ -19,34 +17,12 @@ const asset: MissingAsset = {
   fetchable: true,
 }
 
-const candidate = (overrides: Partial<AssetGuessCandidate> = {}): AssetGuessCandidate => ({
-  digest: digest('b'),
-  name: 'Fixture model.safetensors',
-  confidence: 'path',
-  held: true,
-  virtualPath: 'models/checkpoints/Fixture model.safetensors',
-  mountId: 'checkpoints',
-  size: 42,
-  mediaType: 'application/x-safetensors',
-  kind: 'model/checkpoint',
-  ...overrides,
-})
-
 const mountConsent = (request: Parameters<AppState['assetConsent']['set']>[0]) => {
   const app = new AppState()
   app.assetConsent.set(request)
   const root = document.createElement('div')
   document.body.append(root)
   const dispose = render(() => <AssetConsentDialog app={app} />, root)
-  return { app, root, dispose }
-}
-
-const mountResolution = (request: Parameters<AppState['importAssetResolution']['set']>[0]) => {
-  const app = new AppState()
-  app.importAssetResolution.set(request)
-  const root = document.createElement('div')
-  document.body.append(root)
-  const dispose = render(() => <ImportAssetResolutionDialog app={app} />, root)
   return { app, root, dispose }
 }
 
@@ -57,137 +33,6 @@ afterEach(() => {
 })
 
 describe('asset modal surfaces', () => {
-  it('explains an ambiguous model plan in the existing status line without offering a download', () => {
-    const mounted = mountConsent({ assets: [], busy: false, retry: vi.fn(), models: [{
-      requirement: { name: 'shared.safetensors', kind: 'model/checkpoint' },
-      plan: { status: 'duplicate' }, pending: false,
-    }] })
-    try {
-      for (const locale of ['en', 'zh']) {
-        setLocale(locale)
-        expect(mounted.root.querySelector('[data-testid="model-consent-phase"]')?.textContent)
-          .toBe('More than one model file matches this name; give the files distinct names, then review again.')
-        expect(mounted.root.textContent).not.toContain('modelConsent.plan.duplicate')
-        expect(mounted.root.querySelector('[data-testid="model-consent-download"]')).toBeNull()
-        expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-consent-acquire"]')!.disabled).toBe(true)
-      }
-    } finally {
-      mounted.dispose()
-    }
-  })
-
-  it('preserves choices on refusal and disables duplicate resolution while pending', async () => {
-    const mounted = mountResolution(undefined)
-    let finish!: (accepted: boolean) => void
-    const dispatch = vi.fn(() => new Promise<boolean>((resolve) => { finish = resolve }))
-    installImportAssetResolution({
-      slot: mounted.app.importAssetResolution, tabStillOpen: () => true, dispatch,
-      matches: [{ query: 'old.ckpt', candidates: [candidate()] }], reasons: { 'old.ckpt': 'ambiguous' },
-      refs: [{ graphId: 'g0', nodeId: 'n0', inputId: 'model', name: 'old.ckpt' }],
-    })
-    const accept = () => mounted.root.querySelector<HTMLButtonElement>('[data-testid="import-assets-accept"]')!
-    const radios = () => [...mounted.root.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
-    expect(radios().map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true'])
-    accept().click()
-    accept().click()
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(accept().disabled).toBe(true)
-    expect(radios().every((radio) => radio.disabled)).toBe(true)
-    expect(mounted.root.querySelector('[aria-busy="true"]')).not.toBeNull()
-    finish(false)
-    await vi.waitFor(() => expect(accept().disabled).toBe(false))
-    expect(radios().map((radio) => radio.getAttribute('aria-checked'))).toEqual(['false', 'true'])
-    accept().click()
-    finish(true)
-    await vi.waitFor(() => expect(mounted.app.importAssetResolution.get()).toBeUndefined())
-    expect(mounted.root.querySelector('[data-testid="import-asset-resolution-dialog"]')).toBeNull()
-    mounted.dispose()
-  })
-
-  it('isolates a replacement dialog from an older pending completion', async () => {
-    let finish!: () => void
-    const old = { matches: [], reasons: {}, cancel: vi.fn(), accept: () => new Promise<void>((resolve) => { finish = resolve }) }
-    const mounted = mountResolution(old)
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="import-assets-accept"]')!.click()
-    const newer = { matches: [], reasons: {}, cancel: vi.fn(), accept: vi.fn() }
-    mounted.app.importAssetResolution.set(newer)
-    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="import-assets-accept"]')!.disabled).toBe(false)
-    finish()
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(mounted.app.importAssetResolution.get()).toBe(newer)
-    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="import-assets-accept"]')!.disabled).toBe(false)
-    mounted.dispose()
-  })
-
-  it('updates an open import resolution dialog while preserving candidate data', () => {
-    registerCatalog('de-DE', {
-      'importAssetResolution.action.accept': '[Auswahl annehmen]',
-      'importAssetResolution.action.skip': '[Uberspringen]',
-      'importAssetResolution.ariaLabel': '[Importierte Workflow-Assets auflosen]',
-      'importAssetResolution.availability.notHeld': '[Nicht lokal]',
-      'importAssetResolution.confidence.path': '[Pfad stimmt]',
-      'importAssetResolution.declaredBy': '[Von Pack {packs} deklariert.]',
-      'importAssetResolution.fact.digest': '[Prufsumme]',
-      'importAssetResolution.fact.mediaType': '[Medientyp]',
-      'importAssetResolution.fact.path': '[Pfad]',
-      'importAssetResolution.leaveUnresolved.detail': '[Originalen Importwert unverandert lassen.]',
-      'importAssetResolution.leaveUnresolved.title': '[Nicht auflosen]',
-      'importAssetResolution.listAriaLabel': '[Zu entscheidende Assetnamen]',
-      'importAssetResolution.mount': '[Mount {id}]',
-      'importAssetResolution.originalValue': '[Originaler Importwert]',
-      'importAssetResolution.reason.weakMatch.detail': '[Nur eine schwache Dateinamenubereinstimmung ist verfugbar.]',
-      'importAssetResolution.reason.weakMatch.heading': '[Schwache Ubereinstimmung prufen]',
-      'importAssetResolution.selectionStatus': '[{selected, plural, one {# Ersatz} other {# Ersetzungen}} ausgewahlt; {unresolved, plural, one {# Name bleibt} other {# Namen bleiben}} unaufgelost.]',
-      'importAssetResolution.summary': '[Auflosungszusammenfassung]',
-      'importAssetResolution.summary.selected': '[Ausgewahlt]',
-      'importAssetResolution.title': '[Importierte Assets auflosen]',
-    })
-    const rawCandidate = candidate({
-      name: 'RAW Candidate Name',
-      held: false,
-      declaredBy: ['RAW Pack One', 'RAW Pack Two'],
-      mountId: 'RAW Mount ID',
-      kind: 'RAW/model-kind',
-      mediaType: 'application/x-raw-media',
-      virtualPath: 'RAW/path/Candidate.safetensors',
-    })
-    const mounted = mountResolution({
-      matches: [{ query: 'RAW/query/Legacy.ckpt', candidates: [rawCandidate] }],
-      reasons: { 'RAW/query/Legacy.ckpt': 'weak-match' },
-      accept: vi.fn(),
-      cancel: vi.fn(),
-    })
-    const dialog = mounted.root.querySelector<HTMLDialogElement>('[data-testid="import-asset-resolution-dialog"]')!
-    expect(dialog.textContent).toContain('Resolve imported assets')
-    expect(mounted.root.querySelector('[data-testid="import-assets-selection-status"]')?.textContent).toBe('1 replacement selected; 0 names remain unresolved.')
-
-    setLocale('de-DE')
-
-    expect(dialog.getAttribute('aria-label')).toBe('[Importierte Workflow-Assets auflosen]')
-    expect(dialog.textContent).toContain('[Importierte Assets auflosen]')
-    expect(dialog.textContent).toContain('[Schwache Ubereinstimmung prufen]')
-    expect(dialog.textContent).toContain('[Nur eine schwache Dateinamenubereinstimmung ist verfugbar.]')
-    expect(dialog.textContent).toContain('[Pfad stimmt]')
-    expect(dialog.textContent).toContain('[Nicht lokal]')
-    expect(dialog.textContent).toContain('[Originaler Importwert]')
-    expect(dialog.textContent).toContain('[Prufsumme]')
-    expect(dialog.textContent).toContain('[Medientyp]')
-    expect(dialog.textContent).toContain('[Von Pack RAW Pack One, RAW Pack Two deklariert.]')
-    expect(dialog.textContent).toContain('[Mount RAW Mount ID]')
-    expect(dialog.textContent).toContain('[Nicht auflosen]')
-    expect(mounted.root.querySelector('[data-testid="import-assets-cancel"]')?.textContent).toBe('[Uberspringen]')
-    expect(mounted.root.querySelector('[data-testid="import-assets-accept"]')?.textContent).toBe('[Auswahl annehmen]')
-    expect(mounted.root.querySelector('[data-testid="import-assets-selection-status"]')?.textContent).toBe('[1 Ersatz ausgewahlt; 0 Namen bleiben unaufgelost.]')
-    expect(dialog.textContent).toContain('RAW/query/Legacy.ckpt')
-    expect(dialog.textContent).toContain('RAW Candidate Name')
-    expect(dialog.textContent).toContain(digest('b'))
-    expect(dialog.textContent).toContain('RAW/path/Candidate.safetensors')
-    expect(dialog.textContent).toContain('application/x-raw-media')
-    expect(dialog.textContent).toContain('RAW/model-kind')
-    mounted.dispose()
-  })
-
   it('presents exact consent facts, availability, staged counts, and exact selected digests', () => {
     const retry = vi.fn()
     const blocked = { ...asset, digest: digest('c'), name: 'Private model', sources: [], fetchable: false, detail: 'No provider source.' }
@@ -228,24 +73,6 @@ describe('asset modal surfaces', () => {
     mounted.app.assetConsent.set({ ...mounted.app.assetConsent.get()!, busy: true })
     expect(enable().disabled).toBe(true)
     mounted.dispose()
-  })
-
-  it('explains a transfer-time provider grant refusal and offers sign-in without running', async () => {
-    const retry = vi.fn()
-    const selection = { name: 'gated.safetensors', kind: 'model/checkpoint', project: 'commercial', provider: 'huggingface' as const,
-      source: 'https://huggingface.co/fixture/gated', repo: 'fixture/gated', revision: 'a'.repeat(40), file: 'gated.safetensors',
-      sha256: 'b'.repeat(64), size: 1031, license: 'test-license', destination: '/models/gated.safetensors', mount: 'models' }
-    const provider = { fetchModelProvider: async () => ({ provider: 'huggingface' as const, configured: true }),
-      saveModelProviderToken: vi.fn(), forgetModelProvider: vi.fn(), startModelProviderSignIn: vi.fn(), pollModelProviderSignIn: vi.fn(), cancelModelProviderSignIn: vi.fn() }
-    const mounted = mountConsent({ assets: [], busy: false, retry, providerConnection: provider,
-      models: [{ requirement: selection, pending: false,
-        job: { ...selection, jobId: 'failed', received: 0, status: 'failed', error: 'provider-grant-required' } }] })
-    try {
-      await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="model-provider"]')).not.toBeNull())
-      expect(mounted.root.textContent).toContain('Hugging Face has not granted this account access')
-      expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-consent-acquire"]')!.disabled).toBe(true)
-      expect(retry).not.toHaveBeenCalled()
-    } finally { mounted.dispose() }
   })
 
   it('uses shared modal chrome and blocks incidental dismissal while acquisition is busy', () => {
@@ -320,48 +147,4 @@ describe('asset modal surfaces', () => {
     mounted.dispose()
   })
 
-  it('presents import reasons and exact candidate facts while staging choices', () => {
-    const accept = vi.fn()
-    const complete = candidate()
-    const { virtualPath: _virtualPath, ...incomplete } = candidate({ digest: digest('d'), name: 'Incomplete model.ckpt', confidence: 'stem' })
-    const mounted = mountResolution({
-      matches: [{ query: 'legacy/Fixture model.ckpt', candidates: [complete, incomplete] }],
-      reasons: { 'legacy/Fixture model.ckpt': 'weak-match' },
-      accept,
-      cancel: vi.fn(),
-    })
-    const row = mounted.root.querySelector<HTMLElement>('[data-testid="import-asset-row"]')!
-    const radios = row.querySelectorAll<HTMLButtonElement>('[role="radio"]')
-
-    expect(row.getAttribute('aria-describedby')).toBe('import-asset-reason-0')
-    expect(row.textContent).toContain('Review weak match')
-    expect(row.textContent).toContain(digest('b'))
-    expect(row.textContent).toContain('models/checkpoints/Fixture model.safetensors')
-    expect(row.textContent).toContain('application/x-safetensors')
-    expect(radios[1]!.getAttribute('aria-checked')).toBe('true')
-    expect(radios[2]!.disabled).toBe(true)
-    expect(mounted.root.querySelector('[data-testid="import-assets-selection-status"]')?.textContent).toBe('1 replacement selected; 0 names remain unresolved.')
-
-    radios[0]!.click()
-    expect(mounted.root.querySelector('[data-testid="import-assets-selection-status"]')?.textContent).toBe('0 replacements selected; 1 name remains unresolved.')
-    radios[1]!.click()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="import-assets-accept"]')!.click()
-    expect(accept).toHaveBeenCalledOnce()
-    expect([...accept.mock.calls[0]![0].entries()]).toEqual([['legacy/Fixture model.ckpt', complete]])
-    mounted.dispose()
-  })
-
-  it('routes import cancellation through shared close and footer actions', () => {
-    const cancel = vi.fn()
-    const mounted = mountResolution({ matches: [], reasons: {}, accept: vi.fn(), cancel })
-    const dialog = mounted.root.querySelector<HTMLDialogElement>('[data-testid="import-asset-resolution-dialog"]')!
-
-    expect(dialog.open).toBe(true)
-    expect(dialog.dataset['modal']).toBe('import-asset-resolution')
-    expect(dialog.getAttribute('aria-describedby')).toBe('import-asset-resolution-intro')
-    expect(mounted.root.querySelector('.product-action-footer')).not.toBeNull()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="modal-close"]')!.click()
-    expect(cancel).toHaveBeenCalledOnce()
-    mounted.dispose()
-  })
 })

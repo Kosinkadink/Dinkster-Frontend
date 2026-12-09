@@ -1,7 +1,9 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
+import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ModelProvider, type ModelProviderConnection } from '../src/ModelProvider.js'
+import { ModelSettings } from '../src/ModelSettings.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers() })
 
@@ -23,13 +25,32 @@ function fixture() {
 it('masks and clears private input, confirms forgetting, and never starts a model job', async () => {
   const { connection, root, button } = fixture()
   let supplied = ''
+  let finishStatus!: (value: Awaited<ReturnType<ModelProviderConnection['fetchModelProvider']>>) => void
+  connection.fetchModelProvider = () => new Promise((resolve) => { finishStatus = resolve })
   const save = connection.saveModelProviderToken
   connection.saveModelProviderToken = async (token) => { supplied = token; return save(token) }
-  const dispose = render(() => <ModelProvider connection={connection} backendUrl="https://remote.example" />, root)
+  const settings = {
+    settings: { version: 1 as const, locations: [], downloadLocation: null },
+    locations: [], revision: 'first', project: 'default', changesAllowed: true,
+    restartRequired: false, pendingRemovals: [],
+  }
+  const folders = {
+    principalGeneration: createCoreSignal(0),
+    fetchModelSettings: async () => settings, onMountsChanged: () => () => {},
+    updateModelSettings: async () => settings, setModelLocationEnabled: async () => settings,
+  }
+  const dispose = render(() => <ModelSettings connection={folders} providerConnection={connection} backendUrl="https://remote.example" />, root)
   try {
+    await Promise.resolve(); await Promise.resolve()
+    expect(root.querySelector('[data-testid="model-provider"]')).toBeNull()
+    expect(root.querySelector('form')).toBeNull()
+    finishStatus({ provider: 'huggingface', configured: false })
     await vi.waitFor(() => expect(button('Use an access token instead').disabled).toBe(false))
+    const firstAnswer = root.textContent
+    await Promise.resolve(); await Promise.resolve()
+    expect(root.textContent).toBe(firstAnswer)
     button('Use an access token instead').click()
-    const input = root.querySelector<HTMLInputElement>('#model-provider-token')!
+    const input = root.querySelector<HTMLInputElement>('input[type="password"]')!
     expect(input.type).toBe('password')
     input.value = 'synthetic-private-canary'; input.dispatchEvent(new Event('input', { bubbles: true }))
     button('Save token').click()
@@ -38,8 +59,11 @@ it('masks and clears private input, confirms forgetting, and never starts a mode
     expect(supplied).toBe('synthetic-private-canary')
     expect(root.innerHTML).not.toContain(supplied)
     button('Forget sign-in').click()
-    expect(root.textContent).toContain('Pending model consent is invalidated')
-    root.querySelector<HTMLButtonElement>('[data-variant="danger"]')!.click()
+    expect(root.textContent).toContain('Downloads that use this sign-in stop, and models waiting for your approval must be approved again. Files already on disk stay.')
+    button('Cancel').click()
+    expect(root.textContent).toContain('Signed in on this engine.')
+    button('Forget sign-in').click()
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].reverse().find((row) => row.textContent === 'Forget sign-in')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Not signed in on this engine.'))
   } finally { dispose() }
 })
@@ -53,7 +77,7 @@ it('can forget expired credentials without replacing them', async () => {
   try {
     await vi.waitFor(() => expect(root.textContent).toContain('Sign-in expired.'))
     button('Forget sign-in').click()
-    root.querySelector<HTMLButtonElement>('[data-variant="danger"]')!.click()
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].reverse().find((row) => row.textContent === 'Forget sign-in')!.click()
     await vi.waitFor(() => expect(root.textContent).toContain('Not signed in on this engine.'))
     expect(expired).toBe(false)
   } finally { dispose() }

@@ -1,0 +1,337 @@
+{
+  "schemaVersion": 2,
+  "nodes": {
+    "dinkster.image.create_bounding_boxes": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.image.create_bounding_boxes",
+      "version": 1,
+      "displayName": "Create Bounding Boxes",
+      "category": "utilities",
+      "description": "Draw bounding boxes in a canvas. Outputs Ideogram prompt elements, pixel-space bounding boxes, and a preview image.",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "background",
+          "type": {
+            "kind": "concrete",
+            "types": ["IMAGE"]
+          },
+          "required": false,
+          "tooltip": "Optional image used as background in the canvas and preview."
+        },
+        {
+          "kind": "input",
+          "id": "bboxes",
+          "type": {
+            "kind": "union",
+            "types": ["BOUNDING_BOX", "ARRAY", "STRING"]
+          },
+          "required": false,
+          "tooltip": "Bounding boxes, elements, or a JSON string to initialize the canvas. A new upstream value initializes the canvas; edits made on the canvas take priority and are kept until the upstream value changes again.",
+          "pinFirst": true
+        },
+        {
+          "kind": "input",
+          "id": "width",
+          "type": {
+            "kind": "concrete",
+            "types": ["INT"]
+          },
+          "required": true,
+          "default": 1024,
+          "widget": {
+            "type": "NUMBER",
+            "min": 64,
+            "max": 16384,
+            "step": 16
+          },
+          "tooltip": "Width of the canvas and the pixel grid for the bounding boxes."
+        },
+        {
+          "kind": "input",
+          "id": "height",
+          "type": {
+            "kind": "concrete",
+            "types": ["INT"]
+          },
+          "required": true,
+          "default": 1024,
+          "widget": {
+            "type": "NUMBER",
+            "min": 64,
+            "max": 16384,
+            "step": 16
+          },
+          "tooltip": "Height of the canvas and the pixel grid for the bounding boxes."
+        },
+        {
+          "kind": "input",
+          "id": "editor_state",
+          "type": {
+            "kind": "concrete",
+            "types": ["BOUNDING_BOXES"]
+          },
+          "required": true,
+          "default": [],
+          "tooltip": "Draw bounding boxes and set each box type, text, description, color palette. Start with background element first and foreground last."
+        },
+        {
+          "kind": "state",
+          "id": "last_incoming",
+          "type": {
+            "kind": "concrete",
+            "types": ["BOUNDING_BOXES"]
+          },
+          "default": []
+        },
+        {
+          "kind": "output",
+          "id": "preview",
+          "type": {
+            "kind": "concrete",
+            "types": ["IMAGE"]
+          },
+          "label": "preview"
+        },
+        {
+          "kind": "output",
+          "id": "bboxes",
+          "type": {
+            "kind": "concrete",
+            "types": ["BOUNDING_BOX"]
+          },
+          "label": "bboxes"
+        },
+        {
+          "kind": "output",
+          "id": "elements",
+          "type": {
+            "kind": "concrete",
+            "types": ["ARRAY"]
+          },
+          "label": "elements"
+        }
+      ],
+      "searchTerms": ["CreateBoundingBoxes"],
+      "replacements": [
+        {
+          "from": "CreateBoundingBoxes",
+          "cases": [
+            {
+              "to": "dinkster.image.create_bounding_boxes",
+              "inputs": {
+                "background": {
+                  "kind": "copy",
+                  "input": "background"
+                },
+                "bboxes": {
+                  "kind": "copy",
+                  "input": "bboxes"
+                },
+                "width": {
+                  "kind": "copy",
+                  "input": "width"
+                },
+                "height": {
+                  "kind": "copy",
+                  "input": "height"
+                },
+                "editor_state": {
+                  "kind": "copy",
+                  "input": "editor_state"
+                },
+                "last_incoming": {
+                  "kind": "copy",
+                  "input": "last_incoming"
+                }
+              },
+              "outputs": {
+                "preview": "preview",
+                "bboxes": "bboxes",
+                "elements": "elements"
+              }
+            }
+          ]
+        }
+      ],
+      "outputNode": true
+    },
+    "dinkster.image.load_image": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.image.load_image",
+      "version": 1,
+      "displayName": "Load Image",
+      "category": "image",
+      "description": "",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "input",
+          "id": "image",
+          "type": {
+            "kind": "concrete",
+            "types": ["ASSET"]
+          },
+          "required": true,
+          "widget": {
+            "type": "ASSET",
+            "accept": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "image/gif",
+              "image/tiff"
+            ],
+            "kind": "media/image",
+            "allowUpload": true
+          },
+          "sourceFilename": {
+            "kind": "media/image",
+            "category": "input"
+          }
+        },
+        {
+          "kind": "output",
+          "id": "IMAGE",
+          "type": {
+            "kind": "concrete",
+            "types": ["IMAGE"]
+          },
+          "represents": {
+            "input": "image",
+            "rendition": "decoded-image-rgb"
+          }
+        },
+        {
+          "kind": "output",
+          "id": "MASK",
+          "type": {
+            "kind": "concrete",
+            "types": ["MASK"]
+          }
+        }
+      ],
+      "searchTerms": [
+        "load image",
+        "open image",
+        "import image",
+        "image input",
+        "upload image",
+        "read image",
+        "image loader",
+        "LoadImage"
+      ],
+      "replacements": [
+        {
+          "from": "LoadImage",
+          "cases": [
+            {
+              "to": "dinkster.image.load_image",
+              "inputs": {
+                "image": {
+                  "kind": "copy",
+                  "input": "image"
+                }
+              },
+              "outputs": {
+                "IMAGE": "IMAGE",
+                "MASK": "MASK"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dinkster.utilities.preview_any": {
+      "schemaVersion": 2,
+      "nodeType": "dinkster.utilities.preview_any",
+      "version": 1,
+      "displayName": "Preview as Text",
+      "category": "utilities",
+      "description": "Preview any input value as text.",
+      "idempotent": true,
+      "interface": [],
+      "body": [
+        {
+          "kind": "output",
+          "id": "STRING",
+          "type": {
+            "kind": "concrete",
+            "types": ["STRING"]
+          },
+          "preview": true,
+          "mirror": {
+            "formula": "'None' if held == None else str(held)"
+          }
+        },
+        {
+          "kind": "input",
+          "id": "source",
+          "type": {
+            "kind": "variable",
+            "templateId": "source_type"
+          },
+          "required": true
+        },
+        {
+          "kind": "output",
+          "id": "source",
+          "type": {
+            "kind": "variable",
+            "templateId": "source_type"
+          },
+          "mirror": {
+            "formula": "held if known(held) else held_list"
+          }
+        }
+      ],
+      "searchTerms": [
+        "preview",
+        "preview text",
+        "show output",
+        "inspect",
+        "debug",
+        "print value",
+        "show text",
+        "PreviewAny"
+      ],
+      "replacements": [
+        {
+          "from": "PreviewAny",
+          "cases": [
+            {
+              "to": "dinkster.utilities.preview_any",
+              "inputs": {
+                "source": {
+                  "kind": "copy",
+                  "input": "source"
+                }
+              },
+              "outputs": {
+                "STRING": "STRING",
+                "source": "source"
+              }
+            }
+          ]
+        }
+      ],
+      "outputNode": true,
+      "inputValues": true,
+      "mirrorBindings": {
+        "held": {
+          "input": "source",
+          "shape": "scalar",
+          "members": false
+        },
+        "held_list": {
+          "input": "source",
+          "shape": "list",
+          "members": false
+        }
+      }
+    }
+  }
+}

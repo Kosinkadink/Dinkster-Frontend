@@ -3,6 +3,8 @@
  * show; layout owns the in-body region that drawing and hit-testing share.
  */
 
+import { canvasPaintTokens } from './tokens.js'
+
 /** Ring-addressed live animation cycled by the render loop. */
 export interface NodePreviewAnimation {
   /** Ring slot -> decoded frame; undefined slots have not arrived yet. */
@@ -34,9 +36,52 @@ export interface Model3dCameraState {
   frustum?: { left: number; right: number; top: number; bottom: number }
 }
 
+/**
+ * A value the host draws by its kind in DOM over the preview area: text
+ * that can be selected, numbers, a json tree, or the facts of a kind with no
+ * picture. The canvas paints only the area and the caption row.
+ */
+export type NodeValueContent =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'json'; readonly json: unknown }
+  | { readonly kind: 'lines'; readonly lines: readonly string[] }
+  | { readonly kind: 'facts'; readonly rows: readonly (readonly [string, string])[]; readonly message: string }
+  /** `empty`: the value has nothing to draw, said in the shared message box as the audio row says it. */
+  | { readonly kind: 'message'; readonly message: string; readonly empty?: true }
+  /**
+   * Regions drawn one frame at a time on the picture they were made for or,
+   * without one, inside a dashed frame of that picture's size. `background`
+   * gives frame `index`'s picture as an object URL the caller revokes.
+   */
+  | { readonly kind: 'regions'; readonly frame: { readonly width: number; readonly height: number };
+    readonly frames: readonly (readonly NodeValueRegion[])[];
+    readonly background?: (index: number, signal: AbortSignal) => Promise<string | undefined> }
+  /**
+   * Points drawn as numbered dots, one frame at a time, the same way as
+   * regions. A point hidden in a frame is undefined there and keeps its number.
+   */
+  | { readonly kind: 'points'; readonly frame: { readonly width: number; readonly height: number };
+    readonly frames: readonly (readonly ({ readonly x: number; readonly y: number } | undefined)[])[];
+    readonly background?: (index: number, signal: AbortSignal) => Promise<string | undefined> }
+
+/** One region as a value preview draws it, in the pixels of the picture it was made for. */
+export interface NodeValueRegion {
+  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly label?: string
+  readonly score?: number
+  /** The region's mask over the whole picture: row-major bits (least significant first) or float32 values, base64. */
+  readonly mask?: { readonly kind: 'packed' | 'soft'; readonly shape: readonly [number, number]; readonly data: string }
+  /** Every extra property, as text or as a list of colours drawn as swatches. */
+  readonly properties: readonly (readonly [string, string | { readonly colors: readonly string[] }])[]
+}
+
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {
-  readonly kind?: 'image' | 'video' | 'audio' | 'model3d'
+  readonly kind?: 'image' | 'video' | 'audio' | 'model3d' | 'value'
+  /** What a `value` preview holds; the host draws it. */
+  readonly value?: NodeValueContent
+  /** The facts line on the caption row, in place of the picture's size. */
+  readonly caption?: string
   readonly image?: CanvasImageSource
   /** Live sampling animation; `image` stays the newest frame fallback. */
   readonly animation?: NodePreviewAnimation
@@ -79,10 +124,17 @@ export interface NodePreview {
   readonly height?: number
   readonly status?: 'loading' | 'unavailable' | 'failed'
   readonly statusMessage?: string
+  readonly statusCaption?: string
+  /** Keep the initial file's picture space fixed while its selection and decode finish. */
+  readonly reservePanel?: true
   /** Total image count for a list or pageable execution output. */
   readonly count?: number
   /** Zero-based page for a pageable execution output. */
   readonly index?: number
+  /** Space below the picture for the host's saved-file caption strip. */
+  readonly savedCaptionHeight?: number
+  /** The host draws this picture's stepping, Download and Open in its caption row. */
+  readonly captionControls?: true
   /** Recipe-proven imagery retained from an older run, or a locally
    * computed mirror estimate standing in until real output arrives. */
   readonly state?: 'cached' | 'estimate'
@@ -94,16 +146,46 @@ export type PreviewMap = Readonly<Record<string, NodePreview>>
 /** One unambiguous text or scalar result projected into a node body. */
 export interface NodeOutputText {
   readonly text: string
+  /** Generated facts about a value, rather than the value's own text. */
+  readonly summary?: true
+  /** Reserve the result box without claiming that an unknown value is empty. */
+  readonly unknown?: true
   /** Existing execution value is no longer proven current for this document. */
   readonly stale?: true
-  /** Value computed locally from a schema-declared mirror, not executed. */
-  readonly estimate?: true
   /** A schema-declared mirror could not render the current value. */
   readonly error?: true
 }
 
 /** node id -> automatic Standard-view text or scalar result surface. */
 export type OutputTextMap = Readonly<Record<string, NodeOutputText>>
+
+/**
+ * What a minimized node shows in its folded caption row: real content only. A
+ * decoded picture the canvas paints (an image or a 3D model's poster) comes
+ * before a recorded text result. A pending or unavailable preview, or a ready
+ * audio or video player (hidden while minimized), is not content to show.
+ */
+export function minimizedStripContent(
+  preview: NodePreview | undefined,
+  text: NodeOutputText | undefined,
+): 'picture' | 'text' | undefined {
+  if (preview?.image !== undefined && preview.status === undefined &&
+      !(preview.src !== undefined && (preview.kind === 'video' || preview.kind === 'audio'))) return 'picture'
+  return text === undefined ? undefined : 'text'
+}
+
+/**
+ * True when a preview has something to open under its caption row: a
+ * decoded picture, or a ready video, audio or 3D player the host mounts. A
+ * pending or failed preview is only its caption row, which says so, except
+ * for an executed output (it has a page index) or a list, whose host
+ * controls (the pager, the output viewer, the original's download) need the
+ * panel to stay.
+ */
+export function previewHasPanel(preview: NodePreview): boolean {
+  return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined || preview.value !== undefined)) ||
+    preview.reservePanel === true || preview.index !== undefined || (preview.count ?? 0) > 1 || preview.download !== undefined
+}
 
 export interface PreviewRect {
   readonly x: number
@@ -112,16 +194,16 @@ export interface PreviewRect {
   readonly height: number
 }
 
-/** Reserve a bottom caption while retaining a distinct media region. */
+/** Split a preview into its top caption and media, reserving any bottom strip. */
 export function splitPreviewRect(
   rect: PreviewRect,
   captionHeight: number,
+  footerHeight = 0,
 ): { readonly media: PreviewRect; readonly caption: PreviewRect } {
   const height = Math.max(0, Math.min(rect.height, captionHeight))
-  const mediaHeight = rect.height - height
   return {
-    media: { ...rect, height: mediaHeight },
-    caption: { x: rect.x, y: rect.y + mediaHeight, width: rect.width, height },
+    media: { x: rect.x, y: rect.y + height, width: rect.width, height: Math.max(0, rect.height - height - footerHeight) },
+    caption: { x: rect.x, y: rect.y, width: rect.width, height },
   }
 }
 
@@ -161,4 +243,42 @@ export function containRect(rect: PreviewRect, preview: NodePreview): PreviewRec
   const w = width * scale
   const h = height * scale
   return { x: rect.x + (rect.width - w) / 2, y: rect.y + (rect.height - h) / 2, width: w, height: h }
+}
+
+/** Fit the drawing without changing the search preview's surrounding text. */
+export function searchNodePreviewViewport(node: { readonly width: number; readonly height: number }, width: number, height = Infinity) {
+  const { inset, maxScale } = canvasPaintTokens.preview.search
+  const scale = Math.min(maxScale, Math.max(1, width - inset * 2) / node.width, Math.max(1, height - inset * 2) / node.height)
+  return {
+    width,
+    height: Math.ceil(node.height * scale + inset * 2),
+    x: (width - node.width * scale) / 2,
+    y: inset,
+    scale,
+  }
+}
+
+/**
+ * Geometry of a picture's caption row when the host draws its controls:
+ * where they may start (after the arrow and "Preview" label), and how wide
+ * the chevrons, count and icon buttons are together. Widths of text come
+ * from `labelWidth` and `countWidth`, measured in the caption's fonts.
+ */
+export function pictureCaptionControls(
+  captionHeight: number,
+  labelWidth: number,
+  parts: { readonly countWidth?: number | undefined; readonly download: boolean; readonly open: boolean },
+): { readonly start: number; readonly width: number } {
+  const caption = canvasPaintTokens.preview.caption
+  const controls = caption.controls
+  const button = captionHeight - controls.buttonInset * 2
+  const items = [
+    ...(parts.countWidth === undefined ? [] : [button, parts.countWidth + controls.countPadding * 2, button]),
+    ...(parts.download ? [button] : []),
+    ...(parts.open ? [button] : []),
+  ]
+  return {
+    start: caption.padLeft + canvasPaintTokens.node.section.arrowHalfWidth * 2 + caption.gap + labelWidth + caption.gap,
+    width: items.reduce((sum, item) => sum + item, 0) + Math.max(0, items.length - 1) * controls.gap + controls.buttonInset,
+  }
 }

@@ -1,0 +1,118 @@
+import { createSignal, type ElaborateOptions, type FileFactName } from '@dinkster/core'
+import { requestWithDeadline } from '@dinkster/client'
+import { failureMessage } from './request-failure.js'
+
+type NumericFacts = NonNullable<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
+interface Entry {
+  readonly controller: AbortController
+  readonly completion: Promise<void>
+  reading: boolean
+  facts?: NumericFacts
+  reason?: string
+}
+
+/** Authorized answers belong to one backend and one explicit asset scope. */
+export class FileFacts {
+  readonly generation = createSignal(0)
+  private readonly entries = new Map<string, Entry>()
+  private active = false
+
+  constructor(private readonly fetchMetadata: (digest: string, signal: AbortSignal) => Promise<unknown>) {}
+
+  /** Elaboration only reads; the host schedules requests separately. */
+  readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
+    this.active ? this.entries.get(digest)?.facts : undefined
+
+  snapshot(): NonNullable<ElaborateOptions['fileFacts']> {
+    const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.facts]) : [])
+    return (digest) => facts.get(digest)
+  }
+
+  reason(digest: string): string | undefined {
+    return this.active ? this.entries.get(digest)?.reason : undefined
+  }
+
+  isReading(digest: string): boolean {
+    return this.active && this.entries.get(digest)?.reading === true
+  }
+
+  /** Retry only this file; concurrent requests still share the same read. */
+  retry(digest: string): Promise<void> {
+    const previous = this.entries.get(digest)
+    if (previous !== undefined && !previous.reading) {
+      previous.controller.abort()
+      this.entries.delete(digest)
+    }
+    return this.ensure(digest)
+  }
+
+  ensure(digest: string): Promise<void> {
+    if (!this.active) return Promise.resolve()
+    const previous = this.entries.get(digest)
+    if (previous !== undefined) return previous.completion
+    const controller = new AbortController()
+    // Publish the entry before the transport can complete or another consumer asks.
+    const entry: Entry = { controller, reading: true, completion: Promise.resolve().then(async () => {
+      try {
+        const payload = await requestWithDeadline((signal) => this.fetchMetadata(digest, signal), undefined, controller.signal)
+        if (this.entries.get(digest) !== entry || controller.signal.aborted) return
+        if (payload === undefined) throw new Error('The engine could not read this file.')
+        if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) throw new Error('The engine returned invalid file facts.')
+        const envelope = payload as Record<string, unknown>
+        const metadata = envelope['metadata']
+        if (envelope['digest'] !== digest || typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) {
+          throw new Error('The engine returned invalid file facts.')
+        }
+        const source = metadata as Record<string, unknown>
+        const raw = source['facts']
+        const facts: Partial<Record<FileFactName, number>> = {}
+        if (raw !== undefined) {
+          if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The engine returned invalid file facts.')
+          for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime', 'unevenFrames'] as const) {
+            const value = (raw as Record<string, unknown>)[key]
+            if (value === undefined) continue
+            if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && key !== 'startTime') ||
+                ((key === 'width' || key === 'height' || key === 'frames' || key === 'unevenFrames') && !Number.isSafeInteger(value))) {
+              throw new Error('The engine returned invalid file facts.')
+            }
+            facts[key] = value
+          }
+        }
+        if (source['factsError'] !== undefined && typeof source['factsError'] !== 'string') throw new Error('The engine returned invalid file facts.')
+        entry.facts = Object.freeze(facts)
+        if (typeof source['factsError'] === 'string') entry.reason = source['factsError']
+      } catch (error) {
+        if (controller.signal.aborted || this.entries.get(digest) !== entry) return
+        entry.reason = failureMessage(error, error instanceof Error ? error.message : 'The engine could not read this file.')
+      }
+      if (this.entries.get(digest) === entry) {
+        entry.reading = false
+        this.generation.update((value) => value + 1)
+      }
+    }) }
+    this.entries.set(digest, entry)
+    this.generation.update((value) => value + 1)
+    return entry.completion
+  }
+
+  /** New files can satisfy failed reads without changing facts for immutable content. */
+  retryUnknown(): boolean {
+    let changed = false
+    for (const [digest, entry] of this.entries) {
+      if (entry.facts !== undefined) continue
+      entry.controller.abort()
+      this.entries.delete(digest)
+      changed = true
+    }
+    if (changed) this.generation.update((value) => value + 1)
+    return changed
+  }
+
+  /** Reconnects and authority changes retire even warm answers. */
+  reset(active = this.active): void {
+    this.active = active
+    for (const entry of this.entries.values()) entry.controller.abort()
+    this.entries.clear()
+    this.generation.update((value) => value + 1)
+  }
+}

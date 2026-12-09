@@ -25,12 +25,16 @@
 
 import { credentialFetch, mintDelegation, type CollabCredentials, type Delegation, type MintDelegation } from './credentials.js'
 import { requestWithDeadline } from './request-deadline.js'
+import { registryFetch } from './registry-fetch.js'
+import { RequestFailure, requestFetch, requestFailure, requestFailureReason } from './request-failure.js'
+import { decodeModelLicenseDecision, decodeModelLicenseSettings, type ModelLicenseDecision, type ModelLicenseSettings } from './model-licenses.js'
 import { decodeModelProviderStatus, decodeModelProviderSignIn, decodeModelProviderPoll,
   type ModelProviderStatus, type ModelProviderSignIn, type ModelProviderPoll } from './model-provider.js'
-import { decodeModelDownloadPlan, decodeModelDownloadJob, decodeModelDownloadJobs,
-  type ModelRequirement, type ModelDownloadPlan, type ModelDownloadJob } from './model-downloads.js'
+import { decodeModelDownloadPlan, decodeModelDownloadJob, decodeModelDownloadJobs, decodeModelPresence, ModelDownloadBusyError,
+  type ModelRequirement, type ModelDownloadRequirement, type ModelDownloadPlan, type ModelDownloadJob, type ModelDownloadSpace, type ModelPresence } from './model-downloads.js'
 import {
   asPromptId,
+  uuidv4,
   createSignal,
   canonicalJson,
   decodeEffectiveExtensionSnapshot,
@@ -46,16 +50,23 @@ import {
   packsFromDinksterWire,
   parseDinksterNodes,
   parseDinksterSchema,
+  isImportRule,
   isReplacementRule,
   sha256Hex,
   graphFeaturesFromDinksterWire,
   mergeableTypesFromDinksterWire,
+  typeOwnersFromDinksterWire,
+  typeDisplayNamesForCatalog,
+  typeAcceptanceFromDinksterWire,
   serverInfoFromDinksterWire,
+  uploadLimitsFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
   validateDinksterGraph,
   type CompileArtifact,
   type ComfyTranslation,
+  type CallAnswer,
+  type CallRequest,
   type ConnectionId,
   type Diagnostic,
   type ExecutionArm,
@@ -68,7 +79,6 @@ import {
   type DinksterRawMessage,
   type ExecutionRef,
   type EffectiveExtensionSnapshot,
-  type InputSpec,
   type Json,
   type JsonObject,
   type NodeSchema,
@@ -92,7 +102,19 @@ import {
 } from './reconnecting-socket.js'
 import { DinksterValuesClient } from './values.js'
 import { expandDynamicPrompt } from './dynamic-prompts.js'
+import { callPackFunction } from './pack-functions.js'
+import { createLookupClient, type LookupClient } from './lookups.js'
 import { parseResultAssetOffer, type ResultAssetOffer } from './result-asset-offer.js'
+
+/** Only additions preserve existing byte authority; unknown changes must retire held answers. */
+export function classifyLibraryChange(kinds: readonly string[] | undefined): 'view' | 'additions' | 'authority' {
+  if (kinds === undefined || kinds.length === 0) return 'authority'
+  const view = new Set(['project', 'record', 'workflow', 'history', 'acquisition-receipt',
+    'provenance', 'derivation', 'dependencies', 'policy'])
+  const files = kinds.filter((kind) => !view.has(kind))
+  if (files.length === 0) return 'view'
+  return files.every((kind) => kind === 'grant' || kind === 'observation') ? 'additions' : 'authority'
+}
 
 /** Existing /api/nodes capability flag for the placement submission sidecar. */
 export const DINKSTER_GRAPH_FEATURE_PLACEMENT = 'placement'
@@ -111,55 +133,11 @@ const asLinkTuple = (v: unknown): readonly [string, number] | undefined =>
     ? (v as [string, number])
     : undefined
 
-type MaterializedPathKind = 'combo' | 'other' | 'missing'
-
-/** Classify a materialized path through only the stored active branches. */
-function materializedPathKind(
-  inputs: readonly InputSpec[],
-  parts: readonly string[],
-  choices: Readonly<Record<string, string>>,
-  prefix: readonly string[] = [],
-): MaterializedPathKind {
-  if (parts.length === 0) return 'missing'
-  const input = inputs.find((candidate) => candidate.id === parts[0])
-  if (input === undefined) return 'missing'
-  const rest = parts.slice(1)
-  const path = [...prefix, input.id]
-  const construct = path.join('.')
-  const dynamic = input.dynamic
-  if (dynamic?.kind === 'dynamicCombo') {
-    const selected = choices[construct]
-    const active = dynamic.materialization === 'wire15'
-      ? dynamic.options.find((option) => option.key === selected)
-      : undefined
-    if (active === undefined) return 'other'
-    return rest.length === 0
-      ? 'combo'
-      : materializedPathKind(active.inputs, rest, choices, path)
-  }
-  if (dynamic?.kind === 'autogrow') {
-    return rest.length >= 2
-      ? materializedPathKind(dynamic.template, rest.slice(1), choices, [...path, rest[0]!])
-      : 'other'
-  }
-  if (dynamic?.kind === 'dynamicSlot') {
-    if (rest.length === 0) return 'other'
-    const shared = materializedPathKind(dynamic.inputs, rest, choices, path)
-    if (shared !== 'missing') return shared
-    const selected = choices[construct]
-    const active = dynamic.variants?.find((variant) => variant.key === selected)
-    return active === undefined
-      ? 'missing'
-      : materializedPathKind(active.inputs, rest, choices, path)
-  }
-  return rest.length === 0 ? 'other' : 'missing'
-}
-
 /**
  * Convert a compiled V1 prompt to the native Dinkster graph wire. Link tuples
  * become {$link: {node, output}} by indexing compiler-owned outputIds; only
- * legacy prompts use the catalog's declared outputs. DynamicCombo selectors stay in the V1
- * prompt but move to slotVariants instead of remaining native inputs.
+ * legacy prompts use the catalog's declared outputs. Choice keys travel in
+ * slotVariants, never as inputs.
  */
 export function promptToDinksterGraph(prompt: Prompt, resolve: SchemaResolver): PromptToGraphResult {
   const nodes: Record<string, { nodeType: string; inputs: Record<string, DinksterInputWire>; outputMembers?: Readonly<Record<string, readonly string[]>>; slotVariants?: Readonly<Record<string, string>> }> = {}
@@ -180,10 +158,7 @@ export function promptToDinksterGraph(prompt: Prompt, resolve: SchemaResolver): 
   if (diagnostics.length > 0) return { ok: false, diagnostics }
   for (const [nodeId, node] of Object.entries(prompt)) {
     const inputs: Record<string, DinksterInputWire> = {}
-    const nodeSchema = resolve(node.class_type)
     for (const [inputId, value] of Object.entries(node.inputs)) {
-      if (nodeSchema !== undefined &&
-          materializedPathKind(inputsOf(nodeSchema), inputId.split('.'), node.slotVariants ?? {}) === 'combo') continue
       const link = asLinkTuple(value)
       if (link === undefined) {
         inputs[inputId] = value
@@ -254,7 +229,7 @@ export function expandDynamicPromptsInGraph(
     const inputs = expandInputs(entry.inputs, dynamicInputs)
     return [nodeId, { ...entry, inputs }]
   }))
-  return { nodes }
+  return { ...graph, nodes }
 }
 
 export function dynamicPromptInputsForArtifact(
@@ -390,6 +365,7 @@ export type RuntimeSettingMutability = 'live' | 'on-worker-restart'
 
 export interface RuntimeSettingSection {
   readonly value: unknown
+  readonly default?: unknown
   readonly source: RuntimeSettingSource
   readonly mutability: RuntimeSettingMutability
   readonly writable: boolean
@@ -408,6 +384,18 @@ export interface RuntimeSettings {
     readonly available: readonly string[]
   }
   readonly settings: Readonly<Record<string, RuntimeSettingSection>>
+}
+
+export type SecretScope = 'account' | 'deployment'
+
+/** Authorized presence only; credential values never come back from the host. */
+export interface SecretPresence {
+  readonly name: string
+  readonly set: boolean
+  readonly source: SecretScope | null
+  readonly fallback: boolean
+  /** Only the authenticated host decides whether this caller can set deployment values. */
+  readonly canManageDeployment: boolean
 }
 
 export interface PackSettingSchema {
@@ -627,6 +615,22 @@ function decodeRuntimeSettingsError(status: number, value: unknown): RuntimeSett
   return undefined
 }
 
+export class SchemaVersionMismatchError extends Error {
+  readonly clientWire = DINKSTER_SCHEMA_WIRE_VERSION
+
+  constructor(readonly serverWire: unknown, readonly serverVersion?: string, readonly hasVersionHeader = true) {
+    super(`schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(serverWire)}; engine version ${serverVersion ?? 'unknown'}`)
+    this.name = 'SchemaVersionMismatchError'
+  }
+}
+
+export class PackSnapshotError extends Error {
+  constructor(cause: unknown) {
+    super(cause instanceof Error ? cause.message : 'Pack snapshot could not be loaded', { cause })
+    this.name = 'PackSnapshotError'
+  }
+}
+
 export class RuntimeSettingsError extends Error {
   readonly offendingFlag?: string
   readonly owner?: string
@@ -783,6 +787,8 @@ export interface DinksterConnectionConfig extends CollabCredentials {
   readonly clientId: string
   /** Immutable window project; folder preferences never change global priorities. */
   readonly project?: string
+  /** Receives each committed /api/nodes body once the backend has finished composing it. */
+  readonly keepSchemas?: (payload: DinksterNodesPayload) => void
   /** WS endpoint override; defaults to baseUrl with ws(s) scheme + /api/events. */
   readonly wsUrl?: string
   readonly fetchFn?: FetchLike
@@ -794,7 +800,7 @@ export interface DinksterConnectionConfig extends CollabCredentials {
 }
 
 export class ExecutionRequestError extends Error {
-  constructor(readonly diagnostic: Diagnostic) {
+  constructor(readonly diagnostic: Diagnostic, readonly status: number, readonly body?: Record<string, unknown>) {
     super(diagnostic.message)
   }
 }
@@ -809,7 +815,7 @@ const responseDiagnostic = (
     : `http-${status}`
   const message = typeof payload?.['message'] === 'string'
     ? payload['message']
-    : `HTTP ${status}: ${serverCode}`
+    : requestFailureReason(new RequestFailure('', '', status)) ?? 'The request could not be completed.'
   return diag('error', 'runtime', `execution.${operation}.${serverCode}`, message, {
     data: {
       status,
@@ -826,6 +832,45 @@ const responsePayload = async (response: Response): Promise<Record<string, unkno
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown>
     : undefined
+}
+
+/**
+ * One machine reported by GET /api/machines and whether this account trusts
+ * it with secrets. `machineId` is null for a machine without an authenticated
+ * identity, which cannot be trusted.
+ */
+export interface MachineInfo {
+  readonly name: string
+  readonly status: string
+  readonly machineId: string | null
+  readonly trusted: boolean
+  readonly canChangeTrust: boolean
+  /**
+   * Why the machine is trusted: it is the engine itself ("local"), the person
+   * marked it ("marked"), it is signed in to the person's own account
+   * ("account"), or it is a Dinkster service ("service"); null when it is not
+   * trusted or the engine does not say.
+   */
+  readonly trustSource: MachineTrustSource | null
+  /**
+   * True for a machine trusted because it is signed in to this person's own
+   * account, which this person may stop trusting by revoking that sign-in.
+   */
+  readonly canStopTrust: boolean
+}
+
+export type MachineTrustSource = 'local' | 'marked' | 'account' | 'service'
+
+const machineTrustSources: readonly unknown[] = ['local', 'marked', 'account', 'service'] satisfies readonly MachineTrustSource[]
+
+const decodeMachine = (value: unknown): MachineInfo | undefined => {
+  if (!record(value)) return undefined
+  const { name, status, machineId, trusted, canChangeTrust } = value
+  const trustSource = machineTrustSources.includes(value['trustSource']) ? value['trustSource'] as MachineTrustSource : null
+  return typeof name === 'string' && typeof status === 'string' &&
+    (machineId === null || typeof machineId === 'string') &&
+    typeof trusted === 'boolean' && typeof canChangeTrust === 'boolean'
+    ? { name, status, machineId, trusted, canChangeTrust, trustSource, canStopTrust: value['canStopTrust'] === true } : undefined
 }
 
 /** One execution location reported by GET /api/workers. */
@@ -944,17 +989,6 @@ export interface MissingAsset {
   readonly packagedFrom?: readonly string[]
 }
 
-export interface WorkflowRequirementPlan {
-  readonly packs: readonly { readonly pack: string; readonly version: string | null }[]
-  readonly assets: readonly {
-    readonly digest: string
-    readonly name: string
-    readonly sources: readonly string[]
-    readonly packagedFrom?: readonly string[]
-  }[]
-  readonly errors: readonly string[]
-}
-
 export interface PackPreparationProgress {
   readonly sequence: number
   readonly stage: string
@@ -999,6 +1033,8 @@ export class PackInstallError extends Error {
   }
 }
 
+export class PackPreparationError extends Error {}
+
 export interface AssetSelectionOption {
   readonly name: string
   readonly shape: 'file' | 'pair' | 'directory' | 'literal'
@@ -1020,7 +1056,28 @@ export interface MountDescriptor {
   readonly kind?: string
   /** Server-reported catalog size when the mount index provides it. */
   readonly entryCount?: number
+  /** The kinds of the files a ready mount holds, such as media/image. */
+  readonly kinds?: readonly string[]
+  readonly folderSize?:
+    | { readonly status: 'available'; readonly bytes: number; readonly files?: number; readonly folder: string; readonly hardlinks?: Readonly<Record<string, number>> }
+    | { readonly status: 'unavailable' }
   readonly scanProgress?: MountScanProgress
+  readonly error?: string
+  readonly saveError?: string
+}
+
+function validFolderSize(value: unknown): value is MountDescriptor['folderSize'] {
+  if (value === undefined) return true
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
+  const size = value as Record<string, unknown>
+  if (size['status'] === 'unavailable') return size['bytes'] === undefined && size['files'] === undefined && size['folder'] === undefined
+  return size['status'] === 'available' &&
+    typeof size['bytes'] === 'number' && Number.isSafeInteger(size['bytes']) && size['bytes'] >= 0 &&
+    (size['files'] === undefined || (typeof size['files'] === 'number' && Number.isSafeInteger(size['files']) && size['files'] >= 0)) &&
+    typeof size['folder'] === 'string' && size['folder'] !== '' &&
+    (size['hardlinks'] === undefined || (typeof size['hardlinks'] === 'object' && size['hardlinks'] !== null &&
+      !Array.isArray(size['hardlinks']) && Object.entries(size['hardlinks']).every(([file, bytes]) =>
+        file !== '' && typeof bytes === 'number' && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= (size['bytes'] as number))))
 }
 
 export interface MountGrantOptions {
@@ -1035,8 +1092,14 @@ export interface MountLocations {
   readonly importMount?: string | null
 }
 
+export type AssetLocation =
+  | { readonly storage: 'vault'; readonly path: string }
+  | { readonly storage: 'mount'; readonly path: string; readonly mount: string; readonly virtualPath: string }
+
 export interface MountSettings {
   readonly mounts: readonly MountDescriptor[]
+  readonly importMount?: string
+  readonly revision?: string
   readonly outputMount?: string
   readonly activeOutputMount?: string
   readonly restartRequired?: boolean
@@ -1064,14 +1127,71 @@ export interface ModelSettings {
   readonly version: 1
   readonly downloadLocation: string | null
   readonly locations: readonly ModelLocation[]
+  readonly readFoldersWhileRunning?: boolean
+}
+
+/** Names only: a truncated list cannot establish absence, and links are not traversed. */
+export type ModelFolderChildren =
+  | { readonly status: 'available' | 'truncated'; readonly entries: readonly {
+    readonly name: string
+    readonly kinds: readonly string[]
+    readonly state: 'available' | 'unavailable' | 'symlink'
+  }[] }
+  | { readonly status: 'unavailable'; readonly reason: 'changed' | 'missing' | 'permission-denied' | 'read-failed' | 'unsupported' }
+
+export interface ModelLocationChildren {
+  readonly location: string
+  readonly revision: string
+  readonly knownKinds: readonly string[]
+  readonly children: ModelFolderChildren
+}
+
+/** One level of a folder the operator is about to add, read before it is saved. */
+export interface ModelFolderInspection {
+  readonly path: string
+  readonly knownKinds: readonly string[]
+  readonly children: ModelFolderChildren
+}
+
+function decodeFolderChildren(value: Record<string, unknown>): { knownKinds: string[]; children: ModelFolderChildren } {
+  const invalid = (): never => { throw new Error('Malformed model folder children') }
+  if (!record(value['children']) || !Array.isArray(value['knownKinds']) ||
+    !value['knownKinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/'))) return invalid()
+  const knownKinds = [...new Set(value['knownKinds'] as string[])]
+  const children = value['children']
+  if (children['status'] === 'unavailable') {
+    if (!oneOf(children['reason'], ['changed', 'missing', 'permission-denied', 'read-failed', 'unsupported'])) return invalid()
+    return { knownKinds, children: { status: 'unavailable', reason: children['reason'] } }
+  }
+  if (!oneOf(children['status'], ['available', 'truncated']) || !Array.isArray(children['entries'])) return invalid()
+  const entries = children['entries'].map((raw: unknown) => {
+    if (!record(raw) || !nonemptyString(raw['name']) || !Array.isArray(raw['kinds']) ||
+      !raw['kinds'].every((kind: unknown) => nonemptyString(kind) && kind.startsWith('model/')) ||
+      !oneOf(raw['state'], ['available', 'unavailable', 'symlink'])) return invalid()
+    return { name: raw['name'], kinds: raw['kinds'] as string[], state: raw['state'] }
+  })
+  if (new Set(entries.map((row) => row.name)).size !== entries.length) return invalid()
+  return { knownKinds, children: { status: children['status'], entries } }
+}
+
+function decodeModelLocationChildren(value: unknown, location: string, revision: string): ModelLocationChildren {
+  if (!record(value) || value['location'] !== location || value['revision'] !== revision) throw new Error('Malformed model folder children')
+  return { location, revision, ...decodeFolderChildren(value) }
+}
+
+function decodeModelFolderInspection(value: unknown): ModelFolderInspection {
+  if (!record(value) || !nonemptyString(value['path'])) throw new Error('Malformed model folder children')
+  return { path: value['path'], ...decodeFolderChildren(value) }
 }
 
 export interface ModelSettingsState {
   readonly settings: ModelSettings
-  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean })[]
+  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
+  /** True when saved folder changes wait for an engine restart (pack sandboxing is on). */
+  readonly changesNeedRestart?: boolean
   readonly restartRequired: boolean
   readonly pendingRemovals: readonly string[]
   readonly hiddenModels?: readonly { readonly name: string; readonly kind: string; readonly identities: readonly string[] }[]
@@ -1089,8 +1209,10 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       ...(typeof raw['kind'] === 'string' ? { kind: raw['kind'] } : {}) }
   }
   if (settings['version'] !== 1 || (settings['downloadLocation'] !== null && !nonemptyString(settings['downloadLocation'])) ||
+    (settings['readFoldersWhileRunning'] !== undefined && typeof settings['readFoldersWhileRunning'] !== 'boolean') ||
     !Array.isArray(settings['locations']) || !Array.isArray(value['locations']) || !nonemptyString(value['revision']) ||
     !nonemptyString(value['project']) || typeof value['changesAllowed'] !== 'boolean' || typeof value['restartRequired'] !== 'boolean' ||
+    (value['changesNeedRestart'] !== undefined && typeof value['changesNeedRestart'] !== 'boolean') ||
     !Array.isArray(value['pendingRemovals']) || !value['pendingRemovals'].every((id) => typeof id === 'string')) return invalid()
   const locations = settings['locations'].map(location)
   if (new Set(locations.map((row) => row.id)).size !== locations.length ||
@@ -1098,11 +1220,23 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   const facts = value['locations'].map((raw: unknown) => {
     const parsed = location(raw)
     if (!record(raw) || !Array.isArray(raw['mounts']) || !raw['mounts'].every(nonemptyString) ||
-      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean') return invalid()
+      typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean' ||
+      (raw['readError'] !== undefined && typeof raw['readError'] !== 'string')) return invalid()
     const configured = locations.find((row) => row.id === parsed.id)
     if (configured === undefined || configured.path !== parsed.path || configured.mode !== parsed.mode ||
       configured.visibility !== parsed.visibility || configured.kind !== parsed.kind) return invalid()
-    return { ...parsed, mounts: raw['mounts'], enabled: raw['enabled'], active: raw['active'] }
+    const space = raw['space']
+    let measured: ModelDownloadSpace | undefined
+    if (space !== undefined) {
+      if (!record(space)) return invalid()
+      if (space['status'] === 'unavailable') measured = { status: 'unavailable' }
+      else if (space['status'] === 'available' && nonemptyString(space['filesystem']) && integerNonnegative(space['freeBytes']))
+        measured = { status: 'available', filesystem: space['filesystem'], freeBytes: space['freeBytes'] }
+      else return invalid()
+    }
+    return { ...parsed, mounts: raw['mounts'], enabled: raw['enabled'], active: raw['active'],
+      ...(measured === undefined ? {} : { space: measured }),
+      ...(typeof raw['readError'] === 'string' ? { readError: raw['readError'] } : {}) }
   })
   if (facts.length !== locations.length || new Set(facts.map((row) => row.id)).size !== facts.length) return invalid()
   const hiddenModels = value['hiddenModels'] ?? []
@@ -1112,9 +1246,10 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       !Array.isArray(raw['identities']) || raw['identities'].length === 0 || !raw['identities'].every(nonemptyString)) return invalid()
     return { name: raw['name'], kind: raw['kind'], identities: raw['identities'] as string[] }
   })
-  return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations }, locations: facts,
+  return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations,
+    ...(typeof settings['readFoldersWhileRunning'] === 'boolean' ? { readFoldersWhileRunning: settings['readFoldersWhileRunning'] } : {}) }, locations: facts,
     revision: value['revision'], project: value['project'], changesAllowed: value['changesAllowed'],
-    restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
+    changesNeedRestart: value['changesNeedRestart'] === true, restartRequired: value['restartRequired'], pendingRemovals: value['pendingRemovals'], hiddenModels: hidden }
 }
 
 export interface MountScanProgress {
@@ -1123,6 +1258,7 @@ export interface MountScanProgress {
   readonly bytesDone: number
   readonly bytesTotal: number
   readonly elapsedSeconds: number
+  readonly waitingForRun?: boolean
 }
 
 export interface MountEntry {
@@ -1131,13 +1267,16 @@ export interface MountEntry {
   readonly digest: string
   readonly size: number
   readonly mediaType: string
+  /** Filesystem modification time in Unix seconds. */
+  readonly modifiedAt?: number
   readonly kind?: string
 }
 
 export interface MountEntryPage {
   readonly entries: readonly MountEntry[]
-  /** Immediate subfolder names, present only on a non-recursive first page. */
+  /** Folder paths, present only on a first page: see listMountEntries. */
   readonly folders?: readonly string[]
+  readonly folderCounts?: Readonly<Record<string, number>>
   readonly cursor?: string
   readonly total?: number
 }
@@ -1180,6 +1319,12 @@ export interface MediaAssetRef extends JsonObject {
 export interface AssetUploadDestination {
   readonly mount?: string
   readonly folder?: string
+}
+
+/** Browser-transmitted bytes, not server validation or publication progress. */
+export interface AssetUploadProgress {
+  readonly sent: number
+  readonly total: number | null
 }
 
 /** Ingest history is advisory metadata, not authority to resolve a location. */
@@ -1277,6 +1422,11 @@ export type DinksterSubmitResult = SubmitResult | {
   readonly assetsMissing: AssetsMissingRejection
   /** Retry the exact rejected job body with per-digest acquisition consent. */
   readonly retryWithAssets: (digests: readonly string[]) => Promise<DinksterSubmitResult>
+} | {
+  readonly ok: false
+  readonly diagnostics: readonly Diagnostic[]
+  readonly licensesRequired: readonly ModelLicenseDecision[]
+  readonly retryWithLicenses: (beforeRetry?: () => boolean) => Promise<DinksterSubmitResult>
 }
 
 /** Strictly decode the machine-readable job preflight rejection. */
@@ -1363,8 +1513,11 @@ function libraryStorage(value: unknown): LibraryStorage {
 }
 
 export interface ProjectNeeds {
+  readonly canWrite?: boolean
+  readonly hasInstalledNodes?: boolean
   readonly packs: readonly { readonly pack: string; readonly version: string | null }[]
-  readonly installed: readonly { readonly pack: string; readonly version: string | null }[]
+  /** Installation facts are supplied only by a running engine. */
+  readonly installed?: readonly { readonly pack: string; readonly version: string | null }[]
   readonly extra: readonly string[]
   readonly unknown: readonly { readonly scope: string; readonly id: string }[]
 }
@@ -1379,18 +1532,118 @@ export interface AccountProjectChoices {
   readonly projects: readonly { readonly id: string; readonly displayName: string | null }[]
 }
 
+export interface ProjectCreation {
+  /** Automatic recovery of a legacy browser list cannot resurrect a deleted ID. */
+  readonly browserImport?: true
+  readonly filesFolder?: string
+  /** Only an automatically proposed Files directory may be removed when empty. */
+  readonly defaultFilesFolder?: boolean
+  readonly startWith?:
+    | { readonly kind: 'empty' }
+    | { readonly kind: 'workflow'; readonly name: string; readonly content: string }
+    | { readonly kind: 'project'; readonly project: string }
+}
+
+export class ProjectRevisionConflictError extends Error {
+  readonly status = 409
+  readonly serverError = this.message
+}
+
 export interface LibraryProject {
   readonly accountProject?: AccountProjectLink | null
   readonly id: string
   readonly uid?: string
   readonly name: string
   readonly created: string
+  /** Last successful opening, independent of the project's revision. */
+  readonly lastOpenedAt?: string | null
   readonly revision: number
   readonly deleted: boolean
+  /** When the record last changed; for a deleted project, when it was deleted. */
+  readonly modified?: string
+  /** The project's selected output folder, an absolute path; null when the process has none to name. */
+  readonly folder?: string | null
+  /** The parent of the input and output folders chosen when the project was made. */
+  readonly filesFolder?: string
   readonly environment?: { readonly id: string } & (
     { readonly lastSnapshot: string; readonly lastRunAt: string } |
     { readonly lastSnapshot: null; readonly lastRunAt: null }
   ) | null
+}
+
+export interface FolderRemovalPreview {
+  readonly id: string
+  readonly path: string
+  readonly name: string
+  readonly writable: boolean
+  readonly createdByProject: string | null
+  readonly usedBy: readonly { readonly id: string; readonly name: string }[]
+  readonly files: number | null
+  readonly bytes: number | null
+  readonly available: boolean
+  readonly canDelete?: boolean
+}
+
+export interface ProjectRemoval {
+  readonly project: LibraryProject
+  readonly workflows: number
+  readonly boards: number
+  readonly history: number
+  readonly runs: number
+  readonly sessions: number
+  readonly folders: readonly FolderRemovalPreview[]
+  readonly folderRevision: number
+  readonly projectFoldersRevision: number
+}
+
+export interface FolderDeletion {
+  readonly removed: boolean
+  readonly remainingFiles: number
+}
+
+export interface ProjectDeletion {
+  readonly deleted: true
+  readonly folders?: readonly (FolderDeletion & { readonly id: string; readonly path: string; readonly error?: string })[]
+}
+
+function decodeRemovalFolder(value: unknown): FolderRemovalPreview {
+  const invalid = () => new Error('Malformed folder removal preview')
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid()
+  const row = value as Record<string, unknown>
+  if (!['id', 'path', 'name'].every((key) => typeof row[key] === 'string' && row[key] !== '') ||
+    typeof row['writable'] !== 'boolean' || typeof row['available'] !== 'boolean' ||
+    !(row['createdByProject'] === null || typeof row['createdByProject'] === 'string') ||
+    !['files', 'bytes'].every((key) => row[key] === null || Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) ||
+    !Array.isArray(row['usedBy']) || !row['usedBy'].every((owner: unknown) => typeof owner === 'object' && owner !== null &&
+      typeof (owner as Record<string, unknown>)['id'] === 'string' && typeof (owner as Record<string, unknown>)['name'] === 'string') ||
+    row['canDelete'] !== undefined && typeof row['canDelete'] !== 'boolean') throw invalid()
+  return row as unknown as FolderRemovalPreview
+}
+
+/** One row of an asset list: an identity with its aliases and observations from permitted projects. */
+function decodeAssetCatalogEntry(raw: unknown, projects: readonly string[], endpoint: string): LocalAssetCatalogEntry {
+  const asset = uploadedAssetRef(raw, undefined, endpoint)
+  const row = raw as Record<string, unknown>
+  if (!Array.isArray(row['aliases']) || !row['aliases'].every((alias) => typeof alias === 'string') ||
+      !Array.isArray(row['observations'])) throw new Error(`${endpoint}: malformed response`)
+  const observations = row['observations'].map((value): AssetObservation => {
+    const ref = uploadedAssetRef(value, undefined, endpoint)
+    const observation = value as Record<string, unknown>
+    const origin = observation['origin']
+    if (ref.digest !== asset.digest || typeof observation['id'] !== 'string' ||
+        typeof observation['originalName'] !== 'string' || typeof observation['kind'] !== 'string' ||
+        typeof observation['project'] !== 'string' || !projects.includes(observation['project']) || typeof observation['created'] !== 'number' ||
+        !Number.isFinite(observation['created']) || observation['created'] < 0 ||
+        typeof origin !== 'object' || origin === null || Array.isArray(origin) ||
+        !Object.values(origin).every((field) => typeof field === 'string')) {
+      throw new Error(`${endpoint}: malformed observation`)
+    }
+    return {
+      id: observation['id'], asset: ref, originalName: observation['originalName'], kind: observation['kind'],
+      origin: { ...origin } as Record<string, string>, project: observation['project'], created: observation['created'],
+    }
+  })
+  return { asset, aliases: [...row['aliases']] as string[], observations }
 }
 
 function decodeLibraryProject(value: unknown): LibraryProject {
@@ -1431,11 +1684,32 @@ function decodeLibraryProject(value: unknown): LibraryProject {
     }
     link = { issuer: record['issuer'], id: record['id'] }
   }
+  const folder = row['folder']
+  if (folder !== undefined && folder !== null && (typeof folder !== 'string' || folder.length === 0)) {
+    throw new Error('Malformed library project folder')
+  }
+  const filesFolder = row['filesFolder']
+  if (filesFolder !== undefined && (typeof filesFolder !== 'string' || filesFolder.length === 0)) {
+    throw new Error('Malformed library project files folder')
+  }
+  const modified = row['modified']
+  if (modified !== undefined && (typeof modified !== 'string' || !Number.isFinite(Date.parse(modified)))) {
+    throw new Error('Malformed library project modification time')
+  }
+  const lastOpenedAt = row['lastOpenedAt']
+  if (lastOpenedAt !== undefined && lastOpenedAt !== null &&
+    (typeof lastOpenedAt !== 'string' || !Number.isFinite(Date.parse(lastOpenedAt)))) {
+    throw new Error('Malformed library project opening time')
+  }
   return {
     ...(link === undefined ? {} : { accountProject: link }),
     id: row['id'], name: row['name'], created: row['created'], revision: row['revision'] as number, deleted: row['deleted'],
     ...(uid === undefined ? {} : { uid: uid as string }),
     ...(environment === undefined ? {} : { environment: environment as Exclude<LibraryProject['environment'], undefined> }),
+    ...(folder === undefined ? {} : { folder: folder as string | null }),
+    ...(filesFolder === undefined ? {} : { filesFolder: filesFolder as string }),
+    ...(modified === undefined ? {} : { modified: modified as string }),
+    ...(lastOpenedAt === undefined ? {} : { lastOpenedAt: lastOpenedAt as string | null }),
   }
 }
 
@@ -1446,8 +1720,16 @@ export interface AccountStatus {
   readonly canStartSignIn: boolean
   readonly signInUnavailableReason: 'account-unavailable' | 'account-sign-in-requires-engine-machine' | null
   readonly signedIn: boolean
+  /** Browser account page for ending computer sign-ins, never a credential. */
+  readonly machinesUrl?: string
+  /** Non-secret revision of the engine-verified browser binding, absent on older engines. */
+  readonly principalRevision?: string
   readonly profile: { readonly displayName: string | null; readonly email: string | null } | null
   readonly signIn: 'idle' | 'pending' | 'failed'
+  /** A pending sign-in that will trust this engine's computer with the account's secrets. */
+  readonly machineSignIn?: { readonly computerName: string }
+  /** Why the last attempt failed, such as `account-sign-in-denied` or `account-sign-in-expired`. */
+  readonly signInError?: string
 }
 
 function decodeAccountStatus(value: unknown): AccountStatus {
@@ -1463,18 +1745,31 @@ function decodeAccountStatus(value: unknown): AccountStatus {
   }
   if (typeof row['available'] !== 'boolean' || typeof row['canStartSignIn'] !== 'boolean' ||
     typeof row['signedIn'] !== 'boolean' ||
+    !(row['principalRevision'] === undefined ||
+      typeof row['principalRevision'] === 'string' && row['principalRevision'].length > 0) ||
     !(reason === null || reason === 'account-unavailable' || reason === 'account-sign-in-requires-engine-machine') ||
     !(profile === null || typeof profile === 'object' && !Array.isArray(profile)) ||
     typeof signIn !== 'object' || signIn === null ||
     !(signIn['state'] === 'idle' || signIn['state'] === 'pending' || signIn['state'] === 'failed')) throw invalid()
   const person = profile as Record<string, unknown> | null
+  const machinesUrl = row['machinesUrl']
+  if (machinesUrl !== undefined) {
+    if (typeof machinesUrl !== 'string') throw invalid()
+    const address = new URL(machinesUrl)
+    if (!['https:', 'http:'].includes(address.protocol) || address.username || address.password) throw invalid()
+  }
   return {
     available: row['available'],
     canStartSignIn: row['canStartSignIn'],
     signInUnavailableReason: reason,
     signedIn: row['signedIn'],
+    ...(typeof machinesUrl === 'string' ? { machinesUrl } : {}),
+    ...(row['principalRevision'] === undefined ? {} : { principalRevision: row['principalRevision'] as string }),
     profile: person === null ? null : { displayName: text(person['displayName']), email: text(person['email']) },
     signIn: signIn['state'],
+    ...(signIn['state'] === 'pending' && signIn['machineSignIn'] === true && typeof signIn['computerName'] === 'string'
+      ? { machineSignIn: { computerName: signIn['computerName'] } } : {}),
+    ...(signIn['state'] === 'failed' && typeof signIn['error'] === 'string' ? { signInError: signIn['error'] } : {}),
   }
 }
 
@@ -1487,6 +1782,7 @@ function decodeAccountStatus(value: unknown): AccountStatus {
 export interface LibraryRecord {
   readonly id: string
   readonly scope: string
+  readonly project?: string
   readonly name: string
   /** blake3:<64 hex> content digest; the bytes live at /api/assets/{digest}. */
   readonly digest: string
@@ -1746,6 +2042,8 @@ const templateDescriptor = (value: unknown): TemplateDescriptor | undefined => {
 export interface DocsAssetDescriptor {
   readonly digest: string
   readonly mediaType: string
+  readonly width?: number
+  readonly height?: number
 }
 
 export interface DocsLocaleDescriptor {
@@ -1806,7 +2104,12 @@ const docsDescriptor = (value: unknown): DocsDescriptor | undefined => {
         typeof asset['digest'] !== 'string' || !SHA256_DIGEST.test(asset['digest']) ||
         typeof asset['mediaType'] !== 'string' || asset['mediaType'] === ''
       ) return undefined
-      assets[source] = { digest: asset['digest'], mediaType: asset['mediaType'] }
+      assets[source] = {
+        digest: asset['digest'], mediaType: asset['mediaType'],
+        ...(typeof asset['width'] === 'number' && asset['width'] > 0 && Number.isFinite(asset['width']) &&
+          typeof asset['height'] === 'number' && asset['height'] > 0 && Number.isFinite(asset['height'])
+          ? { width: asset['width'], height: asset['height'] } : {}),
+      }
     }
     locales[locale] = {
       title: entry['title'],
@@ -1863,6 +2166,8 @@ export interface HistoryRunRecord {
   readonly startedAt?: number
   /** blake3:<64 hex> digest of the producing workflow document asset. */
   readonly sourceDocument?: string
+  /** The workflow's name when the run was submitted; absent when none was recorded. */
+  readonly workflowName?: string
   readonly principalId?: string
   readonly principalKind?: 'human' | 'agent'
   readonly nodeReceipts?: readonly NodeExecutionReceipt[]
@@ -1918,12 +2223,14 @@ const decodeHistoryRun = (v: unknown): HistoryRunRecord | undefined => {
     typeof r['executed'] === 'number' &&
     typeof r['cached'] === 'number' &&
     typeof r['skipped'] === 'number' &&
+    (r['workflowName'] === undefined || (typeof r['workflowName'] === 'string' && r['workflowName'] !== '')) &&
     receiptsValid
   )) return undefined
   const {
     principalId: _wirePrincipalId,
     principalKind: _wirePrincipalKind,
     thumbnail: wireThumbnail,
+    workflowName: wireWorkflowName,
     ...record
   } = r
   let thumbnail: MediaAssetRef | undefined
@@ -1939,6 +2246,7 @@ const decodeHistoryRun = (v: unknown): HistoryRunRecord | undefined => {
   return {
     ...record,
     ...(thumbnail === undefined ? {} : { thumbnail }),
+    ...(wireWorkflowName === undefined ? {} : { workflowName: wireWorkflowName }),
     ...(typeof r['principalId'] === 'string' ? { principalId: r['principalId'] } : {}),
     ...(r['principalKind'] === 'human' || r['principalKind'] === 'agent'
       ? { principalKind: r['principalKind'] }
@@ -1952,30 +2260,16 @@ export interface HistoryPage {
   readonly cursor?: string
 }
 
-/**
- * RFC 4122 v4 UUID. `crypto.randomUUID` exists only in secure contexts
- * (HTTPS or localhost), and this app is legitimately served over plain HTTP
- * on LAN/tailnet origins - where `getRandomValues` is still available, so
- * derive the UUID from it instead of failing every submit.
- */
-export function uuidv4(): string {
-  const c = globalThis.crypto as Crypto | undefined
-  if (typeof c?.randomUUID === 'function') return c.randomUUID()
-  const bytes = new Uint8Array(16)
-  if (typeof c?.getRandomValues === 'function') c.getRandomValues(bytes)
-  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256) // last-resort (non-browser shims)
-  bytes[6] = (bytes[6]! & 0x0f) | 0x40 // version 4
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80 // RFC 4122 variant
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
-}
+export { uuidv4 } from '@dinkster/core'
 
 export class DinksterConnection {
   readonly id: ConnectionId
   private readonly baseUrl: string
   private readonly clientId: string
   private readonly project: string | undefined
+  private readonly keepSchemas: ((payload: DinksterNodesPayload) => void) | undefined
   private readonly fetchFn: FetchLike
+  private readonly browserUploadProgress: boolean
   private readonly registryFetchFn: FetchLike
   private readonly registryStaticUrl: () => string
   private readonly normalizer: DinksterNormalizer
@@ -1983,10 +2277,13 @@ export class DinksterConnection {
   private readonly listeners = new Set<(e: NormalizedEvent) => void>()
   private readonly resumedListeners = new Set<() => void>()
   private readonly problemListeners = new Set<(problem: Diagnostic) => void>()
-  private readonly liveCompletionListeners = new Set<(execution: ExecutionRef) => void>()
+  private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
+  private readonly runtimeLicenseReviews = new Map<string, (event: DinksterRawJson) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
   private readonly mountListeners = new Set<() => void>()
-  private readonly libraryListeners = new Set<() => void>()
+  private readonly modelDownloadListeners = new Set<() => void>()
+  private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
+  private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
   private readonly socket: ReconnectingSocket
   private readonly jobIdFactory: () => string
   private protocolErrors = 0
@@ -1997,8 +2294,18 @@ export class DinksterConnection {
    * compiled with).
    */
   private registry: SchemaRegistry | undefined
+  private schemaBody: string | undefined
+  private decodedSchemas: SchemaRegistry | undefined
   private schemaRequestGeneration = 0
   private newestSchemaFetch: { generation: number; promise: Promise<SchemaRegistry> } | undefined
+  private localUploadSupported = false
+  private localUploadSession: string | undefined
+  private localUploadCapability: { readonly value: string; readonly expires: number } | undefined
+  private localUploadAttempt: Promise<void> | undefined
+  private localUploadRequests = new AbortController()
+  private localUploadTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly uploadPolicyChanges = createSignal(0)
+  readonly uploadPolicyGeneration: ReadonlySignal<number> = this.uploadPolicyChanges
   /** Lazy: the peek client shares this connection's identity + fetch, and
    * its immutable rendition cache lives as long as the connection does. */
   private valuesClient: DinksterValuesClient | undefined
@@ -2014,22 +2321,51 @@ export class DinksterConnection {
   private readonly packLocaleCatalogs = new Map<string, Promise<unknown | undefined>>()
 
   readonly status: ReadonlySignal<ConnectionStatus>
+  private readonly principalChanges = createSignal(0)
+  readonly principalGeneration: ReadonlySignal<number> = this.principalChanges
+  private readonly secretChanges = createSignal(0)
+  readonly secretRevision: ReadonlySignal<number> = this.secretChanges
+  private principalRevision: string | undefined
+  private principalRequests = new AbortController()
+  private accountRequestGeneration = 0
   private readonly mountErrors = createSignal<string | undefined>(undefined)
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors
   private mountRequestGeneration = 0
   private newestMountFetch: { generation: number; promise: Promise<MountSettings> } | undefined
+  private mountSettingsInFlight: {
+    readonly key: string
+    readonly generation: number
+    readonly promise: Promise<MountSettings>
+  } | undefined
+  private mountSettingsCache: {
+    readonly key: string
+    readonly fetchedAt: number
+    readonly value: MountSettings
+  } | undefined
+  private mountLocationsRead: { readonly key: string; readonly promise: Promise<MountLocations>; settledAt: number | undefined } | undefined
 
   constructor(config: DinksterConnectionConfig) {
     this.id = config.id
     this.baseUrl = config.baseUrl
     this.clientId = config.clientId
     this.project = config.project
-    const fetchFn = config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init))
-    this.registryFetchFn = fetchFn
+    this.keepSchemas = config.keepSchemas
+    const fetchFn = requestFetch(config.fetchFn ?? ((url: string, init?: RequestInit) => fetch(url, init)))
+    this.registryFetchFn = requestFetch(registryFetch(config.fetchFn))
     this.registryStaticUrl = config.registryStaticUrl ?? (() => '')
-    this.fetchFn = config.token !== undefined || config.actorKind !== undefined
+    const authenticatedFetch = config.token !== undefined || config.actorKind !== undefined
       ? credentialFetch(config, fetchFn)
       : fetchFn
+    // XHR cannot enforce redirect:error or replace a caller's transport.
+    this.browserUploadProgress = config.fetchFn === undefined && config.token === undefined && config.actorKind === undefined
+    this.fetchFn = async (url, init) => {
+      const principal = this.principalRequests.signal
+      const signal = init?.signal === undefined || init.signal === null
+        ? principal : AbortSignal.any([principal, init.signal])
+      const response = await authenticatedFetch(url, this.principalRevision === undefined ? init : { ...init, signal })
+      principal.throwIfAborted()
+      return response
+    }
     this.jobIdFactory = config.jobIdFactory ?? uuidv4
     // Malformed KNOWN events (recognized type, missing required fields) are
     // protocol errors, never silent drops; unknown kinds and uncorrelated
@@ -2054,7 +2390,7 @@ export class DinksterConnection {
           if (response.status === 401 || response.status === 403) {
             throw await this.failExecutionRequest(response, 'ws-ticket')
           }
-          if (!response.ok) throw new Error(`WebSocket authentication failed: HTTP ${response.status}`)
+          if (!response.ok) throw await requestFailure(response)
           const body = await response.json() as { ticket?: unknown }
           if (typeof body.ticket !== 'string') throw new Error('WebSocket authentication returned no ticket')
           return `${wsUrl}${wsUrl.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(body.ticket)}`
@@ -2096,16 +2432,17 @@ export class DinksterConnection {
   }
 
   private async failExecutionRequest(response: Response, operation: string): Promise<ExecutionRequestError> {
-    const problem = responseDiagnostic(response.status, await responsePayload(response), operation)
+    const payload = await responsePayload(response)
+    const problem = responseDiagnostic(response.status, payload, operation)
     this.emitProblem(problem)
     if (operation === 'events' || operation === 'ws-ticket') this.socket.disconnect()
-    return new ExecutionRequestError(problem)
+    return new ExecutionRequestError(problem, response.status, payload)
   }
 
-  /** Subscribe to persisted completed job_state messages, excluding fetched replays. */
-  onLiveCompletion(listener: (execution: ExecutionRef) => void): () => void {
-    this.liveCompletionListeners.add(listener)
-    return () => this.liveCompletionListeners.delete(listener)
+  /** Subscribe to persisted terminal job_state messages, excluding fetched replays. */
+  onLiveTerminal(listener: (execution: ExecutionRef) => void): () => void {
+    this.liveTerminalListeners.add(listener)
+    return () => this.liveTerminalListeners.delete(listener)
   }
 
   /** Subscribe to the server's droppable memory telemetry stream. */
@@ -2114,16 +2451,35 @@ export class DinksterConnection {
     return () => this.memoryListeners.delete(listener)
   }
 
-  /** Mount notifications invalidate the project snapshot, never carry host paths. */
+  /** Mount or library-authority changes invalidate storage snapshots without carrying host paths. */
   onMountsChanged(listener: () => void): () => void {
     this.mountListeners.add(listener)
     return () => this.mountListeners.delete(listener)
   }
 
-  /** Library pings carry no records; consumers refetch through authorized routes. */
-  onLibraryChanged(listener: () => void): () => void {
+  /** Download start, completion, failure, or cancellation pings so idle clients avoid polling. */
+  onModelDownloadsChanged(listener: () => void): () => void {
+    this.modelDownloadListeners.add(listener)
+    return () => this.modelDownloadListeners.delete(listener)
+  }
+
+  /** Drop cached and in-flight mount snapshots so the next read fetches fresh mount state. */
+  invalidateMountSettings(): void {
+    this.mountSettingsCache = undefined
+    this.mountSettingsInFlight = undefined
+    this.mountLocationsRead = undefined
+  }
+
+  /** Change kinds carry no record identities; missing kinds require a full refresh. */
+  onLibraryChanged(listener: (kinds: readonly string[] | undefined) => void): () => void {
     this.libraryListeners.add(listener)
     return () => this.libraryListeners.delete(listener)
+  }
+
+  /** The declared lookups whose kept answers a host event made old, by wire name. */
+  onLookupsChanged(listener: (functions: readonly string[]) => void): () => void {
+    this.lookupListeners.add(listener)
+    return () => this.lookupListeners.delete(listener)
   }
 
   private emit(events: readonly NormalizedEvent[]): void {
@@ -2132,20 +2488,115 @@ export class DinksterConnection {
 
   private emitRaw(raw: DinksterRawMessage, live: boolean): void {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
-      for (const listener of [...this.mountListeners]) listener()
-      if (raw.type === 'library_changed') for (const listener of [...this.libraryListeners]) listener()
+      if (raw.type === 'mounts_changed') {
+        this.invalidateMountSettings()
+        for (const listener of [...this.mountListeners]) listener()
+      } else {
+        const kinds = raw['kinds']
+        const checked = Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind): kind is string => typeof kind === 'string')
+          ? kinds : undefined
+        if (classifyLibraryChange(checked) === 'authority') {
+          this.invalidateMountSettings()
+          for (const listener of [...this.mountListeners]) listener()
+        }
+        for (const listener of [...this.libraryListeners]) listener(checked)
+      }
+      return
+    }
+    if (live && !(raw instanceof ArrayBuffer) && raw.type === 'model_downloads_changed') {
+      for (const listener of [...this.modelDownloadListeners]) listener()
+      return
+    }
+    if (live && !(raw instanceof ArrayBuffer) && raw.type === 'lookups_changed') {
+      const functions = Array.isArray(raw['functions']) ? raw['functions'].filter((name) => typeof name === 'string') : []
+      if (functions.length > 0) for (const listener of [...this.lookupListeners]) listener(functions)
       return
     }
     if (live && !(raw instanceof ArrayBuffer)) this.noteLiveJobEvent(raw)
     const events = this.normalizer.normalize(raw)
     this.emit(events)
-    if (!live || raw instanceof ArrayBuffer || raw.type !== 'job_state' || raw['state'] !== 'completed') return
+    if (!(raw instanceof ArrayBuffer) && raw.type === 'job_state' &&
+      (raw['state'] === 'completed' || raw['state'] === 'failed' || raw['state'] === 'cancelled') &&
+      typeof raw['jobId'] === 'string') {
+      this.runtimeLicenseReviews.get(raw['jobId'])?.(raw)
+    }
+    if (!live || raw instanceof ArrayBuffer || raw.type !== 'job_state' ||
+      (raw['state'] !== 'completed' && raw['state'] !== 'failed' && raw['state'] !== 'cancelled')) return
     const jobId = raw['jobId']
     if (typeof jobId !== 'string' || jobId === '') return
-    for (const listener of [...this.liveCompletionListeners]) listener(this.executionFor(jobId))
+    for (const listener of [...this.liveTerminalListeners]) listener(this.executionFor(jobId))
   }
 
   // -- Schemas ----------------------------------------------------------------
+
+  private localUploadHeaders(): Record<string, string> {
+    const capability = this.localUploadCapability
+    return capability !== undefined && capability.expires > Date.now() && this.localUploadSession !== undefined
+      ? { 'X-Dinkster-Upload-Session': this.localUploadSession, 'X-Dinkster-Local-Upload': capability.value,
+          'X-Dinkster-Upload-Origin': window.location.origin }
+      : {}
+  }
+
+  private cancelLocalUpload(): void {
+    this.localUploadRequests.abort()
+    this.localUploadRequests = new AbortController()
+    this.localUploadAttempt = undefined
+    clearTimeout(this.localUploadTimer)
+    this.localUploadCapability = undefined
+  }
+
+  private async proveLocalUpload(): Promise<void> {
+    if (!this.localUploadSupported || typeof window === 'undefined' || window.top !== window.self ||
+        (this.localUploadCapability?.expires ?? 0) > Date.now() + 30000) return
+    if (this.localUploadAttempt) return this.localUploadAttempt
+    const principal = this.principalRequests.signal
+    const lifetime = this.localUploadRequests.signal
+    this.localUploadCapability = undefined
+    this.localUploadAttempt = (async () => {
+      try {
+        this.localUploadSession ??= Array.from(crypto.getRandomValues(new Uint8Array(32)),
+          (byte) => byte.toString(16).padStart(2, '0')).join('')
+        const headers = { 'Content-Type': 'application/json', 'X-Dinkster-Upload-Session': this.localUploadSession,
+          'X-Dinkster-Upload-Origin': window.location.origin }
+        const signal = AbortSignal.any([principal, lifetime, AbortSignal.timeout(3000)])
+        const response = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-challenge`, {
+          method: 'POST', headers, body: JSON.stringify({ origin: window.location.origin }), signal,
+          expectedStatuses: [400, 403],
+        })
+        if (!response.ok) return
+        const challenge = await response.json() as { challenge?: unknown; port?: unknown }
+        if (typeof challenge.challenge !== 'string' || typeof challenge.port !== 'number' ||
+            !Number.isInteger(challenge.port) || challenge.port < 1 || challenge.port > 65535) return
+        // This request must bypass every engine/frontend proxy and credential wrapper.
+        const proofResponse = await fetch(`http://127.0.0.1:${challenge.port}/prove`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ challenge: challenge.challenge }),
+          credentials: 'omit', redirect: 'error', cache: 'no-store', mode: 'cors', signal,
+        })
+        if (!proofResponse.ok) return
+        const proof = await proofResponse.json() as { proof?: unknown }
+        if (typeof proof.proof !== 'string') return
+        const redemption = await this.fetchFn(`${this.baseUrl}/api/assets/local-upload-redeem`, {
+          method: 'POST', headers, body: JSON.stringify({ challenge: challenge.challenge, proof: proof.proof }), signal,
+        })
+        if (!redemption.ok) return
+        const lease = await redemption.json() as { capability?: unknown; expiresIn?: unknown }
+        if (typeof lease.capability !== 'string' || typeof lease.expiresIn !== 'number' ||
+            !Number.isFinite(lease.expiresIn) || lease.expiresIn <= 0 || lease.expiresIn > 300) return
+        signal.throwIfAborted()
+        this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
+        clearTimeout(this.localUploadTimer)
+        this.localUploadTimer = setTimeout(() => {
+          this.localUploadCapability = undefined
+          this.uploadPolicyChanges.update((value) => value + 1)
+        }, Math.max(1, lease.expiresIn - 30) * 1000)
+      } catch {
+        // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
+        if (!lifetime.aborted) this.localUploadCapability = undefined
+      }
+    })().finally(() => { if (!lifetime.aborted) this.localUploadAttempt = undefined })
+    return this.localUploadAttempt
+  }
 
   async fetchSchemas(): Promise<SchemaRegistry> {
     const generation = ++this.schemaRequestGeneration
@@ -2178,61 +2629,84 @@ export class DinksterConnection {
     generation: number,
     signal: AbortSignal,
     pairingAttempts = 3,
+    localityAttempted = false,
   ): Promise<SchemaRegistry> {
+    if (!localityAttempted && this.localUploadSupported) await this.proveLocalUpload()
     const query = this.project === undefined ? '' : `?${new URLSearchParams({ project: this.project })}`
-    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal })
+    const res = await this.fetchFn(`${this.baseUrl}/api/nodes${query}`, { signal, headers: this.localUploadHeaders() })
     if (res.status === 503) {
       // A supervisor gates every proxied route with 503 engine-not-ready
       // until the engine answers healthy. Surface that as its own error so
       // the app renders "starting", never a connection failure.
-      const gate = parseEngineNotReady(await res.json().catch(() => undefined))
+      const gate = parseEngineNotReady(await res.clone().json().catch(() => undefined))
       if (gate) throw new EngineNotReadyError(gate.state)
     }
-    if (!res.ok) throw new Error(`GET /api/nodes failed: ${res.status}`)
-    const raw: unknown = await res.json()
+    if (!res.ok) throw await requestFailure(res)
+    const body = await res.text()
+    signal.throwIfAborted()
+    if (body === this.schemaBody && this.decodedSchemas !== undefined) {
+      const registry = this.decodedSchemas
+      if (generation === this.schemaRequestGeneration) {
+        this.registry = registry
+        const pair = registry.extensionSnapshotPair
+        if (pair) this.extensionSnapshots.set(pair.digest, pair.snapshot)
+      }
+      return registry
+    }
+    const raw: unknown = JSON.parse(body)
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
       throw new Error('GET /api/nodes: malformed schema payload')
     }
     const payload = raw as DinksterNodesPayload
+    const header = payload.dinkster as { localUploadProof?: unknown; uploadLimitsPartial?: unknown; schemaWire?: unknown; version?: unknown } | undefined
+    this.localUploadSupported = header?.localUploadProof === true
+    if (header?.uploadLimitsPartial !== true) this.localUploadCapability = undefined
+    if (!localityAttempted && this.localUploadSupported) {
+      await this.proveLocalUpload()
+      if (this.localUploadCapability !== undefined) return this.fetchSchemasPass(generation, signal, pairingAttempts, true)
+    }
     // Wire version rides the dinkster header (schemaWire) on current backends;
     // top-level schemaVersion is the API surface version there. Older shapes
     // carry the wire version top-level. Same resolution as parseDinksterNodes.
     const wireVersion = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
     if (wireVersion !== DINKSTER_SCHEMA_WIRE_VERSION) {
-      throw new Error(
-        `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(wireVersion)}`,
-      )
+      throw new SchemaVersionMismatchError(header?.schemaWire ?? wireVersion,
+        typeof header?.version === 'string' ? header.version : undefined, header?.schemaWire !== undefined)
     }
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
     }
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
-      if (typeof payload.extensionSnapshotDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)) {
-        throw new Error('GET /api/nodes: malformed extensionSnapshotDigest')
-      }
-      const extensionSnapshotDigest = payload.extensionSnapshotDigest
-      const snapshotResponse = await this.fetchFn(`${this.baseUrl}/api/extensions/snapshot`, { signal })
-      if (!snapshotResponse.ok) throw new Error(`GET /api/extensions/snapshot failed: ${snapshotResponse.status}`)
-      const snapshotBuffer = await snapshotResponse.arrayBuffer()
-      const snapshotBytes = new Uint8Array(snapshotBuffer)
-      const actualDigest = await sha256Digest(snapshotBuffer)
-      if (actualDigest !== extensionSnapshotDigest) {
-        if (pairingAttempts > 1) {
-          return this.fetchSchemasPass(generation, signal, pairingAttempts - 1)
-        }
-        throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
-      }
-      let snapshotValue: unknown
       try {
-        const snapshotText = new TextDecoder('utf-8', { fatal: true }).decode(snapshotBytes)
-        snapshotValue = JSON.parse(snapshotText)
-      } catch {
-        throw new Error('GET /api/extensions/snapshot: malformed JSON')
+        if (typeof payload.extensionSnapshotDigest !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(payload.extensionSnapshotDigest)) {
+          throw new Error('GET /api/nodes: malformed extensionSnapshotDigest')
+        }
+        const extensionSnapshotDigest = payload.extensionSnapshotDigest
+        const snapshotResponse = await this.fetchFn(`${this.baseUrl}/api/extensions/snapshot`, { signal })
+        if (!snapshotResponse.ok) throw await requestFailure(snapshotResponse)
+        const snapshotBuffer = await snapshotResponse.arrayBuffer()
+        const snapshotBytes = new Uint8Array(snapshotBuffer)
+        const actualDigest = await sha256Digest(snapshotBuffer)
+        if (actualDigest !== extensionSnapshotDigest) {
+          if (pairingAttempts > 1) {
+            return this.fetchSchemasPass(generation, signal, pairingAttempts - 1, true)
+          }
+          throw new Error(`schema/snapshot pairing failed: schema names '${extensionSnapshotDigest}', snapshot hashes to '${actualDigest}'`)
+        }
+        let snapshotValue: unknown
+        try {
+          const snapshotText = new TextDecoder('utf-8', { fatal: true }).decode(snapshotBytes)
+          snapshotValue = JSON.parse(snapshotText)
+        } catch {
+          throw new Error('GET /api/extensions/snapshot: malformed JSON')
+        }
+        const decoded = decodeEffectiveExtensionSnapshot(snapshotValue)
+        if (decoded.snapshot === undefined) throw new Error(`GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join('; ')}`)
+        extensionSnapshotPair = { digest: extensionSnapshotDigest, snapshot: decoded.snapshot }
+      } catch (error) {
+        throw new PackSnapshotError(error)
       }
-      const decoded = decodeEffectiveExtensionSnapshot(snapshotValue)
-      if (decoded.snapshot === undefined) throw new Error(`GET /api/extensions/snapshot: ${decoded.diagnostics.map((item) => item.message).join('; ')}`)
-      extensionSnapshotPair = { digest: extensionSnapshotDigest, snapshot: decoded.snapshot }
     }
     const registry = buildDinksterRegistry(
       this.id,
@@ -2241,16 +2715,41 @@ export class DinksterConnection {
     )
     if (registry.diagnostics.some((entry) => entry.code === 'schema.dinkster.wireVersion')) {
       const selected = serverInfoFromDinksterWire(payload)?.schemaWire ?? payload.schemaVersion
-      throw new Error(
-        `schema wire version mismatch: this build decodes ${DINKSTER_SCHEMA_WIRE_VERSION}; the server encodes ${String(selected)}`,
-      )
+      throw new SchemaVersionMismatchError(header?.schemaWire ?? selected,
+        typeof header?.version === 'string' ? header.version : undefined, header?.schemaWire !== undefined)
     }
     signal.throwIfAborted()
     if (generation === this.schemaRequestGeneration) {
       this.registry = registry
+      this.schemaBody = body
+      this.decodedSchemas = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
+      if (payload.composing !== true) {
+        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+          ? { ...payload, dinkster: { ...persistentHeader,
+              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+          : payload)
+      }
     }
     return registry
+  }
+
+  /**
+   * The node table the always-on process recorded from this project's engine
+   * at its last run, served whatever the engine's state; undefined when there
+   * is none or the backend does not serve one.
+   */
+  async fetchProvisionalSchemas(): Promise<DinksterNodesPayload | undefined> {
+    const query = this.project === undefined ? '' : `?${new URLSearchParams({ project: this.project })}`
+    try {
+      const res = await this.fetchFn(`${this.baseUrl}/api/nodes/provisional${query}`)
+      if (!res.ok) return undefined
+      const raw: unknown = await res.json()
+      return typeof raw === 'object' && raw !== null && !Array.isArray(raw) ? raw as DinksterNodesPayload : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /** The registry the connection currently submits against (last committed
@@ -2262,10 +2761,57 @@ export class DinksterConnection {
   /** Fetch the complete current execution-location catalog. */
   async fetchWorkers(): Promise<readonly WorkerInfo[]> {
     const res = await this.fetchFn(`${this.baseUrl}/api/workers`)
-    if (!res.ok) throw new Error(`GET /api/workers failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const workers = decodeWorkers(await res.json())
     if (workers === undefined) throw new Error('GET /api/workers: malformed response')
     return workers
+  }
+
+  /** The machines this engine can run on, this engine first, with this account's trust in each. */
+  async fetchMachines(): Promise<readonly MachineInfo[]> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines`, { cache: 'no-store' })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const raw: unknown = await res.json()
+    const machines = record(raw) && Array.isArray(raw['machines']) ? raw['machines'].map(decodeMachine) : undefined
+    if (machines === undefined || machines.some((machine) => machine === undefined)) {
+      throw new Error('GET /api/machines: malformed response')
+    }
+    return machines as MachineInfo[]
+  }
+
+  /**
+   * Trust or stop trusting a machine for this account's secrets. `machineId`
+   * is the identity the person was shown; the engine answers 409 when the
+   * machine under that name has changed since.
+   */
+  async setMachineTrust(name: string, machineId: string, trusted: boolean): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/trust`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId, trusted }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('PUT /api/machines trust: malformed response')
+    return machine
+  }
+
+  /**
+   * Stop trusting a machine signed in to this person's own account: the engine
+   * revokes that machine's sign-in at the account service. Answers the
+   * machine as it is afterwards; 409 when the machine changed or is no longer
+   * signed in to the account.
+   */
+  async stopMachineTrust(name: string, machineId: string): Promise<MachineInfo> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/machines/${encodeURIComponent(name)}/stop-trust`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ machineId }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    const machine = decodeMachine(await res.json())
+    if (machine === undefined) throw new Error('POST /api/machines stop-trust: malformed response')
+    return machine
   }
 
   /** A connected transition starts a new server lifetime; old extension authority is invalid immediately. */
@@ -2366,9 +2912,70 @@ export class DinksterConnection {
     return await res.json() as RuntimeSettings
   }
 
+  async fetchSecretNames(): Promise<{ names: readonly string[]; canManageDeployment: boolean }> {
+    try {
+      const response = await this.fetchFn(`${this.baseUrl}/api/secrets`, { cache: 'no-store', redirect: 'error' })
+      if (!response.ok) throw new Error()
+      const raw: unknown = await response.json()
+      if (!record(raw) || !requiredAndOptionalKeys(raw, ['names', 'canManageDeployment'], []) ||
+        typeof raw['canManageDeployment'] !== 'boolean' || !Array.isArray(raw['names']) ||
+        !raw['names'].every((name: unknown) => typeof name === 'string' && name.length <= 128 && /^[A-Za-z_]/.test(name) && !/[^A-Za-z0-9_.-]/.test(name))) throw new Error()
+      return { names: raw['names'] as string[], canManageDeployment: raw['canManageDeployment'] }
+    } catch {
+      throw new Error('Cannot access secret. Try again')
+    }
+  }
+
+  /** Presence is never cached: it belongs to the current host and signed-in account. */
+  async fetchSecretPresence(name: string, signal?: AbortSignal): Promise<SecretPresence> {
+    return this.requestSecret(name, '', { method: 'GET', ...(signal === undefined ? {} : { signal }) })
+  }
+
+  async saveSecret(name: string, value: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
+    const presence = await this.requestSecret(name, '', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value, scope }),
+    })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
+  }
+
+  async removeSecret(name: string, scope: SecretScope = 'account'): Promise<SecretPresence> {
+    const presence = await this.requestSecret(name, `?scope=${encodeURIComponent(scope)}`, { method: 'DELETE' })
+    this.secretChanges.update((revision) => revision + 1)
+    return presence
+  }
+
+  private async requestSecret(name: string, query: string, init: RequestInit): Promise<SecretPresence> {
+    if (name.length > 128 || !/^[A-Za-z_]/.test(name) || /[^A-Za-z0-9_.-]/.test(name)) {
+      throw new Error('Choose a secret name')
+    }
+    try {
+      init.signal?.throwIfAborted()
+      const response = await this.fetchFn(`${this.baseUrl}/api/secrets/${encodeURIComponent(name)}${query}`, {
+        ...init, cache: 'no-store', redirect: 'error',
+      })
+      if (!response.ok) throw new Error()
+      const raw: unknown = await response.json()
+      init.signal?.throwIfAborted()
+      if (!record(raw) || !requiredAndOptionalKeys(raw, ['name', 'set', 'source', 'fallback'], ['canManageDeployment'])
+        || (raw['canManageDeployment'] !== undefined && typeof raw['canManageDeployment'] !== 'boolean')
+        || raw['name'] !== name || typeof raw['set'] !== 'boolean' || typeof raw['fallback'] !== 'boolean'
+        || (raw['source'] !== null && raw['source'] !== 'account' && raw['source'] !== 'deployment')
+        || raw['set'] !== (raw['source'] !== null) || (raw['fallback'] && raw['source'] !== 'account')) {
+        throw new Error()
+      }
+      return { name, set: raw['set'], source: raw['source'], fallback: raw['fallback'], canManageDeployment: raw['canManageDeployment'] === true }
+    } catch {
+      // Neither backend error bodies nor transport exceptions may reflect a submitted value.
+      throw new Error('Cannot access secret. Try again')
+    }
+  }
+
   async fetchPackSettings(packId: string): Promise<PackSettings> {
     const res = await this.fetchFn(`${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/settings`)
-    if (!res.ok) throw new Error(`pack settings request failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const decoded = decodePackSettings(await res.json())
     if (decoded === undefined) throw new Error('pack settings response is malformed')
     return decoded
@@ -2383,10 +2990,7 @@ export class DinksterConnection {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(values),
     })
-    if (!res.ok) {
-      const body = await res.json().catch(() => undefined) as { error?: unknown } | undefined
-      throw new Error(typeof body?.error === 'string' ? body.error : `pack settings update failed: ${res.status}`)
-    }
+    if (!res.ok) throw await requestFailure(res, 'error')
     const decoded = decodePackSettings(await res.json())
     if (decoded === undefined) throw new Error('pack settings response is malformed')
     return decoded
@@ -2395,7 +2999,7 @@ export class DinksterConnection {
   /** Read memory telemetry. Item-level consumer details are opt-in. */
   async fetchMemoryStatus(details = false): Promise<MemoryStatus> {
     const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`)
-    if (!res.ok) throw new Error(`GET /memory/status failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const status = decodeMemoryStatus(await res.json())
     if (status === undefined) throw new Error('GET /memory/status: malformed response')
     return status
@@ -2405,7 +3009,7 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/memory/reset-peak`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device }),
     })
-    if (!res.ok) throw new Error(`POST /memory/reset-peak failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
   }
 
   async unloadMemory(device: string, consumer?: string, item?: string): Promise<{ readonly requestedBytes: number; readonly freedBytes: number }> {
@@ -2413,7 +3017,7 @@ export class DinksterConnection {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ device, ...(consumer === undefined ? {} : { consumers: [consumer] }), ...(item === undefined ? {} : { items: [item] }) }),
     })
-    if (!res.ok) throw new Error(`POST /cache/trim failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const result: unknown = await res.json()
     if (!record(result) || typeof result['requestedBytes'] !== 'number' || typeof result['freedBytes'] !== 'number') throw new Error('POST /cache/trim: malformed response')
     return { requestedBytes: result['requestedBytes'], freedBytes: result['freedBytes'] }
@@ -2425,6 +3029,19 @@ export class DinksterConnection {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(value),
+    })
+    if (!res.ok) {
+      const raw: unknown = await res.json().catch(() => undefined)
+      throw new RuntimeSettingsError(res.status, decodeRuntimeSettingsError(res.status, raw))
+    }
+    return await res.json() as RuntimeSettingSection
+  }
+
+  /** Remove a category or field override; defaults and permissions belong to the engine. */
+  async clearRuntimeSetting(category: string, field?: string): Promise<RuntimeSettingSection> {
+    const query = field === undefined ? '' : `?field=${encodeURIComponent(field)}`
+    const res = await this.fetchFn(`${this.baseUrl}/api/settings/${encodeURIComponent(category)}${query}`, {
+      method: 'DELETE',
     })
     if (!res.ok) {
       const raw: unknown = await res.json().catch(() => undefined)
@@ -2488,6 +3105,8 @@ export class DinksterConnection {
        * the job wire and history, never part of execution identity.
        */
       readonly sourceDocument?: string
+      /** The workflow's name as the person sees it, kept with the run's record. */
+      readonly workflowName?: string
       /**
        * Retained original import metadata, not a representation of native
        * edits. An absent original prompt stays absent, distinct from {}.
@@ -2505,6 +3124,8 @@ export class DinksterConnection {
       }
       /** Transient top-level node placement by configured worker name. */
       readonly placement?: Readonly<Record<string, string>>
+      /** Review a model selected only during execution; retry retains this submission body. */
+      readonly onModelLicenseRequired?: (result: Extract<DinksterSubmitResult, { licensesRequired: unknown }>) => void
     },
   ): Promise<DinksterSubmitResult> {
     if (artifact.connection !== this.id) {
@@ -2592,27 +3213,65 @@ export class DinksterConnection {
       targets,
       graph: graph as unknown as Json,
       ...(options?.sourceDocument !== undefined ? { sourceDocument: options.sourceDocument } : {}),
+      ...(options?.workflowName !== undefined ? { workflowName: options.workflowName } : {}),
       ...(options?.exportSnapshot !== undefined ? { exportSnapshot: options.exportSnapshot } : {}),
       ...(options?.previews !== undefined ? { previews: options.previews } : {}),
       ...(placementNodeIds.length > 0 ? { placement } : {}),
     }
-    const post = async (acquireAssets?: readonly string[]): Promise<DinksterSubmitResult> => {
+    const principal = this.principalRequests.signal
+    const post = async (acquireAssets?: readonly string[], jobId = body.jobId): Promise<DinksterSubmitResult> => {
+      principal.throwIfAborted()
+      const licenseReview = (decisions: readonly ModelLicenseDecision[], diagnostics: readonly Diagnostic[], runtime = false): Extract<DinksterSubmitResult, { licensesRequired: unknown }> => ({
+        ok: false, diagnostics, licensesRequired: decisions,
+        retryWithLicenses: async (beforeRetry) => {
+          principal.throwIfAborted()
+          if (decisions.some((decision) => decision.action === 'refuse')) return { ok: false, diagnostics }
+          if (beforeRetry && !beforeRetry()) return { ok: false, diagnostics: [] }
+          await this.acknowledgeModelLicenses(decisions.filter((decision) => decision.action === 'warn').map((decision) => decision.token))
+          principal.throwIfAborted()
+          if (beforeRetry && !beforeRetry()) return { ok: false, diagnostics: [] }
+          return post(acquireAssets, runtime ? this.jobIdFactory() : jobId)
+        },
+      })
+      let accept: (jobRef: string | undefined) => void = () => {}
+      if (options?.onModelLicenseRequired) {
+        const accepted = new Promise<string | undefined>((resolve) => { accept = resolve })
+        const review = (event: DinksterRawJson): void => { void accepted.then((jobRef) => {
+          if (this.runtimeLicenseReviews.get(jobId) !== review ||
+            (event['clientId'] !== undefined && event['clientId'] !== this.clientId) ||
+            (jobRef !== undefined && event['runId'] !== jobRef && event['jobRef'] !== jobRef)) return
+          this.runtimeLicenseReviews.delete(jobId)
+          const error = event['error']
+          if (!record(error) || error['kind'] !== 'model-license' || !Array.isArray(error['models'])) return
+          let models: readonly ModelLicenseDecision[]
+          try { models = error['models'].map(decodeModelLicenseDecision) }
+          catch { this.reportProtocolError('invalid runtime model license decisions'); return }
+          if (models.length > 0) options.onModelLicenseRequired!(licenseReview(models, [diag('error', 'validation',
+            'submit.modelLicenseRequired', 'Review the model license rules before running')], true))
+        }) }
+        this.runtimeLicenseReviews.set(jobId, review)
+      }
       const res = await this.fetchFn(`${this.baseUrl}/api/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...body, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
-      })
+        body: JSON.stringify({ ...body, jobId, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
+      }).catch((error: unknown) => { this.runtimeLicenseReviews.delete(jobId); accept(undefined); throw error })
       if (!res.ok) {
+        this.runtimeLicenseReviews.delete(jobId)
+        accept(undefined)
         const rejection = await rejectionDetails(res, artifact)
         if (res.status === 401 || res.status === 403) {
           for (const problem of rejection.diagnostics) this.emitProblem(problem)
+        }
+        if (rejection.licensesRequired !== undefined) {
+          return licenseReview(rejection.licensesRequired, rejection.diagnostics)
         }
         if (rejection.assetsMissing !== undefined) {
           return {
             ok: false,
             diagnostics: rejection.diagnostics,
             assetsMissing: rejection.assetsMissing,
-            retryWithAssets: post,
+            retryWithAssets: (digests) => post(digests, jobId),
           }
         }
         return { ok: false, diagnostics: rejection.diagnostics }
@@ -2625,10 +3284,13 @@ export class DinksterConnection {
         | Record<string, unknown>
         | undefined
       const jobRef = typeof accepted?.['jobRef'] === 'string' ? accepted['jobRef'] : undefined
+      accept(jobRef)
+      const submittedBy = decodeExecutionSubmitter(accepted?.['submittedBy'])
       return {
         ok: true,
         execution: this.executionFor(jobId),
         ...(jobRef !== undefined ? { jobRef } : {}),
+        ...(submittedBy !== undefined ? { submittedBy } : {}),
       }
     }
     return post()
@@ -2665,7 +3327,7 @@ export class DinksterConnection {
    * history eviction or a restart).
    */
   async fetchJob(jobId: string, operation = 'inspect'): Promise<DinksterJobRecord | undefined> {
-    const res = await this.fetchFn(this.jobUrl(jobId))
+    const res = await this.fetchFn(this.jobUrl(jobId), { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, operation)
     return this.decodeJobRecord(await res.json(), jobId)
@@ -2674,7 +3336,7 @@ export class DinksterConnection {
   /** Inspect a stored run without changing this connection's submission identity. */
   async fetchHistoryJob(run: HistoryRunRecord): Promise<DinksterJobRecord | undefined> {
     const jobRef = run.jobRef ?? run.runId
-    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`)
+    const res = await this.fetchFn(`${this.baseUrl}/api/jobs/by-ref/${encodeURIComponent(jobRef)}`, { expectedStatuses: [404, 410] })
     if (res.status === 404 || res.status === 410) return undefined
     if (!res.ok) throw await this.failExecutionRequest(res, 'inspect')
     const job = this.decodeJobRecord(await res.json(), run.jobId, run.clientId)
@@ -2768,7 +3430,7 @@ export class DinksterConnection {
     const url = `${this.baseUrl}/api/runs/${encodeURIComponent(runId)}/journal?scope=${encodeURIComponent(scope)}&after=${after}&limit=${limit}`
     const res = await this.fetchFn(url)
     if (res.status === 404) return undefined
-    if (!res.ok) throw new Error(`GET run journal failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('GET run journal: malformed response')
@@ -2810,17 +3472,18 @@ export class DinksterConnection {
     const inFlight = this.runLogBackfills.get(runId)
     if (inFlight !== undefined) return inFlight
     const pass = this.backfillRunLogPass(runId, scope).finally(() => {
-      this.runLogBackfills.delete(runId)
+      if (this.runLogBackfills.get(runId) === pass) this.runLogBackfills.delete(runId)
     })
     this.runLogBackfills.set(runId, pass)
     return pass
   }
 
   private async backfillRunLogPass(runId: string, scope: string): Promise<void> {
+    const principal = this.principalGeneration.get()
     let after = this.runLogCursors.get(runId) ?? 0
     for (let pages = 0; pages < RUN_JOURNAL_MAX_PAGES; pages++) {
       const page = await this.fetchRunJournal(runId, scope, after)
-      if (page === undefined) return
+      if (principal !== this.principalGeneration.get() || page === undefined) return
       for (const record of page.records) {
         if (record.name !== 'log') continue
         const wire = record.payload
@@ -2887,7 +3550,7 @@ export class DinksterConnection {
       const res = await fetchFn(`${this.baseUrl}/api/library/storage`, {
         method: 'GET', cache: 'no-store', ...(signal !== undefined ? { signal } : {}),
       })
-      if (!res.ok) throw new Error(`GET library storage failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res)
       return libraryStorage(await res.json())
     }
     return read(this.fetchFn)
@@ -2901,11 +3564,28 @@ export class DinksterConnection {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ limitBytes }),
     })
-    if (!res.ok) throw new Error(`PUT library storage policy failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const value: unknown = await res.json()
     if (!record(value) || value['limitBytes'] !== limitBytes || value['collectionEnabled'] !== false) {
       throw new Error('Storage policy acknowledgment differs from the requested limit')
     }
+  }
+
+  private lookupClient: LookupClient | undefined
+
+  /** This backend's one lookup client: its answers are shared by fields, notes and button presses. */
+  get lookups(): LookupClient {
+    this.lookupClient ??= createLookupClient({ baseUrl: this.baseUrl, fetchFn: this.fetchFn })
+    return this.lookupClient
+  }
+
+  /** Run a node's declared pack function for a button press, with this backend's authority. */
+  callPackFunction(
+    request: CallRequest,
+    progress: (fraction: number, text: string) => void,
+    signal: AbortSignal,
+  ): Promise<CallAnswer> {
+    return callPackFunction({ baseUrl: this.baseUrl, fetchFn: this.fetchFn }, request, progress, signal)
   }
 
   clearLibraryStorage(): Promise<LibraryStorageCleanup> {
@@ -2916,7 +3596,7 @@ export class DinksterConnection {
     const res = await fetchFn(`${this.baseUrl}/api/library/storage/clear`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
     })
-    if (!res.ok && res.status !== 409) throw new Error(`POST library storage clear failed: ${res.status}`)
+    if (!res.ok && res.status !== 409) throw await requestFailure(res)
     const value: unknown = await res.json()
     if (!record(value) || typeof value['collectionEnabled'] !== 'boolean' ||
       !Array.isArray(value['blocked']) || !value['blocked'].every((reason: unknown) => typeof reason === 'string') ||
@@ -2935,7 +3615,7 @@ export class DinksterConnection {
       method: 'GET', cache: 'no-store', ...(signal !== undefined ? { signal } : {}),
     })
     if (res.status === 404) return undefined
-    if (!res.ok) throw new Error(`GET result asset offer failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const offer = parseResultAssetOffer(await res.json())
     if (offer === undefined || offer.scope !== scope || offer.token !== token) {
       throw new Error('Result asset offer is malformed or belongs to another source')
@@ -2949,7 +3629,7 @@ export class DinksterConnection {
       method: 'GET', cache: 'no-store',
     })
     if (res.status === 404) return undefined
-    if (!res.ok) throw new Error(`GET terminal result assets failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const value: unknown = await res.json()
     const invalid = (): never => { throw new Error('Terminal result assets are malformed or belong to another source') }
     if (!record(value) || value['scope'] !== scope || value['jobRef'] !== jobRef ||
@@ -2996,15 +3676,16 @@ export class DinksterConnection {
    * server never answers (the fetch is otherwise unbounded).
    */
   async uploadAsset(bytes: Blob | ArrayBuffer | Uint8Array | string, signal?: AbortSignal): Promise<string> {
+    if (this.localUploadSupported) await this.proveLocalUpload()
     const res = await this.fetchFn(`${this.baseUrl}/api/assets`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
+      headers: { 'Content-Type': 'application/octet-stream', ...this.localUploadHeaders() },
       // Uint8Array is accepted by Fetch at runtime but older DOM typings omit
       // it from BodyInit; preserve the caller's exact view rather than copy.
       body: bytes as BodyInit,
       ...(signal !== undefined ? { signal } : {}),
     })
-    if (!res.ok) throw new Error(`POST /api/assets failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = (await res.json()) as { digest?: unknown }
     if (typeof payload.digest !== 'string') throw new Error('POST /api/assets: malformed response')
     return payload.digest
@@ -3031,36 +3712,38 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/assets/catalog?${query}`, {
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
-    if (!res.ok) throw new Error(`${endpoint} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { assets?: unknown; cursor?: unknown } | null
     if (!payload || !Array.isArray(payload.assets) ||
         (payload.cursor !== undefined && (typeof payload.cursor !== 'string' || payload.cursor === ''))) {
       throw new Error(`${endpoint}: malformed response`)
     }
-    const assets = payload.assets.map((raw): LocalAssetCatalogEntry => {
-      const asset = uploadedAssetRef(raw, undefined, endpoint)
-      const row = raw as Record<string, unknown>
-      if (!Array.isArray(row['aliases']) || !row['aliases'].every((alias) => typeof alias === 'string') ||
-          !Array.isArray(row['observations'])) throw new Error(`${endpoint}: malformed response`)
-      const observations = row['observations'].map((value): AssetObservation => {
-        const ref = uploadedAssetRef(value, undefined, endpoint)
-        const observation = value as Record<string, unknown>
-        const origin = observation['origin']
-        if (ref.digest !== asset.digest || typeof observation['id'] !== 'string' ||
-            typeof observation['originalName'] !== 'string' || typeof observation['kind'] !== 'string' ||
-            observation['project'] !== project || typeof observation['created'] !== 'number' ||
-            !Number.isFinite(observation['created']) || observation['created'] < 0 ||
-            typeof origin !== 'object' || origin === null || Array.isArray(origin) ||
-            !Object.values(origin).every((field) => typeof field === 'string')) {
-          throw new Error(`${endpoint}: malformed observation`)
-        }
-        return {
-          id: observation['id'], asset: ref, originalName: observation['originalName'], kind: observation['kind'],
-          origin: { ...origin } as Record<string, string>, project, created: observation['created'],
-        }
-      })
-      return { asset, aliases: [...row['aliases']] as string[], observations }
+    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, [project, ''], endpoint))
+    return { assets, ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}) }
+  }
+
+  /** What one project's runs produced, newest first: the projects page's latest outputs. */
+  async listProjectOutputs(project: string, options: {
+    readonly limit?: number
+    readonly cursor?: string
+    readonly signal?: AbortSignal
+  } = {}): Promise<LocalAssetCatalogPage> {
+    const endpoint = 'GET /api/projects/{id}/outputs'
+    const query = new URLSearchParams()
+    if (options.limit !== undefined) query.set('limit', String(options.limit))
+    if (options.cursor !== undefined) query.set('cursor', options.cursor)
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(project)}/outputs?${query}`, {
+      cache: 'no-store',
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await res.json() as { assets?: unknown; cursor?: unknown } | null
+    // The last page carries a null cursor.
+    if (!payload || !Array.isArray(payload.assets) ||
+        (payload.cursor !== null && (typeof payload.cursor !== 'string' || payload.cursor === ''))) {
+      throw new Error(`${endpoint}: malformed response`)
+    }
+    const assets = payload.assets.map((raw) => decodeAssetCatalogEntry(raw, [project], endpoint))
     return { assets, ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}) }
   }
 
@@ -3077,7 +3760,7 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/assets/availability?${query}`, {
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
-    if (!res.ok) throw new Error(`${endpoint} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { assets?: unknown } | null
     if (!payload || !Array.isArray(payload.assets)) throw new Error(`${endpoint}: malformed response`)
     const assets = new Map<string, AssetAvailability>()
@@ -3093,21 +3776,81 @@ export class DinksterConnection {
     return requested.map((digest) => assets.get(digest)!)
   }
 
+  private async uploadAssetBytes(url: string, file: File, headers: HeadersInit, options: {
+    readonly signal?: AbortSignal
+    readonly onProgress?: (progress: AssetUploadProgress) => void
+  }): Promise<Response> {
+    options.signal?.throwIfAborted()
+    const principal = this.principalRequests.signal
+    if (this.localUploadSupported) await this.proveLocalUpload()
+    principal.throwIfAborted()
+    options.signal?.throwIfAborted()
+    const uploadHeaders = new Headers(headers)
+    for (const [name, value] of Object.entries(this.localUploadHeaders())) uploadHeaders.set(name, value)
+    headers = uploadHeaders
+    if (!options.onProgress || !this.browserUploadProgress || typeof XMLHttpRequest === 'undefined') {
+      return this.fetchFn(url, {
+        method: 'POST', headers, body: file,
+        ...(options.signal !== undefined ? { signal: options.signal } : {}),
+      })
+    }
+    const signal = options.signal ? AbortSignal.any([principal, options.signal]) : principal
+    return new Promise<Response>((resolve, reject) => {
+      const request = new XMLHttpRequest()
+      const abort = () => request.abort()
+      const cleanup = () => {
+        signal.removeEventListener('abort', abort)
+        request.onload = request.onerror = request.onabort = null
+        request.upload.onprogress = null
+      }
+      const fail = (error: unknown) => { cleanup(); reject(error) }
+      request.onload = () => {
+        try {
+          signal.throwIfAborted()
+          const response = new Response(request.responseText || null, {
+            status: request.status,
+            headers: { 'Content-Type': request.getResponseHeader('Content-Type') ?? 'application/json' },
+          })
+          cleanup()
+          resolve(response)
+        } catch (error) { fail(error) }
+      }
+      request.onerror = () => fail(new Error('File upload failed'))
+      request.onabort = () => fail(signal.reason ?? new DOMException('File upload cancelled', 'AbortError'))
+      request.upload.onprogress = (event) => {
+        if (signal.aborted) return
+        try { options.onProgress?.({ sent: event.loaded, total: event.lengthComputable ? event.total : null }) }
+        catch (error) { fail(error); request.abort() }
+      }
+      try {
+        request.open('POST', url)
+        new Headers(headers).forEach((value, name) => request.setRequestHeader(name, value))
+        signal.addEventListener('abort', abort, { once: true })
+        signal.throwIfAborted()
+        request.send(file)
+      } catch (error) { fail(error) }
+    })
+  }
+
   /** Import a named file into the current project's writable folder, not the workflow vault. */
   async uploadNamedAsset(
     file: File,
-    options: AssetUploadDestination & { readonly scope: string; readonly name: string; readonly signal?: AbortSignal },
+    options: AssetUploadDestination & {
+      readonly scope: string
+      readonly name: string
+      readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
+    },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, name: options.name,
       ...(this.project !== undefined ? { project: this.project } : {}),
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets?${query}`, {
-      method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
-    if (!res.ok) throw new Error(`POST /api/assets failed: ${res.status}`)
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets?${query}`, file,
+      { 'Content-Type': file.type || 'application/octet-stream' }, options)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
     if ((payload as Record<string, unknown>)['digest'] !== asset.digest) throw new Error('POST /api/assets: malformed response')
@@ -3128,7 +3871,7 @@ export class DinksterConnection {
       body: bytes as BodyInit,
       ...(options.signal !== undefined ? { signal: options.signal } : {}),
     })
-    if (!res.ok) throw new Error(`POST /api/assets/image-document failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const adopted = adoptedImageDocument(await res.json())
     if (adopted === undefined ||
       (options.expectedDigest !== undefined && adopted.digest !== options.expectedDigest)) {
@@ -3147,7 +3890,7 @@ export class DinksterConnection {
       signal !== undefined ? { signal } : undefined,
     )
     if (res.status === 404 || res.status === 410) return undefined
-    if (!res.ok) throw new Error(`GET /api/assets/${digest}/dependencies failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       throw new Error('GET ImageDocument dependencies: malformed response')
@@ -3182,7 +3925,7 @@ export class DinksterConnection {
         ...(options.signal !== undefined ? { signal: options.signal } : {}),
       },
     )
-    if (!res.ok) throw new Error(`POST /api/assets/${digest}/render failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const rendered = renderedImageDocument(await res.json())
     if (rendered === undefined || rendered.provenance.documentDigest !== digest ||
       rendered.provenance.selector !== (options.selector ?? 'composite')) {
@@ -3196,10 +3939,13 @@ export class DinksterConnection {
     file: File,
     options: AssetUploadDestination & {
       readonly scope: string
-      readonly kind: 'media/image' | 'media/audio' | 'media/video'
+      readonly kind: 'media/image' | 'media/audio' | 'media/video' | 'media/model3d'
+      readonly mediaType?: string
       readonly name: string
       readonly expectedDigest?: string
       readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
     },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, kind: options.kind, name: options.name,
@@ -3207,31 +3953,28 @@ export class DinksterConnection {
       ...(options.mount !== undefined ? { mount: options.mount } : {}),
       ...(options.folder !== undefined ? { folder: options.folder } : {}),
     })
-    const headers = new Headers({ 'Content-Type': file.type })
+    const headers = new Headers({ 'Content-Type': options.mediaType ?? file.type })
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/media?${query}`, {
-      method: 'POST',
-      headers,
-      body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
-    if (!res.ok) throw new Error(`POST /api/assets/media failed: ${res.status}`)
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
+    if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
   }
 
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
   async uploadLatentAsset(
     file: File,
-    options: { readonly scope: string; readonly name: string; readonly signal?: AbortSignal },
+    options: {
+      readonly scope: string
+      readonly name: string
+      readonly signal?: AbortSignal
+      /** Available on the default browser transport; absent events mean indeterminate progress. */
+      readonly onProgress?: (progress: AssetUploadProgress) => void
+    },
   ): Promise<MediaAssetRef> {
     const query = new URLSearchParams({ scope: options.scope, name: options.name })
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/latent?${query}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-comfy-latent' },
-      body: file,
-      ...(options.signal !== undefined ? { signal: options.signal } : {}),
-    })
-    if (!res.ok) throw new Error(`POST /api/assets/latent failed: ${res.status}`)
+    const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/latent?${query}`, file,
+      { 'Content-Type': 'application/x-comfy-latent' }, options)
+    if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
   }
 
@@ -3253,7 +3996,7 @@ export class DinksterConnection {
       })
       let res = await request(hinted)
       if (hinted && res.status === 400) res = await request(false)
-      if (!res.ok) throw new Error(`POST /api/assets/guess failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res)
       matches.push(...parseAssetGuessMatches(await res.json()))
     }
     return matches
@@ -3284,7 +4027,7 @@ export class DinksterConnection {
       const response = await this.registryFetchFn(url, {
         signal, credentials: 'omit', ...(cached?.etag ? { headers: { 'If-None-Match': cached.etag } } : {}),
       })
-      if (response.status !== 304 && !response.ok) throw new Error(`Registry replacements request failed: ${response.status}`)
+      if (response.status !== 304 && !response.ok) throw await requestFailure(response)
       const raw: unknown = response.status === 304 && cached ? cached.body : await response.json()
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Malformed ComfyUI translation index')
       const index = raw as Record<string, unknown>
@@ -3297,7 +4040,7 @@ export class DinksterConnection {
         if (!pending) {
           pending = (async () => {
             const result = await this.registryFetchFn(path, { signal, credentials: 'omit' })
-            if (!result.ok) throw new Error(`Registry pack schemas request failed: ${result.status}`)
+            if (!result.ok) throw await requestFailure(result)
             const envelope = await result.json() as Record<string, unknown>
             if (envelope['packName'] !== pack || envelope['version'] !== version || !Array.isArray(envelope['schemas'])) throw new Error('Invalid registry schema envelope')
             return envelope['schemas'].map((entry: Record<string, unknown>) => {
@@ -3321,7 +4064,8 @@ export class DinksterConnection {
         return Promise.all(row['candidates'].map(async (candidate: Record<string, unknown>): Promise<ComfyTranslation> => {
           if (typeof candidate['pack'] !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(candidate['pack']) ||
             typeof candidate['version'] !== 'string' || !/^[0-9][a-zA-Z0-9.!+_-]*$/.test(candidate['version']) ||
-            typeof candidate['target'] !== 'string' || !isReplacementRule(candidate['rule'])) throw new Error('Malformed ComfyUI translation candidate')
+            typeof candidate['target'] !== 'string' ||
+            (!isReplacementRule(candidate['rule']) && !isImportRule(candidate['rule']))) throw new Error('Malformed ComfyUI translation candidate')
           const schemas = await interfaces(candidate['pack'], candidate['version'])
           const schema = schemas.find((schema) => schema.type === candidate['target'])
           if (!schema) throw new Error(`Missing ComfyUI import interface: ${candidate['target']}`)
@@ -3372,11 +4116,11 @@ export class DinksterConnection {
         }
         if (snapshot['state'] === 'failed') {
           const error = snapshot['error']
-          throw new Error(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
+          throw new PackPreparationError(error === 'preparation-stalled' ? 'Pack preparation reported no progress for 120 seconds. No installation was confirmed.'
             : error === 'preparation-expired' ? 'Pack preparation exceeded 30 minutes. No installation was confirmed.'
               : 'Pack preparation failed. No installation was confirmed. Request a new review after checking the host diagnostics.')
         }
-        if (snapshot['state'] === 'cancelled') throw new Error('Pack preparation was cancelled. No installation was confirmed.')
+        if (snapshot['state'] === 'cancelled') throw new PackPreparationError('Pack preparation was cancelled. No installation was confirmed.')
         if (snapshot['state'] !== 'preparing') throw new Error('Malformed pack preparation state')
         await new Promise<void>((resolve, reject) => {
           const abort = () => { clearTimeout(timer); reject(signal!.reason) }
@@ -3441,47 +4185,11 @@ export class DinksterConnection {
     } }
   }
 
-  /** Read host requirements without granting download or installation consent. */
-  async planWorkflowRequirements(document: WorkflowDocument): Promise<WorkflowRequirementPlan> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/workflows/plan`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ workflows: [document], ...(this.project === undefined ? {} : { project: this.project }) }),
-    })
-    if (!res.ok) throw new Error(`POST /api/workflows/plan failed: ${res.status}`)
-    const raw: unknown = await res.json()
-    const invalid = () => new Error('invalid workflow requirement plan')
-    if (typeof raw !== 'object' || raw === null) throw invalid()
-    const body = raw as Record<string, unknown>
-    if (!Array.isArray(body['packs']) || !Array.isArray(body['assets']) ||
-      !Array.isArray(body['errors']) || !body['errors'].every((error) => typeof error === 'string')) throw invalid()
-    const packs = body['packs'].map((raw: unknown) => {
-      if (typeof raw !== 'object' || raw === null) throw invalid()
-      const pack = raw as Record<string, unknown>
-      if (typeof pack['pack'] !== 'string' || pack['pack'] === '' ||
-        (pack['version'] !== null && (typeof pack['version'] !== 'string' || pack['version'] === ''))) throw invalid()
-      return { pack: pack['pack'], version: pack['version'] }
-    })
-    const assets = body['assets'].map((raw: unknown) => {
-      if (typeof raw !== 'object' || raw === null) throw invalid()
-      const asset = raw as Record<string, unknown>
-      if (typeof asset['digest'] !== 'string' || !/^blake3:[0-9a-f]{64}$/.test(asset['digest']) ||
-        typeof asset['name'] !== 'string' || !Array.isArray(asset['sources']) ||
-        !asset['sources'].every((source) => typeof source === 'string') ||
-        (asset['packagedFrom'] !== undefined && (!Array.isArray(asset['packagedFrom']) ||
-          !asset['packagedFrom'].every((pack) => typeof pack === 'string')))) throw invalid()
-      return {
-        digest: asset['digest'], name: asset['name'], sources: asset['sources'] as string[],
-        ...(Array.isArray(asset['packagedFrom']) ? { packagedFrom: asset['packagedFrom'] as string[] } : {}),
-      }
-    })
-    return { packs, assets, errors: body['errors'] as string[] }
-  }
-
   /** Fetch asset bytes as text; undefined when not held (or no library). */
   async fetchAssetText(digest: string): Promise<string | undefined> {
     const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`)
     if (res.status === 404 || res.status === 410) return undefined
-    if (!res.ok) throw new Error(`GET /api/assets/${digest} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     return res.text()
   }
 
@@ -3491,12 +4199,20 @@ export class DinksterConnection {
     return this.fetchFn(`${this.baseUrl}/api/output-profiles/${encodeURIComponent(kind)}?${query}`, { signal })
   }
 
-  /** Fetch opaque asset bytes without corrupting images through text decoding. */
-  async fetchAssetBytes(digest: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, signal ? { signal } : undefined)
+  /** Keep encoded previews in browser-owned storage rather than a whole-file JS buffer. */
+  async fetchAssetBlob(digest: string, signal?: AbortSignal): Promise<Blob | undefined> {
+    // Large binary previews must not depend on the browser's HTTP cache capacity.
+    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`, {
+      cache: 'no-store', ...(signal ? { signal } : {}),
+    })
     if (res.status === 404 || res.status === 410) return undefined
-    if (!res.ok) throw new Error(`GET /api/assets/${digest} failed: ${res.status}`)
-    return res.arrayBuffer()
+    if (!res.ok) throw await requestFailure(res)
+    return res.blob()
+  }
+
+  /** Fetch opaque asset bytes for consumers that parse the contents. */
+  async fetchAssetBytes(digest: string, signal?: AbortSignal): Promise<ArrayBuffer | undefined> {
+    return (await this.fetchAssetBlob(digest, signal))?.arrayBuffer()
   }
 
   /** Read a host-granted revision without caching or claiming content identity. */
@@ -3505,7 +4221,7 @@ export class DinksterConnection {
       cache: 'no-store', ...(signal ? { signal } : {}),
     })
     if (res.status === 404) return undefined
-    if (!res.ok) throw new Error(`GET /api/assets/local failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     return res.arrayBuffer()
   }
 
@@ -3513,10 +4229,28 @@ export class DinksterConnection {
     return `${this.baseUrl}/api/assets/${encodeURIComponent(digest)}`
   }
 
-  async planModelDownload(requirement: ModelRequirement, signal?: AbortSignal, source?: string): Promise<ModelDownloadPlan> {
+  /** Observe local model names without looking up sources or creating download plans. */
+  async checkModelPresence(models: readonly ModelRequirement[], signal?: AbortSignal): Promise<readonly ModelPresence[]> {
+    const rows: ModelPresence[] = []
+    for (let offset = 0; offset < models.length; offset += 256) {
+      const batch = models.slice(offset, offset + 256)
+      const response = await this.fetchFn(`${this.baseUrl}/api/models/presence`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store',
+        body: JSON.stringify({ models: batch, project: this.project ?? 'default', scope: 'local' }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      if (!response.ok) throw await requestFailure(response)
+      rows.push(...decodeModelPresence(await response.json(), batch))
+    }
+    return rows
+  }
+
+  async planModelDownload(requirement: ModelDownloadRequirement, signal?: AbortSignal, source?: string, location?: string): Promise<ModelDownloadPlan> {
     return decodeModelDownloadPlan(await this.modelDownloadRequest('plan', 'POST', {
       name: requirement.name, kind: requirement.kind, project: this.project ?? 'default', scope: 'local',
+      ...(requirement.asset === undefined ? {} : { asset: requirement.asset }),
       ...(source === undefined ? {} : { source }),
+      ...(location === undefined ? {} : { location }),
     }, signal))
   }
 
@@ -3545,11 +4279,13 @@ export class DinksterConnection {
       })
       if (res.status === 404 && method === 'GET' && path) return undefined
       if (!res.ok) {
-        const raw: unknown = await res.json().catch(() => undefined)
+        const raw: unknown = await res.clone().json().catch(() => undefined)
         if (path === 'plan' && res.status === 409 && record(raw) &&
           (raw['error'] === 'credential-required' || raw['error'] === 'provider-grant-required' || raw['error'] === 'civitai-access-required' || raw['error'] === 'model-hidden'))
-          return { status: raw['error'] }
-        throw new Error(`Model download ${method} failed: ${res.status}`)
+          return { ...raw, status: raw['error'], ...(typeof body?.['source'] === 'string' ? { source: body['source'] } : {}) }
+        if (path === 'start' && res.status === 409 && record(raw) && raw['error'] === 'model-download-busy')
+          throw new ModelDownloadBusyError()
+        throw await requestFailure(res)
       }
       return res.json() as Promise<unknown>
     }, 'Model download request timed out. Reconnect to inspect the existing job before retrying.', signal)
@@ -3586,18 +4322,71 @@ export class DinksterConnection {
         ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
       })
       // Never reflect provider replies or credential-bearing bodies into errors.
-      if (!res.ok) throw new Error(`Hugging Face request failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res, false)
       return res.json() as Promise<unknown>
     }, 'Hugging Face request timed out. Check sign-in status before retrying.', signal)
+  }
+
+  async fetchModelLicenseSettings(): Promise<ModelLicenseSettings> {
+    return decodeModelLicenseSettings(await this.modelLicenseRequest('', 'GET'))
+  }
+
+  async updateModelLicenseSettings(settings: ModelLicenseSettings): Promise<ModelLicenseSettings> {
+    return decodeModelLicenseSettings(await this.modelLicenseRequest('', 'PUT', {
+      rules: settings.rules, revision: settings.revision,
+    }))
+  }
+
+  async acknowledgeModelLicenses(tokens: readonly string[]): Promise<void> {
+    await this.modelLicenseRequest('/acknowledge', 'POST', { tokens })
+  }
+
+  async reviewModelLicenses(models: readonly ModelRequirement[]): Promise<readonly ModelLicenseDecision[]> {
+    const raw = await this.modelLicenseRequest('/review', 'POST', { models, project: this.project ?? 'default', scope: 'local' })
+    if (!record(raw) || !Array.isArray(raw['models'])) throw new Error('Malformed model license review')
+    return raw['models'].map(decodeModelLicenseDecision)
+  }
+
+  private async modelLicenseRequest(path: string, method: string, body?: Record<string, unknown>): Promise<unknown> {
+    return requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/licenses${path}?scope=local`, {
+        method, signal, cache: 'no-store',
+        ...(body === undefined ? {} : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      })
+      if (!res.ok) throw await requestFailure(res, 'error')
+      return res.json() as Promise<unknown>
+    })
   }
 
   async fetchModelSettings(): Promise<ModelSettingsState> {
     return requestWithDeadline(async (signal) => {
       const query = new URLSearchParams({ project: this.project ?? 'default' })
       const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, { signal, cache: 'no-store' })
-      if (!res.ok) throw new Error(`GET model settings failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res)
       return decodeModelSettingsState(await res.json())
     })
+  }
+
+  async fetchModelLocationChildren(location: string, revision: string, signal?: AbortSignal): Promise<ModelLocationChildren> {
+    return requestWithDeadline(async (deadline) => {
+      const query = new URLSearchParams({ project: this.project ?? 'default', revision })
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/locations/${encodeURIComponent(location)}/children?${query}`, {
+        signal: deadline, cache: 'no-store', redirect: 'error',
+      })
+      if (!res.ok) throw await requestFailure(res)
+      return decodeModelLocationChildren(await res.json(), location, revision)
+    }, 'Model folder discovery timed out. Refresh before trying again.', signal)
+  }
+
+  async inspectModelFolder(path: string, signal?: AbortSignal): Promise<ModelFolderInspection> {
+    return requestWithDeadline(async (deadline) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/inspect`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ path }),
+        signal: deadline, cache: 'no-store', redirect: 'error',
+      })
+      if (!res.ok) throw await requestFailure(res)
+      return decodeModelFolderInspection(await res.json())
+    }, 'Reading the folder timed out.', signal)
   }
 
   async updateModelSettings(settings: ModelSettings, revision: string): Promise<ModelSettingsState> {
@@ -3605,8 +4394,9 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings, revision }),
     })
-    if (res.status === 409) throw new Error('Model folders changed in another project. Refresh before saving.')
-    if (!res.ok) throw new Error(`PUT model settings failed: ${res.status}`)
+    if (res.status === 409) throw new RequestFailure('PUT', '/api/models/settings', 409)
+    if (!res.ok) throw await requestFailure(res, 'error')
+    this.invalidateMountSettings()
     return decodeModelSettingsState(await res.json())
   }
 
@@ -3614,7 +4404,8 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/models/locations/${encodeURIComponent(location)}/projects/${encodeURIComponent(this.project ?? 'default')}`, {
       method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled }),
     })
-    if (!res.ok) throw new Error(`PUT model project folder failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
     return decodeModelSettingsState(await res.json())
   }
 
@@ -3631,42 +4422,74 @@ export class DinksterConnection {
       const res = await this.fetchFn(`${this.baseUrl}/api/models/hidden/${encodeURIComponent(this.project ?? 'default')}`, {
         method, signal, cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       })
-      if (!res.ok) throw new Error(`Model visibility request failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res)
+      this.invalidateMountSettings()
       return decodeModelSettingsState(await res.json())
     })
   }
 
-  async fetchMountSettings(): Promise<MountSettings> {
+  private mountSettingsCacheKey(): string {
+    return `${this.project ?? 'default'}\0${this.principalGeneration.get()}`
+  }
+
+  async fetchMountSettings(options: { readonly fresh?: boolean } = {}): Promise<MountSettings> {
+    const principal = this.principalRequests.signal
+    const cacheKey = this.mountSettingsCacheKey()
+    if (!options.fresh) {
+      const cached = this.mountSettingsCache
+      if (cached !== undefined && cached.key === cacheKey && Date.now() - cached.fetchedAt < 5_000) {
+        principal.throwIfAborted()
+        return cached.value
+      }
+      const inFlight = this.mountSettingsInFlight
+      if (inFlight !== undefined && inFlight.key === cacheKey) {
+        return inFlight.promise
+      }
+    }
     const generation = ++this.mountRequestGeneration
-    const promise = requestWithDeadline((signal) => this.readMountSettings(signal))
-    this.newestMountFetch = { generation, promise }
+    const rawPromise = requestWithDeadline((signal) => this.readMountSettings(signal))
+    this.newestMountFetch = { generation, promise: rawPromise }
     // Every consumer must see the newest snapshot, including callers whose
     // earlier response arrives after another consumer has refreshed mounts.
-    let current = { generation, promise }
-    for (;;) {
-      const newest = (): { generation: number; promise: Promise<MountSettings> } =>
-        this.newestMountFetch ?? current
-      try {
-        const settings = await current.promise
-        if (newest().generation === current.generation) {
-          this.mountErrors.set(undefined)
-          return settings
+    const resolvedPromise = (async (): Promise<MountSettings> => {
+      let current = { generation, promise: rawPromise }
+      for (;;) {
+        const newest = (): { generation: number; promise: Promise<MountSettings> } =>
+          this.newestMountFetch ?? current
+        try {
+          const settings = await current.promise
+          principal.throwIfAborted()
+          if (newest().generation === current.generation) {
+            this.mountErrors.set(undefined)
+            const hasActiveScans = settings.mounts.some((mount) => mount.state === 'pending' || mount.state === 'scanning')
+            if (!hasActiveScans && this.mountSettingsCacheKey() === cacheKey) {
+              this.mountSettingsCache = { key: cacheKey, fetchedAt: Date.now(), value: settings }
+            }
+            return settings
+          }
+        } catch (error) {
+          principal.throwIfAborted()
+          if (newest().generation === current.generation) {
+            this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+            throw error
+          }
+        } finally {
+          if (this.mountSettingsInFlight?.generation === generation) {
+            this.mountSettingsInFlight = undefined
+          }
         }
-      } catch (error) {
-        if (newest().generation === current.generation) {
-          this.mountErrors.set(error instanceof Error ? error.message : String(error))
-          throw error
-        }
+        current = newest()
       }
-      current = newest()
-    }
+    })()
+    this.mountSettingsInFlight = { key: cacheKey, generation, promise: resolvedPromise }
+    return resolvedPromise
   }
 
   private async readMountSettings(signal: AbortSignal): Promise<MountSettings> {
     const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts${query}`, { signal })
-    if (!res.ok) throw new Error(`GET /api/mounts failed: ${res.status}`)
-    const payload = await res.json() as { mounts?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await res.json() as { mounts?: unknown; importMount?: unknown; revision?: unknown; outputMount?: unknown; activeOutputMount?: unknown; mountChangesAllowed?: unknown; restartRequired?: unknown; pendingRemovals?: unknown }
     // Compatibility: a response without the field (older backend) decodes
     // as false - read-only; a present non-boolean is a protocol error.
     if (payload.mountChangesAllowed !== undefined && typeof payload.mountChangesAllowed !== 'boolean') {
@@ -3677,11 +4500,13 @@ export class DinksterConnection {
     const mounts = rows.filter((value): value is MountDescriptor => {
       if (typeof value !== 'object' || value === null) return false
       const row = value as Record<string, unknown>
+      const validSize = validFolderSize(row['folderSize'])
       const scanProgress = row['scanProgress']
       const progress = typeof scanProgress === 'object' && scanProgress !== null
         ? scanProgress as Record<string, unknown>
         : undefined
       const validProgress = scanProgress === undefined || (progress !== undefined &&
+        (progress['waitingForRun'] === undefined || typeof progress['waitingForRun'] === 'boolean') &&
         ['filesDone', 'filesTotal', 'bytesDone', 'bytesTotal'].every((field) => {
           const number = progress[field]
           return typeof number === 'number' && Number.isSafeInteger(number) && number >= 0
@@ -3690,17 +4515,24 @@ export class DinksterConnection {
         (progress['bytesDone'] as number) <= (progress['bytesTotal'] as number))
       return typeof row['id'] === 'string' && (row['mode'] === 'read' || row['mode'] === 'readwrite') &&
         typeof row['state'] === 'string' && (row['path'] === undefined || typeof row['path'] === 'string') &&
+        (row['error'] === undefined || typeof row['error'] === 'string') &&
+        (row['saveError'] === undefined || typeof row['saveError'] === 'string') &&
         (row['kind'] === undefined || typeof row['kind'] === 'string') &&
         (row['source'] === undefined || typeof row['source'] === 'string') &&
-        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) && validProgress
+        (row['entryCount'] === undefined || (typeof row['entryCount'] === 'number' && Number.isSafeInteger(row['entryCount']) && row['entryCount'] >= 0)) &&
+        (row['kinds'] === undefined || (Array.isArray(row['kinds']) && row['kinds'].every((kind) => typeof kind === 'string'))) && validSize && validProgress
     })
+    if (payload.importMount !== undefined && (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts: malformed import mount')
+    if (payload.revision !== undefined && typeof payload.revision !== 'string') throw new Error('GET /api/mounts: malformed revision')
     if (payload.outputMount != null && typeof payload.outputMount !== 'string') throw new Error('GET /api/mounts: malformed output mount')
     if (payload.activeOutputMount != null && typeof payload.activeOutputMount !== 'string') throw new Error('GET /api/mounts: malformed active output mount')
     if (payload.restartRequired !== undefined && typeof payload.restartRequired !== 'boolean') throw new Error('GET /api/mounts: malformed restartRequired')
     if (payload.pendingRemovals !== undefined && (!Array.isArray(payload.pendingRemovals) || !payload.pendingRemovals.every((id) => typeof id === 'string'))) throw new Error('GET /api/mounts: malformed pendingRemovals')
     return {
       mounts,
+      ...(typeof payload.revision === 'string' ? { revision: payload.revision } : {}),
       mountChangesAllowed: payload.mountChangesAllowed === undefined ? false : payload.mountChangesAllowed,
+      ...(typeof payload.importMount === 'string' ? { importMount: payload.importMount } : {}),
       ...(typeof payload.outputMount === 'string' ? { outputMount: payload.outputMount } : {}),
       ...(typeof payload.activeOutputMount === 'string' ? { activeOutputMount: payload.activeOutputMount } : {}),
       ...(typeof payload.restartRequired === 'boolean' ? { restartRequired: payload.restartRequired } : {}),
@@ -3708,23 +4540,121 @@ export class DinksterConnection {
     }
   }
 
+  private decodeAssetLocation(value: unknown, label: string): AssetLocation {
+    if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
+      throw new Error(`${label}: malformed location`)
+    }
+    const row = value as Record<string, unknown>
+    const path = row['path'] as string
+    if (row['storage'] === 'vault') return { storage: 'vault', path }
+    if (row['storage'] === 'mount' && typeof row['mount'] === 'string' && typeof row['virtualPath'] === 'string' &&
+        row['virtualPath'].startsWith(`mounts/${row['mount']}/`)) {
+      return { storage: 'mount', path, mount: row['mount'], virtualPath: row['virtualPath'] }
+    }
+    throw new Error(`${label}: malformed location`)
+  }
+
   async fetchAssetLocations(digest: string, signal?: AbortSignal): Promise<readonly string[]> {
+    return (await this.fetchAssetLocationDetails(digest, signal)).map((location) => location.path)
+  }
+
+  async fetchAssetLocationDetails(digest: string, signal?: AbortSignal): Promise<readonly AssetLocation[]> {
     const query = new URLSearchParams({ digest, scope: 'local', project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations?${query}`, signal === undefined ? undefined : { signal })
-    if (!res.ok) throw new Error(`GET asset locations failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { locations?: unknown }
     if (!Array.isArray(payload.locations)) throw new Error('GET asset locations: malformed response')
-    return payload.locations.map((value: unknown) => {
-      if (typeof value !== 'object' || value === null || typeof (value as Record<string, unknown>)['path'] !== 'string') {
-        throw new Error('GET asset locations: malformed location')
+    return payload.locations.map((value: unknown): AssetLocation => this.decodeAssetLocation(value, 'GET asset locations'))
+  }
+
+  async fetchAssetLocationsBatch(digests: readonly string[], signal?: AbortSignal): Promise<ReadonlyMap<string, readonly AssetLocation[]>> {
+    const unique = [...new Set(digests)]
+    const result = new Map<string, readonly AssetLocation[]>()
+    if (unique.length === 0) return result
+    const project = this.project ?? 'default'
+    for (let offset = 0; offset < unique.length; offset += 500) {
+      const chunk = unique.slice(offset, offset + 500)
+      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ digests: chunk, scope: 'local', project }),
+        ...(signal === undefined ? {} : { signal }),
+      })
+      if (res.status === 404 || res.status === 405) {
+        await Promise.all(chunk.map(async (digest) => {
+          const details = await this.fetchAssetLocationDetails(digest, signal)
+          result.set(digest, details)
+        }))
+        continue
       }
-      return (value as { path: string }).path
+      if (!res.ok) throw await requestFailure(res)
+      const payload = await res.json() as { locationsByDigest?: unknown }
+      if (typeof payload.locationsByDigest !== 'object' || payload.locationsByDigest === null || Array.isArray(payload.locationsByDigest)) {
+        throw new Error('POST asset locations: malformed response')
+      }
+      const map = payload.locationsByDigest as Record<string, unknown>
+      for (const digest of chunk) {
+        const rows = map[digest]
+        if (rows === undefined) {
+          result.set(digest, [])
+          continue
+        }
+        if (!Array.isArray(rows)) throw new Error('POST asset locations: malformed response')
+        result.set(digest, rows.map((value: unknown) => this.decodeAssetLocation(value, 'POST asset locations')))
+      }
+    }
+    return result
+  }
+
+  async folderRemovals(id?: string): Promise<{ readonly folders: readonly FolderRemovalPreview[]; readonly revision: number }> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store' })
+    if (!res.ok) throw await requestFailure(res)
+    const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
+    if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
+    return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
+  }
+
+  async deleteFolder(id: string, revision: number, confirmation?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(confirmation === undefined ? {} : { confirmation }) }),
     })
+    if (!res.ok) throw await requestFailure(res)
+    const raw = await res.json() as FolderDeletion | null
+    if (!raw || typeof raw.removed !== 'boolean' || !Number.isSafeInteger(raw.remainingFiles) || raw.remainingFiles < 0) throw new Error('Malformed folder deletion result')
+    this.invalidateMountSettings()
+    return raw
+  }
+
+  async forgetFolder(id: string, revision: number, location?: string): Promise<FolderDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/removal`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(location === undefined ? {} : { location }) }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
+    return { removed: true, remainingFiles: 0 }
   }
 
   async fetchMountLocations(): Promise<MountLocations> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations`)
-    if (!res.ok) throw new Error(`GET /api/mounts/locations failed: ${res.status}`)
+    const key = this.mountSettingsCacheKey()
+    const previous = this.mountLocationsRead
+    if (previous?.key === key && (previous.settledAt === undefined || Date.now() - previous.settledAt < 5_000)) return previous.promise
+    const read = {
+      key, settledAt: undefined as number | undefined,
+      promise: requestWithDeadline((signal) => this.readMountLocations(signal), undefined, this.principalRequests.signal),
+    }
+    this.mountLocationsRead = read
+    void read.promise.then(() => { read.settledAt = Date.now() }, () => {
+      if (this.mountLocationsRead === read) this.mountLocationsRead = undefined
+    })
+    return read.promise
+  }
+
+  private async readMountLocations(signal: AbortSignal): Promise<MountLocations> {
+    const query = this.project && this.project !== 'default' ? `?${new URLSearchParams({ project: this.project })}` : ''
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/locations${query}`, { signal })
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { mounts?: unknown; activeMounts?: unknown; importMount?: unknown }
     if (!Array.isArray(payload.mounts)) throw new Error('GET /api/mounts/locations: malformed response')
     if (payload.importMount !== undefined && payload.importMount !== null &&
@@ -3733,16 +4663,20 @@ export class DinksterConnection {
       const row = value as Record<string, unknown> | null
       if (row === null || typeof row !== 'object' || typeof row['id'] !== 'string' || typeof row['path'] !== 'string') throw new Error('GET /api/mounts/locations: malformed location')
       if ((row['mode'] !== undefined && row['mode'] !== 'read' && row['mode'] !== 'readwrite') ||
-        ['state', 'source', 'kind'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
+        ['state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
+        !validFolderSize(row['folderSize']) ||
         (row['entryCount'] !== undefined && (typeof row['entryCount'] !== 'number' || !Number.isSafeInteger(row['entryCount']) || row['entryCount'] < 0))) {
         throw new Error('GET /api/mounts/locations: malformed location facts')
       }
       return { id: row['id'], path: row['path'],
         ...(row['mode'] === 'read' || row['mode'] === 'readwrite' ? { mode: row['mode'] } : {}),
         ...(typeof row['state'] === 'string' ? { state: row['state'] } : {}),
+        ...(typeof row['error'] === 'string' ? { error: row['error'] } : {}),
+        ...(typeof row['saveError'] === 'string' ? { saveError: row['saveError'] } : {}),
         ...(typeof row['source'] === 'string' ? { source: row['source'] } : {}),
         ...(typeof row['kind'] === 'string' ? { kind: row['kind'] } : {}),
         ...(typeof row['entryCount'] === 'number' ? { entryCount: row['entryCount'] } : {}),
+        ...(row['folderSize'] !== undefined ? { folderSize: row['folderSize'] as NonNullable<MountDescriptor['folderSize']> } : {}),
       }
     }
     if (payload.activeMounts !== undefined && !Array.isArray(payload.activeMounts)) throw new Error('GET /api/mounts/locations: malformed active mounts')
@@ -3755,17 +4689,20 @@ export class DinksterConnection {
       ...(payload.importMount !== undefined ? { importMount: payload.importMount as string | null } : {}) }
   }
 
-  async updateProjectFolders(mounts: readonly string[], outputMount: string | null): Promise<void> {
+  /** `inputMount` names the folder files added to this project are copied to; omitted keeps it. */
+  async updateProjectFolders(mounts: readonly string[], outputMount: string | null, inputMount?: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/projects/${encodeURIComponent(this.project ?? 'default')}`, {
       method: 'PUT', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ mounts, outputMount }),
+      body: JSON.stringify({ mounts, outputMount, ...(inputMount === undefined ? {} : { inputMount }) }),
     })
-    if (!res.ok) throw new Error(`PUT project folders failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res, 'error')
+    this.invalidateMountSettings()
   }
 
   async retryMount(id: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/retry`, { method: 'POST' })
-    if (!res.ok) throw new Error(`POST mount retry failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
   }
 
   async listMounts(): Promise<readonly MountDescriptor[]> {
@@ -3777,7 +4714,7 @@ export class DinksterConnection {
       throw new Error('Unsupported asset selection kind')
     }
     const res = await this.fetchFn(`${this.baseUrl}/api/assets/selections?${new URLSearchParams({ kind, ...(project === undefined ? {} : { project }) })}`, signal === undefined ? undefined : { signal })
-    if (!res.ok) throw new Error(`GET asset selections failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) throw new Error('Malformed asset selections')
     const body = payload as Record<string, unknown>
@@ -3805,7 +4742,8 @@ export class DinksterConnection {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ id }),
       })
-      if (!res.ok) throw new Error(`PUT /api/mounts/output failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res, 'error')
+      this.invalidateMountSettings()
     }
     // Folder ordering can already have pinned the default project's output.
     // Keep that override in sync with the persisted library default.
@@ -3818,39 +4756,67 @@ export class DinksterConnection {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ id, path, mode, ...(this.project !== undefined ? { project: this.project } : {}), ...options }),
     })
-    if (!res.ok) throw new Error(`POST /api/mounts failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const value = await res.json() as Record<string, unknown>
     if (typeof value['id'] !== 'string' || (value['mode'] !== 'read' && value['mode'] !== 'readwrite') ||
       typeof value['state'] !== 'string') throw new Error('POST /api/mounts: malformed response')
+    this.invalidateMountSettings()
     return value as unknown as MountDescriptor
+  }
+
+  async updateMountAccess(id: string, mode: 'read' | 'readwrite', revision: string): Promise<void> {
+    const query = new URLSearchParams({ project: this.project ?? 'default' })
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}/access?${query}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ mode, revision }),
+    })
+    if (!res.ok) throw await requestFailure(res, 'error')
+    this.invalidateMountSettings()
   }
 
   async removeMount(id: string): Promise<void> {
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(id)}`, { method: 'DELETE' })
-    if (!res.ok) throw new Error(`DELETE /api/mounts/${id} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
+    this.invalidateMountSettings()
   }
 
-  async listMountEntries(mountId: string, req: { readonly q?: string; readonly path?: string; readonly recursive?: boolean; readonly cursor?: string; readonly limit?: number; readonly kind?: string; readonly signal?: AbortSignal } = {}): Promise<MountEntryPage> {
+  /**
+   * `kind` is exact, or `namespace/*` for every kind under it. `folders` asks
+   * a first page for folder rows even when it is recursive: a single mount's
+   * immediate folders, or with `q` the folders whose own name matches.
+   */
+  async listMountEntries(mountId: string | undefined, req: { readonly mountIds?: readonly string[]; readonly q?: string; readonly path?: string; readonly recursive?: boolean; readonly sort?: 'path' | 'name' | 'newest'; readonly cursor?: string; readonly limit?: number; readonly kind?: string; readonly folders?: boolean; readonly signal?: AbortSignal } = {}): Promise<MountEntryPage> {
+    if (req.mountIds?.length === 0) return { entries: [], total: 0 }
     const params = new URLSearchParams({ project: this.project ?? 'default' })
+    for (const id of req.mountIds ?? []) params.append('mount', id)
     if (req.q) params.set('q', req.q)
     if (req.path !== undefined) params.set('path', req.path)
     if (req.recursive !== undefined) params.set('recursive', req.recursive ? 'true' : 'false')
+    if (req.sort !== undefined) params.set('sort', req.sort)
     if (req.cursor) params.set('cursor', req.cursor)
     if (req.limit !== undefined) params.set('limit', String(req.limit))
     if (req.kind) params.set('kind', req.kind)
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(mountId)}/entries?${params}`, req.signal !== undefined ? { signal: req.signal } : undefined)
-    if (!res.ok) throw new Error(`GET mount entries failed: ${res.status}`)
-    const payload = await res.json() as { entries?: unknown; folders?: unknown; cursor?: unknown; total?: unknown }
+    if (req.folders === true) params.set('folders', 'true')
+    const route = mountId === undefined ? '/api/mounts/entries' : `/api/mounts/${encodeURIComponent(mountId)}/entries`
+    const res = await this.fetchFn(`${this.baseUrl}${route}?${params}`, req.signal !== undefined ? { signal: req.signal } : undefined)
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await res.json() as { entries?: unknown; folders?: unknown; folderCounts?: unknown; cursor?: unknown; total?: unknown }
     const entries = Array.isArray(payload.entries) ? payload.entries.filter((value): value is MountEntry => {
       if (typeof value !== 'object' || value === null) return false
       const row = value as Record<string, unknown>
       return typeof row['virtualPath'] === 'string' && typeof row['name'] === 'string' && typeof row['digest'] === 'string' &&
-        typeof row['size'] === 'number' && typeof row['mediaType'] === 'string' && (row['kind'] === undefined || typeof row['kind'] === 'string')
+        typeof row['size'] === 'number' && typeof row['mediaType'] === 'string' && (row['kind'] === undefined || typeof row['kind'] === 'string') &&
+        (row['modifiedAt'] === undefined || (typeof row['modifiedAt'] === 'number' && Number.isFinite(row['modifiedAt'])))
     }) : []
     const folders = Array.isArray(payload.folders) ? payload.folders.filter((value): value is string => typeof value === 'string') : undefined
+    const folderCounts = typeof payload.folderCounts === 'object' && payload.folderCounts !== null && !Array.isArray(payload.folderCounts)
+      ? Object.fromEntries(Object.entries(payload.folderCounts).filter((pair): pair is [string, number] => Number.isSafeInteger(pair[1]) && pair[1] >= 0))
+      : undefined
     return {
       entries,
       ...(folders !== undefined ? { folders } : {}),
+      ...(folderCounts !== undefined ? { folderCounts } : {}),
       ...(typeof payload.cursor === 'string' ? { cursor: payload.cursor } : {}),
       ...(typeof payload.total === 'number' ? { total: payload.total } : {}),
     }
@@ -3859,7 +4825,7 @@ export class DinksterConnection {
   async listMountFolder(mountId: string, path = ''): Promise<readonly MountFolderEntry[]> {
     const params = new URLSearchParams({ path, project: this.project ?? 'default' })
     const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${encodeURIComponent(mountId)}/list?${params}`)
-    if (!res.ok) throw new Error(`GET mount folder failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { entries?: unknown }
     return Array.isArray(payload.entries) ? payload.entries.flatMap((value): MountFolderEntry[] => {
       if (typeof value !== 'object' || value === null) return []
@@ -3871,10 +4837,13 @@ export class DinksterConnection {
     }) : []
   }
 
-  async fetchAssetMetadata(digest: string): Promise<unknown | undefined> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/metadata`)
+  async fetchAssetMetadata(digest: string, options?: { readonly scope: string; readonly signal?: AbortSignal }): Promise<unknown | undefined> {
+    options?.signal?.throwIfAborted()
+    const query = options === undefined ? '' : `?${new URLSearchParams({ scope: options.scope })}`
+    const res = await this.fetchFn(`${this.baseUrl}/api/assets/${encodeURIComponent(digest)}/metadata${query}`,
+      options === undefined ? undefined : { cache: 'no-store', ...(options.signal === undefined ? {} : { signal: options.signal }) })
     if (res.status === 404 || res.status === 415 || res.status === 501) return undefined
-    if (!res.ok) throw new Error(`GET asset metadata failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     return res.json()
   }
 
@@ -3888,16 +4857,21 @@ export class DinksterConnection {
     readonly scope: string
     readonly query?: string
     readonly label?: string
+    readonly mediaType?: string
+    /** Only this project's records, such as the projects page's workflow list for a project that is not open. */
+    readonly project?: string
     readonly limit?: number
     readonly cursor?: string
   }): Promise<LibraryPage> {
     const params = new URLSearchParams({ scope: req.scope })
     if (req.query !== undefined && req.query !== '') params.set('q', req.query)
     if (req.label !== undefined) params.set('label', req.label)
+    if (req.mediaType !== undefined) params.set('mediaType', req.mediaType)
+    if (req.project !== undefined) params.set('project', req.project)
     if (req.limit !== undefined) params.set('limit', String(req.limit))
     if (req.cursor !== undefined) params.set('cursor', req.cursor)
     const res = await this.fetchFn(`${this.baseUrl}/api/library?${params.toString()}`)
-    if (!res.ok) throw new Error(`GET /api/library failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = (await res.json()) as { records?: unknown; cursor?: unknown }
     const records = Array.isArray(payload.records) ? payload.records.filter(isLibraryRecord) : []
     return {
@@ -3922,7 +4896,7 @@ export class DinksterConnection {
     if (req.cursor !== undefined) params.set('cursor', req.cursor)
     const suffix = params.size > 0 ? `?${params.toString()}` : ''
     const res = await this.fetchFn(`${this.baseUrl}/api/templates${suffix}`)
-    if (!res.ok) throw new Error(`GET /api/templates failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { templates?: unknown; cursor?: unknown }
     return {
       templates: Array.isArray(payload.templates)
@@ -3933,10 +4907,14 @@ export class DinksterConnection {
   }
 
   /** Fetch and validate one immutable blueprint through the owning backend transport. */
-  async fetchBlueprintBody(packId: string, blueprintId: string): Promise<WorkflowDocument | undefined> {
+  async fetchBlueprintBody(packId: string, blueprintId: string, expectedDigest?: string): Promise<WorkflowDocument | undefined> {
     const res = await this.fetchFn(`${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/blueprints/${encodeURIComponent(blueprintId)}`)
     if (!res.ok) return undefined
-    try { return loadDocument(JSON.parse(await res.text()) as unknown).document }
+    try {
+      const text = await res.text()
+      if (expectedDigest !== undefined && `sha256:${sha256Hex(new TextEncoder().encode(text))}` !== expectedDigest) return undefined
+      return loadDocument(JSON.parse(text) as unknown).document
+    }
     catch { return undefined }
   }
 
@@ -3954,7 +4932,7 @@ export class DinksterConnection {
 
   private async fetchPackMedia(path: string, signal: AbortSignal): Promise<Blob> {
     const res = await this.fetchFn(`${this.baseUrl}${path}`, { signal })
-    if (!res.ok) throw new Error(`GET pack media failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     return res.blob()
   }
 
@@ -3962,7 +4940,7 @@ export class DinksterConnection {
   async fetchTemplateBody(packId: string, templateId: string): Promise<WorkflowDocument | undefined> {
     const res = await this.fetchFn(`${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/templates/${encodeURIComponent(templateId)}`)
     if (res.status === 404 || res.status === 410) return undefined
-    if (!res.ok) throw new Error(`GET template failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     let loaded
     try {
       loaded = loadDocument(await res.json() as unknown)
@@ -3996,7 +4974,7 @@ export class DinksterConnection {
     if (req.cursor !== undefined) params.set('cursor', req.cursor)
     const suffix = params.size > 0 ? `?${params.toString()}` : ''
     const res = await this.fetchFn(`${this.baseUrl}/api/docs${suffix}`)
-    if (!res.ok) throw new Error(`GET /api/docs failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { docs?: unknown; cursor?: unknown }
     return {
       docs: Array.isArray(payload.docs)
@@ -4011,16 +4989,19 @@ export class DinksterConnection {
     const key = `${packId}\u0000${digest}`
     const cached = this.docsPages.get(key)
     if (cached !== undefined) return cached
+    const principal = this.principalRequests.signal
     const pending = this.fetchFn(
       `${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/docs/pages/${encodeURIComponent(digest)}`,
     ).then(async (res) => {
       if (res.status === 404) return undefined
-      if (!res.ok) throw new Error(`GET docs page failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res)
       const contentType = res.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (contentType !== 'text/markdown') throw new Error('GET docs page: expected text/markdown')
-      return res.text()
+      const text = await res.text()
+      principal.throwIfAborted()
+      return text
     }).catch((error: unknown) => {
-      this.docsPages.delete(key)
+      if (this.docsPages.get(key) === pending) this.docsPages.delete(key)
       throw error
     })
     this.docsPages.set(key, pending)
@@ -4037,23 +5018,25 @@ export class DinksterConnection {
     const key = `${packId}\u0000${digest}`
     const cached = this.packLocaleCatalogs.get(key)
     if (cached !== undefined) return cached
+    const principal = this.principalRequests.signal
     const pending = this.fetchFn(
       `${this.baseUrl}/api/packs/${encodeURIComponent(packId)}/locales/${encodeURIComponent(digest)}`,
     ).then(async (res) => {
       if (res.status === 404) return undefined
-      if (!res.ok) throw new Error(`GET pack locale catalog failed: ${res.status}`)
+      if (!res.ok) throw await requestFailure(res)
       const contentType = res.headers.get('Content-Type')?.split(';', 1)[0]?.trim().toLowerCase()
       if (contentType !== 'application/json') {
         throw new Error('GET pack locale catalog: expected application/json')
       }
       try {
         const text = new TextDecoder('utf-8', { fatal: true }).decode(await res.arrayBuffer())
+        principal.throwIfAborted()
         return JSON.parse(text) as unknown
       } catch (error) {
         throw new Error('GET pack locale catalog: malformed response', { cause: error })
       }
     }).catch((error: unknown) => {
-      this.packLocaleCatalogs.delete(key)
+      if (this.packLocaleCatalogs.get(key) === pending) this.packLocaleCatalogs.delete(key)
       throw error
     })
     this.packLocaleCatalogs.set(key, pending)
@@ -4072,7 +5055,7 @@ export class DinksterConnection {
 
   async activeEnvironment(signal?: AbortSignal): Promise<{ readonly id: string; readonly snapshot: string } | null> {
     const res = await this.fetchFn(`${this.baseUrl}/api/environment`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-    if (!res.ok) throw new Error(`GET /api/environment failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) throw new Error('Malformed active environment')
     const value = (payload as Record<string, unknown>)['environment']
@@ -4084,6 +5067,7 @@ export class DinksterConnection {
     return { id: row['id'], snapshot: row['snapshot'] }
   }
 
+  /** One page of live projects. */
   async listProjects(cursor?: string, signal?: AbortSignal): Promise<{
     readonly items: readonly LibraryProject[]
     readonly cursor: string | null
@@ -4091,7 +5075,7 @@ export class DinksterConnection {
     const query = new URLSearchParams({ limit: '100' })
     if (cursor !== undefined) query.set('cursor', cursor)
     const res = await this.fetchFn(`${this.baseUrl}/api/projects?${query}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-    if (!res.ok) throw new Error(`GET /api/projects failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as Record<string, unknown> | null
     if (!payload || !Array.isArray(payload['items']) ||
       !(payload['cursor'] === null || typeof payload['cursor'] === 'string' && payload['cursor'].length > 0)) {
@@ -4101,16 +5085,16 @@ export class DinksterConnection {
   }
 
   /** Registration is idempotent: the library's existing record wins. */
-  async registerProject(id: string, name: string, signal?: AbortSignal): Promise<LibraryProject> {
+  async registerProject(id: string, name: string, creation: ProjectCreation = {}, signal?: AbortSignal): Promise<LibraryProject> {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, name }), ...(signal === undefined ? {} : { signal }),
+      body: JSON.stringify({ id, name, ...creation }), ...(signal === undefined ? {} : { signal }),
     })
     if (res.status === 503) {
-      const gate = parseEngineNotReady(await res.json().catch(() => undefined))
+      const gate = parseEngineNotReady(await res.clone().json().catch(() => undefined))
       if (gate) throw new EngineNotReadyError(gate.state)
     }
-    if (!res.ok) throw new Error(`POST /api/projects failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { project?: unknown } | null
     const project = decodeLibraryProject(payload?.project)
     if (project.id !== id) throw new Error('Library returned another project')
@@ -4119,8 +5103,9 @@ export class DinksterConnection {
 
   async getProject(id: string, signal?: AbortSignal): Promise<LibraryProject> {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-    if (!res.ok) throw new Error(`GET /api/projects failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { project?: unknown } | null
+    if (payload?.project === null) throw new RequestFailure('GET', `/api/projects/${encodeURIComponent(id)}`, 404, 'Project is unavailable')
     const project = decodeLibraryProject(payload?.project)
     if (project.id !== id) throw new Error('Library returned another project')
     if (project.deleted) throw new Error('Project is unavailable')
@@ -4129,7 +5114,7 @@ export class DinksterConnection {
 
   async projectNeeds(id: string, signal?: AbortSignal): Promise<ProjectNeeds> {
     const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}/needs`, { cache: 'no-store', ...(signal === undefined ? {} : { signal }) })
-    if (!res.ok) throw new Error(`GET /api/projects/needs failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const invalid = () => new Error('Malformed project needs')
     const raw: unknown = await res.json()
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid()
@@ -4147,8 +5132,8 @@ export class DinksterConnection {
       })
     }
     const packs = readPacks(body['packs'])
-    const installed = readPacks(body['installed'])
-    if (new Set(installed.map(({ pack }) => pack)).size !== installed.length) throw invalid()
+    const installed = body['installed'] === undefined ? undefined : readPacks(body['installed'])
+    if (installed !== undefined && new Set(installed.map(({ pack }) => pack)).size !== installed.length) throw invalid()
     const unknown = body['unknown'].map((raw: unknown) => {
       if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw invalid()
       const record = raw as Record<string, unknown>
@@ -4156,27 +5141,80 @@ export class DinksterConnection {
         typeof record['id'] !== 'string' || record['id'].length === 0) throw invalid()
       return { scope: record['scope'], id: record['id'] }
     })
-    return { packs, installed, extra: body['extra'] as string[], unknown }
+    for (const field of ['canWrite', 'hasInstalledNodes']) {
+      if (body[field] !== undefined && typeof body[field] !== 'boolean') throw invalid()
+    }
+    return { packs, ...(installed === undefined ? {} : { installed }), extra: body['extra'] as string[], unknown,
+      ...(body['canWrite'] === undefined ? {} : { canWrite: body['canWrite'] as boolean }),
+      ...(body['hasInstalledNodes'] === undefined ? {} : { hasInstalledNodes: body['hasInstalledNodes'] as boolean }),
+    }
+  }
+
+  private acceptAccountStatus(payload: unknown, generation: number): AccountStatus {
+    if (generation !== this.accountRequestGeneration) throw new DOMException('Account request superseded', 'AbortError')
+    const status = decodeAccountStatus(payload)
+    // The first status identifies the current account; it does not change it.
+    if (this.principalRevision === undefined) this.principalRevision = status.principalRevision
+    if (status.principalRevision !== undefined && status.principalRevision !== this.principalRevision) {
+      const reconnect = this.status.get() !== 'disconnected'
+      this.principalRevision = status.principalRevision
+      const previousRequests = this.principalRequests
+      this.principalRequests = new AbortController()
+      previousRequests.abort(new DOMException('Account changed', 'AbortError'))
+      this.cancelLocalUpload()
+      this.localUploadSession = undefined
+      this.valuesClient = undefined
+      this.mountErrors.set(undefined)
+      this.invalidateExtensionSnapshotPair()
+      this.registry = undefined
+      this.docsPages.clear()
+      this.packLocaleCatalogs.clear()
+      this.seenLiveJobs.clear()
+      this.runtimeLicenseReviews.clear()
+      this.runLogBackfills.clear()
+      this.runLogCursors.clear()
+      this.normalizer.reset()
+      this.invalidateMountSettings()
+      this.principalChanges.update((value) => value + 1)
+      this.socket.disconnect()
+      if (reconnect) this.socket.connect()
+    }
+    return status
   }
 
   async accountStatus(signal?: AbortSignal): Promise<AccountStatus> {
-    return decodeAccountStatus(await this.accountRequest('GET', '/api/account', signal))
+    const generation = ++this.accountRequestGeneration
+    return this.acceptAccountStatus(await this.accountRequest('GET', '/api/account', signal), generation)
   }
 
   /** Starts native sign-in; the browser on the engine's machine opens `authorizationUrl`. */
   async startAccountSignIn(signal?: AbortSignal): Promise<AccountStatus & { readonly authorizationUrl: string }> {
+    const generation = ++this.accountRequestGeneration
     const payload = await this.accountRequest('POST', '/api/account/sign-in', signal) as Record<string, unknown> | null
     const url = payload?.['authorizationUrl']
     if (typeof url !== 'string' || !/^https?:\/\//.test(url)) throw new Error('Malformed account sign-in')
-    return { ...decodeAccountStatus(payload), authorizationUrl: url }
+    return { ...this.acceptAccountStatus(payload, generation), authorizationUrl: url }
   }
 
   async cancelAccountSignIn(signal?: AbortSignal): Promise<AccountStatus> {
-    return decodeAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal))
+    const generation = ++this.accountRequestGeneration
+    return this.acceptAccountStatus(await this.accountRequest('DELETE', '/api/account/sign-in', signal), generation)
+  }
+
+  /**
+   * The single-use code a machine sign-in's browser page may ask for. Read
+   * only when the person says the page asks for it; status never carries it.
+   */
+  async accountSignInCode(signal?: AbortSignal): Promise<string> {
+    const payload = await this.accountRequest('POST', '/api/account/sign-in/code', signal) as Record<string, unknown> | null
+    const code = payload?.['code']
+    if (typeof code !== 'string' || !/^[A-Z0-9]+(?:-[A-Z0-9]+)*$/.test(code)) throw new Error('Malformed account sign-in code')
+    return code
   }
 
   async signOutAccount(signal?: AbortSignal): Promise<AccountStatus> {
-    return decodeAccountStatus(await this.accountRequest('POST', '/api/account/sign-out', signal))
+    const generation = ++this.accountRequestGeneration
+    return this.acceptAccountStatus(await this.accountRequest('POST', '/api/account/sign-out', signal), generation)
   }
 
   async accountProjects(signal?: AbortSignal): Promise<AccountProjectChoices> {
@@ -4213,20 +5251,53 @@ export class DinksterConnection {
       ...(method === 'POST' || method === 'PUT' ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
       ...(signal === undefined ? {} : { signal }),
     })
-    const payload: unknown = await res.json().catch(() => undefined)
-    if (!res.ok) {
-      const code = (payload as { error?: unknown } | undefined)?.error
-      throw new Error(`${method} ${path} failed: ${typeof code === 'string' ? code : res.status}`)
-    }
-    return payload
+    if (!res.ok) throw await requestFailure(res)
+    return await res.json().catch(() => undefined) as unknown
   }
 
   renameProject(id: string, name: string, revision: number, signal?: AbortSignal): Promise<LibraryProject> {
     return this.patchProject(id, revision, { name }, signal)
   }
 
+  async projectRemoval(id: string, signal?: AbortSignal): Promise<ProjectRemoval> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}/removal`, {
+      cache: 'no-store', ...(signal === undefined ? {} : { signal }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const raw: unknown = await res.json()
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('Malformed project removal preview')
+    const row = raw as Record<string, unknown>
+    const project = decodeLibraryProject(row['project'])
+    if (project.id !== id || project.deleted ||
+      !['workflows', 'boards', 'history', 'runs', 'sessions', 'folderRevision', 'projectFoldersRevision'].every((key) =>
+        Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) || !Array.isArray(row['folders'])) throw new Error('Malformed project removal preview')
+    const folders = row['folders'].map(decodeRemovalFolder)
+    if (folders.some((folder) => typeof folder.canDelete !== 'boolean')) throw new Error('Malformed project removal preview')
+    return { ...row, project, folders } as unknown as ProjectRemoval
+  }
+
+  /** Permanently removes the project. Files stay unless the reviewed folder revisions are supplied. */
+  async deleteProject(id: string, revision: number, folders?: Pick<ProjectRemoval, 'folderRevision' | 'projectFoldersRevision'>, signal?: AbortSignal): Promise<ProjectDeletion> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...(folders ? { deleteFolders: true,
+        folderRevision: folders.folderRevision, projectFoldersRevision: folders.projectFoldersRevision } : {}) }), ...(signal === undefined ? {} : { signal }),
+    })
+    if (res.status === 409) throw new Error('Project changed elsewhere. Refresh before deleting.')
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await res.json() as ProjectDeletion | null
+    if (!payload || payload.deleted !== true || payload.folders !== undefined && (!Array.isArray(payload.folders) || payload.folders.some((folder) =>
+      !folder || typeof folder.id !== 'string' || typeof folder.path !== 'string' || typeof folder.removed !== 'boolean' ||
+      !Number.isSafeInteger(folder.remainingFiles) || folder.remainingFiles < 0))) throw new Error('Library did not delete the project')
+    return payload
+  }
+
   setProjectExtraPacks(id: string, extra: readonly string[], revision: number, signal?: AbortSignal): Promise<LibraryProject> {
     return this.patchProject(id, revision, { packs: { extra } }, signal)
+  }
+
+  enableAllInstalledProjectPacks(id: string, revision: number, signal?: AbortSignal): Promise<LibraryProject> {
+    return this.patchProject(id, revision, { packs: { extra: [], allInstalled: true } }, signal)
   }
 
   private async patchProject(id: string, revision: number, patch: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<LibraryProject> {
@@ -4234,8 +5305,12 @@ export class DinksterConnection {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ revision, patch }), ...(signal === undefined ? {} : { signal }),
     })
-    if (res.status === 409) throw new Error('Project changed elsewhere. Refresh before saving.')
-    if (!res.ok) throw new Error(`PATCH /api/projects failed: ${res.status}`)
+    if (res.status === 409) {
+      const failure: unknown = await res.json().catch(() => undefined)
+      const reason = typeof failure === 'object' && failure !== null && 'error' in failure ? failure.error : undefined
+      throw new ProjectRevisionConflictError(`Project changed elsewhere. Refresh before saving.${typeof reason === 'string' ? ` ${reason}` : ''}`)
+    }
+    if (!res.ok) throw await requestFailure(res)
     const payload = await res.json() as { project?: unknown } | null
     const project = decodeLibraryProject(payload?.project)
     if (project.id !== id) throw new Error('Library returned another project')
@@ -4248,7 +5323,7 @@ export class DinksterConnection {
       `${this.baseUrl}/api/library/${encodeURIComponent(id)}?scope=${encodeURIComponent(scope)}`,
     )
     if (res.status === 404) return undefined
-    if (!res.ok) throw new Error(`GET /api/library/${id} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('GET /api/library: malformed response')
     return payload
@@ -4262,13 +5337,16 @@ export class DinksterConnection {
     readonly mediaType: string
     readonly labels?: readonly string[]
     readonly folder?: string
+    /** The project the record belongs to; the engine records it for workflow documents. */
+    readonly project?: string
   }): Promise<LibraryRecord> {
     const res = await this.fetchFn(`${this.baseUrl}/api/library`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(args),
+      // A new record belongs to this window's project; without it the engine files it in Default.
+      body: JSON.stringify({ ...args, ...(this.project !== undefined ? { project: this.project } : {}) }),
     })
-    if (!res.ok) throw new Error(`POST /api/library failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('POST /api/library: malformed response')
     return payload
@@ -4297,10 +5375,21 @@ export class DinksterConnection {
       body: JSON.stringify(patch),
     })
     if (res.status === 409) return { ok: false, conflict: true }
-    if (!res.ok) throw new Error(`PATCH /api/library/${id} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res, 'error')
     const payload: unknown = await res.json()
     if (!isLibraryRecord(payload)) throw new Error('PATCH /api/library: malformed response')
     return { ok: true, record: payload }
+  }
+
+  /** Remove a record; the bytes it pointed at are not touched. False when it was already gone. */
+  async deleteLibraryRecord(id: string, scope: string): Promise<boolean> {
+    const res = await this.fetchFn(
+      `${this.baseUrl}/api/library/${encodeURIComponent(id)}?scope=${encodeURIComponent(scope)}`,
+      { method: 'DELETE' },
+    )
+    if (res.status === 404) return false
+    if (!res.ok) throw new Error(`DELETE /api/library/${id} failed: ${res.status}`)
+    return true
   }
 
   // -- Persistent execution history (GET/DELETE /api/history) ---------------
@@ -4327,7 +5416,7 @@ export class DinksterConnection {
     if (req.limit !== undefined) params.set('limit', String(req.limit))
     if (req.cursor !== undefined) params.set('cursor', req.cursor)
     const res = await this.fetchFn(`${this.baseUrl}/api/history?${params.toString()}`)
-    if (!res.ok) throw new Error(`GET /api/history failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = (await res.json()) as { records?: unknown; cursor?: unknown }
     const records = Array.isArray(payload.records)
       ? payload.records.flatMap((record) => {
@@ -4347,7 +5436,7 @@ export class DinksterConnection {
       `${this.baseUrl}/api/history/${encodeURIComponent(runId)}?scope=${encodeURIComponent(scope)}`,
     )
     if (res.status === 404 || res.status === 410) return undefined
-    if (!res.ok) throw new Error(`GET /api/history/${runId} failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload: unknown = await res.json()
     const record = decodeHistoryRun(payload)
     if (record === undefined) throw new Error('GET /api/history: malformed response')
@@ -4366,7 +5455,7 @@ export class DinksterConnection {
     )
     if (res.status === 204) return true
     if (res.status === 404) return false
-    throw new Error(`DELETE /api/history/${runId} failed: ${res.status}`)
+    throw await requestFailure(res)
   }
 
   /**
@@ -4390,7 +5479,7 @@ export class DinksterConnection {
     const res = await this.fetchFn(`${this.baseUrl}/api/history?${params.toString()}`, {
       method: 'DELETE',
     })
-    if (!res.ok) throw new Error(`DELETE /api/history failed: ${res.status}`)
+    if (!res.ok) throw await requestFailure(res)
     const payload = (await res.json()) as { deleted?: unknown }
     return typeof payload.deleted === 'number' ? payload.deleted : 0
   }
@@ -4406,13 +5495,15 @@ export class DinksterConnection {
       baseUrl: this.baseUrl,
       clientId: this.clientId,
       fetchFn: this.fetchFn,
+      lifetime: this.principalRequests.signal,
     })
     return this.valuesClient
   }
 
   /** Values keep the selected history record's original client identity. */
   historyValues(run: HistoryRunRecord): DinksterValuesClient {
-    return new DinksterValuesClient({ baseUrl: this.baseUrl, clientId: run.clientId, fetchFn: this.fetchFn })
+    return new DinksterValuesClient({ baseUrl: this.baseUrl, clientId: run.clientId, fetchFn: this.fetchFn,
+      lifetime: this.principalRequests.signal })
   }
 
   // -- WebSocket -----------------------------------------------------------------
@@ -4423,6 +5514,8 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
+    this.runtimeLicenseReviews.clear()
+    this.cancelLocalUpload()
     this.socket.disconnect()
   }
 
@@ -4506,12 +5599,17 @@ function regionSourceKeys(
 async function rejectionDetails(
   res: Response,
   artifact: CompileArtifact,
-): Promise<{ diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection }> {
+): Promise<{ diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection; licensesRequired?: readonly ModelLicenseDecision[] }> {
   let payload: Record<string, unknown> | undefined
   try {
     payload = (await res.json()) as Record<string, unknown>
   } catch {
     payload = undefined
+  }
+  if (res.status === 409 && payload?.['error'] === 'model-license-required' && Array.isArray(payload['models'])) {
+    const licensesRequired = payload['models'].map(decodeModelLicenseDecision)
+    return { licensesRequired, diagnostics: [diag('error', 'validation', 'submit.modelLicenseRequired',
+      'Review model license rules before continuing.', { data: { models: payload['models'] } })] }
   }
   const assetsMissing = res.status === 409 ? parseAssetsMissingRejection(payload) : undefined
   if (assetsMissing !== undefined && assetsMissing.assets.length > 0) {
@@ -4548,8 +5646,11 @@ async function rejectionDetails(
         }]
       })
     : []
+  // A refusal over secrets names the node and input of each secret it refused.
+  const secretRefusals = res.status === 409 && payload?.['error'] === 'secrets-not-ready' && Array.isArray(payload['problems'])
+    ? payload['problems'] : []
   // Structured diagnostics (validation-shaped errors), anchored via provenance.
-  const rawDiags = nameRefusals.length > 0 ? nameRefusals : payload?.['diagnostics']
+  const rawDiags = nameRefusals.length > 0 ? nameRefusals : secretRefusals.length > 0 ? secretRefusals : payload?.['diagnostics']
   if (Array.isArray(rawDiags) && rawDiags.length > 0) {
     return { ...(assetsMissing === undefined ? {} : { assetsMissing }), diagnostics: rawDiags.map((d) => {
       const entry = (typeof d === 'object' && d !== null ? d : {}) as Record<string, unknown>
@@ -4581,6 +5682,8 @@ async function rejectionDetails(
         ...(typeof entry['title'] === 'string' ? { title: entry['title'] } : {}),
         ...(typeof entry['capability'] === 'string' ? { capability: entry['capability'] } : {}),
         ...(typeof entry['remedy'] === 'string' ? { remedy: entry['remedy'] } : {}),
+        ...(typeof entry['machine'] === 'string' ? { machine: entry['machine'] } : {}),
+        ...(typeof entry['action'] === 'string' ? { action: entry['action'] } : {}),
       }
       return diag(
         entry['severity'] === 'warning' ? 'warning' : 'error',
@@ -4618,15 +5721,32 @@ export function buildDinksterRegistry(
 ): SchemaRegistry {
   const parsed = parseDinksterNodes(raw)
   const schemas = new Map(parsed.schemas)
+  const unreadableNodes = new Map<string, { displayName?: string; pack?: string }>()
+  if (typeof raw.nodes === 'object' && raw.nodes !== null) {
+    for (const [type, entry] of Object.entries(raw.nodes)) {
+      if (schemas.has(type)) continue
+      const wire = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {}
+      unreadableNodes.set(type, {
+        ...(typeof wire['displayName'] === 'string' && wire['displayName'].trim() !== '' ? { displayName: wire['displayName'] } : {}),
+        ...(typeof wire['pack'] === 'string' ? { pack: wire['pack'] } : {}),
+      })
+    }
+  }
   const server = serverInfoFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
+  const uploadLimits = uploadLimitsFromDinksterWire(raw)
+  const packs = packsFromDinksterWire(raw)
+  const typeDisplayNames = typeDisplayNamesForCatalog(typeOwnersFromDinksterWire(raw), new Set(packs.keys()), schemas.values())
+  const typeAcceptance = typeAcceptanceFromDinksterWire(raw)
   // Additive fields, absent on older backends: epoch is a positive int
   // (surface generation), composing is present-only-when-true.
   const epoch =
     typeof raw.epoch === 'number' && Number.isInteger(raw.epoch) && raw.epoch > 0 ? raw.epoch : undefined
   const resolve: SchemaResolver = Object.assign((type: string) => schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+    typeDisplayNames,
+    ...(typeAcceptance === undefined ? {} : { typeAcceptance: () => typeAcceptance }),
   })
   return {
     connection,
@@ -4634,10 +5754,13 @@ export function buildDinksterRegistry(
     schemas,
     diagnostics: parsed.diagnostics,
     resolve,
-    packs: packsFromDinksterWire(raw),
+    unreadableNodes,
+    packs,
+    typeDisplayNames,
     ...(server !== undefined ? { server } : {}),
     ...(graphFeatures !== undefined ? { graphFeatures } : {}),
     ...(mergeableTypes !== undefined ? { mergeableTypes } : {}),
+    ...(uploadLimits !== undefined ? { uploadLimits } : {}),
     ...(extensionSnapshotPair !== undefined ? { extensionSnapshotPair } : {}),
     ...(epoch !== undefined ? { epoch } : {}),
     ...(raw.composing === true ? { composing: true as const } : {}),
@@ -4663,7 +5786,7 @@ function schemaIdentityWithoutWidgetPresentation(
   const multiComboWidget = record['type'] === 'MULTI_COMBO'
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, entry]) =>
-      key === 'hasDocs' ||
+      key === 'hasDocs' || key === 'typeOwners' ||
       (record['role'] === 'input' && key === 'socketless') ||
       (record['role'] === 'input' &&
         (key === 'acceptsStorage' ||

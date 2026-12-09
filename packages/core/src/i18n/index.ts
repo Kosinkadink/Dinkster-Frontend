@@ -1,4 +1,5 @@
 import { createSignal, type ReadonlySignal } from '../reactive/signal.js'
+import { isMessageName, messageParts, type MessageName, type MessageParts } from '../message-names.js'
 
 export interface Locale {
   readonly tag: string
@@ -83,7 +84,7 @@ function pluralBlockAt(message: string, start: number): PluralBlock | undefined 
         ? { end: cursor + 1, name: header[1]!, choices }
         : undefined
     }
-    const category = /^(zero|one|two|few|many|other)\s*\{/u.exec(message.slice(cursor))
+    const category = /^(=-?\d+(?:\.\d+)?|zero|one|two|few|many|other)\s*\{/u.exec(message.slice(cursor))
     if (category === null) return undefined
     cursor += category[0].length
     const bodyStart = cursor
@@ -129,7 +130,7 @@ function formatMessage(message: string, params: MessageParams): string {
       rendered += message.slice(start, block.end)
     } else {
       const category = new Intl.PluralRules(activeLocale.get().tag).select(count)
-      rendered += interpolate(block.choices[category] ?? block.choices['other']!, params).replaceAll('#', formatNumber(count))
+      rendered += interpolate(block.choices[`=${count}`] ?? block.choices[category] ?? block.choices['other']!, params).replaceAll('#', formatNumber(count))
     }
     cursor = block.end
   }
@@ -138,6 +139,28 @@ function formatMessage(message: string, params: MessageParams): string {
 
 export function t(key: string, params: MessageParams = {}): string {
   return formatMessage(messageFor(key), params)
+}
+
+export type NameParams = Readonly<Record<string, string | number | Date | MessageName | MessageParts>>
+
+/** A catalog sentence with names, or text holding names, filled in as marked parts. */
+export function tNames(key: string, params: NameParams = {}): MessageParts {
+  const filled: MessageParts[] = []
+  // Private-use characters hold each filled value's place while the catalog text is formatted.
+  const mark = (parts: MessageParts): string => `\u{E000}${filled.push(parts) - 1}\u{E001}`
+  const flat: Record<string, string | number | Date> = {}
+  for (const [name, value] of Object.entries(params)) {
+    flat[name] = isMessageName(value) ? mark([value]) : Array.isArray(value) ? mark(value as MessageParts) : value as string | number | Date
+  }
+  return messageParts(...t(key, flat).split(/\u{E000}(\d+)\u{E001}/u)
+    .map((piece, index) => index % 2 === 1 ? filled[Number(piece)]! : piece))
+}
+
+/** Names joined as the locale joins a list: "A, B and C". */
+export function nameList(items: readonly MessageName[]): MessageParts {
+  return messageParts(...new Intl.ListFormat(activeLocale.get().tag, { type: 'conjunction' })
+    .formatToParts(items.map((_, index) => String(index)))
+    .map((part) => part.type === 'element' ? items[Number(part.value)]! : part.value))
 }
 
 export function tPlural(key: string, count: number, params: MessageParams = {}): string {

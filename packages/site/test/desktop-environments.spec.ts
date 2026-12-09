@@ -1,4 +1,5 @@
 import { expect, test } from '../../e2e/visual.js'
+import { chooseOption } from '../../e2e/choices.js'
 import type {
   DesktopEnvironment,
   EnvironmentBridge,
@@ -151,7 +152,81 @@ test.beforeEach(async ({ page }) => {
 test('advanced controls stay collapsed, preserve saved device choices and invalidate approval', async ({
   page,
 }) => {
+  const now = new Date('2026-12-01T18:00:00Z')
+  await page.clock.install({ time: now })
+  await page.clock.pauseAt(now)
+  await page.addInitScript(() => {
+    const bridge = window.dinksterProjects!
+    const list = bridge.list
+    let first = true
+    let reject!: () => void
+    const held = new Promise<never>((_resolve, fail) => {
+      reject = () => fail(new Error('Private saved environment details'))
+    })
+    let releaseRetry!: () => void
+    const retry = new Promise<void>((resolve) => { releaseRetry = resolve })
+    Object.assign(window, {
+      rejectFirstEnvironmentRead: () => reject(),
+      finishEnvironmentRetry: () => releaseRetry(),
+      environmentFrames: [] as string[],
+      dinksterProjects: {
+        ...bridge,
+        list: async () => {
+          if (first) {
+            first = false
+            await held
+          } else await retry
+          return list()
+        },
+      },
+    })
+    const record = () => {
+      const list = document.querySelector('[aria-label="Saved environments"]')
+      if (list) (window as unknown as { environmentFrames: string[] }).environmentFrames.push(list.textContent ?? '')
+      requestAnimationFrame(record)
+    }
+    requestAnimationFrame(record)
+  })
   await page.goto('/desktop-environments.html')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Environments')
+  await expect(page.getByRole('heading', { name: 'Saved environments', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Environment name', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('No environments yet', { exact: true })).toHaveCount(0)
+  const loading = page.getByRole('status').filter({ hasText: 'Loading environments' })
+  await page.clock.runFor(199)
+  await expect(loading).toHaveCount(0)
+  await page.clock.runFor(1)
+  await expect(loading).toHaveText('Loading environments...')
+  await page.evaluate(() => (window as unknown as { rejectFirstEnvironmentRead(): void }).rejectFirstEnvironmentRead())
+  await page.clock.runFor(300)
+  await expect(page.getByRole('alert')).toHaveText('Could not load environments Try again')
+  await expect(page.getByText('Private saved environment details')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Local environment', exact: true })).toBeVisible()
+  await expect(page.getByLabel('Environment name', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Environment name', { exact: true })).toBeDisabled()
+  await expect(page.getByRole('combobox', { name: 'Saved environment', exact: true })).toHaveText('Unavailable')
+  await expect(page.getByRole('combobox', { name: 'Saved environment', exact: true })).toBeDisabled()
+  await expect(page.getByText('No environments yet', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Connect a remote environment', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Review environment plan', exact: true })).toBeDisabled()
+  await page.getByText('Connect a remote environment', { exact: true }).click()
+  await expect(page.getByLabel('Server URL', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.clock.runFor(200)
+  await expect(page.getByLabel('Environment name', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Server URL', { exact: true })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: 'Saved environment', exact: true })).toBeDisabled()
+  await page.evaluate(() => (window as unknown as { finishEnvironmentRetry(): void }).finishEnvironmentRetry())
+  await page.clock.runFor(300)
+  const saved = page.getByRole('list', { name: 'Saved environments', exact: true })
+  await expect(saved).toContainText('Local studio')
+  await expect(page.getByLabel('Server URL', { exact: true })).toBeVisible()
+  await page.getByText('Connect a remote environment', { exact: true }).click()
+  await page.clock.runFor(32)
+  const frames = await page.evaluate(() => (window as unknown as { environmentFrames: string[] }).environmentFrames)
+  expect(frames.length).toBeGreaterThan(0)
+  expect([...new Set(frames)]).toEqual([await saved.textContent()])
+  await page.clock.resume()
   await page.getByRole('button', { name: 'Manage Render', exact: true }).click()
   await expect(
     page.getByLabel('Install location', { exact: true }),
@@ -169,7 +244,7 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   ).toHaveValue('/environments/studio')
   await expect(
     page.getByLabel('Assigned NVIDIA devices', { exact: true }),
-  ).toHaveValue('GPU-second')
+  ).toHaveCount(0)
   await expect(page.getByLabel('Supervisor port', { exact: true })).toHaveValue(
     '18272',
   )
@@ -178,10 +253,14 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   await expect(
     page.getByText('Saved sandbox unavailable; no fallback.'),
   ).toBeVisible()
-  await page.getByLabel('Operation', { exact: true }).selectOption('cleanup')
-  await page
-    .getByLabel('Automatic cleanup', { exact: false })
-    .selectOption('off')
+  await chooseOption(
+    page.getByLabel('Operation', { exact: true }),
+    'Snapshot cleanup / retry',
+  )
+  await chooseOption(
+    page.getByLabel('Automatic cleanup', { exact: false }),
+    'Off; do not collect',
+  )
   await page
     .getByLabel('Previous snapshots to keep', { exact: false })
     .fill('7')
@@ -248,15 +327,80 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
       ),
     )
     .toEqual([{ kind: 'apply', token: 'native-retained-token' }])
+  await page.evaluate(() => {
+    const host = window.dinksterProjects!
+    const list = host.list
+    const save = host.save
+    let reads = 0
+    Object.assign(host, {
+      save: async (value: DesktopEnvironment) => {
+        await new Promise<void>(resolve => {
+          Object.assign(window, { releaseEnvironmentSave: resolve })
+        })
+        return save(value)
+      },
+      list: async () => {
+        reads++
+        if (reads === 1) throw new Error('Private refresh details')
+        await new Promise<void>(resolve => {
+          Object.assign(window, { releaseEnvironmentRetry: resolve })
+        })
+        return list()
+      },
+    })
+  })
+  await page.getByText('Connect a remote environment', { exact: true }).click()
+  const remoteName = page.getByLabel('Remote environment name', { exact: true })
+  await remoteName.fill('Remote lab')
+  await page.getByLabel('Server URL', { exact: true }).fill('http://127.0.0.1:18400')
+  const savedHeading = page.getByRole('heading', { name: 'Saved environments', exact: true })
+  const headingTop = () => savedHeading.evaluate(element => element.getBoundingClientRect().top + window.scrollY)
+  const settledTop = await headingTop()
+  const saveRemote = page.getByRole('button', { name: 'Save remote binding', exact: true })
+  await saveRemote.click()
+  await expect(saveRemote).toHaveAttribute('aria-busy', 'true')
+  expect(await headingTop()).toBe(settledTop)
+  await expect(remoteName).toBeEnabled()
+  await remoteName.click()
+  await expect(remoteName).not.toBeFocused()
+  await page.keyboard.type('Do not accept')
+  await expect(remoteName).toHaveValue('Remote lab')
+  await expect(page.getByRole('alert')).toHaveText('Desktop is still working. Try again when it is done.')
+  await expect(page.getByRole('alert')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await page.getByLabel('Remote channel', { exact: true }).click()
+  await expect(page.getByRole('listbox')).toHaveCount(0)
+  await expect(page.getByLabel('Remote channel', { exact: true })).not.toBeFocused()
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove binding', exact: true }).first().click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentSave(): void }).releaseEnvironmentSave())
+  await expect(page.getByRole('alert')).toContainText('Could not refresh environments.')
+  expect(await headingTop()).toBe(settledTop)
+  await expect(remoteName).toHaveValue('Remote lab')
+  await expect(page.getByRole('status').filter({ hasText: 'Remote binding saved' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveAttribute('aria-busy', 'true')
+  await remoteName.click()
+  await expect(remoteName).not.toBeFocused()
+  await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
+  await expect(page.getByText('Desktop is still working. Try again when it is done.', { exact: true })).toHaveCount(1)
+  await expect(saved).not.toContainText('Remote lab')
+  expect(await headingTop()).toBe(settledTop)
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentRetry(): void }).releaseEnvironmentRetry())
+  await expect(saved).toContainText('Remote lab')
+  await expect(page.getByText('Could not refresh environments.', { exact: true })).toHaveCount(0)
+  await expect(remoteName).toBeEnabled()
+  await expect(remoteName).toHaveValue('Remote lab')
+  expect(await headingTop()).toBe(settledTop)
 })
 
 for (const selection of [
-  { variant: 'linux-nvidia', assigned: '', gpus: ['GPU-second'] },
-  { variant: 'linux-nvidia', assigned: 'GPU-second', gpus: ['GPU-second'] },
-  { variant: 'linux-cpu', assigned: '', gpus: [] },
-  { variant: 'linux-cpu', assigned: 'GPU-second', gpus: [] },
+  { variant: 'linux-nvidia', gpus: ['GPU-second'] },
+  { variant: 'linux-cpu', gpus: [] },
 ]) {
-  test(`inspection carries ${selection.variant} assignment from tools (${selection.assigned || 'blank'}) into review`, async ({
+  test(`inspection carries ${selection.variant} assignment from tools into review`, async ({
     page,
   }) => {
     await page.goto('/desktop-environments.html')
@@ -267,9 +411,6 @@ for (const selection of [
     await page
       .getByLabel('Install location', { exact: true })
       .fill('/environments/new')
-    await page
-      .getByLabel('Assigned NVIDIA devices', { exact: true })
-      .fill(selection.assigned)
     await page.evaluate((value) => {
       window.dinksterProjects!.inspect = async () => ({
         result: { operation: 'catalog', status: 'clean', plan: [] },
@@ -298,9 +439,9 @@ for (const selection of [
       .click()
     await expect(
       page.getByLabel('Hardware variant', { exact: true }),
-    ).toHaveValue(selection.variant)
+    ).toHaveText(selection.variant)
     await page
-      .getByLabel('Assigned NVIDIA devices', { exact: true })
+      .getByLabel('Hardware variant', { exact: true })
       .evaluate((input) => {
         window.scrollTo(
           0,
@@ -308,18 +449,21 @@ for (const selection of [
         )
       })
     await page.screenshot({
-      path: `test-results/captures/assignment-${selection.variant}-${selection.assigned || 'blank'}.png`,
+      path: `test-results/captures/assignment-${selection.variant}.png`,
     })
     await expect(
       page.getByLabel('Assigned NVIDIA devices', { exact: true }),
-    ).toHaveValue(selection.gpus.join(','))
+    ).toHaveCount(0)
     await page
       .getByRole('button', { name: 'Review environment plan', exact: true })
       .click()
     const engines = await page.evaluate(() => {
       const calls = (
         window as unknown as {
-          environmentCalls: { kind: string; environment?: DesktopEnvironment }[]
+          environmentCalls: {
+            kind: string
+            environment?: DesktopEnvironment
+          }[]
         }
       ).environmentCalls
       return calls.find((call) => call.kind === 'plan')?.environment?.engines
@@ -340,9 +484,6 @@ for (const subset of [false, true]) {
     await page
       .getByLabel('Install location', { exact: true })
       .fill('/environments/new')
-    await page
-      .getByLabel('Assigned NVIDIA devices', { exact: true })
-      .fill(subset ? 'GPU-second' : '')
     await page.evaluate((subset) => {
       window.dinksterProjects!.inspect = async () => ({
         result: { operation: 'catalog', status: 'clean', plan: [] },
@@ -382,20 +523,14 @@ for (const subset of [false, true]) {
     await page
       .getByRole('button', { name: 'Inspect hardware and variants' })
       .click()
-    const assignment = page.getByLabel('Assigned NVIDIA devices', {
-      exact: true,
-    })
     const variant = page.getByLabel('Hardware variant', { exact: true })
-    await expect(assignment).toHaveValue(
-      subset ? 'GPU-second' : 'GPU-first,GPU-second',
-    )
     for (const [build, gpus] of [
       ['win-cpu', []],
       ['win-nvidia', subset ? ['GPU-second'] : ['GPU-first', 'GPU-second']],
       ['win-nvidia-older', ['GPU-second']],
     ] as const) {
-      await variant.selectOption(build)
-      await assignment.evaluate((input) =>
+      await chooseOption(variant, build)
+      await variant.evaluate((input) =>
         window.scrollTo(
           0,
           window.scrollY + input.getBoundingClientRect().top - 100,
@@ -404,7 +539,6 @@ for (const subset of [false, true]) {
       await page.screenshot({
         path: `test-results/captures/choice-${build}-${subset}.png`,
       })
-      await expect(assignment).toHaveValue(gpus.join(','))
       await page
         .getByRole('button', { name: 'Review environment plan', exact: true })
         .click()
@@ -446,10 +580,30 @@ test('a refused inspection preserves the explicit device assignment', async ({
     .click()
   await expect(
     page.getByLabel('Assigned NVIDIA devices', { exact: true }),
-  ).toHaveValue('GPU-second')
-  await expect(
-    page.getByLabel('Hardware variant', { exact: true }),
-  ).toHaveValue('')
+  ).toHaveCount(0)
+  await expect(page.getByLabel('Hardware variant', { exact: true })).toHaveText(
+    'Keep current / inspect first',
+  )
+  await page
+    .getByRole('button', { name: 'Review environment plan', exact: true })
+    .click()
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            environmentCalls: {
+              kind: string
+              environment?: DesktopEnvironment
+            }[]
+          }
+        ).environmentCalls.find((call) => call.kind === 'plan')?.environment
+          ?.engines,
+    ),
+  ).toEqual([
+    expect.objectContaining({ id: 'preview', gpus: [] }),
+    expect.objectContaining({ id: 'render', gpus: ['GPU-second'] }),
+  ])
 })
 
 test('install requires explicit variant and shows field errors without a native request', async ({
@@ -471,16 +625,19 @@ test('install requires explicit variant and shows field errors without a native 
   await page
     .getByRole('button', { name: 'Inspect hardware and variants' })
     .click()
-  await expect(
-    page.getByLabel('Hardware variant', { exact: true }),
-  ).toHaveValue('')
+  await expect(page.getByLabel('Hardware variant', { exact: true })).toHaveText(
+    'Keep current / inspect first',
+  )
   await page
     .getByRole('button', { name: 'Review environment plan', exact: true })
     .click()
   await expect(
     page.getByLabel('Hardware variant', { exact: true }),
   ).toHaveAttribute('aria-invalid', 'true')
-  await page.getByLabel('Hardware variant', { exact: true }).selectOption('cpu')
+  await chooseOption(
+    page.getByLabel('Hardware variant', { exact: true }),
+    'cpu',
+  )
   await page.getByLabel('Supervisor port', { exact: true }).fill('65536')
   await page
     .getByRole('button', { name: 'Review environment plan', exact: true })
@@ -532,8 +689,14 @@ test('read-only source review never offers Apply and source/development intent s
 }) => {
   await page.goto('/desktop-environments.html')
   await page.getByRole('button', { name: 'Manage Render', exact: true }).click()
-  await page.getByLabel('Operation', { exact: true }).selectOption('source')
-  await page.getByLabel('Source action', { exact: true }).selectOption('refs')
+  await chooseOption(
+    page.getByLabel('Operation', { exact: true }),
+    'Managed Git sources',
+  )
+  await chooseOption(
+    page.getByLabel('Source action', { exact: true }),
+    'List repository refs and tags (read-only)',
+  )
   await page
     .getByLabel('Public HTTPS repository URL', { exact: false })
     .fill('https://github.com/Kosinkadink/Dinkster')
@@ -541,9 +704,13 @@ test('read-only source review never offers Apply and source/development intent s
   await expect(
     page.getByRole('button', { name: 'Confirm and apply' }),
   ).toHaveCount(0)
-  await page
-    .getByLabel('Source kind', { exact: true })
-    .selectOption('development')
+  await chooseOption(
+    page.getByLabel('Source kind', { exact: true }),
+    'Development - unpublished sources',
+  )
+  await expect(
+    page.getByLabel('Pack sources (one per line, optional)', { exact: true }),
+  ).toHaveAttribute('spellcheck', 'false')
   await page
     .getByLabel('Engine source', { exact: true })
     .fill('/sources/engine')
@@ -551,12 +718,16 @@ test('read-only source review never offers Apply and source/development intent s
     .getByRole('textbox', { name: 'Frontend dev server', exact: false })
     .fill('http://localhost:5173')
   await page.getByText('Advanced settings', { exact: true }).click()
+  await expect(
+    page.getByLabel('Mirrors, in order', { exact: true }),
+  ).toHaveAttribute('spellcheck', 'false')
   await page
     .getByRole('button', { name: 'Inspect hardware and variants' })
     .click()
-  await page
-    .getByLabel('Hardware variant', { exact: true })
-    .selectOption('cuda')
+  await chooseOption(
+    page.getByLabel('Hardware variant', { exact: true }),
+    'cuda (override)',
+  )
   await page.getByRole('button', { name: 'Review environment plan' }).click()
   await expect(
     page.getByRole('button', { name: 'Confirm and apply' }),
@@ -608,9 +779,10 @@ test('remote saves remain remote-only and WSL selection requires a matching priv
   await page
     .getByLabel('Server URL', { exact: true })
     .fill('https://studio.example.test:8443')
-  await page
-    .getByLabel('Remote channel', { exact: true })
-    .selectOption('nightly')
+  await chooseOption(
+    page.getByLabel('Remote channel', { exact: true }),
+    'Nightly',
+  )
   await page
     .getByRole('button', { name: 'Save remote binding', exact: true })
     .click()
@@ -622,7 +794,10 @@ test('remote saves remain remote-only and WSL selection requires a matching priv
   ).toHaveValue('')
   await page.getByRole('button', { name: 'Manage Render', exact: true }).click()
   await page.getByText('Advanced settings', { exact: true }).click()
-  await page.getByLabel('Engine host', { exact: true }).selectOption('wsl2')
+  await chooseOption(
+    page.getByLabel('Engine host', { exact: true }),
+    'WSL2 - private Linux disk (Windows x64)',
+  )
   await expect(
     page.getByLabel('Install location', { exact: true }),
   ).toHaveValue('')
@@ -711,20 +886,25 @@ test('pending Apply locks edits and dismissal and consumes the retained token on
     .click()
   await expect(
     page.getByLabel('Environment name', { exact: true }),
-  ).toBeDisabled()
-  await expect(page.getByLabel('Operation', { exact: true })).toBeDisabled()
+  ).toBeEnabled()
+  await page.getByLabel('Environment name', { exact: true }).click()
+  await expect(page.getByLabel('Environment name', { exact: true })).not.toBeFocused()
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await expect(page.getByLabel('Operation', { exact: true })).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Manage Preview', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Review environment plan', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
   await expect(
     page.getByRole('button', { name: 'Dismiss', exact: true }),
-  ).toBeDisabled()
+  ).toBeEnabled()
+  await page.getByRole('button', { name: 'Dismiss', exact: true }).click()
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
   await expect(
     page.getByRole('button', { name: 'Confirm and apply', exact: true }),
-  ).toHaveCount(0)
+  ).toHaveAttribute('aria-busy', 'true')
   await page.keyboard.press('Escape')
   await expect(
     page.getByLabel('Reviewed environment details', { exact: true }),
@@ -767,7 +947,10 @@ test('cleanup bounds and engine identifiers validate before review while read-on
   await page.goto('/desktop-environments.html')
   await page.getByRole('button', { name: 'Manage Render', exact: true }).click()
   await page.getByText('Advanced settings', { exact: true }).click()
-  await page.getByLabel('Operation', { exact: true }).selectOption('cleanup')
+  await chooseOption(
+    page.getByLabel('Operation', { exact: true }),
+    'Snapshot cleanup / retry',
+  )
   for (const invalid of ['0', '101', '1.5']) {
     await page
       .getByLabel('Previous snapshots to keep', { exact: false })
@@ -861,7 +1044,10 @@ test('cleanup bounds and engine identifiers validate before review while read-on
       },
     }),
   )
-  await page.getByLabel('Operation', { exact: true }).selectOption('space')
+  await chooseOption(
+    page.getByLabel('Operation', { exact: true }),
+    'Disk space (read-only)',
+  )
   await page
     .getByRole('button', { name: 'Review environment plan', exact: true })
     .click()
@@ -875,7 +1061,7 @@ test('cleanup bounds and engine identifiers validate before review while read-on
     'Total allocated (shared files counted once): unavailable',
   )
   await expect(details).toContainText(
-    'Observed allocation lower bound: 17,003 bytes',
+    'Observed allocation lower bound: 16.6 KB',
   )
   await expect(details).toContainText('Snapshot 4: deferred - Running engine')
   await expect(details).toContainText(
@@ -938,7 +1124,7 @@ test('narrow advanced settings remain reachable and removal requires confirmatio
   ).toBeDisabled()
   await expect(
     page.getByLabel('Saved environment', { exact: true }),
-  ).toHaveValue('studio')
+  ).toHaveText(longName)
   await page
     .getByRole('button', { name: 'Dismiss notification', exact: true })
     .click()
@@ -969,4 +1155,28 @@ test('narrow advanced settings remain reachable and removal requires confirmatio
       environment: expect.objectContaining({ id: 'studio', name: longName }),
     },
   ])
+  await page.evaluate(() => {
+    const host = window.dinksterProjects!
+    const remove = host.remove
+    host.remove = async (id) => {
+      await new Promise<void>((resolve) => Object.assign(window, { releaseEnvironmentRemoval: resolve }))
+      return remove(id)
+    }
+  })
+  await page.getByRole('button', { name: 'Remove binding', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: 'Remove environment binding' })
+  await dialog.getByRole('button', { name: 'Remove binding', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Remove binding', exact: true })).toHaveAttribute('aria-busy', 'true')
+  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'Desktop is still working.' })).toHaveCount(1)
+  await page.getByRole('button', { name: 'Dismiss refusal message', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  await page.evaluate(() => (window as unknown as { releaseEnvironmentRemoval(): void }).releaseEnvironmentRemoval())
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByText('No environments yet', { exact: true })).toBeVisible()
 })

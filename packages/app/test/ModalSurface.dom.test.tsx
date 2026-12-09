@@ -3,19 +3,53 @@
 import { createSignal, Show } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DinksterConnection } from '@dinkster/client'
-import { asConnectionId, createSignal as createCoreSignal, setLocale, type NodeSchema } from '@dinkster/core'
+import { buildDinksterRegistry, DinksterConnection, RequestFailure } from '@dinkster/client'
+import { asConnectionId, createSignal as createCoreSignal, DINKSTER_SCHEMA_WIRE_VERSION, setLocale, type NodeSchema, type Signal } from '@dinkster/core'
 import type { AppState, Tab } from '../src/app-state.js'
-import { ModalSurface } from '../src/ModalSurface.js'
+import { focusOnArrival, ModalSurface } from '../src/ModalSurface.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { createAssetFieldImports } from '../src/asset-field-imports.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { importLitegraph } from '@dinkster/core'
 
+/** No model downloads, for the fake apps below. */
+const noDownloads = () => ({ get: () => [], subscribe: () => () => {} })
+
 const assetLocationMethods = {
+  principalGeneration: createCoreSignal(0),
+  assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
   fetchAssetLocations: async () => [],
+  fetchAssetLocationDetails: async () => [],
   fetchMountSettings: async () => ({ mounts: [], mountChangesAllowed: false }),
   fetchMountLocations: async () => ({ mounts: [], activeMounts: [], importMount: null }),
   onMountsChanged: () => () => {},
+  onLibraryChanged: () => () => {},
+}
+
+/** Model settings with one enabled model folder per mount, named as the mount. */
+const modelSettings = (mounts: readonly string[]) => async () => ({
+  locations: mounts.map((id) => ({ id, path: `/models/${id}`, mode: 'read', visibility: 'always-on', enabled: true, active: true, mounts: [id] })),
+  settings: { version: 1, downloadLocation: null, locations: [] }, revision: '1', project: 'default',
+  changesAllowed: false, restartRequired: false, pendingRemovals: [],
+})
+
+/** Opens the chooser's Options menu and returns its item with this label. */
+function optionItem(root: Element, label: string): HTMLButtonElement {
+  root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+  return [...document.querySelectorAll<HTMLButtonElement>('.dinkster-menu-item')].find((item) => item.textContent?.trim() === label)!
+}
+const chooserPlaces = (root: Element) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-chooser-place"]')]
+const chooserPlace = (root: Element, label: string) => chooserPlaces(root).find((place) => place.textContent?.trim() === label)
+const chooserFolder = (root: Element, label: string) => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="asset-folder"]')]
+  .find((row) => row.querySelector('.asset-folder-name')?.textContent === label)
+
+async function modelChoices(root: HTMLElement, count: number) {
+  // A reload can turn one version's row into a folded model row, so fold rows open on each try.
+  await vi.waitFor(() => {
+    for (const group of root.querySelectorAll<HTMLButtonElement>('.dinkster-models button[aria-expanded="false"]')) group.click()
+    expect(root.querySelectorAll('.dinkster-models button[aria-pressed]')).toHaveLength(count)
+  })
+  return root.querySelectorAll<HTMLButtonElement>('.dinkster-models button[aria-pressed]')
 }
 
 beforeEach(() => {
@@ -28,6 +62,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  delete window.dinksterDesktop
   document.body.replaceChildren()
   setLocale('en')
   vi.restoreAllMocks()
@@ -96,7 +131,7 @@ function prepareAssetEditorApp(app: AppState, ed: WidgetEditorState): AppState {
     registryForTab?: AppState['registryForTab']
     tabs?: AppState['tabs']
   }
-  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('disconnected' as const) })
+  if (backend.connection.status === undefined) Object.assign(backend.connection, { status: createCoreSignal('connected' as const) })
   context.registryForTab ??= () => typeof backend.registry?.get === 'function' ? backend.registry.get() : undefined
   context.tabs ??= createCoreSignal([ed.tab])
   return app
@@ -107,11 +142,14 @@ function mountWidget(ed: WidgetEditorState) {
   document.body.append(root)
   const close = vi.fn()
   const dispatchTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
+  const queue = { run: vi.fn() }
   let clickAway: (() => void) | undefined
   const [open, setOpen] = createSignal(true)
   const [viewport, setViewport] = createSignal({ x: 0, y: 0, scale: 1 })
   const app = {
-    backendForTab: () => ({
+    backendsTick: createCoreSignal(0),
+    commands: { get: (id: string) => id === 'workflow.queue' ? queue : undefined },
+    modelDownloadJobsFor: noDownloads, backendForTab: () => ({
       protocol: 'v1',
       scopedClient: {
         query: vi.fn().mockResolvedValue({
@@ -119,7 +157,7 @@ function mountWidget(ed: WidgetEditorState) {
         }),
       },
     }),
-    dispatchTo,
+    dispatchEditTo: dispatchTo,
     widgetRegistry: { kind: () => undefined },
     widgetRegistryForTab: () => app.widgetRegistry,
   } as unknown as AppState
@@ -134,21 +172,22 @@ function mountWidget(ed: WidgetEditorState) {
       />
     </Show>
   ), root)
-  return { root, close, dispatchTo, setViewport, clickAway: () => clickAway?.(), unmount }
+  return { root, close, dispatchTo, queue, setViewport, clickAway: () => clickAway?.(), unmount }
 }
 
 describe('ModalSurface', () => {
-  it.each(['Painter', 'LOAD_3D'].flatMap((editor) =>
-    [false, true].map((local) => ({ editor, local }))))(
-    'aborts the pending $editor source body on close, local=$local', async ({ editor, local }) => {
+  it.each([false, true])(
+    'aborts the pending Painter source body on close, local=%s', async (local) => {
       vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
         fillRect() {},
       } as unknown as CanvasRenderingContext2D)
       const metadata = { name: 'source', size: 3, mediaType: 'application/octet-stream', virtualPath: 'source' }
       const source = local ? { ...metadata, verification: 'unverified', localBinding: 'source-grant' }
         : { ...metadata, digest: `blake3:${'a'.repeat(64)}` }
-      const ed = widgetState(editor === 'Painter' ? 'ASSET' : editor, {}, editor === 'Painter' ? source : {},
-        false, { valueKey: editor === 'Painter' ? 'mask' : 'image', nodeType: editor })
+      const valueKey = 'mask'
+      const ed = { ...widgetState('PAINTER', {}, source,
+        false, { valueKey, nodeType: 'Painter' }), target: { kind: 'input', nodeId: 'n0', valueKey,
+        parts: { writes: { mask: 'mask' }, reads: {} } } } satisfies WidgetEditorState
       Object.assign(ed.tab.store.doc.graphs.g0!.nodes.n0!.values, { model_file: source })
       let started = false
       let aborted = false
@@ -157,20 +196,21 @@ describe('ModalSurface', () => {
       const connection = new DinksterConnection({ id: asConnectionId('editor-source'), baseUrl: 'http://editor-source', clientId: 'test',
         fetchFn: async (url, init) => {
           requests.push(String(url))
-          return { ok: true, status: 200, arrayBuffer: () => {
-            started = true
-            return new Promise<ArrayBuffer>((resolve, reject) => {
-              finish = () => resolve(new ArrayBuffer(3))
-              init?.signal?.addEventListener('abort', () => { aborted = true; reject(init.signal!.reason) }, { once: true })
-            })
-          } } as Response
+          return new Response(new ReadableStream({
+            start(controller) {
+              started = true
+              finish = () => { if (!aborted) { controller.enqueue(new Uint8Array(3)); controller.close() } }
+              init?.signal?.addEventListener('abort', () => { aborted = true; controller.error(init.signal!.reason) }, { once: true })
+            },
+          }))
         },
       })
       Object.assign(connection, assetLocationMethods)
       const dispatchTo = vi.fn()
-      const app = { backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+      const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => ({ protocol: 'dinkster', connection }), registryForTab: () => undefined,
+        backends: createCoreSignal([{ protocol: 'dinkster', connection }]),
         workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
-        dispatchTo } as unknown as AppState
+        dispatchEditTo: dispatchTo } as unknown as AppState
       const root = document.createElement('div'); document.body.append(root)
       const [open, setOpen] = createSignal(true)
       const unmount = render(() => <Show when={open()}><WidgetEditor app={app} ed={ed}
@@ -265,6 +305,10 @@ describe('ModalSurface', () => {
     })
     dialog.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 200, clientY: 200 }))
     expect(mounted.close).not.toHaveBeenCalled()
+    const menuAction = document.createElement('button')
+    dialog.append(menuAction)
+    menuAction.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 20, clientY: 20 }))
+    expect(mounted.close).not.toHaveBeenCalled()
     const backdrop = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
     expect(dialog.dispatchEvent(backdrop)).toBe(false)
     expect(backdrop.defaultPrevented).toBe(true)
@@ -274,54 +318,106 @@ describe('ModalSurface', () => {
     mounted.unmount()
   })
 
+  it.each([false, true])('focuses an action that arrives after opening unless focus moved first, moved=%s', async (moved) => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [ready, setReady] = createSignal(false)
+    const unmount = render(() => (
+      <ModalSurface title="Import image" modalId="canvas-import" focusArrives onRequestClose={() => {}}>
+        <Show when={ready()}><button type="button" data-testid="arrived" ref={focusOnArrival}>Import image</button></Show>
+      </ModalSurface>
+    ), root)
+    const close = root.querySelector<HTMLButtonElement>('[data-testid="modal-close"]')!
+    try {
+      expect(document.activeElement).toBe(root.querySelector('dialog'))
+      if (moved) close.focus()
+      setReady(true)
+      await Promise.resolve()
+      expect(document.activeElement).toBe(moved ? close : root.querySelector('[data-testid="arrived"]'))
+    } finally { unmount(); root.remove() }
+  })
+
 })
 
 describe('ASSET widget modal integration', () => {
-  it('composes local and mounted media and retains local picks after mount failure', async () => {
-    const ref = (letter: string, name: string) => ({ digest: `blake3:${letter.repeat(64)}`, name, size: 12, mediaType: 'image/png', virtualPath: `images/${name}` })
-    const local = ref('a', 'local.png')
-    const mounted = ref('b', 'mounted.png')
-    const missing = ref('d', 'missing.png')
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}'))
-    const connection = {
-      ...assetLocationMethods,
-      listMounts: vi.fn().mockResolvedValue([{ id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' }]),
-      listMountEntries: vi.fn().mockResolvedValue({ entries: [{ ...mounted, kind: 'media/image' }] }),
-      listLocalAssets: vi.fn().mockResolvedValue({ assets: [local, missing].map((asset) => ({ asset, aliases: [], observations: [{ kind: 'media/image', created: 1, origin: {} }] })) }),
-      checkAssetAvailability: vi.fn().mockResolvedValue([{ digest: local.digest, status: 'available' }, { digest: missing.digest, status: 'missing' }]),
-      assetUrl: (digest: string) => `/assets/${digest}`,
-      fetchAssetBytes: vi.fn().mockResolvedValue(undefined),
-    }
+  it.each([1, 2])('browses scoped files, subfolders and scroll pages before committing with %s mounts', async (count) => {
+    localStorage.clear()
+    const ref = (name: string) => ({ digest: `blake3:${'b'.repeat(64)}`, name, size: 12,
+      mediaType: 'image/png', kind: 'media/image', virtualPath: `mounts/pictures/${name}` })
+    const requests: URL[] = []
+    const connection = new DinksterConnection({ id: asConnectionId('native'), baseUrl: 'http://native', clientId: 'picker-test',
+      fetchFn: async (url) => {
+        const request = new URL(url); requests.push(request)
+        if (request.pathname === '/api/mounts') return new Response(JSON.stringify({ mounts: [
+          { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
+          ...(count === 2 ? [{ id: 'archive', mode: 'read', state: 'ready', kind: 'media/image' }] : []),
+          { id: 'absent', mode: 'read', state: 'failed', kind: 'media/image' },
+          { id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
+        ], mountChangesAllowed: false }))
+        if (request.pathname === '/api/mounts/entries') return new Response(JSON.stringify(request.searchParams.has('cursor')
+          ? { entries: [ref('older.png')], total: 61 }
+          : { entries: Array.from({ length: 60 }, (_, index) => ref(`recent-${index}.png`)), cursor: 'more', total: 61 }))
+        if (request.pathname === '/api/mounts/pictures/entries') {
+          const deep = request.searchParams.get('recursive') === 'true'
+          const path = request.searchParams.get('path')
+          const search = request.searchParams.has('q')
+          return new Response(JSON.stringify({
+            entries: search ? deep ? [ref('portraits/nested/final.png')] : [] : [ref(path ? 'portraits/direct.png' : 'root.png')],
+            folders: !deep && !search ? [path ? 'nested' : 'portraits'] : [],
+          }))
+        }
+        return new Response(JSON.stringify({ entries: [], assets: [], locations: [] }))
+      },
+    })
+    Object.assign(connection, { status: createCoreSignal('connected' as const) })
     const dispatchTo = vi.fn()
     const backend = { protocol: 'dinkster', id: 'native', connection }
-    const app = { backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
+    const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => backend, retainPickerAssets: vi.fn().mockResolvedValue(undefined), dispatchEditTo: dispatchTo, widgetRegistry: { kind: () => undefined } } as unknown as AppState
     const ed: WidgetEditorState = {
-      ...widgetState('ASSET', { accept: ['image/png'] }, missing),
-      missingAssetDigest: missing.digest,
+      ...widgetState('ASSET', { accept: ['image/png'] }, null),
       spec: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/png'] } },
     }
-    for (const offline of [false, true]) {
-      if (offline) connection.listMounts.mockRejectedValue(new Error('Mount discovery offline'))
-      const root = document.createElement('div')
-      document.body.append(root)
-      const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
-      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(offline ? 1 : 2))
-      expect(connection.fetchAssetBytes).not.toHaveBeenCalled()
-      const names = [...root.querySelectorAll('[data-testid="collection-entry"]')].map((entry) => entry.textContent)
-      expect(names.some((name) => name?.includes('local.png'))).toBe(true)
-      expect(names.some((name) => name?.includes('mounted.png'))).toBe(!offline)
-      if (offline) expect(root.textContent).toContain('Mount discovery offline')
-      const pick = [...root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')].find((entry) => entry.textContent?.includes(offline ? 'local.png' : 'mounted.png'))!
-      pick.click()
-      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))
+    const root = document.createElement('div'); document.body.append(root)
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
+    try {
+      await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(60))
+      expect(root.querySelector('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search images')
+      expect(root.querySelector('[data-testid="asset-apply"]')).toBeNull()
+      const first = requests.find((request) => request.pathname === '/api/mounts/entries')!
+      expect(first.searchParams.getAll('mount')).toEqual(count === 1 ? ['pictures'] : ['pictures', 'archive'])
+      expect(first.searchParams.get('sort')).toBe('newest')
+      const viewport = root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
+      expect(viewport.dataset.mode).toBe('grid')
+      expect(root.querySelector('[data-testid="collection-more"]')).toBeNull()
+      Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
+      viewport.scrollTop = 800; viewport.dispatchEvent(new Event('scroll'))
+      await vi.waitFor(() => expect(root.textContent).toContain('older.png'))
+      expect(chooserPlaces(root).map((place) => place.textContent?.trim())).toEqual(count === 1 ? ['All', 'pictures'] : ['All', 'pictures', 'archive'])
+      chooserPlace(root, 'pictures')!.click()
+      optionItem(root, 'Include subfolders').click()
+      await vi.waitFor(() => expect(chooserFolder(root, 'portraits')).toBeDefined())
+      chooserFolder(root, 'portraits')!.click()
+      await vi.waitFor(() => expect(root.textContent).toContain('portraits/direct.png'))
+      const search = root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')!
+      search.value = 'final'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(root.textContent).toContain('No matching images'))
+      optionItem(root, 'Include subfolders').click()
+      await vi.waitFor(() => expect(root.textContent).toContain('portraits/nested/final.png'))
+      expect(search.value).toBe('final')
+      const names = root.querySelector<HTMLInputElement>('[aria-label="File view"] input[value="list"]')!
+      names.checked = true; names.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(root.querySelector<HTMLElement>('[data-testid="collection-items"]')?.dataset.mode).toBe('list')
+      optionItem(root, 'Name').click()
+      await vi.waitFor(() => expect(requests.at(-1)?.searchParams.get('sort')).toBe('name'))
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')).not.toBeNull())
+      root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('final.png'))
+      expect(dispatchTo).not.toHaveBeenCalled()
       root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
       expect(dispatchTo).toHaveBeenLastCalledWith(ed.tab, {
-        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: offline ? local : mounted },
+        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: expect.objectContaining({ name: 'portraits/nested/final.png', virtualPath: 'mounts/pictures/portraits/nested/final.png' }) },
       })
-      dispose()
-      root.remove()
-      connection.fetchAssetBytes.mockClear()
-    }
+    } finally { dispose(); connection.disconnect(); localStorage.clear() }
   })
 
   const catalogAssetEditor = (
@@ -329,25 +425,40 @@ describe('ASSET widget modal integration', () => {
     declaredType: WidgetEditorState['declaredType'] = { kind: 'concrete', name: 'ASSET' },
     initial: WidgetEditorState['initial'] = null,
     mountEditor = true,
+    inRow = false,
   ) => {
     const root = document.createElement('div')
     document.body.append(root)
     const close = vi.fn()
-    const dispatchTo = vi.fn()
+    const dispatchTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
     const digestA = `blake3:${'a'.repeat(64)}`
     const digestB = `blake3:${'b'.repeat(64)}`
     const connection = {
       ...assetLocationMethods,
+      listLocalAssets: vi.fn().mockResolvedValue({ assets: [] }),
+      checkAssetAvailability: vi.fn().mockResolvedValue([]),
       listMounts: vi.fn().mockResolvedValue([
         { id: 'left', mode: 'read', state: 'ready', kind },
         { id: 'right', mode: 'read', state: 'ready', kind },
       ]),
-      listMountEntries: vi.fn(async (mountId: string) => ({
-        entries: mountId === 'left'
-          ? [{ digest: digestA, name: 'shared.safetensors', size: 100, mediaType: 'application/x-safetensors', kind, virtualPath: 'a/shared.safetensors' }]
-          : [{ digest: digestB, name: 'shared.safetensors', size: 200, mediaType: 'application/x-safetensors', kind, virtualPath: 'b/shared.safetensors' }],
-      })),
+      listMountEntries: vi.fn(async (mountId: string | undefined, request?: { q?: string; cursor?: string; mountIds?: readonly string[] }) => {
+        if (mountId === undefined && kind?.startsWith('model/') === true) {
+          const all = [
+            { digest: digestA, name: 'shared.safetensors', size: 100, mediaType: 'application/x-safetensors', kind, virtualPath: 'mounts/left/a/shared.safetensors' },
+            { digest: digestB, name: 'shared.safetensors', size: 200, mediaType: 'application/x-safetensors', kind, virtualPath: 'mounts/right/b/shared.safetensors' },
+          ]
+          const wanted = new Set(request?.mountIds ?? ['left', 'right'])
+          return { entries: all.filter((entry) => wanted.has(entry.virtualPath.split('/')[1]!)) }
+        }
+        return {
+          entries: mountId === 'left'
+            ? [{ digest: digestA, name: 'shared.safetensors', size: 100, mediaType: 'application/x-safetensors', kind, virtualPath: 'a/shared.safetensors' }]
+            : [{ digest: digestB, name: 'shared.safetensors', size: 200, mediaType: 'application/x-safetensors', kind, virtualPath: 'b/shared.safetensors' }],
+        }
+      }),
       assetUrl: vi.fn((digest: string) => `/api/assets/${digest}`),
+      fetchModelSettings: vi.fn(modelSettings(['left', 'right'])),
+      principalGeneration: createCoreSignal(0),
     }
     const ed: WidgetEditorState = {
       tab: {} as Tab,
@@ -359,13 +470,14 @@ describe('ASSET widget modal integration', () => {
       multiline: false,
       rect: { x: 20, y: 20, width: 180, height: 24 },
       initial,
+      ...(inRow ? { inRow: { look: 'original' as const, nodeTop: 0, nodeBottom: 100, storedAtOpen: initial } } : {}),
     }
     const backend = { protocol: 'dinkster', id: 'native', connection }
     const retainPickerAssets = vi.fn().mockResolvedValue(undefined)
     const app = {
-      backendForTab: () => backend,
+      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
       retainPickerAssets,
-      dispatchTo,
+      dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
     const unmount = mountEditor
@@ -374,24 +486,357 @@ describe('ASSET widget modal integration', () => {
     return { root, close, dispatchTo, connection, ed, digestA, digestB, unmount, app, retainPickerAssets }
   }
 
+  it('recovers mount discovery in the file picker without claiming an empty folder', async () => {
+    const mounted = catalogAssetEditor('file/binary', undefined, null, false)
+    mounted.connection.listMounts.mockRejectedValueOnce(new RequestFailure('GET', '/api/mounts', 503, 'catalog unavailable'))
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load files'))
+      expect(mounted.root.textContent).not.toContain('No folders to browse')
+      expect(mounted.root.textContent).not.toContain('No files found')
+      const retry = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!
+      expect(retry).toBeDefined()
+      retry.click()
+      await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
+      expect(mounted.root.textContent).not.toContain('Could not load files')
+      expect(mounted.root.textContent).toContain('shared.safetensors')
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    } finally { dispose() }
+  })
+
+  it('picks a scalar file directly from the row and refuses a pick after its document changes', async () => {
+    const mounted = catalogAssetEditor('file/binary', undefined, null, true, true)
+    try {
+      await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
+      expect(mounted.root.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull()
+      expect(mounted.root.querySelector('dialog')).toBeNull()
+      const input = mounted.root.querySelector<HTMLInputElement>('input[role="combobox"]')!
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => expect(mounted.close).toHaveBeenCalledOnce())
+      expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
+        command: 'node.setValue', params: {
+          graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: {
+            digest: mounted.digestB, name: 'shared.safetensors', size: 200,
+            mediaType: 'application/x-safetensors', virtualPath: 'b/shared.safetensors',
+          },
+        },
+      })
+    } finally { mounted.unmount() }
+
+    const changed = catalogAssetEditor('file/binary', undefined, null, true, true)
+    try {
+      await vi.waitFor(() => expect(changed.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
+      Object.assign(changed.ed.tab.store, { revision: 1 })
+      changed.root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+      expect(changed.dispatchTo).not.toHaveBeenCalled()
+      expect(changed.close).not.toHaveBeenCalled()
+      expect(changed.root.textContent).toContain('The field changed.')
+    } finally { changed.unmount() }
+  })
+
+  it('opens the system chooser and leaves cancellation unchanged', async () => {
+    const mounted = catalogAssetEditor('file/binary', undefined, null, true, true)
+    try {
+      const chooser = mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!
+      const clicked = vi.spyOn(chooser, 'click').mockImplementation(() => {})
+      const add = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Upload')!
+      add.click()
+      expect(clicked).toHaveBeenCalledOnce()
+      expect(mounted.root.querySelector('dialog')).toBeNull()
+      chooser.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      expect(mounted.close).not.toHaveBeenCalled()
+      expect(mounted.root.querySelector('dialog')).toBeNull()
+    } finally { mounted.unmount() }
+  })
+
+  it('says no upload limit in the list, and Upload in the chooser, for every transfer', async () => {
+    for (const capabilities of [
+      { importFile: true, importProgress: true },
+      { importFile: false, importProgress: true },
+      { importFile: true, importProgress: false },
+    ]) {
+      window.dinksterDesktop = {
+        fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: false, ...capabilities }),
+        chooseDirectory: async () => undefined,
+        importFile: async () => { throw new Error('The caption must not import a file') },
+        cancelFileImport: async () => {},
+      }
+      const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
+      const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
+      Object.assign(mounted.connection, {
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
+      })
+      const registry = buildDinksterRegistry(asConnectionId('native'), {
+        schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION, nodes: {}, dinkster: { uploadLimits: {
+          generic: 7 * 1024 * 1024, 'media/image': 9 * 1024 * 1024, 'media/audio': 12 * 1024 * 1024,
+          'media/video': 18 * 1024 * 1024, 'media/model3d': 5 * 1024 * 1024, 'data/latent': 15 * 1024 * 1024,
+        } },
+      })
+      Object.assign(mounted.app, { registryForTab: () => registry })
+      const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+        viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+      try {
+        const native = capabilities.importFile && capabilities.importProgress
+        const browse = await vi.waitFor(() => [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Browse')!)
+        expect(mounted.root.textContent).not.toContain('up to')
+        browse.click()
+        expect(mounted.root.textContent).not.toMatch(/uploads up to/i)
+        await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-editor"]')).not.toBeNull())
+        await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-upload-trigger"]')?.textContent).toBe('Upload'))
+        expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      } finally { dispose(); delete window.dinksterDesktop }
+    }
+  })
+
+  it('names the held file under the grid before its page has loaded', async () => {
+    const viewKey = 'dinkster.asset-quick-view:file/binary'
+    localStorage.setItem(viewKey, 'grid')
+    const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }
+    const mounted = catalogAssetEditor('file/binary', undefined, initial, false, true)
+    mounted.connection.listMountEntries.mockImplementation(async (_mountId, request) => ({
+      entries: [request?.q === 'saved.safetensors'
+        ? { ...initial, kind: 'file/binary' }
+        : { ...initial, digest: mounted.digestA, name: 'newer.safetensors', kind: 'file/binary', virtualPath: 'mounts/left/newer.safetensors' }],
+      ...(request?.q ? {} : { cursor: 'next' }),
+    }))
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-quick-caption"]')?.textContent).toContain('saved.safetensors'))
+      expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1)
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    } finally { dispose(); localStorage.removeItem(viewKey) }
+  })
+
+  it('opens the quick list for a VAE that may also hold a file', async () => {
+    const mounted = catalogAssetEditor('model/vae', { kind: 'union', names: ['COMBO', 'ASSET'] }, 'pixel_space', false, true)
+    const ed: WidgetEditorState = { ...mounted.ed, spec: { ...mounted.ed.spec!, selection: true } }
+    const app = { ...mounted.app, backendsTick: createCoreSignal(0) } as unknown as AppState
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.querySelector('[data-editor-surface="asset-quick-list"]')).not.toBeNull())
+      expect(mounted.root.querySelector('[data-testid="asset-selection-editor"]')).toBeNull()
+    } finally { dispose() }
+  })
+
+  it('marks the file in use and picks only the focused file on Enter', async () => {
+    const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }
+    const mounted = catalogAssetEditor('file/binary', undefined, initial, false, true)
+    mounted.connection.listMountEntries.mockResolvedValue({ entries: [
+      { ...initial, kind: 'file/binary' },
+      { ...initial, digest: mounted.digestA, name: 'other.safetensors', kind: 'file/binary', virtualPath: 'mounts/right/other.safetensors' },
+    ] })
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
+      const rows = mounted.root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')
+      expect(rows[0]!.querySelector('.asset-quick-check')).not.toBeNull()
+      expect(rows[1]!.querySelector('.asset-quick-check')).toBeNull()
+      rows[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+      expect(rows[0]!.getAttribute('aria-selected')).toBe('true')
+      expect(rows[1]!.getAttribute('aria-selected')).toBe('false')
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      rows[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      await vi.waitFor(() => expect(mounted.close).toHaveBeenCalledOnce())
+      expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
+        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: {
+          ...initial, digest: mounted.digestA, name: 'other.safetensors', virtualPath: 'mounts/right/other.safetensors',
+        } },
+      })
+    } finally { dispose() }
+  })
+
+  it.each([false, true])('keeps a host-owned copy alive after its chooser closes, stopped=%s', async (stopped) => {
+    const spec = { widgetType: 'ASSET', kind: 'file/binary', options: { accept: ['application/x-safetensors'] } }
+    const schema: NodeSchema = { type: 'CopyFixture', displayName: 'Copy', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'asset', optional: false, type: { kind: 'concrete', name: 'ASSET' }, widget: spec }],
+    }
+    const doc = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [null] }], links: [] }, () => schema).document!
+    const app = createWorkflowApp([schema])
+    await app.openDocument(doc, 'Copy')
+    const tab = app.activeTab()!
+    const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/input/saved.safetensors' }
+    const imported = { ...initial, digest: `blake3:${'a'.repeat(64)}`, name: 'chosen.safetensors', size: 3,
+      virtualPath: 'mounts/input/chosen.safetensors' }
+    expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+      graphId: 'g0', nodeId: 'n1', inputId: 'asset', value: initial,
+    } })).ok).toBe(true)
+    vi.spyOn(app.connection, 'listMounts').mockResolvedValue([])
+    vi.spyOn(app.connection, 'fetchMountSettings').mockResolvedValue({ mounts: [], mountChangesAllowed: false })
+    let finish!: (asset: typeof imported) => void
+    let signal!: AbortSignal
+    vi.spyOn(app.connection, 'uploadNamedAsset').mockImplementation((_file, options) => {
+      signal = options!.signal!
+      return new Promise((resolve) => { finish = resolve })
+    })
+    const ed: WidgetEditorState = { tab, graphId: 'g0', target: { kind: 'input', nodeId: 'n1', valueKey: 'asset' },
+      label: 'File', spec, declaredType: { kind: 'concrete', name: 'ASSET' }, initial, multiline: false,
+      rect: { x: 20, y: 20, width: 180, height: 24 },
+      inRow: { look: 'original', nodeTop: 0, nodeBottom: 100, storedAtOpen: initial },
+    }
+    const imports = createAssetFieldImports(app, () => true)
+    const [open, setOpen] = createSignal(true)
+    const root = document.createElement('div'); document.body.append(root)
+    let pending: Promise<void> | undefined
+    const dispose = render(() => <Show when={open()}><WidgetEditor app={app} ed={ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })}
+      onAssetFileImport={(file) => { pending = imports.start(ed, file) }} onClose={() => setOpen(false)} /></Show>, root)
+    const stored = () => tab.store.doc.graphs['g0']!.nodes['n1']!.values['asset']
+    try {
+      const chooser = root.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(chooser, 'files', { value: [new File(['abc'], 'chosen.safetensors', { type: 'application/x-safetensors' })] })
+      chooser.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(open()).toBe(false)
+      expect(root.querySelector('[data-testid="widget-editor"]')).toBeNull()
+      expect(root.querySelector('dialog')).toBeNull()
+      await vi.waitFor(() => expect(finish).toBeDefined())
+      expect(signal.aborted).toBe(false)
+      expect(stored()).toEqual(initial)
+      expect([...imports.states().values()][0]?.phase).toBe('copying')
+      if (stopped) {
+        imports.stop(ed)
+        expect(signal.aborted).toBe(true)
+      }
+      finish(imported)
+      await pending
+      expect(stored()).toEqual(stopped ? initial : imported)
+      expect(imports.states().size).toBe(0)
+    } finally { imports.dispose(); dispose(); app.dispose(); vi.unstubAllGlobals() }
+  })
+
+  it.each([true, false])('commits an imported quick-list file without a host only after successful import: %s', async (accepted) => {
+    const initial = { digest: `blake3:${'b'.repeat(64)}`, name: 'saved.safetensors', size: 20,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/saved.safetensors' }
+    const mounted = catalogAssetEditor('file/binary', undefined, initial, false, true)
+    const imported = { digest: mounted.digestA, name: 'chosen.safetensors', size: 3,
+      mediaType: 'application/x-safetensors', virtualPath: 'mounts/left/chosen.safetensors' }
+    const upload = vi.fn().mockResolvedValue(imported)
+    Object.assign(mounted.connection, {
+      uploadNamedAsset: upload, listLocalAssets: async () => ({ assets: [] }), checkAssetAvailability: async () => [],
+    })
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      const chooser = mounted.root.querySelector<HTMLInputElement>('input[type="file"]')!
+      Object.defineProperty(chooser, 'files', { value: [new File(['abc'], accepted ? 'chosen.safetensors' : 'wrong.txt', {
+        type: accepted ? 'application/x-safetensors' : 'text/plain',
+      })] })
+      chooser.dispatchEvent(new Event('change', { bubbles: true }))
+      expect(mounted.root.querySelector('dialog')).not.toBeNull()
+      if (accepted) {
+        await vi.waitFor(() => expect(mounted.close).toHaveBeenCalledOnce())
+        expect(upload).toHaveBeenCalledOnce()
+        expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
+          command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: imported },
+        })
+      } else {
+        await vi.waitFor(() => expect(mounted.root.textContent).toContain('Unsupported file type: text/plain'))
+        expect(upload).not.toHaveBeenCalled()
+        expect(mounted.dispatchTo).not.toHaveBeenCalled()
+        expect(mounted.close).not.toHaveBeenCalled()
+      }
+      expect(mounted.ed.initial).toEqual(initial)
+    } finally { dispose() }
+  })
+
+  it.each([1, 2])('opens the quick list at All and keeps a chosen place through filtering, views and scroll pages with %s mounts', async (count) => {
+    const viewKey = 'dinkster.asset-quick-view:file/binary'
+    localStorage.removeItem(viewKey)
+    const mounted = catalogAssetEditor('file/binary', undefined, null, false, true)
+    mounted.connection.listMounts.mockResolvedValue([
+      { id: 'left', mode: 'read', state: 'ready', kind: 'file/binary' },
+      ...(count === 2 ? [{ id: 'right', mode: 'read', state: 'ready', kind: 'file/binary' }] : []),
+      { id: 'absent', mode: 'read', state: 'missing', kind: 'file/binary' },
+    ])
+    mounted.connection.listMountEntries.mockImplementation(async (_mountId, request) => ({
+      entries: [{ digest: mounted.digestA, name: request?.cursor ? 'older.safetensors' : 'newer.safetensors', size: 10,
+        mediaType: 'application/x-safetensors', kind: 'file/binary', virtualPath: `mounts/left/${request?.cursor ? 'older' : 'newer'}.safetensors` }],
+      ...(request?.cursor ? {} : { cursor: 'next' }),
+    }))
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('newer.safetensors'))
+      expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(undefined, expect.objectContaining({
+        mountIds: count === 1 ? ['left'] : ['left', 'right'], recursive: true, sort: 'newest',
+      }))
+      if (count === 2) {
+        mounted.root.querySelector<HTMLButtonElement>('.asset-place .dinkster-menu-trigger')!.click()
+        const places = [...document.querySelectorAll<HTMLButtonElement>('.dinkster-menu-item')]
+        expect(places.map((item) => item.textContent?.trim())).toEqual(['All', 'left', 'right'])
+        places[2]!.click()
+        await vi.waitFor(() => expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith('right', expect.anything()))
+      }
+      const field = mounted.root.querySelector<HTMLInputElement>('input[role="combobox"]')!
+      field.value = 'newer'; field.dispatchEvent(new InputEvent('input', { bubbles: true }))
+      await vi.waitFor(() => expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(count === 1 ? undefined : 'right', expect.objectContaining({ q: 'newer', recursive: true, sort: 'newest' })))
+      const pictures = mounted.root.querySelector<HTMLInputElement>('input[type="radio"][value="grid"]')!
+      pictures.click()
+      expect(mounted.root.querySelector('.collection-items.grid')).not.toBeNull()
+      expect(localStorage.getItem(viewKey)).toBe('grid')
+      const viewport = mounted.root.querySelector<HTMLElement>('[data-testid="collection-items"]')!
+      Object.defineProperties(viewport, { clientHeight: { value: 200 }, scrollHeight: { value: 1000 } })
+      viewport.scrollTop = 800; viewport.dispatchEvent(new Event('scroll'))
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('older.safetensors'))
+      expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(count === 1 ? undefined : 'right', expect.objectContaining({ q: 'newer', cursor: 'next', recursive: true, sort: 'newest' }))
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      dispose()
+      const reopened = render(() => <WidgetEditor app={mounted.app} ed={mounted.ed}
+        viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+      try {
+        await vi.waitFor(() => expect(mounted.root.textContent).toContain('newer.safetensors'))
+        expect(mounted.connection.listMountEntries).toHaveBeenLastCalledWith(undefined, expect.not.objectContaining({ q: 'newer' }))
+        expect(mounted.root.querySelector('.collection-items.grid')).not.toBeNull()
+      } finally { reopened() }
+    } finally { dispose(); localStorage.removeItem(viewKey) }
+  })
+
   it('uses grouped model variants with kind-scoped scans and commits an exact variant ref', async () => {
-    const mounted = catalogAssetEditor('model/checkpoint')
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
+    const mounted = catalogAssetEditor('model/checkpoint', undefined, null, false)
+    const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
+    mounted.connection.listMountEntries.mockImplementation(async (mountId, request) => {
+      const page = await readEntries(mountId, request)
+      return mountId === 'left' ? { entries: [...page.entries, { digest: `blake3:${'e'.repeat(64)}`, name: 'detail-lora.safetensors', size: 50,
+        mediaType: 'application/x-safetensors', kind: 'model/lora', virtualPath: 'a/detail-lora.safetensors' }] } : page
+    })
+    const dispose = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    const choices = await modelChoices(mounted.root, 2)
 
     // Model kinds show no upload-limit copy: the generic 16 MiB enforcement
     // bound is not an authoritative model limit.
-    expect(mounted.root.querySelector('[data-testid="asset-schema-metadata"]')?.textContent).not.toContain('per file')
-    expect(mounted.root.querySelectorAll('[data-testid="collection-group"]')).toHaveLength(1)
+    expect(mounted.root.textContent).not.toContain('per file')
+    expect(mounted.root.textContent).not.toContain('detail-lora.safetensors')
     expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
-    expect(mounted.root.querySelector('[data-testid="collection-panel"]')).not.toBeNull()
-    expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')?.disabled).toBe(true)
-    expect(mounted.connection.listMountEntries).toHaveBeenCalledWith('left', expect.objectContaining({
-      kind: 'model/checkpoint', recursive: true,
+    expect(mounted.root.querySelector('input[aria-label="Search checkpoints"]')).not.toBeNull()
+    expect(mounted.root.querySelector('[data-testid="asset-upload-trigger"]')).toBeNull()
+    expect(mounted.connection.listMountEntries).toHaveBeenCalledTimes(1)
+    expect(mounted.connection.listMountEntries).toHaveBeenCalledWith(undefined, expect.objectContaining({
+      mountIds: ['left', 'right'], kind: 'model/checkpoint', recursive: true,
     }))
-    const choices = mounted.root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')
     choices[1]!.click()
-    await vi.waitFor(() => expect(choices[1]!.classList.contains('selected')).toBe(true))
-    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(1)
+    await vi.waitFor(() => expect(choices[1]!.getAttribute('aria-pressed')).toBe('true'))
+    expect(mounted.root.querySelectorAll('[data-testid="logical-model-conflict"]')).toHaveLength(0)
+    choices[0]!.focus()
+    expect(choices[1]!.getAttribute('aria-pressed')).toBe('true')
+    expect(choices[0]!.getAttribute('aria-pressed')).toBe('false')
+    expect(mounted.root.querySelector('[data-testid="asset-picked-model"]')?.textContent).toContain('a/shared.safetensors')
+    const search = mounted.root.querySelector<HTMLInputElement>('input[aria-label="Search checkpoints"]')!
+    search.value = 'absent-model'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(mounted.root.textContent).toContain('No matching models')
+    expect(mounted.root.querySelector('.dinkster-models button')).toBeNull()
+    search.value = 'shared'
+    search.dispatchEvent(new Event('input', { bubbles: true }))
+    await modelChoices(mounted.root, 2)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
@@ -404,11 +849,42 @@ describe('ASSET widget modal integration', () => {
           name: 'shared.safetensors',
           size: 200,
           mediaType: 'application/x-safetensors',
-          virtualPath: 'b/shared.safetensors',
+          virtualPath: 'mounts/right/b/shared.safetensors',
         },
       },
     })
-    mounted.unmount()
+    dispose()
+  })
+
+  it('scopes model grouping to the chosen folder without changing the staged file', async () => {
+    const mounted = catalogAssetEditor('model/checkpoint', undefined, null, false)
+    const right = { digest: mounted.digestA, name: 'shared.safetensors', size: 100,
+      mediaType: 'application/x-safetensors', kind: 'model/checkpoint', virtualPath: 'mounts/right/z/shared.safetensors' }
+    mounted.connection.listMountEntries.mockImplementation(async (mount) => ({
+      entries: mount === undefined
+        ? [{ ...right, virtualPath: 'mounts/left/a/shared.safetensors' }, right]
+        : [mount === 'right' ? right : { ...right, virtualPath: 'mounts/left/a/shared.safetensors' }],
+    }))
+    const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(mounted.app, mounted.ed)} ed={mounted.ed}
+      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
+    try {
+      await modelChoices(mounted.root, 1)
+      expect(mounted.root.querySelector('[data-testid="asset-chooser-place"][aria-current="location"]')?.textContent?.trim()).toBe('All')
+      chooserPlace(mounted.root, 'right')!.click()
+      const choices = await modelChoices(mounted.root, 1)
+      choices[0]!.click()
+      await vi.waitFor(() => expect(choices[0]!.getAttribute('aria-pressed')).toBe('true'))
+      expect(mounted.root.querySelector('[data-testid="asset-picked-model"]')?.textContent).toContain('z/shared.safetensors')
+      chooserPlace(mounted.root, 'left')!.click()
+      await modelChoices(mounted.root, 1)
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
+      expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
+        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset',
+          value: { digest: mounted.digestA, name: right.name, size: right.size,
+            mediaType: right.mediaType, virtualPath: right.virtualPath } },
+      })
+    } finally { unmount() }
   })
 
   it('does not commit a pending pick after cancellation', async () => {
@@ -432,19 +908,25 @@ describe('ASSET widget modal integration', () => {
     [false, true].map((stored) => ({ scenario, stored }))))(
     'applies picks only while their captured context is current: $scenario stored=$stored', async ({ scenario, stored }) => {
       const schema: NodeSchema = { type: 'PickerFixture', displayName: 'Picker', category: 'test', source: 'v3', isOutputNode: false,
-        items: [{ kind: 'input', id: 'asset', optional: false, type: { kind: 'concrete', name: 'ASSET' },
+        body: [{ kind: 'input', id: 'asset', optional: false, type: { kind: 'concrete', name: 'ASSET' },
           widget: { widgetType: 'ASSET', kind: 'model/checkpoint', options: { accept: ['application/x-safetensors'] } } }],
       }
       const doc = importLitegraph({ nodes: [{ id: 1, type: schema.type, widgets_values: [null] }], links: [] }, () => schema).document!
       const app = createWorkflowApp([schema])
+      const status = app.connection.status as Signal<ReturnType<typeof app.connection.status.get>>
+      status.set('connected')
       expect((await app.openDocument(doc, 'Picker'))).toEqual([])
       const tab = app.activeTab()!
       const ref = { digest: `blake3:${'c'.repeat(64)}`, name: 'chosen.safetensors', size: 12,
         mediaType: 'application/x-safetensors', virtualPath: 'models/chosen.safetensors' }
       vi.spyOn(app.connection, 'listMounts').mockResolvedValue([{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }])
       vi.spyOn(app.connection, 'listMountEntries').mockResolvedValue({ entries: [{ ...ref, kind: 'model/checkpoint' }] })
+      vi.spyOn(app.connection, 'listLocalAssets').mockResolvedValue({ assets: [] })
+      vi.spyOn(app.connection, 'checkAssetAvailability').mockResolvedValue([])
       vi.spyOn(app.connection, 'fetchAssetLocations').mockResolvedValue([])
-      const dispatch = vi.spyOn(app, 'dispatchTo')
+      vi.spyOn(app.connection, 'fetchAssetLocationDetails').mockResolvedValue([])
+      vi.spyOn(app.connection, 'fetchModelSettings').mockImplementation(modelSettings(['models']) as unknown as typeof app.connection.fetchModelSettings)
+      const dispatch = vi.spyOn(app, 'dispatchEditTo')
       const root = document.createElement('div'); document.body.append(root)
       const mountPicker = () => render(() => <WidgetEditor app={app} ed={{ tab, graphId: 'g0',
         target: { kind: 'input', nodeId: 'n1', valueKey: 'asset' }, label: 'Model',
@@ -454,12 +936,13 @@ describe('ASSET widget modal integration', () => {
       }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
       let unmount = mountPicker()
       try {
-        await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
-        if (!stored) root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+        const choices = await modelChoices(root, 1)
+        if (!stored) choices[0]!.click()
         await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain(ref.name))
         await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))
-        if (scenario === 'edited') expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
-          graphId: 'g0', nodeId: 'n1', inputId: 'asset', value: null,
+        if (scenario === 'edited') expect((await app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+          graphId: 'g0', nodeId: 'n1', inputId: 'asset',
+          value: { ...ref, digest: `blake3:${'d'.repeat(64)}`, name: 'edited.safetensors' },
         } })).ok).toBe(true)
         if (scenario === 'closed') app.closeTab(tab.id)
         if (scenario === 'disconnected') {
@@ -479,77 +962,54 @@ describe('ASSET widget modal integration', () => {
             command: 'node.setValue', params: expect.objectContaining({ value: ref }),
           })))
         } else {
-          expect(root.querySelector('.asset-error')?.textContent)
-            .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
+          if (scenario === 'disconnected' || scenario === 'disposed')
+            await vi.waitFor(() => expect(root.querySelector('.asset-chooser-files')?.textContent).toBe('The backend is not connected.'))
+          else expect(root.querySelector('[data-testid="asset-error"]')?.textContent)
+              .toContain('The edit was not accepted. Retry or cancel to keep the stored value.')
           expect(dispatch).not.toHaveBeenCalled()
         }
       } finally { unmount(); app.dispose(); vi.unstubAllGlobals() }
     },
   )
 
-  it('stages an empty selection through Remove and only commits at the footer', async () => {
-    const mounted = catalogAssetEditor('model/checkpoint')
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
+  it.each([false, true])('offers Clear only for a stored value with nothing picked, stored=%s', async (stored) => {
+    const initial = stored ? { digest: `blake3:${'c'.repeat(64)}`, name: 'previous.safetensors', size: 300,
+      mediaType: 'application/x-safetensors', virtualPath: '' } : null
+    const mounted = catalogAssetEditor('model/checkpoint', undefined, initial)
+    const choices = await modelChoices(mounted.root, 2)
 
-    expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).toBeNull()
-    mounted.root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
-    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).not.toBeNull())
-    const remove = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')
-    expect(remove).not.toBeNull()
-    remove!.click()
-    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-remove"]')).toBeNull())
+    expect(mounted.root.querySelector('[data-testid="asset-apply"]') !== null).toBe(stored)
+    expect(mounted.root.querySelector('[data-testid="asset-clear"]')).toBeNull()
+    choices[0]!.click()
+    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent).toContain('Use checkpoint'))
+    choices[0]!.click()
+    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('Nothing selected'))
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
-    expect(mounted.dispatchTo).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
-      command: 'node.setValue',
-      params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: null },
-    })
+    expect(mounted.root.querySelector('[data-testid="asset-apply"]')).toBeNull()
+    const clear = mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-clear"]')
+    if (stored) {
+      expect(clear?.textContent?.trim()).toBe('Clear')
+      clear!.click()
+      expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
+        command: 'node.setValue',
+        params: { graphId: 'g0', nodeId: 'n0', inputId: 'asset', value: null },
+      })
+    } else {
+      expect(clear).toBeNull()
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+      expect(mounted.root.textContent).toContain('Cancel')
+    }
     mounted.unmount()
-  })
-
-  it('offers media source facets by adapter ID while retaining unclassified assets only in All assets', async () => {
-    const mounted = catalogAssetEditor('media/image', undefined, null, false)
-    mounted.connection.listMounts.mockResolvedValue([
-      { id: 'comfy-input', mode: 'read', state: 'ready', kind: 'media/image' },
-      { id: 'comfy-output', mode: 'read', state: 'ready', kind: 'media/image' },
-      { id: 'archive', mode: 'read', state: 'ready', kind: 'media/image' },
-    ])
-    mounted.connection.listMountEntries.mockImplementation(async (mountId: string) => ({ entries: [{
-      digest: `blake3:${mountId === 'comfy-input' ? '1' : mountId === 'comfy-output' ? '2' : '3'}`.padEnd(71, mountId === 'archive' ? '3' : '0'),
-      name: `${mountId}.png`, size: 10, mediaType: 'application/x-safetensors', kind: 'media/image', virtualPath: `${mountId}.png`,
-    }] }))
-    const root = document.createElement('div')
-    document.body.append(root)
-    const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(({ backendForTab: () => ({ protocol: 'dinkster', id: 'native', connection: mounted.connection }), dispatchTo: vi.fn(), widgetRegistry: { kind: () => undefined } } as unknown as AppState), mounted.ed)} ed={mounted.ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
-    await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(3))
-    expect(root.textContent).toContain('archive.png')
-    const source = root.querySelector<HTMLButtonElement>('[data-testid="collection-source-select"]')!
-    expect(source.textContent).toContain('All assets')
-    source.click()
-    expect(document.body.textContent).toContain('Imported')
-    expect(document.body.textContent).toContain('Generated')
-    Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find((option) => option.textContent === 'Imported')!.click()
-    await vi.waitFor(() => expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
-    expect(root.textContent).toContain('comfy-input.png')
-    expect(root.textContent).not.toContain('archive.png')
-    root.querySelector<HTMLButtonElement>('[data-testid="collection-source-select"]')!.click()
-    Array.from(document.body.querySelectorAll<HTMLElement>('[role="option"]')).find((option) => option.textContent === 'Generated')!.click()
-    await vi.waitFor(() => expect(root.textContent).toContain('comfy-output.png'))
-    expect(root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1)
-    expect(root.textContent).toContain('comfy-output.png')
-    expect(root.textContent).not.toContain('comfy-input.png')
-    expect(root.textContent).not.toContain('archive.png')
-    unmount()
   })
 
   it('stages exact grouped variant refs for one multi-select Apply command', async () => {
     const mounted = catalogAssetEditor('model/checkpoint', {
       kind: 'list', element: { kind: 'asset', element: { kind: 'concrete', name: 'comfy.MODEL' } },
     })
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
-    mounted.root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')[1]!.click()
-    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="asset-chip"]')?.textContent).toContain('shared.safetensors'))
+    const choices = await modelChoices(mounted.root, 2)
+    choices[1]!.click()
+    await vi.waitFor(() => expect(choices[1]!.getAttribute('aria-pressed')).toBe('true'))
+    expect(mounted.root.querySelector('[data-testid="asset-picked-model"]')?.textContent).toContain('b/shared.safetensors')
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
@@ -560,7 +1020,7 @@ describe('ASSET widget modal integration', () => {
         name: 'shared.safetensors',
         size: 200,
         mediaType: 'application/x-safetensors',
-        virtualPath: 'b/shared.safetensors',
+        virtualPath: 'mounts/right/b/shared.safetensors',
       }] },
     })
     mounted.unmount()
@@ -577,16 +1037,16 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint', {
       kind: 'list', element: { kind: 'asset', element: { kind: 'concrete', name: 'comfy.MODEL' } },
     }, [aliasRef])
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
-    const canonical = mounted.root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')[0]!
+    const canonical = (await modelChoices(mounted.root, 2))[0]!
 
-    expect(canonical.getAttribute('aria-selected')).toBe('true')
-    expect(canonical.classList.contains('selected')).toBe(true)
-    expect(mounted.root.querySelector('[data-testid="logical-model-variant-details"]')).not.toBeNull()
+    expect(canonical.getAttribute('aria-pressed')).toBe('true')
+    expect(mounted.root.querySelector('[data-testid="asset-picked-model"]')?.textContent).toContain('a/shared.safetensors')
     canonical.click()
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="asset-chip"]')).toHaveLength(0))
+    await vi.waitFor(() => expect(canonical.getAttribute('aria-pressed')).toBe('false'))
+    expect(mounted.root.querySelector('[data-testid="asset-clear"]')?.textContent?.trim()).toBe('Clear')
     canonical.click()
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="asset-chip"]')).toHaveLength(1))
+    await vi.waitFor(() => expect(canonical.getAttribute('aria-pressed')).toBe('true'))
+    expect(mounted.root.querySelector('[data-testid="asset-apply"]')?.textContent?.trim()).toBe('Use checkpoint')
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     const value = (mounted.dispatchTo.mock.calls[0]?.[1] as { params: { value: readonly typeof aliasRef[] } }).params.value
     expect(value).toHaveLength(1)
@@ -595,7 +1055,7 @@ describe('ASSET widget modal integration', () => {
       name: 'shared.safetensors',
       size: 100,
       mediaType: 'application/x-safetensors',
-      virtualPath: 'a/shared.safetensors',
+      virtualPath: 'mounts/left/a/shared.safetensors',
     })
     expect(new Set(value.map((ref) => ref.digest)).size).toBe(value.length)
     mounted.unmount()
@@ -613,7 +1073,7 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint', {
       kind: 'list', element: { kind: 'asset', element: { kind: 'concrete', name: 'comfy.MODEL' } },
     }, [first, second])
-    await vi.waitFor(() => expect(mounted.root.querySelector('[data-testid="collection-panel"]')).not.toBeNull())
+    await modelChoices(mounted.root, 2)
 
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     const value = (mounted.dispatchTo.mock.calls[0]?.[1] as { params: { value: readonly typeof first[] } }).params.value
@@ -621,16 +1081,37 @@ describe('ASSET widget modal integration', () => {
     mounted.unmount()
   })
 
-  it('settles a failed grouped scan and lets Refresh retry successfully', async () => {
+  it('distinguishes failed model reads from empty results and lets Refresh recover', async () => {
     const mounted = catalogAssetEditor('model/checkpoint')
-    mounted.connection.listMountEntries.mockRejectedValueOnce(new Error('catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.textContent).toContain('catalog unavailable'))
+    const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
+    mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not read models Try again'))
+    expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
-    const refresh = mounted.root.querySelector<HTMLButtonElement>('[data-testid="logical-model-refresh"]')!
-    expect(mounted.root.textContent).not.toContain('loading grouped models...')
-    expect(refresh.disabled).toBe(false)
-    refresh.click()
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(2))
+    const refresh = () => optionItem(mounted.root, 'Refresh')
+    expect(refresh().disabled).toBe(false)
+    mounted.root.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click()
+    expect(document.querySelector('.dinkster-menu-item')).toBeNull()
+    expect(mounted.root.textContent).not.toContain('No model folders')
+    const search = mounted.root.querySelector<HTMLInputElement>('input[type="search"]')!
+    search.value = 'missing'; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    expect(mounted.root.textContent).not.toContain('No matching models')
+    search.value = ''; search.dispatchEvent(new InputEvent('input', { bubbles: true }))
+    mounted.connection.listMountEntries.mockImplementation(async (...args) => {
+      if (args[0] === undefined || args[0] === 'left') throw new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable')
+      return readEntries(...args)
+    })
+    mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    await modelChoices(mounted.root, 1)
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left Try again')
+    expect(mounted.root.textContent).toContain('shared.safetensors')
+    mounted.connection.listMountEntries.mockImplementation(readEntries)
+    mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+    await modelChoices(mounted.root, 2)
+    expect(mounted.root.querySelector('[role="alert"]')).toBeNull()
+    mounted.connection.listMountEntries.mockResolvedValue({ entries: [] })
+    refresh().click()
+    await vi.waitFor(() => expect(mounted.root.textContent).toContain('No model folders'))
     mounted.unmount()
   })
 
@@ -649,6 +1130,8 @@ describe('ASSET widget modal integration', () => {
       listMounts: vi.fn().mockResolvedValue([]),
       guessAssets: vi.fn().mockResolvedValue([]),
       listAssetSelections: vi.fn().mockResolvedValue([{ name: 'pixel_space', shape: 'literal' }, { name: 'taesd', shape: 'pair' }]),
+      fetchModelSettings: modelSettings([]),
+      principalGeneration: createCoreSignal(0),
     }
     const ed: WidgetEditorState = {
       tab: {} as Tab,
@@ -668,9 +1151,9 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection, scopedClient: { remoteChoiceAuthority: () => 0 } }
     const app = {
       backendsTick: createCoreSignal(0),
-      backendForTab: () => backend,
+      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      dispatchTo,
+      dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
       widgetRegistryForTab: () => app.widgetRegistry,
       ...overrides,
@@ -723,17 +1206,16 @@ describe('ASSET widget modal integration', () => {
     const backend = { protocol: 'dinkster', id: 'native', connection, scopedClient: { remoteChoiceAuthority: () => 0 } }
     const app = {
       backendsTick: createCoreSignal(0),
-      backendForTab: () => backend,
+      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
       retainPickerAssets: mounted.retainPickerAssets,
-      dispatchTo: mounted.dispatchTo, widgetRegistry: { kind: () => undefined },
+      dispatchEditTo: mounted.dispatchTo, widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
     const ed: WidgetEditorState = { ...mounted.ed, spec: { ...mounted.ed.spec!, selection: true } }
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={mounted.close} />, mounted.root)
     const button = (text: string) => [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === text)!
     await vi.waitFor(() => expect(mounted.root.querySelector('[data-entry="pixel_space"]')).not.toBeNull())
     button('Browse files').click()
-    await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(3))
-    const files = mounted.root.querySelectorAll<HTMLElement>('[data-testid="collection-entry"]')
+    const files = await modelChoices(mounted.root, 2)
     files[1]!.click()
     await vi.waitFor(() => expect(mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))
     button('Back to source options').click()
@@ -742,7 +1224,7 @@ describe('ASSET widget modal integration', () => {
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
     expect(mounted.dispatchTo.mock.calls[0]?.[1]).toMatchObject({
-      command: 'node.setValue', params: { value: { digest: mounted.digestB, virtualPath: 'b/shared.safetensors' } },
+      command: 'node.setValue', params: { value: { digest: mounted.digestB, virtualPath: 'mounts/right/b/shared.safetensors' } },
     })
     unmount()
   })
@@ -759,7 +1241,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.querySelector('[data-testid="asset-selection-editor"]')).toBeNull()
     expect(mounted.root.textContent).toContain('vae.safetensors')
     expect(mounted.connection.listAssetSelections).not.toHaveBeenCalled()
-    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Close Checkpoint asset editor"]')!.click()
+    mounted.root.querySelector<HTMLButtonElement>('[aria-label="Close Choose VAE"]')!.click()
     expect(mounted.close).toHaveBeenCalledOnce()
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     expect(initial.virtualPath).toBe('vae/vae.safetensors')
@@ -789,7 +1271,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.root.querySelectorAll('[data-testid="asset-match-candidate"]')).toHaveLength(1)
     expect(row.textContent).toContain(candidate.name)
     expect(row.textContent).toContain(candidate.virtualPath)
-    expect(row.textContent).toContain(String(candidate.size))
+    expect(row.querySelector('.asset-match-candidate-size')?.textContent).toBe('121 KB')
     expect(row.textContent).toContain(candidate.digest)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
     row.click()
@@ -815,7 +1297,7 @@ describe('ASSET widget modal integration', () => {
 
   it('keeps the unresolved string untouched on cancel and reports retry transport failures inline', async () => {
     const mounted = unresolvedAssetEditor()
-    mounted.connection.guessAssets.mockRejectedValue(new Error('backend unavailable'))
+    mounted.connection.guessAssets.mockRejectedValue(new RequestFailure('POST', '/api/assets/guess', 503, 'backend unavailable'))
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-retry-match"]')!.click()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     expect(mounted.root.querySelector('[data-testid="asset-match-error"]')!.textContent).toContain('backend unavailable')
@@ -848,26 +1330,34 @@ describe('ASSET widget modal integration', () => {
       rect: { x: 20, y: 20, width: 180, height: 24 },
       initial: null,
     }
-    const backend = { protocol: 'dinkster', baseUrl: '', connection: { ...assetLocationMethods, uploadNamedAsset }, registry: { listCollections: () => [] } }
+    const backend = { protocol: 'dinkster', baseUrl: '', connection: {
+      ...assetLocationMethods,
+      listMounts: async () => [{ id: 'capture', mode: 'readwrite', state: 'ready' }],
+      listMountEntries: async (mountId: string | undefined, request?: { path?: string }) => ({ entries: [],
+        ...(mountId === 'capture' ? { folders: request?.path === '' ? ['scene'] : request?.path === 'scene' ? ['reference'] : [] } : {}) }),
+      assetUrl: (digest: string) => `/api/assets/${digest}`,
+      fetchMountSettings: async () => ({ mounts: [{ id: 'capture', mode: 'readwrite' }], mountChangesAllowed: false, importMount: 'capture' }),
+      fetchMountLocations: async () => ({ mounts: [], activeMounts: [{ id: 'capture', mode: 'readwrite', state: 'ready', path: '/imports' }], importMount: 'capture' }),
+      uploadNamedAsset,
+    }, registry: { listCollections: () => [] } }
     const app = {
-      backendForTab: () => backend,
+      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      dispatchTo,
+      dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
     const unmount = render(() => (
       <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={close} />
     ), root)
-    await new Promise<void>((resolve) => queueMicrotask(resolve))
+    await vi.waitFor(() => expect(chooserPlace(root, 'capture')).toBeDefined())
 
-    expect(root.querySelector('[data-testid="asset-schema-metadata"]')?.textContent).toContain('16 MiB per file')
     const bytes = new Uint8Array([0, 1, 2, 3, 0, 255, 17])
     const file = new File([bytes], 'byte-proof.bin', { type: 'application/octet-stream' })
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
     const trigger = root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')!
     expect(trigger).not.toBeNull()
     expect(trigger.type).toBe('button')
-    expect(trigger.getAttribute('aria-label')).toBe('Upload file')
+    expect(trigger.textContent).toBe('Upload')
     expect(trigger.disabled).toBe(false)
     expect(input.hidden).toBe(true)
     expect(input.accept).toBe('application/octet-stream')
@@ -880,6 +1370,15 @@ describe('ASSET widget modal integration', () => {
     await new Promise<void>((resolve) => queueMicrotask(resolve))
     expect(document.activeElement).toBe(trigger)
 
+    // An upload goes to the open place and folder.
+    chooserPlace(root, 'capture')!.click()
+    await vi.waitFor(() => expect(chooserFolder(root, 'scene')).toBeDefined())
+    chooserFolder(root, 'scene')!.click()
+    await vi.waitFor(() => expect(chooserFolder(root, 'reference')).toBeDefined())
+    chooserFolder(root, 'reference')!.click()
+    await vi.waitFor(() => expect([...root.querySelectorAll('[data-testid="asset-chooser-folder"]')].map((row) => row.textContent?.trim())).toEqual(['scene', 'reference']))
+    expect(close).not.toHaveBeenCalled()
+
     trigger.blur()
     Object.defineProperty(input, 'value', { configurable: true, writable: true, value: 'C:\\fakepath\\byte-proof.bin' })
     Object.defineProperty(input, 'files', { configurable: true, value: [file] })
@@ -888,9 +1387,9 @@ describe('ASSET widget modal integration', () => {
 
     expect(input.value).toBe('')
     expect(trigger.disabled).toBe(true)
-    expect(uploadNamedAsset).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(uploadNamedAsset).toHaveBeenCalledOnce())
     expect(uploadNamedAsset.mock.calls[0]?.[0]).toBe(file)
-    expect(uploadNamedAsset.mock.calls[0]?.[1]).toMatchObject({ scope: 'local', name: 'byte-proof.bin' })
+    expect(uploadNamedAsset.mock.calls[0]?.[1]).toMatchObject({ scope: 'local', name: 'byte-proof.bin', mount: 'capture', folder: 'scene/reference' })
     expect(new Uint8Array(await (uploadNamedAsset.mock.calls[0]?.[0] as File).arrayBuffer())).toEqual(bytes)
     expect(dispatchTo).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
@@ -901,6 +1400,7 @@ describe('ASSET widget modal integration', () => {
     expect(close).not.toHaveBeenCalled()
     expect(dispatchTo).not.toHaveBeenCalled()
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('byte-proof.bin'))
+    await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.disabled).toBe(false))
     root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(dispatchTo).toHaveBeenCalledOnce()
@@ -949,7 +1449,7 @@ describe('ASSET widget modal integration', () => {
     }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      backendForTab: vi.fn().mockReturnValue({
+      modelDownloadJobsFor: noDownloads, backendForTab: vi.fn().mockReturnValue({
         protocol: 'dinkster',
         id: 'native',
         connection: {
@@ -960,7 +1460,7 @@ describe('ASSET widget modal integration', () => {
           uploadLatentAsset,
         },
       }),
-      dispatchTo,
+      dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
     const unmount = render(() => (
@@ -969,18 +1469,20 @@ describe('ASSET widget modal integration', () => {
     await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-search"]')).not.toBeNull())
 
     const dialog = root.querySelector<HTMLDialogElement>('[data-modal="widget-asset"]')!
-    expect(dialog.getAttribute('aria-label')).toBe('Edit Samples latent asset')
-    expect(root.querySelector('[data-testid="asset-schema-metadata"]')?.textContent).toContain('Single latent')
-    expect(root.querySelector('[data-testid="asset-schema-metadata"]')?.textContent).toContain('1 GiB per file')
-    expect(root.querySelector('.asset-browser-section')?.getAttribute('aria-label')).toBe('Latents')
+    expect(dialog.getAttribute('aria-label')).toBe('Choose latent')
+    expect(root.querySelector('.widget-modal-help')).toBeNull()
+    expect(root.querySelector('.asset-section-eyebrow')).toBeNull()
+    await vi.waitFor(() => expect(root.textContent).toContain('No latents found'))
+    expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toBe('Nothing selected')
+    expect(root.querySelector('.asset-chooser-files')?.getAttribute('aria-label')).toBe('Latents')
     expect(root.querySelector<HTMLInputElement>('[data-testid="collection-search"]')?.getAttribute('aria-label')).toBe('Search latents')
-    expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')?.textContent).toContain('Upload latent')
+    expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-upload-trigger"]')?.textContent).toBe('Upload')
 
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
     const incompatible = new File([new Uint8Array([1, 2, 3])], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [incompatible] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Unsupported file type: image/png'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Unsupported file type: image/png'))
     expect(uploadLatentAsset).not.toHaveBeenCalled()
     expect(dispatchTo).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
@@ -1007,9 +1509,17 @@ describe('ASSET widget modal integration', () => {
     unmount()
   })
 
-  it('renders selected video bytes through an owned blob with controls and a download fallback', async () => {
+  it('renders selected video bytes through an owned blob and reports playback failure in the preview', async () => {
     const root = document.createElement('div')
     document.body.append(root)
+    const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: false })
+      this.dispatchEvent(new Event('play'))
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: true })
+      this.dispatchEvent(new Event('pause'))
+    })
     const digest = `blake3:${'e'.repeat(64)}`
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-preview')
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -1026,31 +1536,53 @@ describe('ASSET widget modal integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
-        fetchAssetBytes: vi.fn().mockResolvedValue(new Uint8Array([0, 1, 2, 3]).buffer),
+        fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
-      } }
+      }, fileFacts: { ensure: vi.fn().mockResolvedValue(undefined), read: () => ({ fps: 24, frames: 48, duration: 2 }) } }
     const app = {
-      backendForTab: () => backend,
+      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
-      dispatchTo: vi.fn(),
+      dispatchEditTo: vi.fn(),
       widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-video-preview"]')).not.toBeNull())
 
-    const video = root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"]')!
+    const video = root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"] video')!
     expect(video).not.toBeNull()
-    expect(video.controls).toBe(true)
+    expect(video.controls).toBe(false)
     expect(video.preload).toBe('metadata')
     expect(video.getAttribute('src')).toBe('blob:video-preview')
     expect(createObjectUrl).toHaveBeenCalledOnce()
+    expect(video.autoplay).toBe(false)
+    expect(play).not.toHaveBeenCalled()
+    Object.defineProperties(video, { videoWidth: { value: 317 }, videoHeight: { value: 181 } })
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('317')
+    expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('181')
+    Object.defineProperty(video, 'duration', { configurable: true, value: Infinity })
+    const position = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
+    position.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    expect(video.currentTime).toBeCloseTo(0.1)
+    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    await vi.waitFor(() => expect(root.querySelector('[aria-label="Pause video"]')).not.toBeNull())
+    expect(root.querySelector('video')).toBe(video)
+    expect(video.currentTime).toBeCloseTo(0.1)
+    expect(video.paused).toBe(false)
+    root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
+    expect(video.paused).toBe(true)
+    root.querySelector<HTMLButtonElement>('[aria-label="Loop video"]')!.click()
+    expect(video.loop).toBe(true)
+    position.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
+    expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 2 of 48')
+    root.querySelector<HTMLButtonElement>('button[aria-label="Volume"]')!.click()
+    root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    expect(video.muted).toBe(true)
 
     video.dispatchEvent(new Event('error'))
-    const fallback = root.querySelector<HTMLElement>('[data-testid="asset-video-fallback"]')!
-    expect(fallback.textContent).toContain('Video preview unavailable.')
-    const download = fallback.querySelector<HTMLAnchorElement>('a')!
-    expect(download.getAttribute('href')).toBe('blob:video-preview')
-    expect(download.download).toBe('clip.webm')
+    expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
+    expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
   })
@@ -1074,19 +1606,19 @@ describe('ASSET widget modal integration', () => {
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
-        fetchAssetBytes: vi.fn().mockResolvedValue(new Uint8Array([0, 1, 2, 3])),
+        fetchAssetBlob: vi.fn().mockResolvedValue(new Blob([new Uint8Array([0, 1, 2, 3])])),
         listMounts: vi.fn().mockResolvedValue([]),
       } }
     const app = {
-      backendForTab: () => backend,
+      modelDownloadJobsFor: noDownloads, backendForTab: () => backend,
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
-      dispatchTo: vi.fn(),
+      dispatchEditTo: vi.fn(),
       widgetRegistry: { kind: () => undefined },
     } as unknown as AppState
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
-    await vi.waitFor(() => expect(root.querySelector<HTMLImageElement>('img[alt="Asset preview"]')).not.toBeNull())
+    await vi.waitFor(() => expect(root.querySelector<HTMLImageElement>('img[alt="Preview of broken.png"]')).not.toBeNull())
 
-    root.querySelector<HTMLImageElement>('img[alt="Asset preview"]')!.dispatchEvent(new Event('error'))
+    root.querySelector<HTMLImageElement>('img[alt="Preview of broken.png"]')!.dispatchEvent(new Event('error'))
     const fallback = root.querySelector<HTMLElement>('[data-testid="asset-image-fallback"]')!
     expect(fallback.textContent).toContain('Image preview unavailable.')
     const download = fallback.querySelector<HTMLAnchorElement>('a')!
@@ -1097,14 +1629,27 @@ describe('ASSET widget modal integration', () => {
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:image-preview')
   })
 
-  it('routes a native typed video widget through classified media upload without sourceFilename', async () => {
+  it.each([
+    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
+    { transport: 'stream', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024, multi: true },
+    { transport: 'stream', policy: null, label: undefined, maximum: undefined },
+    { transport: 'stream', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
+    { transport: 'native', policy: null, label: undefined, maximum: undefined },
+    { transport: 'native', policy: undefined, label: '1 GB per file', maximum: 1024 * 1024 * 1024 },
+    { transport: 'native', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
+    { transport: 'refused', policy: null, label: undefined, maximum: undefined },
+    { transport: 'refused', policy: { generic: 1024, 'media/image': 2048, 'media/audio': 4096, 'media/video': 32 * 1024 * 1024, 'media/model3d': 8192, 'data/latent': 16384 }, label: '32 MB per file', maximum: 32 * 1024 * 1024 },
+    { transport: 'error', policy: null, label: undefined, maximum: undefined },
+  ])('routes a typed video widget by $transport using engine upload policy $label (multi: $multi)', async (testCase) => {
+    const { transport, policy, label, maximum } = testCase
+    const multi = 'multi' in testCase
     const root = document.createElement('div')
     document.body.append(root)
     const digest = `blake3:${'f'.repeat(64)}`
     const canonical = {
       digest,
       name: 'large.webm',
-      size: 17 * 1024 * 1024,
+      size: maximum === undefined ? 1024 * 1024 * 1024 + 1 : transport === 'native' ? maximum + 1 : 17 * 1024 * 1024,
       mediaType: 'video/webm',
       virtualPath: '',
     }
@@ -1112,7 +1657,8 @@ describe('ASSET widget modal integration', () => {
     const uploadMediaAsset = vi.fn<(file: File, options: unknown) => Promise<typeof canonical>>(
       () => new Promise<typeof canonical>((resolve) => { resolveUpload = resolve }),
     )
-    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-upload')
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) =>
+      blob instanceof File ? 'blob:video-upload' : 'blob:downloaded-preview')
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const dispatchTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
     const close = vi.fn()
@@ -1122,59 +1668,101 @@ describe('ASSET widget modal integration', () => {
       target: { kind: 'input', nodeId: 'video', valueKey: 'video' },
       label: 'Source video',
       spec: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] } },
-      declaredType: { kind: 'asset', element: { kind: 'concrete', name: 'VIDEO' } },
+      declaredType: multi
+        ? { kind: 'list', element: { kind: 'asset', element: { kind: 'concrete', name: 'VIDEO' } } }
+        : { kind: 'asset', element: { kind: 'concrete', name: 'VIDEO' } },
       multiline: false,
       rect: { x: 20, y: 20, width: 180, height: 24 },
       initial: null,
     }
+    const registry = buildDinksterRegistry(asConnectionId('native'), {
+      schemaVersion: DINKSTER_SCHEMA_WIRE_VERSION,
+      nodes: {},
+      dinkster: { ...(policy !== undefined ? { uploadLimits: policy } : {}) },
+    })
+    const importFile = vi.fn(async () => {
+      if (transport === 'error') throw new Error('/private/source.webm')
+      return transport === 'refused'
+        ? { status: 'refused' as const, reason: 'not-native-file' as const }
+        : { status: 'imported' as const, asset: canonical }
+    })
+    if (transport !== 'stream') window.dinksterDesktop = {
+      fileCapabilities: async () => ({ nativeFolderChoice: false, reveal: false }),
+      chooseDirectory: async () => undefined,
+      importFile,
+    }
+    const imports = { id: 'imports', path: '/studio/imports', mode: 'readwrite', state: 'ready' }
     const app = {
       retainPickerAssets: vi.fn().mockResolvedValue(undefined),
-      backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
+      modelDownloadJobsFor: noDownloads, backendForTab: vi.fn().mockReturnValue({ protocol: 'dinkster', id: 'native', connection: {
         ...assetLocationMethods,
+        fetchMountSettings: async () => ({ mounts: [imports], mountChangesAllowed: false }),
+        fetchMountLocations: async () => ({ mounts: [imports], activeMounts: [imports], importMount: 'imports' }),
         uploadMediaAsset,
+        fetchAssetBlob: async () => new Blob([new Uint8Array([1, 2, 3])]),
         listMounts: vi.fn().mockResolvedValue([]),
       } }),
-      dispatchTo,
+      dispatchEditTo: dispatchTo,
       widgetRegistry: { kind: () => undefined },
+      registryForTab: () => registry,
     } as unknown as AppState
     const unmount = render(() => <WidgetEditor app={prepareAssetEditorApp(app, ed)} ed={ed} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={close} />, root)
     await new Promise<void>((resolve) => queueMicrotask(resolve))
-    expect(root.querySelector('[data-testid="asset-schema-metadata"]')?.textContent).toContain('1 GiB per file')
     const input = root.querySelector<HTMLInputElement>('input[type="file"]')!
     expect(input.accept).toBe('video/*')
 
     const image = new File(['image'], 'wrong.png', { type: 'image/png' })
     Object.defineProperty(input, 'files', { configurable: true, value: [image] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('Unsupported file type: image/png'))
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Unsupported file type: image/png'))
     expect(uploadMediaAsset).not.toHaveBeenCalled()
 
-    const oversized = new File(['video'], 'too-large.webm', { type: 'video/webm' })
-    Object.defineProperty(oversized, 'size', { configurable: true, value: 1024 * 1024 * 1024 + 1 })
-    Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })
-    input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(root.querySelector('.asset-error')?.textContent).toContain('File exceeds the 1 GiB upload limit'))
-    expect(uploadMediaAsset).not.toHaveBeenCalled()
+    if (maximum !== undefined && transport !== 'native') {
+      for (const [size, sizeLabel] of [[maximum + 1, maximum === 1024 ** 3 ? '1 GB' : '32 MB'], [Math.ceil(3.2 * 1024 ** 3), '3.2 GB']] as const) {
+        const oversized = new File(['video'], 'too-large.webm', { type: 'video/webm' })
+        Object.defineProperty(oversized, 'size', { configurable: true, value: size })
+        Object.defineProperty(input, 'files', { configurable: true, value: [oversized] })
+        input.dispatchEvent(new Event('change', { bubbles: true }))
+        await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain(`too-large.webm is ${sizeLabel}. This engine takes videos up to ${label!.replace(' per file', '')}. Its owner can turn on No upload size limit.`))
+        expect(uploadMediaAsset).not.toHaveBeenCalled()
+      }
+    }
 
     const file = new File(['webm bytes'], 'large.webm', { type: 'video/webm' })
     Object.defineProperty(file, 'size', { configurable: true, value: canonical.size })
     Object.defineProperty(input, 'files', { configurable: true, value: [file] })
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    await vi.waitFor(() => expect(uploadMediaAsset).toHaveBeenCalledOnce())
-    expect(uploadMediaAsset.mock.calls[0]?.[0]).toBe(file)
-    expect(uploadMediaAsset.mock.calls[0]?.[1]).toMatchObject({ scope: 'local', kind: 'media/video', name: 'large.webm' })
-    const video = root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"]')!
+    if (transport === 'error') {
+      await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-error"]')?.textContent).toContain('Could not import the native file. No byte upload was attempted.'))
+      expect(root.textContent).not.toContain('/private/source.webm')
+      expect(uploadMediaAsset).not.toHaveBeenCalled()
+      expect(dispatchTo).not.toHaveBeenCalled()
+      unmount()
+      return
+    }
+    if (transport !== 'native') {
+      await vi.waitFor(() => expect(uploadMediaAsset).toHaveBeenCalledOnce())
+      expect(uploadMediaAsset.mock.calls[0]?.[0]).toBe(file)
+      expect(uploadMediaAsset.mock.calls[0]?.[1]).toMatchObject({ scope: 'local', kind: 'media/video', name: 'large.webm' })
+    }
+    const video = root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"] video')!
     expect(video.getAttribute('src')).toBe('blob:video-upload')
-    expect(video.controls).toBe(true)
+    expect(video.controls).toBe(false)
 
-    resolveUpload(canonical)
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('large.webm'))
+    if (transport !== 'native') resolveUpload(canonical)
+    await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')?.disabled).toBe(false))
+    expect(root.querySelector('[data-testid="asset-selection-summary"]')?.textContent).toContain('large.webm')
+    expect(root.querySelector<HTMLVideoElement>('[data-testid="asset-video-preview"] video')?.getAttribute('src')).toBe('blob:video-upload')
+    if (transport !== 'stream') expect(importFile).toHaveBeenCalledWith(`${window.location.origin}/`, file, {
+      name: 'large.webm', mediaType: 'video/webm', kind: 'media/video',
+    })
+    if (transport === 'native') expect(uploadMediaAsset).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
     expect(dispatchTo).not.toHaveBeenCalled()
     root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     await vi.waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(dispatchTo).toHaveBeenCalledWith(ed.tab, expect.objectContaining({
-      command: 'node.setValue', params: expect.objectContaining({ value: canonical }),
+      command: 'node.setValue', params: expect.objectContaining({ value: multi ? [canonical] : canonical }),
     }))
     unmount()
     expect(createObjectUrl).toHaveBeenCalledWith(file)
@@ -1184,37 +1772,32 @@ describe('ASSET widget modal integration', () => {
 
 describe('registered interactive widget expanded-editor integration', () => {
 
-  it.each([
-    ['ASSET', 'remove'], ['ASSET', 'close'], ['ASSET', 'replace'],
-    ['AUDIO_RECORD', 'remove'], ['AUDIO_RECORD', 'close'],
-  ] as const)('cancels a pending %s preview read on %s without publishing late bytes', async (type, action) => {
+  it.each(['remove', 'close', 'replace'] as const)('cancels a pending ASSET preview read on %s without publishing late bytes', async (action) => {
     const root = document.createElement('div')
     document.body.append(root)
     const ref = { digest: `blake3:${'a'.repeat(64)}`, name: 'preview', size: 4,
-      mediaType: type === 'ASSET' ? 'image/png' : 'audio/webm', virtualPath: '' }
+      mediaType: 'image/png', virtualPath: '' }
     let signal: AbortSignal | undefined
-    let finish!: (bytes: ArrayBuffer) => void
-    const fetchAssetBytes = (_digest: string, pending?: AbortSignal): Promise<ArrayBuffer> => {
+    let finish!: (blob: Blob) => void
+    const fetchAssetBlob = (_digest: string, pending?: AbortSignal): Promise<Blob> => {
       signal = pending
       return new Promise((resolve) => { finish = resolve })
     }
     const backend = { protocol: 'dinkster', id: 'native', connection: {
-      ...assetLocationMethods, fetchAssetBytes,
-      listLocalAssets: async () => ({ assets: [{
-        asset: { ...ref, digest: `blake3:${'b'.repeat(64)}`, name: 'replacement.png' },
-        aliases: ['replacement.png'], observations: [{ kind: 'media/image', created: 1, origin: {} }],
+      ...assetLocationMethods, fetchAssetBlob,
+      listMountEntries: async () => ({ entries: [action === 'remove' ? { ...ref, kind: 'media/image' } : {
+        ...ref, digest: `blake3:${'b'.repeat(64)}`, name: 'replacement.png', virtualPath: 'mounts/input/replacement.png', kind: 'media/image',
       }] }),
-      checkAssetAvailability: async () => [{ digest: `blake3:${'b'.repeat(64)}`, status: 'available' }],
       fetchAssetMetadata: async () => undefined,
       assetUrl: (digest: string) => `/api/assets/${encodeURIComponent(digest)}`,
-      listMounts: async () => [],
+      listMounts: async () => [{ id: 'input', mode: 'read', state: 'ready', kind: 'media/image' }],
     } }
-    const app = { backendForTab: () => backend, dispatchTo: vi.fn(),
+    const app = { modelDownloadJobsFor: noDownloads, backendForTab: () => backend, dispatchEditTo: vi.fn(),
       workflowAssetReader: () => ({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       retainPickerAssets: vi.fn().mockResolvedValue({ key: 'fixture', current: () => true, read: async <T,>(consume: () => Promise<T>) => consume() }),
       widgetRegistry: { kind: () => undefined } } as unknown as AppState
-    const ed: WidgetEditorState = { ...widgetState(type, {}, ref),
-      ...(type === 'ASSET' ? { spec: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/png'] } } } : {}),
+    const ed: WidgetEditorState = { ...widgetState('ASSET', {}, ref),
+      spec: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/png'] } },
     }
     const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:late-preview')
     const [open, setOpen] = createSignal(true)
@@ -1232,117 +1815,22 @@ describe('registered interactive widget expanded-editor integration', () => {
         await vi.waitFor(() => expect(signal).not.toBe(original))
         expect(signal!.aborted).toBe(false)
       }
-      else if (type === 'ASSET') root.querySelector<HTMLButtonElement>('[data-testid="asset-selection-remove"]')!.click()
-      else [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Remove recording')!.click()
+      else {
+        await vi.waitFor(() => expect(root.querySelector('[data-testid="collection-entry"]')).not.toBeNull())
+        root.querySelector<HTMLElement>('[data-testid="collection-entry"]')!.click()
+      }
       await vi.waitFor(() => expect(original.aborted).toBe(true))
-      finishOriginal(new ArrayBuffer(4))
+      finishOriginal(new Blob([new Uint8Array(4)]))
       await new Promise<void>((resolve) => queueMicrotask(resolve))
       expect(createObjectUrl).not.toHaveBeenCalled()
-      expect(root.querySelector('img[alt="Asset preview"], audio')).toBeNull()
+      expect(root.querySelector('img.asset-preview, audio')).toBeNull()
       if (action === 'replace') {
-        finish(new ArrayBuffer(8))
-        await vi.waitFor(() => expect(root.querySelector('img[alt="Asset preview"]')?.getAttribute('src')).toBe('blob:late-preview'))
+        finish(new Blob([new Uint8Array(8)]))
+        await vi.waitFor(() => expect(root.querySelector('img.asset-preview')?.getAttribute('src')).toBe('blob:late-preview'))
         expect(createObjectUrl).toHaveBeenCalledOnce()
       }
-      expect(app.dispatchTo).not.toHaveBeenCalled()
+      expect(app.dispatchEditTo).not.toHaveBeenCalled()
     } finally { unmount() }
-  })
-
-  it.each(['accepted', 'closed', 'backend', 'session'] as const)('does not publish a recorded draft after %s during upload', async (outcome) => {
-    const root = document.createElement('div')
-    document.body.append(root)
-    const old = { digest: `blake3:${'a'.repeat(64)}`, name: 'previous.webm', size: 3, mediaType: 'audio/webm', virtualPath: '' }
-    const recorded = { ...old, digest: `blake3:${'b'.repeat(64)}`, name: 'recording.webm', size: 4 }
-    class Recorder {
-      state = 'inactive'
-      mimeType = 'audio/webm'
-      ondataavailable?: (event: { data: Blob }) => void
-      onstop?: () => void
-      start(): void { this.state = 'recording' }
-      stop(): void {
-        this.state = 'inactive'
-        queueMicrotask(() => { this.ondataavailable?.({ data: new Blob(['clip'], { type: 'audio/webm' }) }); this.onstop?.() })
-      }
-    }
-    vi.stubGlobal('MediaRecorder', Recorder)
-    vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) } })
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:recording')
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const reset = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
-    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
-    const fetchAssetBytes = vi.fn<(digest: string, signal: AbortSignal) => Promise<ArrayBuffer>>().mockResolvedValue(new ArrayBuffer(4))
-    let finish!: () => void
-    const uploadMediaAsset = vi.fn(() => new Promise<typeof recorded>((resolve) => { finish = () => resolve(recorded) }))
-    const backend = { protocol: 'dinkster', id: 'native', connection: { uploadMediaAsset, fetchAssetBytes } }
-    let selectedBackend = backend
-    const dispatchTo = vi.fn().mockReturnValue({ ok: true, diagnostics: [] })
-    const app = { backendForTab: () => selectedBackend, dispatchTo } as unknown as AppState
-    const ed = widgetState('AUDIO_RECORD', {}, old)
-    const close = vi.fn()
-    const [open, setOpen] = createSignal(true)
-    const unmount = render(() => <Show when={open()}><WidgetEditor app={app} ed={ed}
-      viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => { close(); setOpen(false) }} /></Show>, root)
-    const click = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === text)!.click()
-    try {
-      click('Record microphone')
-      await vi.waitFor(() => expect(root.textContent).toContain('Recording microphone'))
-      click('Stop recording')
-      await vi.waitFor(() => expect(root.textContent).toContain('Recording ready'))
-      click('Save recording')
-      await vi.waitFor(() => expect(uploadMediaAsset).toHaveBeenCalledOnce())
-      expect(root.textContent).toContain('previous.webm')
-      expect(root.textContent).not.toContain('recording.webm')
-      expect(fetchAssetBytes.mock.calls.map((call) => call[0])).toEqual([old.digest])
-      const oldRead = fetchAssetBytes.mock.calls[0]![1]
-      expect(oldRead.aborted).toBe(false)
-      expect([...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Use asset')!.disabled).toBe(true)
-      expect(dispatchTo).not.toHaveBeenCalled()
-      if (outcome === 'closed') click('Cancel')
-      if (outcome === 'backend') selectedBackend = { ...backend }
-      if (outcome === 'session') ed.tab = { ...ed.tab, store: { ...ed.tab.store } as Tab['store'] }
-      finish()
-      if (outcome === 'accepted') {
-        await vi.waitFor(() => expect(root.textContent).toContain('recording.webm'))
-        await vi.waitFor(() => expect(fetchAssetBytes.mock.calls.map((call) => call[0])).toEqual([old.digest, recorded.digest]))
-        expect(oldRead.aborted).toBe(true)
-        expect(fetchAssetBytes.mock.calls[1]![1].aborted).toBe(false)
-        expect(dispatchTo).not.toHaveBeenCalled()
-        await vi.waitFor(() => expect(root.querySelector('audio')?.getAttribute('src')).toBe('blob:recording'))
-        click('Use asset')
-        expect(dispatchTo).toHaveBeenCalledWith(ed.tab, expect.objectContaining({ params: expect.objectContaining({ value: recorded }) }))
-      } else if (outcome !== 'closed') {
-        await vi.waitFor(() => expect(root.textContent).toContain('Clip retained for retry'))
-        expect(root.textContent).toContain('previous.webm')
-        expect(fetchAssetBytes.mock.calls.map((call) => call[0])).toEqual([old.digest])
-        expect(oldRead.aborted).toBe(false)
-      }
-      if (outcome !== 'accepted') expect(dispatchTo).not.toHaveBeenCalled()
-    } finally { finish?.(); unmount(); vi.unstubAllGlobals() }
-  })
-
-  it('opens AUDIO_RECORD through the registry and refuses upload on a non-native backend', () => {
-    const mounted = mountWidget(widgetState('AUDIO_RECORD', {}, null))
-    expect(mounted.root.querySelector('[data-testid="audio-record-editor"]')?.textContent).toContain('Recording uploads require a native Dinkster backend')
-    const use = Array.from(mounted.root.querySelectorAll('button')).find((button) => button.textContent === 'Use asset')!
-    expect(use.disabled).toBe(true)
-    mounted.clickAway()
-    expect(mounted.close).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    mounted.unmount()
-  })
-
-  it('preserves a COLORS draft and discards it on click-away without mutating the initial array', () => {
-    const initial = ['#A1B2C3dd', '#f00']
-    const mounted = mountWidget(widgetState('COLORS', {}, initial))
-    const fields = mounted.root.querySelectorAll<HTMLInputElement>('input:not([type="color"])')
-    expect(Array.from(fields).map((field) => field.value)).toEqual(initial)
-    fields[0]!.value = '#00ff00'
-    fields[0]!.dispatchEvent(new Event('input', { bubbles: true }))
-    expect(initial).toEqual(['#A1B2C3dd', '#f00'])
-    mounted.clickAway()
-    expect(mounted.close).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
-    mounted.unmount()
   })
 
   it('edits MARKDOWN source through the registered editor and discards outside drafts', async () => {
@@ -1431,6 +1919,8 @@ describe('registered interactive widget expanded-editor integration', () => {
       command: 'text.splice',
       params: { graphId: 'g0', nodeId: 'n0', inputId: 'string', offset: 0, deleteCount: 3, insert: 'entered\nvalue' },
     })
+    // Ctrl+Enter stores, then runs the workflow once.
+    await vi.waitFor(() => expect(entered.queue.run).toHaveBeenCalledOnce())
 
     const cancelled = mountWidget(widgetState('STRING', { multiline: true }, 'old', true))
     const cancelField = cancelled.root.querySelector<HTMLTextAreaElement>('textarea')!
@@ -1551,15 +2041,6 @@ describe('registered interactive widget expanded-editor integration', () => {
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
   })
 
-  it('closes value-source multiline STRING on click-away without committing its draft', () => {
-    const state = widgetState('STRING', { multiline: true }, 'stored', true)
-    const mounted = mountWidget({ ...state, target: { kind: 'valueSource', valueSourceId: 'v0' } })
-    mounted.root.querySelector<HTMLTextAreaElement>('textarea')!.value = 'draft'
-    mounted.clickAway()
-    expect(mounted.close).toHaveBeenCalledOnce()
-    expect(mounted.dispatchTo).not.toHaveBeenCalled()
-  })
-
   it('applies click-away commit-or-drop semantics to COLOR and raw JSON', async () => {
     const color = mountWidget(widgetState('COLOR', {}, '#123456'))
     const colorField = color.root.querySelector<HTMLInputElement>('[data-testid="color-text"]')!
@@ -1581,7 +2062,7 @@ describe('registered interactive widget expanded-editor integration', () => {
     }))
 
     const rawState = { ...widgetState('JSON', {}, '{"stored":true}', true), spec: undefined }
-    const raw = mountWidget({ ...rawState, target: { kind: 'valueSource', valueSourceId: 'v0' } })
+    const raw = mountWidget(rawState)
     const rawField = raw.root.querySelector<HTMLTextAreaElement>('textarea')!
     rawField.value = '{"stored":false}'
     raw.clickAway()
@@ -1621,8 +2102,8 @@ describe('registered interactive widget expanded-editor integration', () => {
   it.each([
     ['INT', { min: 0, max: 4, step: 3 }, 2, '4', 4],
     ['FLOAT', { min: 0, max: 0.3, step: 0.1 }, 0.2, '0.27', 0.27],
-    ['FLOAT', { min: 0, max: 2, step: 0.1, round: false }, 0.2, '1.2346', 1.2346],
-    ['FLOAT', { min: 0, max: 2, step: 0.1, round: 0.001 }, 0.2, '1.2346', 1.235],
+    ['FLOAT', { min: 0, max: 2, step: 0.1 }, 0.2, '1.2346', 1.2346],
+    ['FLOAT', { min: 0, max: 2, step: 0.1, precision: 3 }, 0.2, '1.2346', 1.235],
   ] as const)('keeps compact stepping out of the optional %s popover and commits exact text explicitly', (type, options, initial, draft, committedValue) => {
     const mounted = mountWidget(widgetState(type, options, initial))
     const field = mounted.root.querySelector<HTMLInputElement>('[data-testid="widget-editor"] input')!
@@ -1640,7 +2121,7 @@ describe('registered interactive widget expanded-editor integration', () => {
   })
 
   it('previews the same rounded FLOAT slider value that Commit stores', () => {
-    const mounted = mountWidget(widgetState('FLOAT', { display: 'slider', min: 0, max: 1, step: 0.1, round: 0.25, precision: 2 }, 0.2))
+    const mounted = mountWidget(widgetState('FLOAT', { display: 'slider', min: 0, max: 1, step: 0.1, multiple: 0.25, precision: 2 }, 0.2))
     const slider = mounted.root.querySelector<HTMLElement>('[role="slider"]')!
     slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     expect(mounted.root.querySelector<HTMLInputElement>('#widget-editor-value')!.value).toBe('0.25')
@@ -1652,7 +2133,7 @@ describe('registered interactive widget expanded-editor integration', () => {
   })
 
   it('keeps FLOAT slider drafts local until Commit and discards them on Cancel', () => {
-    const state = widgetState('FLOAT', { display: 'slider', min: -0.5, max: 2.5, step: 0.25, round: 0.01, precision: 2 }, 0.5)
+    const state = widgetState('FLOAT', { display: 'slider', min: -0.5, max: 2.5, step: 0.25, precision: 2 }, 0.5)
     const mounted = mountWidget(state)
     const slider = mounted.root.querySelector<HTMLElement>('[role="slider"]')!
     const field = mounted.root.querySelector<HTMLInputElement>('#widget-editor-value')!

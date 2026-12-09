@@ -17,10 +17,10 @@ test.use({ baseURL: nativeFrontend })
 const NATIVE_TABLE = {
   schemaVersion: 1,
   epoch: 1,
-  dinkster: { version: 'e2e', schemaWire: 1 },
+  dinkster: { version: 'e2e', schemaWire: 2 },
   packs: { demo: { displayName: 'Demo Pack' } },
   nodes: {
-    'demo.node': { schemaVersion: 1, displayName: 'Demo Node', pack: 'demo', signature: 's', interface: [] },
+    'demo.node': { schemaVersion: 2, displayName: 'Demo Node', pack: 'demo', signature: 's', body: [] },
   },
 }
 
@@ -37,11 +37,32 @@ test('slow font startup shows the boot message before the native shell', async (
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/*', (route) => route.fulfill({ status: 503 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: NATIVE_TABLE }))
+  let statusReads = 0
+  let state = 'ready'
+  await page.route('/supervisor/status', (route) => route.fulfill({ json: {
+    protocol: 1, state, ...(statusReads++ > 0 ? { role: 'home' } : {}),
+  } }))
   try {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
-    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Starting Dinkster...')
+    await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
+    await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
+    await page.locator('.boot-indicator img:visible').evaluate((img) => (img as HTMLImageElement).decode())
+    await expect(page.locator('.boot-indicator-waiting')).toBeHidden()
+    const wordmarkPosition = await page.locator('.boot-indicator-name').boundingBox()
+    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Loading...')
     await expect(page.locator('.boot-indicator-waiting')).toBeVisible()
+    expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
     await page.screenshot({ path: testInfo.outputPath('native-font-startup.png') })
+    statusReads = 0
+    state = 'starting'
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.boot-indicator img:visible')).toHaveCount(1)
+    await expect(page.locator('.boot-indicator img:visible')).toHaveAttribute('alt', 'Dinkster')
+    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Starting Dinkster...')
+    expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
+    state = 'ready'
+    await expect(page.locator('.boot-indicator-waiting')).toHaveText('Loading...')
+    expect(await page.locator('.boot-indicator-name').boundingBox()).toEqual(wordmarkPosition)
   } finally {
     await page.evaluate(() => Reflect.get(window, 'releaseStartupFonts')())
   }
@@ -50,7 +71,7 @@ test('slow font startup shows the boot message before the native shell', async (
   await page.screenshot({ path: testInfo.outputPath('native-startup-ready.png') })
 })
 
-test('same-origin native mode has an explicit cascading hover/menu smoke path', async ({ page }) => {
+test('same-origin native mode keeps submenu choices stable when execution scopes arrive', async ({ page }, testInfo) => {
   // The menu uses the mocked catalog, not the hosted engine's event stream.
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) =>
@@ -78,6 +99,21 @@ test('same-origin native mode has an explicit cascading hover/menu smoke path', 
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
 
+  await expect.poll(() => page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
+    return app.previewSelectionExecutionScopes(tab, [node.id])?.upTo !== undefined
+  })).toBe(true)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const preview = app.previewSelectionExecutionScopes.bind(app)
+    app.previewSelectionExecutionScopes = () => undefined
+    Reflect.set(window, 'releaseMenuScopes', () => {
+      app.previewSelectionExecutionScopes = preview
+      app.selectionScopesChanged.update((value) => value + 1)
+    })
+  })
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes[0]
@@ -93,6 +129,24 @@ test('same-origin native mode has an explicit cascading hover/menu smoke path', 
   await expect(page.getByTestId('context-menu')).toBeVisible()
   await page.locator('[data-item-id="core.node.mode"]').hover()
   await expect(page.getByTestId('context-submenu')).toBeVisible()
+  await page.evaluate(() => Reflect.get(window, 'releaseMenuScopes')())
+  await page.evaluate(async () => {
+    await new Promise(requestAnimationFrame)
+    await new Promise(requestAnimationFrame)
+  })
   await expect(page.locator('[role="menu"]')).toHaveCount(1)
   await expect(page.getByTestId('context-submenu')).toHaveAttribute('role', 'group')
+  await page.screenshot({ path: testInfo.outputPath('native-menu-scopes-arrived.png') })
+  await page.locator('[data-item-id="core.node.mode.muted"]').click()
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.graphs[doc.root]!.nodes)[0]?.mode
+  })).toBe('muted')
+  await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.graphs[doc.root]!.nodes)[0]?.mode
+  })).toBeUndefined()
+  await page.mouse.click(point.x, point.y, { button: 'right' })
+  await expect(page.locator('[data-item-id="core.node.queueSelection"]')).toBeVisible()
 })

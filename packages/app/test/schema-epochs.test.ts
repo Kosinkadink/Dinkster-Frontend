@@ -27,7 +27,7 @@ const reg = (backend: Backend, epoch?: number): SchemaRegistry => ({
 const translations = (version: string): readonly ComfyTranslation[] => [{
   pack: 'dinkster-text', version,
   schema: { type: 'dinkster.text.string_length', displayName: 'String Length', category: 'text',
-    source: 'v3', isOutputNode: false, items: [] },
+    source: 'v3', isOutputNode: false, body: [] },
   rule: { from: 'StringLength', cases: [{ to: 'dinkster.text.string_length', inputs: {}, outputs: {} }] },
 }]
 
@@ -273,7 +273,7 @@ describe('schema_changed epoch invalidation', () => {
     vi.spyOn(backend.connection, 'fetchSchemas').mockRejectedValue(new Error('offline'))
     push(backend, { type: 'schema_changed', epoch: 2 })
     await flush()
-    expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(true)
+    expect(backend.schemaState.get().status).toBe('error')
     expect(backend.registry.get()?.epoch).toBe(1)
   })
 })
@@ -287,6 +287,23 @@ describe('reconnect capability invalidation', () => {
   const setStatus = (s: 'connecting' | 'connected' | 'reconnecting' | 'disconnected'): void => {
     ;(backend.connection.status as unknown as { set(v: string): void }).set(s)
   }
+
+  it('keeps added and replaced frontend schemas when reconnect reuses the engine catalog', async () => {
+    const catalog = reg(backend, 2)
+    vi.spyOn(nativeConnection(), 'fetchSchemas').mockResolvedValue(catalog)
+    setStatus('connected')
+    await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+    for (const displayName of ['Caption', 'Updated caption']) {
+      const schema = { type: 'SecretCaption', displayName, category: 'test', source: 'v3' as const,
+        isOutputNode: false, body: [] }
+      app.registerSchemas([schema])
+      setStatus('reconnecting')
+      setStatus('connected')
+      await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+      expect(backend.registry.get()!.resolve('SecretCaption')).toBe(schema)
+    }
+    app.dispose()
+  })
 
   it.each([
     ['success', 'before'], ['failure', 'before'], ['success', 'after'], ['failure', 'after'],
@@ -318,7 +335,6 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.epoch).toBe(7)
     expect(backend.schemaState.get()).toEqual({ status: 'ready' })
     expect(backendConnectionStatus(backend)).toBe('connected')
-    expect(app.problems.get().some((problem) => problem.code === 'schema.fetchFailed')).toBe(false)
   })
 
   it.each(['success', 'failure'] as const)('keeps a newer manual refresh when reconnect finishes with %s', async (outcome) => {
@@ -339,7 +355,6 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.epoch).toBe(9)
     expect(backend.schemaState.get()).toEqual({ status: 'ready' })
     expect(backendConnectionStatus(backend)).toBe('connected')
-    expect(app.problems.get().some((problem) => problem.code === 'schema.refreshFailed')).toBe(false)
   })
 
   it('retires the worker catalog as soon as the connection leaves connected', () => {
@@ -388,7 +403,7 @@ describe('reconnect capability invalidation', () => {
     setStatus('connected')
     await flush()
     expect(fetchSpy).toHaveBeenCalledTimes(1)
-    expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(true)
+    expect(backend.schemaState.get().status).toBe('error')
     // The restarted server's epoch space restarted below the held 5: the
     // plain epoch gate would skip this ping, the stale-generation bypass
     // must not.
@@ -419,7 +434,7 @@ describe('reconnect capability invalidation', () => {
     expect(backend.registry.get()?.graphFeatures).toEqual(['typedLiteral'])
   })
 
-  it('a FAILED reconnect refresh leaves capabilities invalidated, never restored', async () => {
+  it('a refused catalog leaves capabilities invalidated without calling the engine disconnected', async () => {
     if (backend.protocol !== 'dinkster') throw new Error('expected native backend')
     const connection = backend.connection
     const oldPair = {
@@ -429,14 +444,16 @@ describe('reconnect capability invalidation', () => {
     const held = { ...reg(backend, 3), graphFeatures: ['typedLiteral'], extensionSnapshotPair: oldPair }
     backend.registry.set(held)
     ;(connection as unknown as { registry?: SchemaRegistry }).registry = held
-    vi.spyOn(connection, 'fetchSchemas').mockRejectedValue(new Error('offline'))
+    vi.spyOn(connection, 'fetchSchemas').mockRejectedValue(new Error('HTTP 409: project needs are unavailable'))
     setStatus('connected')
     await flush()
     expect(backend.registry.get()?.graphFeatures).toBeUndefined()
     expect(backend.registry.get()?.extensionSnapshotPair).toBeUndefined()
     expect(connection.currentRegistry?.extensionSnapshotPair).toBeUndefined()
-    expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(true)
-    expect(backend.schemaState.get()).toEqual({ status: 'error', message: 'offline' })
+    expect(backend.schemaState.get().status).toBe('error')
+    expect(backend.schemaState.get()).toMatchObject({ status: 'error', message: 'HTTP 409: project needs are unavailable' })
+    expect(backendConnectionStatus(backend)).toBe('connected')
+    setStatus('disconnected')
     expect(backendConnectionStatus(backend)).toBe('disconnected')
   })
 
@@ -495,7 +512,7 @@ describe('reconnect capability invalidation', () => {
     // The follow-up failed under the CURRENT life: report, never a third.
     await flush()
     expect(fetchSpy).toHaveBeenCalledTimes(2)
-    expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(true)
+    expect(backend.schemaState.get().status).toBe('error')
   })
 
   it('engine-not-ready during a reconnect refresh stays quiet (the supervisor narrates)', async () => {
@@ -503,7 +520,7 @@ describe('reconnect capability invalidation', () => {
     vi.spyOn(backend.connection, 'fetchSchemas').mockRejectedValue(new EngineNotReadyError('starting'))
     setStatus('connected')
     await flush()
-    expect(app.problems.get().some((p) => p.code === 'schema.refreshFailed')).toBe(false)
+    expect(backend.schemaState.get().status).toBe('waiting')
     expect(app.logs.get().some((l) => l.message.includes('engine not ready'))).toBe(true)
   })
 })

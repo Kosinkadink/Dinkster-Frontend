@@ -1,8 +1,7 @@
 /**
  * Projects: a named scope binding backend connections, open documents,
- * layout, and settings overrides. One project per window; windows sharing a
- * project share its SharedWorker tab authority, windows on different
- * projects are fully isolated.
+ * layout, and settings overrides. One project per window; windows for the
+ * same person and project share their SharedWorker tab authority.
  *
  * Two independent concerns live here:
  *
@@ -14,15 +13,14 @@
  *    persisted state (tabs, backends, settings, layout) and every
  *    cross-window rendezvous name (SharedWorker, BroadcastChannel, Web Lock)
  *    is namespaced through scopedStorageKey/scopedSharedName. The default
- *    project maps to the UNPREFIXED legacy names, so existing user state
- *    becomes the default project with no migration step.
+ *    project for the local person maps to the UNPREFIXED legacy names, so
+ *    existing local state needs no migration step.
  *
- * The scope is set once per page from the `dinksterProject` URL parameter
- * before AppState construction and never changes: switching projects
- * reloads the window.
+ * The scope is set before each AppState construction. The shell disposes
+ * the previous editor before opening another person/project scope.
  */
 
-import type { DinksterConnection } from '@dinkster/client'
+import { RequestFailure, type DinksterConnection } from '@dinkster/client'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECTS_KEY = 'dinkster.projects'
@@ -80,12 +78,13 @@ function legacyProjects(storage: Pick<Storage, 'getItem'> | undefined): readonly
 /** Keep the browser registry intact until every idempotent registration acknowledges. */
 export async function migrateBrowserProjects(
   connection: Pick<DinksterConnection, 'registerProject'>,
-  storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined = globalThis.localStorage,
+  storage: Storage | undefined = globalThis.localStorage,
   signal?: AbortSignal,
   stillCurrent: () => boolean = () => true,
-): Promise<void> {
+): Promise<readonly string[]> {
   const original = storage?.getItem(PROJECTS_KEY)
-  if (original === undefined || original === null) return
+  if (original === undefined || original === null) return []
+  const retired: string[] = []
   // Unreadable envelopes remain available for recovery instead of being retired.
   const parsed: unknown = JSON.parse(original)
   if (typeof parsed !== 'object' || parsed === null ||
@@ -97,7 +96,12 @@ export async function migrateBrowserProjects(
   for (const project of projects) {
     signal?.throwIfAborted()
     if (!stillCurrent()) throw new Error('Project connection changed during registration')
-    await connection.registerProject(project.id, project.name, signal)
+    try {
+      await connection.registerProject(project.id, project.name, { browserImport: true }, signal)
+    } catch (error) {
+      if (!(error instanceof RequestFailure) || error.status !== 410) throw error
+      retired.push(project.id)
+    }
   }
   signal?.throwIfAborted()
   if (!stillCurrent()) throw new Error('Project connection changed during registration')
@@ -107,7 +111,9 @@ export async function migrateBrowserProjects(
   if (remaining != null && remaining !== original) {
     throw new Error('Browser project list changed during registration. Reconnect to finish.')
   }
+  for (const projectId of retired) clearProjectBrowserState(projectId, storage)
   storage?.removeItem(PROJECTS_KEY)
+  return retired
 }
 
 // ---------------------------------------------------------------------------
@@ -115,14 +121,16 @@ export async function migrateBrowserProjects(
 // ---------------------------------------------------------------------------
 
 let activeProject = DEFAULT_PROJECT_ID
+let activePerson: string | undefined
 
 /**
- * Set once during bootstrap, before any AppState or SettingsRegistry
+ * Set during bootstrap, before any AppState or SettingsRegistry
  * construction. An unknown or malformed id falls back to the default
  * project rather than stranding the window in an unreachable scope.
  */
-export function initializeProjectScope(projectId: string | null | undefined): string {
+export function initializeProjectScope(projectId: string | null | undefined, personId?: string): string {
   activeProject = validProjectId(projectId) ? projectId : DEFAULT_PROJECT_ID
+  activePerson = personId === 'local' ? undefined : personId
   return activeProject
 }
 
@@ -137,15 +145,21 @@ export function projectIdFromSearch(search: string): string {
 }
 
 /**
- * Project-scoped localStorage key. The default project uses the unprefixed
- * legacy key, so pre-project state needs no migration; other projects get
- * `dinkster.p.<id>.` in place of the `dinkster.` prefix.
+ * Person/project-scoped localStorage key. The local person's default
+ * project retains the unprefixed legacy key.
  */
-export function scopedStorageKey(baseKey: string): string {
-  if (activeProject === DEFAULT_PROJECT_ID) return baseKey
+export function scopedStorageKey(
+  baseKey: string,
+  scope = { projectId: activeProject, personId: activePerson },
+): string {
+  const { projectId, personId } = scope
+  if (personId !== undefined && personId !== 'local') {
+    return `dinkster.person.${encodeURIComponent(personId)}.p.${projectId}.${baseKey.startsWith('dinkster.') ? baseKey.slice('dinkster.'.length) : baseKey}`
+  }
+  if (projectId === DEFAULT_PROJECT_ID) return baseKey
   return baseKey.startsWith('dinkster.')
-    ? `dinkster.p.${activeProject}.${baseKey.slice('dinkster.'.length)}`
-    : `dinkster.p.${activeProject}.${baseKey}`
+    ? `dinkster.p.${projectId}.${baseKey.slice('dinkster.'.length)}`
+    : `dinkster.p.${projectId}.${baseKey}`
 }
 
 /**
@@ -153,5 +167,30 @@ export function scopedStorageKey(baseKey: string): string {
  * Web Lock). Same default-project identity rule as scopedStorageKey.
  */
 export function scopedSharedName(baseName: string): string {
+  if (activePerson !== undefined) return `${baseName}--person-${encodeURIComponent(activePerson)}--p-${activeProject}`
   return activeProject === DEFAULT_PROJECT_ID ? baseName : `${baseName}--p-${activeProject}`
+}
+
+/** Call after closing the editor so its final persistence cannot recreate discarded work. */
+export function clearProjectBrowserState(projectId: string, storage?: Storage): void {
+  if (!validProjectId(projectId) || projectId === DEFAULT_PROJECT_ID) return
+  const local = `dinkster.p.${projectId}.`
+  try {
+    const current = storage ?? globalThis.localStorage
+    if (!current) return
+    const keys = Array.from({ length: current.length }, (_, index) => current.key(index))
+    for (const key of keys) {
+      if (key && (key.startsWith(local) || /^dinkster\.person\..+\.p\.([a-z0-9-]+)\./u.exec(key)?.[1] === projectId)) current.removeItem(key)
+    }
+    const original = current.getItem(PROJECTS_KEY)
+    if (original) {
+      const envelope = JSON.parse(original) as Partial<ProjectsEnvelope> | null
+      if (envelope?.v === 1 && Array.isArray(envelope.projects)) {
+        const projects = envelope.projects.filter((project) => typeof project !== 'object' || project === null || project.id !== projectId)
+        if (projects.length !== envelope.projects.length) current.setItem(PROJECTS_KEY, JSON.stringify({ ...envelope, projects }))
+      }
+    }
+  } catch {
+    // Storage-blocked browsers can discard the live editor without persistent state access.
+  }
 }

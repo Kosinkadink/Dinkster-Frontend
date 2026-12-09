@@ -6,9 +6,12 @@
 
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
-import { Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Palette, SlidersHorizontal, Trash2, Ungroup, VolumeX, type LucideIcon } from 'lucide-solid'
+import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
+import { SUBGRAPH_ICON } from '@dinkster/canvas'
+import { BlueprintIcon, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
 import { Icon } from './Icon.js'
+import { ProductShortcut } from '@dinkster/ui'
 import { menuFlat, type MenuAnchor } from './menu-target.js'
 
 type MenuEntries = ReturnType<typeof menuFlat>
@@ -34,22 +37,34 @@ interface RectLike {
 
 const MENU_MARGIN = semanticDesignTokens.space[8]
 const SUBMENU_GAP = semanticDesignTokens.space[4]
-const MENU_MAX_HEIGHT = 400
+
+const Subgraph: LucideIcon = (props) => <LucideBaseIcon {...props} iconNode={SUBGRAPH_ICON as IconNode} />
 
 const MENU_ICONS: Readonly<Record<string, LucideIcon>> = {
+  'arrow-left-right': ArrowLeftRight,
   ban: Ban,
+  blueprint: BlueprintIcon,
   'circle-play': CirclePlay,
   copy: Copy,
   'copy-plus': CopyPlus,
   eye: Eye,
   'folder-open': FolderOpen,
   group: Group,
+  'maximize-2': Maximize2,
+  'minimize-2': Minimize2,
   palette: Palette,
+  pencil: Pencil,
+  repeat: Repeat,
   'sliders-horizontal': SlidersHorizontal,
+  'square-dashed': SquareDashed,
+  subgraph: Subgraph,
   'trash-2': Trash2,
   ungroup: Ungroup,
   'volume-x': VolumeX,
 }
+
+const menuIcon = (item: MenuItem): LucideIcon | undefined =>
+  item.icon === undefined ? undefined : MENU_ICONS[item.icon]
 
 export function menuStep(flat: MenuEntries, from: number, delta: -1 | 1): number {
   for (let index = from + delta; index >= 0 && index < flat.length; index += delta) {
@@ -80,7 +95,6 @@ const placeRootPanel = (
   panel: { readonly width: number; readonly height: number },
   anchor: { readonly x: number; readonly y: number },
   bounds: { readonly width: number; readonly height: number },
-  maxHeight = MENU_MAX_HEIGHT,
 ): FloatingSurfacePlacement =>
   placeFloatingSurface({
     surface: panel,
@@ -89,7 +103,6 @@ const placeRootPanel = (
     direction: 'point',
     margin: MENU_MARGIN,
     gap: 0,
-    maxHeight,
   })
 
 export function rootPanelPosition(
@@ -114,7 +127,6 @@ const placeSubmenuPanel = (
     direction: 'inline',
     margin: MENU_MARGIN,
     gap: SUBMENU_GAP,
-    maxHeight: MENU_MAX_HEIGHT,
   })
 
 export function submenuPanelPosition(
@@ -131,16 +143,17 @@ export function ContextMenu(props: {
   menu: MenuAnchor
   /** Invoke a terminal item; the host closes and routes its command/action. */
   onInvoke: (item: MenuActionItem) => void
+  /** Keep asynchronous availability from moving items during navigation. */
+  onNavigate?: () => void
   onClose: (reason?: 'escape' | 'focusout') => void
-  /** The root panel's height cap; submenus keep the shared cap. The window still bounds it. */
-  maxHeight?: number
+  closing?: boolean
 }) {
   const rootEntries = createMemo(() => menuFlat(props.menu.groups))
   const [openPath, setOpenPath] = createSignal<readonly MenuSubmenuItem[]>([])
   const [indices, setIndices] = createSignal<readonly number[]>([firstEnabled(rootEntries())])
   const [activeDepth, setActiveDepth] = createSignal(0)
   const [positions, setPositions] = createSignal<readonly PanelPosition[]>([
-    { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: props.maxHeight ?? MENU_MAX_HEIGHT },
+    { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY },
   ])
   let focusRoot!: HTMLDivElement
   const panelElements = new Map<number, HTMLDivElement>()
@@ -196,8 +209,17 @@ export function ContextMenu(props: {
     return next
   }, [])
 
+  // Keep a slot alive long enough for its dismissed panel to finish painting.
+  const [panelDepths, setPanelDepths] = createSignal([0])
+  createEffect(() => {
+    const count = panels().length
+    setPanelDepths((current) => count > current.length
+      ? Array.from({ length: count }, (_, depth) => depth)
+      : current)
+  })
+
   const panelPosition = (depth: number): PanelPosition =>
-    positions()[depth] ?? { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: depth === 0 ? props.maxHeight ?? MENU_MAX_HEIGHT : MENU_MAX_HEIGHT }
+    positions()[depth] ?? { x: props.menu.x, y: props.menu.y, maxWidth: 180, maxHeight: Number.POSITIVE_INFINITY }
 
   const setIndex = (depth: number, index: number): void => {
     setIndices((current) => {
@@ -232,30 +254,28 @@ export function ContextMenu(props: {
     if (!rootElement) return
     const fixed = getComputedStyle(rootElement).position === 'fixed'
     const offsetParent = fixed ? undefined : rootElement.offsetParent as HTMLElement | null
-    const offsetRect = offsetParent?.getBoundingClientRect()
     const bounds = fixed
       ? { width: window.innerWidth, height: window.innerHeight }
       : { width: offsetParent?.clientWidth ?? window.innerWidth, height: offsetParent?.clientHeight ?? window.innerHeight }
-    const localRect = (element: Element): RectLike => {
-      const rect = element.getBoundingClientRect()
-      const left = rect.left - (fixed ? 0 : offsetRect?.left ?? 0)
-      const top = rect.top - (fixed ? 0 : offsetRect?.top ?? 0)
-      return { left, top, right: left + rect.width }
-    }
     const next: PanelPosition[] = []
     const rootPosition = placeRootPanel(
       { width: rootElement.offsetWidth, height: intrinsicPanelHeight(rootElement) },
       props.menu,
       bounds,
-      props.maxHeight,
     )
     next.push({ x: rootPosition.left, y: rootPosition.top, maxWidth: rootPosition.maxWidth, maxHeight: rootPosition.maxHeight })
     for (let depth = 1; depth < panels().length; depth += 1) {
       const panel = panelElements.get(depth)
+      const parentPanel = panelElements.get(depth - 1)
       const parentIndex = panels()[depth]?.ownerIndex ?? 0
       const parent = itemElements.get(`${depth - 1}:${parentIndex}`)
-      if (!panel || !parent) continue
-      const parentRect = localRect(parent)
+      if (!panel || !parent || !parentPanel) continue
+      // Layout coordinates exclude the parent's arrival scale and translation.
+      const left = parentPanel.offsetLeft + parentPanel.clientLeft + parent.offsetLeft - parentPanel.scrollLeft
+      const top = parentPanel.offsetTop + parentPanel.clientTop + parent.offsetTop - parentPanel.scrollTop
+      // Align the first child row, not the panel's border, before viewport clamping.
+      const inset = panel.clientTop + Number.parseFloat(getComputedStyle(panel).paddingTop)
+      const parentRect = { left, top: top - inset, right: left + parent.offsetWidth }
       const placed = placeSubmenuPanel(
         { width: panel.offsetWidth, height: intrinsicPanelHeight(panel) },
         parentRect,
@@ -289,7 +309,7 @@ export function ContextMenu(props: {
     schedulePosition()
     const reposition = (): void => schedulePosition()
     window.addEventListener('resize', reposition)
-    queueMicrotask(() => focusRoot.focus())
+    queueMicrotask(() => { if (!props.closing) focusRoot?.focus() })
     onCleanup(() => window.removeEventListener('resize', reposition))
   })
 
@@ -299,6 +319,7 @@ export function ContextMenu(props: {
   }
 
   const onMenuKeyDown = (event: KeyboardEvent): void => {
+    props.onNavigate?.()
     const depth = Math.min(activeDepth(), panels().length - 1)
     const entries = panels()[depth]?.entries ?? []
     const index = Math.min(indices()[depth] ?? 0, Math.max(0, entries.length - 1))
@@ -332,24 +353,37 @@ export function ContextMenu(props: {
   }
 
   return (
+    <Show when={rootEntries().length > 0}>
     <div
       class="context-menu-cascade"
+      data-closing={props.closing ? '' : undefined}
+      inert={props.closing === true}
+      aria-hidden={props.closing ? true : undefined}
       role="menu"
       tabindex="-1"
       aria-activedescendant={activeItemId()}
       ref={focusRoot}
       onKeyDown={onMenuKeyDown}
       onFocusOut={(event) => {
+        if (props.closing) return
         if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
           props.onClose('focusout')
         }
       }}
       onContextMenu={(event) => event.preventDefault()}
     >
-      <For each={panels()}>
-        {(panel, depthAccessor) => {
-          const depth = depthAccessor()
+      <For each={panelDepths()}>
+        {(depth) => {
+          const presence = createProductMenuPresence(() => panels()[depth])
+          const position = createMemo((previous: PanelPosition) =>
+            panels()[depth] ? panelPosition(depth) : previous, panelPosition(depth))
+          return <Show when={presence.value()} keyed>{(panel) => {
           const parentIndex = panel.ownerIndex ?? 0
+          // Each panel lays out its own columns: a check slot only when one
+          // of its items can be checked, and an icon slot on every item when
+          // one has an icon, so all of its labels start at the same place.
+          const checkColumn = panel.entries.some((entry) => entry.item.checked !== undefined)
+          const iconColumn = panel.entries.some((entry) => menuIcon(entry.item) !== undefined)
           let panelElement: HTMLDivElement | undefined
           onCleanup(() => {
             if (panelElement && panelElements.get(depth) === panelElement) panelElements.delete(depth)
@@ -358,6 +392,9 @@ export function ContextMenu(props: {
             <div
               class="context-menu floating-surface"
               classList={{ 'context-submenu': depth > 0 }}
+              data-closing={presence.closing() ? '' : undefined}
+              inert={presence.closing()}
+              aria-hidden={presence.closing() || undefined}
               data-testid={depth === 0 ? 'context-menu' : 'context-submenu'}
               data-menu-depth={depth}
               id={`context-menu-panel-${depth}`}
@@ -369,10 +406,10 @@ export function ContextMenu(props: {
                 schedulePosition()
               }}
               style={{
-                left: `${panelPosition(depth).x}px`,
-                top: `${panelPosition(depth).y}px`,
-                'max-width': `${panelPosition(depth).maxWidth}px`,
-                'max-height': `${panelPosition(depth).maxHeight}px`,
+                left: `${position().x}px`,
+                top: `${position().y}px`,
+                'max-width': `${position().maxWidth}px`,
+                'max-height': Number.isFinite(position().maxHeight) ? `${position().maxHeight}px` : undefined,
               }}
               onScroll={schedulePosition}
             >
@@ -403,6 +440,7 @@ export function ContextMenu(props: {
                         id={`context-menu-item-${depth}-${index}`}
                         role="menuitem"
                         aria-disabled={entry.item.disabled === true}
+                        data-tooltip-label={entry.item.disabled === true ? entry.item.disabledReason : undefined}
                         aria-haspopup={entry.item.children !== undefined ? 'menu' : undefined}
                         aria-expanded={hasChildren() ? openPath()[depth] === entry.item : undefined}
                         aria-controls={hasChildren() && openPath()[depth] === entry.item
@@ -417,17 +455,22 @@ export function ContextMenu(props: {
                           invokeOrOpen(depth, entry.item, index)
                         }}
                         onMouseEnter={() => {
+                          props.onNavigate?.()
                           setActiveDepth(depth)
                           openChildren(depth, entry.item, index)
                         }}
                       >
-                        <span class="menu-check" />
-                        <Show when={entry.item.icon === undefined ? undefined : MENU_ICONS[entry.item.icon]}>
-                          {(icon) => <span class="menu-icon" data-testid="menu-icon"><Icon icon={icon()} /></span>}
+                        <Show when={checkColumn}>
+                          <span class="menu-check" />
+                        </Show>
+                        <Show when={iconColumn}>
+                          <span class="menu-icon" data-testid={menuIcon(entry.item) ? 'menu-icon' : undefined}>
+                            <Show when={menuIcon(entry.item)}>{(icon) => <Icon icon={icon()} />}</Show>
+                          </span>
                         </Show>
                         <span class="menu-label">{entry.item.label}</span>
                         <Show when={entry.item.shortcut}>
-                          <span class="menu-shortcut" data-testid="menu-shortcut">{entry.item.shortcut}</span>
+                          <span class="menu-shortcut" data-testid="menu-shortcut"><ProductShortcut keys={entry.item.shortcut!} /></span>
                         </Show>
                         <Show when={entry.item.hint}>
                           <span class="menu-hint">{entry.item.hint}</span>
@@ -440,10 +483,13 @@ export function ContextMenu(props: {
                   )
                 }}
               </For>
+              <ProductScrollbar inside />
             </div>
           )
+          }}</Show>
         }}
       </For>
     </div>
+    </Show>
   )
 }
