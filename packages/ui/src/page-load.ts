@@ -17,7 +17,12 @@ const retained = new WeakMap<
   object,
   Map<
     string,
-    { answer?: { value: unknown }; request: object; pending?: Promise<unknown> }
+    {
+      answer?: { value: unknown }
+      request: object
+      pending?: Promise<unknown>
+      retainOnFailure?: true
+    }
   >
 >()
 
@@ -117,6 +122,7 @@ export function sharedPageRead<T>(
     if (!values) retained.set(owner, (values = new Map()))
     let entry = values.get(key)
     if (!entry) values.set(key, (entry = { request: {} }))
+    entry.retainOnFailure = true
     if (entry.pending) return entry.pending as Promise<T>
     const current = entry
     const pending = read()
@@ -184,7 +190,9 @@ export function createPageLoad<T>(initial?: T) {
     const changed = key?.owner !== identity?.owner || key?.key !== identity?.key
     identity = key
     const request = {}
-    let entry: { answer?: { value: unknown }; request: object } | undefined
+    let entry:
+      | { answer?: { value: unknown }; request: object; retainOnFailure?: true }
+      | undefined
     if (key !== undefined) {
       let values = retained.get(key.owner)
       if (!values) retained.set(key.owner, (values = new Map()))
@@ -282,7 +290,10 @@ export function createPageLoad<T>(initial?: T) {
         }
         setResult(next)
       } else if (key !== undefined) {
-        if (entry?.request === request && entry.answer === undefined)
+        if (
+          entry?.request === request &&
+          (!entry.retainOnFailure || entry.answer === undefined)
+        )
           retained.get(key.owner)?.delete(key.key)
         if (
           options.retainValue === false ||
