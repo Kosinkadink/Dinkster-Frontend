@@ -6290,7 +6290,7 @@ export class AppState {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return false
     const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values(), tab.store.allocationActor)
-    return invocation !== undefined && (await this.dispatchTo(tab, invocation)).ok
+    return invocation !== undefined && (await this.dispatchEditInBackground(tab, invocation)).ok
   }
 
   readonly problemFixes = new ProblemFixes(this)
