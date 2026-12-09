@@ -185,7 +185,7 @@ export interface DynamicAnnotations {
    */
   readonly kept?: string
   /** Input that takes one value or a whole list (InputSpec.acceptsList), whatever its matched type. */
-  readonly acceptsList?: true
+  readonly acceptsList?: true | string
   /** Derived source for the immediate enclosing region's iteration index. */
   readonly regionIndex?: true
   /** Stop input owned by the immediate Repeat occurrence. */
@@ -1282,7 +1282,7 @@ const annotationsOf = (a: DynamicAnnotations): DynamicAnnotations => ({
   ...(a.dynamicSlot !== undefined ? { dynamicSlot: a.dynamicSlot } : {}),
   ...(a.inactive ? { inactive: true } : {}),
   ...(a.kept !== undefined ? { kept: a.kept } : {}),
-  ...(a.acceptsList ? { acceptsList: true } : {}),
+  ...(a.acceptsList ? { acceptsList: a.acceptsList } : {}),
 })
 
 /**
@@ -1519,7 +1519,7 @@ export function layoutNode(
       ...(pickedBranch !== undefined && item.address.port === pickedBranch ? { picked: true } : {}),
       ...(item.spec.unavailable !== undefined || item.kept !== undefined ? { inactive: true } : {}),
       ...(item.kept !== undefined ? { kept: item.kept } : {}),
-      ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: true } : {}),
+      ...(item.kind === 'input' && item.spec.acceptsList ? { acceptsList: item.spec.acceptsList } : {}),
     }
   }
 
@@ -2715,7 +2715,7 @@ export interface BoundarySlotInfo {
   /** Fields drawn without their wire: no pin. */
   readonly pinless?: true
   /** Inputs panel only: the input takes one value or a whole list. */
-  readonly acceptsList?: true
+  readonly acceptsList?: true | string
 }
 
 /**
@@ -2771,7 +2771,7 @@ export function layoutBoundaryNode(
       continue
     }
     if (slot.fields !== undefined && slot.fields.length > 0 && direction === 'out') {
-      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: true } : {}) })
+      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: slot.acceptsList } : {}) })
       for (const [index, field] of slot.fields.entries()) {
         const height = field.viewId === 'core.text' ? multilineWidgetHeight(field.rows, tokens) : field.rows * tokens.rowHeight
         const fieldY = y
@@ -2813,7 +2813,7 @@ export function layoutBoundaryNode(
       height,
       ...(direction === 'in' ? { input: portSlot } : { output: { ...portSlot, index: pins.length } }),
     })
-    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: true } : {}) })
+    if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label, direction, y: y + height / 2, type, ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }), ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}), ...(slot.acceptsList ? { acceptsList: slot.acceptsList } : {}) })
     y += height
   }
   {

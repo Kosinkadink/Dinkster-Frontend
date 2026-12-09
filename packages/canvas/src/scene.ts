@@ -2928,7 +2928,7 @@ export function buildScene(input: BuildSceneInput): Scene {
           ...(type === undefined ? {} : { type }),
           ...(side === 'outputs' && ownerNode?.region?.kind === 'repeat'
             ? { repeatChoice: repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
-          ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: true as const } : {}),
+          ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: spec.acceptsList } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
           ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
             (row.kind === 'section' && row.sectionId === `group:${item.id}`) || (row.kind === 'widget' && row.inputId === item.id)

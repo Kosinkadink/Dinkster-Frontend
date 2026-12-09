@@ -750,7 +750,7 @@ export function recordFieldInsertions(args: {
   readonly schemas: Iterable<NodeSchema>
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
-  readonly acceptsList?: boolean
+  readonly acceptsList?: boolean | string
   readonly acceptance?: TypeAcceptance
   readonly graphId: string
   readonly nodeId: string
@@ -785,7 +785,7 @@ export function recordFieldInsertions(args: {
     if (configured.diagnostics.some((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === 'record-field-removed')) return []
     const output = elabOutputsOf(configured).find((item) => item.spec.id === projection.id && item.wireable !== false)
     if (output === undefined || !hasKnownLinkDropAnchorType(output.spec.type) ||
-      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList === true, cardinalityOf(output.spec.type)))) return []
+      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList, cardinalityOf(output.spec.type)))) return []
     const invocations: CommandInvocation[] = [
       ...(args.materialize ?? []).map((step): CommandInvocation => ({ command: 'dynamic.materialize', params: {
         graphId: args.graphId, nodeId: step.nodeId,
