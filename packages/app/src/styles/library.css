@@ -761,6 +761,7 @@
   background: var(--dinkster-surface-field);
   color: var(--dinkster-text-muted);
 }
+.asset-picture[data-pending] { background: none; }
 .asset-picture[data-place='card'] { width: 100%; min-height: 0; aspect-ratio: 4 / 3; }
 .asset-picture[data-place='row'] { width: 46px; height: 28px; }
 /* A model, or an item a caller draws on the row, is a row of text: its icon and no picture box, so the name gets the width. */
