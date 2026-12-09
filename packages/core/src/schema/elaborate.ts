@@ -1149,15 +1149,17 @@ function mapInterfaceValues<T>(value: T, visit: (value: LazyValues<unknown> | De
       }
       return result
     }
-    const entries = item instanceof Map ? [...item.entries()] : Object.entries(item)
+    const entries = item instanceof Map ? item.entries() : Object.entries(item)
     const changedKeys: (string | number)[] = []
-    const mapped = entries.map(([key, child]) => {
+    let result = item
+    for (const [key, child] of entries) {
       const next = walk(child, [...path, key])
-      if (next !== child) changedKeys.push(key)
-      return [key, next] as const
-    })
-    const result = changedKeys.length === 0 ? item : item instanceof Map ? new Map(mapped)
-      : Array.isArray(item) ? mapped.map(([, child]) => child) : Object.fromEntries(mapped)
+      if (next === child) continue
+      if (result === item) result = item instanceof Map ? new Map(item) : Array.isArray(item) ? item.slice() : { ...item }
+      changedKeys.push(key)
+      if (result instanceof Map) result.set(key, next)
+      else (result as Record<string | number, unknown>)[key] = next
+    }
     if (changedKeys.length > 0) changed?.set(result, changedKeys)
     seen.set(item, result)
     return result
@@ -1171,13 +1173,26 @@ const retainInterface = (frame: InterfaceFrame, branches?: Map<object, readonly 
 function sameInterfaceInput(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true
   if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
-  if ((a instanceof DeferredValues || b instanceof DeferredValues) &&
-    (!(a instanceof DeferredValues && b instanceof DeferredValues) || !sameInterfaceInput(a.names, b.names))) return false
-  if (a instanceof Map || b instanceof Map) return a instanceof Map && b instanceof Map &&
-    a.size === b.size && [...a].every(([key, value]) => b.has(key) && sameInterfaceInput(value, b.get(key)))
-  if (a instanceof Set || b instanceof Set) return a instanceof Set && b instanceof Set &&
-    a.size === b.size && [...a].every((value) => b.has(value))
-  if (Array.isArray(a) !== Array.isArray(b)) return false
+  if (a instanceof DeferredValues || b instanceof DeferredValues || a instanceof LazyValues || b instanceof LazyValues) {
+    if (!(a instanceof DeferredValues || a instanceof LazyValues) || !(b instanceof DeferredValues || b instanceof LazyValues)) return false
+    if (!sameInterfaceInput(a instanceof LazyValues ? a.deferredNames() : a.names,
+      b instanceof LazyValues ? b.deferredNames() : b.names)) return false
+  }
+  if (a instanceof Map || b instanceof Map) {
+    if (!(a instanceof Map && b instanceof Map) || a.size !== b.size) return false
+    for (const [key, value] of a) if (!b.has(key) || !sameInterfaceInput(value, b.get(key))) return false
+    return true
+  }
+  if (a instanceof Set || b instanceof Set) {
+    if (!(a instanceof Set && b instanceof Set) || a.size !== b.size) return false
+    for (const value of a) if (!b.has(value)) return false
+    return true
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!(Array.isArray(a) && Array.isArray(b)) || a.length !== b.length) return false
+    for (let index = 0; index < a.length; index++) if (!sameInterfaceInput(a[index], b[index])) return false
+    return true
+  }
   const keys = Object.keys(a)
   return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) &&
     sameInterfaceInput((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
@@ -1307,14 +1322,24 @@ export class ElaborationMemory {
     const valid = previous !== undefined && sameSchema &&
       sameInterfaceInput(previous.node, storedNode) && sameInterfaceInput(previous.options, plain) && readsMatch(previous.reads)
     const reads: InterfaceRead[] = []
-    const record = <T extends object>(target: T, origin: InterfaceRead['source']): T => Object.fromEntries(Object.entries(target).map(([name, value]) =>
-      [name, typeof value !== 'function' ? value : (...args: readonly unknown[]) => {
+    const record = <T extends object>(target: T, origin: InterfaceRead['source']): T => Object.fromEntries(Object.entries(target).map(([name, value]) => {
+      if (typeof value !== 'function') return [name, value]
+      // Callback reads are indexed by port, digest or lookup name. Repeated
+      // queries must not scan every dependency of a large generated node.
+      const byName = new Map<string | undefined, InterfaceRead[]>()
+      return [name, (...args: readonly unknown[]) => {
         const answer: unknown = value(...args)
-        if (!reads.some((read) => read.source === origin && read.name === name && sameInterfaceInput(read.args, args))) {
-          reads.push({ source: origin, name, args, answer })
+        const first = typeof args[0] === 'string' ? args[0] : undefined
+        let matching = byName.get(first)
+        if (matching === undefined) byName.set(first, matching = [])
+        if (!matching.some((read) => sameInterfaceInput(read.args, args))) {
+          const read = { source: origin, name, args, answer }
+          reads.push(read)
+          matching.push(read)
         }
         return answer
-      }])) as T
+      }]
+    })) as T
     let fresh: InterfaceFrame | undefined
     const freshValue = <T>(read: () => T): T => {
       // Reference calculations must not inherit cached answers from nested nodes.
@@ -1336,7 +1361,7 @@ export class ElaborationMemory {
       this.counts.hits++
       if (this.compare) {
         this.counts.compared++
-        if (!sameInterfaceInput(entry.frame, retainInterface(fromNothing()))) throw new Error(`Remembered interface differs for ${schema.type}`)
+        if (!sameInterfaceInput(entry.frame, fromNothing())) throw new Error(`Remembered interface differs for ${schema.type}`)
       }
     } else {
       const branches = new Map<object, readonly (string | number)[]>()
