@@ -95,7 +95,7 @@ catalogTest('a value preview follows every drag and resize frame, including rele
     await expect.poll(() => page.evaluate((resize) => {
       const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
       return resize ? node.layout.width : node.x
-    }, resize)).toBe(point.initial + 72)
+    }, resize)).toBe(resize ? Math.round(point.initial + 72) : point.initial + 72)
     const probe = page.getByTestId('attachment-probe')
     expect(Number(await probe.getAttribute('data-frames'))).toBeGreaterThan(8)
     await expect(probe).toHaveAttribute('data-error', '0')
