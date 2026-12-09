@@ -2534,7 +2534,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     activeTabId()
     setActiveCanvasMedia(new Set<string>())
   })
-  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview }>(item: T): T & { opacity: number; paintScale: number } => {
+  const livePreview = <T extends { readonly id: string; readonly node: EditorWorldRect; readonly preview: EditorWorldRect; readonly media?: NodePreview; readonly output?: ExecutedImagePreview }>(item: T): T & { opacity: number; paintScale: number } => {
     const node = paintedNodeFor(item.id)
     const preview = node?.layout.preview
     const paint = nodePresentationForPaint(item.id)
@@ -2546,7 +2546,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
       }),
       ...(preview === undefined ? {} : {
-        preview: splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
+        preview: item.output !== undefined && (preview.compact === true || item.output.refusal === undefined &&
+          (item.output.mediaKind === undefined || item.output.mediaKind === 'image'))
+          ? preview
+          : splitPreviewRect(preview, defaultTokens.previewCaptionHeight, item.media?.savedCaptionHeight).media,
       }),
     }
   }

@@ -453,6 +453,14 @@ test(`saved files retain original downloads with ${previewAvailable ? 'available
   await page.screenshot({ path: testInfo.outputPath('saved-associated-preview.png'), animations: 'disabled', clip })
   // Download is drawn while the pointer is over the preview.
   const preview = (await download.locator('xpath=ancestor::*[@data-testid="node-output-pager"]').boundingBox())!
+  const headingTop = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'saved')!
+    const viewport = renderer.getViewport()
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return canvas.top + (node.y + node.layout.preview!.y) * viewport.scale + viewport.y
+  })
+  expect(preview.y).toBeCloseTo(headingTop, 1)
   await page.mouse.move(preview.x + preview.width / 2, preview.y + preview.height / 2)
   const downloaded = page.waitForEvent('download')
   await download.click()
