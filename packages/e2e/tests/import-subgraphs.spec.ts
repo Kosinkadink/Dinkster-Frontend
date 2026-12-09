@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs'
-import type { CanvasRenderer } from '../../canvas/src/renderer.js'
 import { boundaryItems, type Boundary } from '@dinkster/core'
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
@@ -57,13 +56,13 @@ nativeTest('does not paint migrating legacy nodes as missing but keeps unavailab
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('CurrentImage') ?? false)).toBe(true)
   const paintedMissing = await page.evaluate(async () => {
     const { app } = window.__dinksterTest!
-    const renderer = window.__dinksterTest!.renderer as unknown as CanvasRenderer
+    const renderer = window.__dinksterTest!.renderer!
     const missing = new Set<string>()
-    const setScene = renderer!.setScene.bind(renderer)
-    renderer!.setScene = (scene, ...rest) => {
-      for (const node of scene.nodes) if (node.unrecognized || node.missingSchema) missing.add(node.id)
+    const setScene = Reflect.get(renderer!, 'setScene').bind(renderer)
+    Reflect.set(renderer!, 'setScene', (scene: ReturnType<typeof renderer.getScene>, ...rest: unknown[]) => {
+      for (const node of scene.nodes) if (node.unrecognized) missing.add(node.id)
       return setScene(scene, ...rest)
-    }
+    })
     try {
       await app.openDocument({ nodes: [
         ...Array.from({ length: 51 }, (_, i) => ({ id: i + 1, type: 'EmptyImage', pos: [i * 300, 100],
@@ -80,16 +79,15 @@ nativeTest('does not paint migrating legacy nodes as missing but keeps unavailab
         requestAnimationFrame(check)
       })
       return [...missing]
-    } finally { renderer!.setScene = setScene }
+    } finally { Reflect.set(renderer!, 'setScene', setScene) }
   })
   expect(paintedMissing).toEqual(['n52'])
   const document = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
   await page.evaluate(async (document) => { await window.__dinksterTest!.app.openDocument(document, 'Reopened images') }, document)
   await expect.poll(() => page.evaluate(() => {
-    const { app } = window.__dinksterTest!
-    const renderer = window.__dinksterTest!.renderer as unknown as CanvasRenderer
+    const { app, renderer } = window.__dinksterTest!
     return { recognized: renderer!.getScene().nodes.filter((node) => node.node.type === 'CurrentImage' && !node.unrecognized).length,
-      missing: renderer!.getScene().nodes.filter((node) => node.missingSchema).map((node) => node.id),
+      missing: renderer!.getScene().nodes.filter((node) => node.unrecognized).map((node) => node.id),
       problems: app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').map((problem) => problem.data?.['nodeType']) }
   })).toEqual({ recognized: 51, missing: ['n52'], problems: ['UnavailableImage'] })
 })
