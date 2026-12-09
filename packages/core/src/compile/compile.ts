@@ -146,12 +146,15 @@ import { fileTapOutput } from '../schema/type-relations.js'
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
 // ---------------------------------------------------------------------------
 
+const resolverDocuments = new WeakMap<SchemaResolver, WorkflowDocument>()
+
 /**
  * Wrap a backend-schema resolver so subgraph-instance types ('#<defId>')
  * resolve to boundary-derived schemas of this document, recursively. Memoized
  * per document instance; create a fresh resolver when the document changes.
  */
 export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): SchemaResolver {
+  if (resolverDocuments.get(base) === doc) return base
   const cache = new Map<string, NodeSchema | undefined>()
   const resolve: SchemaResolver = Object.assign(
     (nodeType: string) => {
@@ -173,6 +176,7 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
       ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
     }
   )
+  resolverDocuments.set(resolve, doc)
   return resolve
 }
 
