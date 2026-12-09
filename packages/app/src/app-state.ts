@@ -4675,6 +4675,7 @@ export class AppState {
     readonly generation: number
     document: WorkflowDocument
     readonly unresolvedFiles: readonly WorkflowNamedAssetOccurrence[]
+    readonly wiredOccurrences: ReadonlySet<string>
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
@@ -4810,20 +4811,13 @@ export class AppState {
   missingRunAssets(tab: Tab): { readonly files: number; readonly models: number; readonly diagnostics: readonly Diagnostic[] } {
     const check = this.workflowAssetChecks.get(tab.store)
     const backend = this.backendForTab(tab)
-    if (isReadOnlyTab(tab) || check?.backend !== backend || check.registry !== this.registryForTab(tab) ||
+    if (isReadOnlyTab(tab) || check?.backend !== backend || check.registry !== this.registryForTab(tab) || check.generation !== backend.lookupGeneration.get() ||
       !sameExecutionDocument(check.document, tab.store.doc)) return { files: 0, models: 0, diagnostics: [] }
     const result = this.previewComparisonCompile(tab)
     const included = result?.ok ? new Set(Object.values(result.artifact.provenance.toSource)) : undefined
-    const connected = new Map<string, ReturnType<typeof buildGraphConnectivity>>()
-    const wanted = (graphId: string, nodeId: string, path?: readonly string[]): boolean => {
-      if (included !== undefined && path !== undefined) return included.has(occurrenceKey({ instancePath: path.map(asNodeId), node: asNodeId(nodeId) }))
-      const graph = tab.store.doc.graphs[graphId]
-      const node = graph?.nodes[nodeId]
-      if (node === undefined || node.mode === 'muted' || node.mode === 'bypassed') return false
-      if (!connected.has(graphId)) connected.set(graphId, buildGraphConnectivity(graph!))
-      return (connected.get(graphId)!(asNodeId(nodeId)).outputPorts?.().length ?? 0) > 0
-    }
-    const diagnostics: Diagnostic[] = check.unresolvedFiles.filter((field) => wanted(field.graph, field.node, field.instancePath)).map((field) => {
+    const wanted = (nodeId: string, path?: readonly string[]): boolean => path !== undefined &&
+      (included ?? check.wiredOccurrences).has(occurrenceKey({ instancePath: path.map(asNodeId), node: asNodeId(nodeId) }))
+    const diagnostics: Diagnostic[] = check.unresolvedFiles.filter((field) => wanted(field.node, field.instancePath)).map((field) => {
       const name = field.name.split(/[\\/]/).filter(Boolean).at(-1) ?? field.name
       return diag('warning', 'schema', 'widget.ASSET.unresolvedImport', `${name} could not be found. Click to choose a file.`, {
         refs: [{ graphId: field.graph, nodeId: field.node, valueKey: field.input, direction: 'input' }],
@@ -4834,7 +4828,7 @@ export class AppState {
     for (const problem of this.problems.get()) {
       if (problem.owner !== tab.id || (problem.code !== 'model.availability.missing' && problem.code !== 'asset.availability.missing')) continue
       const ref = problem.refs?.[0]
-      if (ref?.graphId !== undefined && ref.nodeId !== undefined && wanted(ref.graphId, ref.nodeId, problem.anchor?.occurrence?.instancePath ?? (ref.graphId === tab.store.doc.root ? [] : undefined))) diagnostics.push(problem)
+      if (ref?.graphId !== undefined && ref.nodeId !== undefined && wanted(ref.nodeId, problem.anchor?.occurrence?.instancePath ?? (ref.graphId === tab.store.doc.root ? [] : undefined))) diagnostics.push(problem)
     }
     const files = new Set<string>(), models = new Set<string>()
     for (const problem of diagnostics) {
@@ -4969,8 +4963,9 @@ export class AppState {
     const occurrences = snapshot.result.assets
     const models = snapshot.result.models
     const unresolvedFiles = snapshot.result.unresolvedFiles
+    const wiredOccurrences = snapshot.result.wiredOccurrences
     this.refreshWorkflowModels(tab, models)
-    const signature = JSON.stringify([occurrences, models, unresolvedFiles])
+    const signature = JSON.stringify([occurrences, models, unresolvedFiles, [...wiredOccurrences]])
     if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
         previous.signature === signature && previous.status === status) {
       previous.document = document
@@ -4978,7 +4973,7 @@ export class AppState {
       return previous.completion
     }
     previous?.controller.abort()
-    const check = { backend, registry, generation, document, unresolvedFiles, signature, status, controller: new AbortController(), completion: Promise.resolve() }
+    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve() }
     this.workflowAssetChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&

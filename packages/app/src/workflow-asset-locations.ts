@@ -1,4 +1,4 @@
-import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, readWhenUnset, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
+import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, occurrenceKey, readWhenUnset, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import type { NodeSchema } from '@dinkster/core'
 import { lookupArgsJson } from '@dinkster/client'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -14,6 +14,7 @@ export interface WorkflowDependencies {
   readonly assets: readonly WorkflowAssetOccurrence[]
   readonly models: readonly WorkflowNamedAssetOccurrence[]
   readonly unresolvedFiles: readonly WorkflowNamedAssetOccurrence[]
+  readonly wiredOccurrences: ReadonlySet<string>
 }
 
 /** Requirement traversal is separate from the host's availability requests. */
@@ -27,7 +28,9 @@ export function workflowDependencies(input: WorkflowDependenciesInput, read?: (q
   return {
     assets: workflowAssetOccurrences(input.document, resolve),
     models: named.filter((field) => field.kind.startsWith('model/')),
-    unresolvedFiles: named.filter((field) => !field.kind.startsWith('model/') && field.asset === undefined),
+    unresolvedFiles: named.filter((field) => !field.kind.startsWith('model/') && field.name.length > 0 && field.asset === undefined),
+    wiredOccurrences: new Set(named.filter((field) => field.outputWired).map((field) =>
+      occurrenceKey({ instancePath: (field.instancePath ?? []).map(asNodeId), node: asNodeId(field.node) }))),
   }
 }
 
@@ -77,6 +80,7 @@ export interface WorkflowNamedAssetOccurrence {
   readonly kind: string
   readonly asset?: AssetRef
   readonly valid: boolean
+  readonly outputWired: boolean
   readonly instancePath?: readonly string[]
 }
 
@@ -136,6 +140,7 @@ function workflowNamedAssetOccurrences(
           !name.split('/').some((part) => part === '' || part === '.' || part === '..') &&
           (!name.includes('/') || widget.kind === 'model/text-encoder'))
         return [{ graph: graph.id, node: node.id, input, name, kind: widget.kind ?? '', valid, instancePath: path,
+          outputWired: (base.outputPorts?.().length ?? 0) > 0,
           ...(asset === undefined ? {} : { asset }),
         }]
       })
