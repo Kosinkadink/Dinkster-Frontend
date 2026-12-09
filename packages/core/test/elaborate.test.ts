@@ -2137,6 +2137,13 @@ it('reuses unchanged interfaces without retaining stale file facts or uncloneabl
     expect(after.context.values.facts?.get('width(file)')).toBe(47n)
     expect(before.context.values.facts?.get('width(file)')).toBe(31n)
     expect(elabInputsOf(read(47).result)[1]!.automatic?.value).toBe(47)
+    const projected = elaborateInterface(schema, { ...node, values: { ...node.values, file: other } }, connectedInputs('unfilled'), {
+      fileFacts: (digest) => ({ width: digest === other.digest ? 91 : 47 }), formulaContexts: new Map(),
+    })
+    expect(elabInputsOf(projected)[1]!.automatic?.value).toBe(91)
+    memory.activate(document)
+    expect(elabInputsOf(read(47).result)[1]!.automatic?.value).toBe(47)
+    expect(elabInputsOf(projected)[1]!.automatic?.value).toBe(91)
     memory.release(document.lineage)
     memory.activate(document)
     expect(elabInputsOf(read().result)[1]!.automatic?.value).toBe(31)

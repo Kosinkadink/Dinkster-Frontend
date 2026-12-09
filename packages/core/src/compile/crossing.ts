@@ -298,6 +298,7 @@ export function projectConstructs(
     if (shown === undefined) {
       const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
       shown = elaborateInterface(schema, {
+        id: target.id,
         values: values.get(target.id) ?? target.values,
         ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
         ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),

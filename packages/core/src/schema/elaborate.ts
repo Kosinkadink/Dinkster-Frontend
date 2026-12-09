@@ -1086,12 +1086,19 @@ const sameInUse = (a: ReadonlyMap<string, Json | Unknown>, b: ReadonlyMap<string
 /** Passes a node's choice keys take to settle; a longer chain of formulas is refused. */
 const MAX_CHOICE_PASSES = 8
 
-type InterfaceNode = Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>
+type InterfaceNode = Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'> & Partial<Pick<NodeData, 'id'>>
+const interfaceStateOf = (node: InterfaceNode) => ({
+  values: node.values, dynamic: node.dynamic, additionalInputs: node.additionalInputs, region: node.region,
+})
+interface RememberedNode {
+  readonly source: ReturnType<typeof interfaceStateOf>
+  readonly questions: Map<string, RememberedInterface>
+}
 type InterfaceRead = { readonly source: 'connectivity' | 'options'; readonly name: string;
   readonly args: readonly unknown[]; readonly answer: unknown }
 interface RememberedInterface {
   readonly schema: NodeSchema
-  readonly node: Readonly<Record<keyof InterfaceNode, unknown>>
+  readonly node: ReturnType<typeof interfaceStateOf>
   readonly options: Readonly<Record<string, unknown>>
   readonly reads: readonly InterfaceRead[]
   readonly frame: InterfaceFrame
@@ -1162,10 +1169,11 @@ let interfaceMemory: ElaborationMemory | undefined
 
 /** Worker-owned, current-document memory. Page callers do not retain interfaces. */
 export class ElaborationMemory {
-  private readonly documents = new Map<string, Map<string, Map<string, RememberedInterface>>>()
+  private readonly documents = new Map<string, Map<string, RememberedNode>>()
   private readonly reading = new Set<string>()
-  private nodes = new WeakMap<object, string>()
-  private current: Map<string, Map<string, RememberedInterface>> | undefined
+  private nodes = new WeakMap<object, string | undefined>()
+  private readonly identities = new Map<string, string | undefined>()
+  private current: Map<string, RememberedNode> | undefined
   readonly counts = { hits: 0, evaluated: 0, compared: 0, unowned: 0, reentrant: 0, inherited: 0 }
 
   constructor(private readonly compare = false) {}
@@ -1173,6 +1181,7 @@ export class ElaborationMemory {
   activate(document: WorkflowDocument | undefined): void {
     interfaceMemory = this
     this.nodes = new WeakMap()
+    this.identities.clear()
     if (document === undefined) { this.current = undefined; return }
     let current = this.documents.get(document.lineage)
     if (current === undefined) this.documents.set(document.lineage, current = new Map())
@@ -1181,17 +1190,21 @@ export class ElaborationMemory {
     for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
       const key = JSON.stringify([graph.id, node.id])
       live.add(key)
-      this.nodes.set(node.values, key)
-      const entries = current.get(key)
-      if (entries !== undefined && [...entries.values()].some((entry) => !sameInterfaceInput(entry.node, {
-        values: node.values, dynamic: node.dynamic, additionalInputs: node.additionalInputs, region: node.region,
-      }))) current.delete(key)
+      this.nodes.set(node.values, this.nodes.has(node.values) ? undefined : key)
+      this.identities.set(node.id, this.identities.has(node.id) ? undefined : key)
+      const source = interfaceStateOf(node)
+      const retained = current.get(key)
+      if (retained === undefined || !sameInterfaceInput(retained.source, source)) current.set(key, { source, questions: new Map() })
     }
     for (const key of current.keys()) if (!live.has(key)) current.delete(key)
   }
 
   release(lineage: string): void {
-    if (this.current === this.documents.get(lineage)) { this.current = undefined; this.nodes = new WeakMap() }
+    if (this.current === this.documents.get(lineage)) {
+      this.current = undefined
+      this.nodes = new WeakMap()
+      this.identities.clear()
+    }
     this.documents.delete(lineage)
   }
 
@@ -1199,11 +1212,12 @@ export class ElaborationMemory {
     this.documents.clear()
     this.current = undefined
     this.nodes = new WeakMap()
+    this.identities.clear()
     if (interfaceMemory === this) interfaceMemory = undefined
   }
 
   evaluate(schema: NodeSchema, node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions): ElaboratedInterface {
-    const owner = this.nodes.get(node.values)
+    const owner = this.nodes.get(node.values) ?? (node.id === undefined ? undefined : this.identities.get(node.id))
     if (owner === undefined || this.current === undefined || options.inputContext !== undefined) {
       this.counts.evaluated++
       if (owner === undefined || this.current === undefined) this.counts.unowned++
@@ -1228,18 +1242,17 @@ export class ElaborationMemory {
     }
     this.reading.add(request)
     try {
-      return this.remember(owner, this.current, schema, node, connectivity, options, plain, key, request)
+      return this.remember(this.current.get(owner)!.questions, schema, node, connectivity, options, plain, key, request)
     } finally {
       this.reading.delete(request)
     }
   }
 
-  private remember(owner: string, current: Map<string, Map<string, RememberedInterface>>, schema: NodeSchema,
+  private remember(entries: Map<string, RememberedInterface>, schema: NodeSchema,
     node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions, plain: Record<string, unknown>, key: string,
     request: string): ElaboratedInterface {
-    const storedNode = { values: node.values, dynamic: node.dynamic, additionalInputs: node.additionalInputs, region: node.region }
-    let entries = current.get(owner)
-    const previous = entries?.get(key)
+    const storedNode = interfaceStateOf(node)
+    const previous = entries.get(key)
     const source = { connectivity, options }
     const readsMatch = (reads: readonly InterfaceRead[]): boolean => reads.every((read) => {
       const fn = source[read.source][read.name as never] as (...args: readonly unknown[]) => unknown
@@ -1276,10 +1289,9 @@ export class ElaborationMemory {
     } else {
       const branches = new Set<object>()
       const frame = retainInterface(fromNothing(), branches)
-      const shared = entries === undefined ? undefined : [...entries.values()].find((other) => sameInterfaceInput(frame, other.frame))
+      const shared = [...entries.values()].find((other) => sameInterfaceInput(frame, other.frame))
       entry = { schema, node: storedNode, options: plain, reads: [...reads], frame: shared?.frame ?? frame,
         branches: shared?.branches ?? branches, deferred: new Map() }
-      if (entries === undefined) current.set(owner, entries = new Map())
       entries.set(key, entry)
     }
     const bound = mapInterfaceValues(entry.frame, (map) => {
@@ -1318,7 +1330,7 @@ export class ElaborationMemory {
  */
 export function elaborateInterface(
   schema: NodeSchema,
-  node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
+  node: InterfaceNode,
   connectivity: Connectivity = EMPTY_CONNECTIVITY,
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
