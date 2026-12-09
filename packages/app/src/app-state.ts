@@ -7,6 +7,7 @@
 
 import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
+import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { answerListCountValueEdits } from './list-count-offers.js'
 import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
@@ -9463,8 +9464,12 @@ export class AppState {
       }
       const installed = new Map(needs.installed.map(({ pack, version }) => [pack, version]))
       const enabled = new Set([...needs.extra, ...needs.packs.map(({ pack }) => pack)])
-      const changes = [...required.values()].filter(({ pack, version }) =>
-        !installed.has(pack) || version !== null && installed.get(pack) !== version)
+      const changes = [...required.values()].filter(({ pack, version }) => {
+        const current = installed.get(pack)
+        if (current === undefined) return true
+        if (version === null || current === version) return false
+        return current === null || !validVersion(current) || !validVersion(version) || !gte(current, version)
+      })
       const changing = new Set(changes.map(({ pack }) => pack))
       const enable = [...new Set([...required.values()].map(({ pack }) => pack))]
         .filter((pack) => !enabled.has(pack) && !changing.has(pack)).sort()
