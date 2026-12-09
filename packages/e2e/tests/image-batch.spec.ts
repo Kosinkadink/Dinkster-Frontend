@@ -233,25 +233,27 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'saving-rate', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Saving rate', nodes: {
         source: { id: 'source', type: source.type, values: { width: 64, height: 48, batch_size: 24 } },
-        save: { id: 'save', type: schema.type, values: { 'video.fps': 8 }, dynamic: { video: { selected: 'images' } } },
+        save: { id: 'save', type: schema.type, values: { 'video.fps': 8 }, dynamic: { video: { selected: 'images' }, format: { selected: 'webp' } } },
       }, links: { images: { id: 'images', from: { node: 'source', port: 'IMAGE' }, to: { node: 'save', port: 'video' } } }, nets: {}, reroutes: {}, nextOrdinal: 3 } },
       view: { graphs: { g0: { nodes: { save: { position: { x: 80, y: 80 }, size: { width: 440, height: 550 } } } } } },
     }, 'Saving rate')
     const compiled = app.compileTab(app.activeTab()!)
     if (!compiled?.ok) throw new Error(JSON.stringify(compiled?.diagnostics))
     const ref = { connection: compiled.artifact.connection, prompt: 'saving-rate-run' }
-    const store = app.store as unknown as { register(ref: unknown, artifact: unknown, now: number): void; apply(event: unknown): void }
+    const store = app.store as unknown as { register(ref: unknown, artifact: unknown, now: number): void; apply(event: unknown): void; hydrateArtifacts(ref: unknown, artifacts: readonly unknown[]): void }
     store.register(ref, compiled.artifact, Date.now())
     store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
     store.apply({ kind: 'nodeStates', execution: ref, timestamp: Date.now(), nodes: { save: { state: 'done', outputs: { result: descriptor } } } })
     store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId: 'save', timestamp: Date.now(), output: { result: descriptor } })
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+    store.hydrateArtifacts(ref, [{ nodeId: 'save', digest: `blake3:${'a'.repeat(64)}`, name: 'animation.webp', size: 100, mediaType: 'image/webp', virtualPath: 'output/animation.webp' }])
     app.dock.setOpen('right', false)
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, { schemas: JSON.stringify([schema, source]), descriptor })
   const pager = page.getByTestId('node-output-pager')
   const rate = pager.getByLabel('Frames per second')
   await expect(rate).toHaveAttribute('aria-valuenow', '8')
+  await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'animation.webp')
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'save', inputId: 'video.fps', value: 12 } })
