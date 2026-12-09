@@ -2024,6 +2024,23 @@ describe('rows retained by wires', () => {
       ['mode.steps', undefined, true],
       ['mode.passes', 'Not used while Mode is Fast. Its wire gives nothing.', false],
     ])
+    const graph = {
+      id: 'root', nodes: { source: { id: 'source', type: schema.type, ...node } },
+      links: { wire: { id: 'wire', from: { node: 'source', tap: 'mode.passes' }, to: { reroute: 'end' } } },
+      nets: {}, reroutes: { end: { id: 'end' } }, nextOrdinal: 1,
+    } as unknown as GraphDef
+    expect(shown(schema, node, buildGraphConnectivity(graph)(asNodeId('source')))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
+      ['mode.passes', 'Not used while Mode is Fast. Its wire gives nothing.', false],
+    ])
+    const outputGraph = { ...graph, links: {
+      wire: { id: 'wire', from: { node: 'source', port: 'mode.passes' }, to: { reroute: 'end' } },
+    } } as unknown as GraphDef
+    expect(shown(schema, node, buildGraphConnectivity(outputGraph)(asNodeId('source')))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
+    ])
     const fine = { ...node, dynamic: { mode: { selected: 'fine' } } }
     expect(elabOutputsOf(elaborateInterface(schema, fine, taps('mode.passes')))
       .map(item => [item.spec.id, item.kept])).toEqual([

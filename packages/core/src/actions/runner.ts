@@ -428,16 +428,21 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   })
   const inputs = new Set<string>()
   const outputs = new Set<string>()
+  const widgetTaps = new Set<string>()
   for (const link of [...(topology?.links ?? []), ...(topology?.projectedParentLinks ?? [])]) {
     for (const [end, ports] of [[link.to, inputs], [link.from, outputs]] as const) {
       if (end.graphId !== graph.id || JSON.stringify(end.instancePath) !== JSON.stringify(path)) continue
       if (isPortEndpoint(end.endpoint) && end.endpoint.node === node.id) ports.add(end.endpoint.port)
-      if (ports === outputs && isExactWidgetTapRef(end.endpoint) && end.endpoint.node === node.id) ports.add(end.endpoint.tap)
+      if (ports === outputs && isExactWidgetTapRef(end.endpoint) && end.endpoint.node === node.id) {
+        ports.add(end.endpoint.tap)
+        widgetTaps.add(end.endpoint.tap)
+      }
     }
   }
   const connectivity: Connectivity = topology === undefined ? base : {
     isInputConnected: (port) => [...inputs].some((input) => portAddressKey(input) === portAddressKey(port)),
     isOutputConnected: (port) => outputs.has(port),
+    isWidgetTapConnected: (port) => widgetTaps.has(port),
     inputPorts: () => [...inputs], outputPorts: () => [...outputs],
   }
   const incoming = (port: string, mode: 'value' | 'type', onRead?: (place: StepPlace, path: string) => void): Json | undefined => {
