@@ -323,7 +323,8 @@ it('resets a live wall input after its retained output loses the inside path', (
     resolve: documentResolver(store.doc, base), tokens: defaultTokens, measure, widgetMeasure,
     ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } } : {}),
   })
-  const inputType = () => build().nodes.find((node) => node.id === 'box')!.layout.pins.find((pin) => pin.portId === 'input')!.type
+  const wallType = (port = 'input') => build().nodes.find((node) => node.id === 'box')!.layout.pins.find((pin) => pin.portId === port)!.type
+  const inputType = () => wallType()
   expect(inputType()).toEqual(image)
   expect(store.dispatch({ command: 'boundary.unbind', params: { graphId: 'body', side: 'outputs', itemId: 'output',
     node: 'pass', port: 'value', keepItem: true, retainType: { kind: 'variable', templateId: 'pass:T' } } }).ok).toBe(true)
@@ -332,10 +333,13 @@ it('resets a live wall input after its retained output loses the inside path', (
   expect(inputType()).toMatchObject({ kind: 'variable' })
   expect(build(true).nodes.find((node) => node.id === 'pass')!.layout.pins.filter((pin) => pin.portId === 'value')
     .map((pin) => pin.type.kind)).toEqual(['variable', 'variable'])
-  expect(build().links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true, drivesValue: false })
+  expect(wallType('output')).toEqual(image)
+  expect(build().links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true, drivesValue: false, fromType: image })
   expect(build().diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toHaveLength(1)
   expect(store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'box', open: true } }).ok).toBe(true)
   expect(inputType()).toMatchObject({ kind: 'variable' })
+  expect(wallType('output')).toEqual(image)
+  expect(build().links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true, fromType: image })
   expect(store.undo()).toBe(true)
   expect(inputType()).toEqual(image)
   expect(store.redo()).toBe(true)
