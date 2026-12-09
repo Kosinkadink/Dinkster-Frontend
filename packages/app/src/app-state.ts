@@ -7067,13 +7067,13 @@ export class AppState {
         })
       const finish = async (): Promise<void> => {
         const current = this.liveTabContinuing(store)
-        if (current === undefined) return
+        if (this.disposed || current === undefined) return
         this.reportUnresolvedTypes(current)
         if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
           const currentStore = current.store
           const document = currentStore.doc
           const scanned = await this.scanTabProblemsInBackground(current, document)
-          if (this.tabs.get().includes(current) && current.store === currentStore && currentStore.doc === document)
+          if (!this.disposed && this.tabs.get().includes(current) && current.store === currentStore && currentStore.doc === document)
             await this.applyProblemFixes(current, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
@@ -7087,7 +7087,9 @@ export class AppState {
       this.pendingSchemaProcessing.set(tab.id, completion)
       completions.push(completion)
     }
-    return Promise.all(completions).then(() => undefined)
+    return Promise.all(completions).then(() => undefined).catch((error: unknown) => {
+      if (!this.disposed) throw error
+    })
   }
 
   /**
