@@ -95,6 +95,8 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 export interface Connectivity {
   isInputConnected(port: string): boolean
   isOutputConnected(port: string): boolean
+  /** A wire from this input's value, distinct from a same-named output. */
+  isWidgetTapConnected?(port: string): boolean
   /** A definition input binding occupies a growing member even before a use is wired. */
   isInputBound?(port: string): boolean
   /** Enumerable document input ports with a link or net endpoint. */
@@ -167,6 +169,7 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
       isInputBound: (port) => bound?.has(port) ?? false,
       isOutputConnected: (port) =>
         outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
+      isWidgetTapConnected: (port) => outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
       outputPorts: () => [...(outs ?? [])].map((key) => (JSON.parse(key) as [string, string])[1]),
     }
@@ -1578,6 +1581,7 @@ function elaboratePass(
         ...(projection.dynamic.get(source.node.id) !== undefined ? { dynamic: projection.dynamic.get(source.node.id)! } : {}),
       },
       connectivity: {
+        isWidgetTapConnected: (port: string) => inner.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => inner.isInputConnected(port) || connected(port, 'inputs'),
         isOutputConnected: (port: string) => inner.isOutputConnected(port) || connected(port, 'outputs'),
       },
@@ -2094,7 +2098,7 @@ function elaboratePass(
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
-      (!view || emittedInputs.has(path) || !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path))) return
+      (!view || emittedInputs.has(path) || (!connectivity.isInputConnected(path) && !connectivity.isWidgetTapConnected?.(path)))) return
     if (!claim(emittedInputs, activeInputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return

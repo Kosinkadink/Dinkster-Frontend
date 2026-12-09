@@ -98,13 +98,14 @@ describe('App View occurrence fields', () => {
           { ...field('dormant'), widget: { widgetType: 'INT', options: {}, default: 5,
             looked: { min: { lookup: 'inactive_for', args: ['1'] } } } },
         ] }] }],
-    }, { type: 'IntSink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true, body: [field('value')] }])
+    }, { type: 'IntSource', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', name: 'INT' } }] }])
     app.settings.set('features.appView.enabled', true)
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'cold-choice', root: 'root', graphs: {
       root: { id: 'root', name: 'root', nodes: {
         choice: { id: 'choice', type: 'Choices', values: { seed: 21 }, dynamic: { mode: { selected: 'a' } } },
-        sink: { id: 'sink', type: 'IntSink', values: {} },
-      }, links: { tap: { id: 'tap', from: { node: 'choice', port: 'mode.dormant' }, to: { node: 'sink', port: 'value' } } },
+        source: { id: 'source', type: 'IntSource', values: {} },
+      }, links: { wire: { id: 'wire', from: { node: 'source', port: 'value' }, to: { node: 'choice', port: 'mode.dormant' } } },
       nets: {}, reroutes: {}, nextOrdinal: 20 },
     }, view: { graphs: {} }, ext: { 'dinkster.exposed': ['pick', 'mode.dormant'].map((inputId) => ({ graphId: 'root', nodeId: 'choice', inputId })) } }, 'Cold selector')
     const root = document.createElement('div')
@@ -114,7 +115,7 @@ describe('App View occurrence fields', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('Pick 42'))
       expect(requests).toEqual(['gate_for'])
       expect(root.querySelectorAll('[data-testid="app-view-row"] input, [data-testid="app-view-row"] select')).toHaveLength(0)
-      expect(root.textContent).toContain('Its wire gives nothing.')
+      expect(root.textContent).toContain('Set by a wire')
       expect(app.activeTab()!.store.dispatch({ command: 'node.setValue', params: {
         graphId: 'root', nodeId: 'choice', inputId: 'seed', value: 3,
       } }).ok).toBe(true)

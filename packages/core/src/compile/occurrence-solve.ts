@@ -247,6 +247,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     const connectivityOf = (nodeId: NodeId) => {
       const base = baseConnectivity(nodeId)
       return {
+        isWidgetTapConnected: (port: string) => base.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => projectedInputKeys.get(nodeId)?.has(port) || base.isInputConnected(port),
         isOutputConnected: (port: string) => projectedOutputKeys.get(nodeId)?.has(port) || base.isOutputConnected(port),
         inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputKeys.get(nodeId) ?? [])])],
