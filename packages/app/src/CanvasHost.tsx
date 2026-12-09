@@ -1610,7 +1610,7 @@ export function NodeOutputPager(props: {
   readonly strip?: readonly NodePreviewStripItem[] | undefined
   readonly onPick?: ((index: number) => void) | undefined
   /** A batch of pictures plays in order at this many frames per second, looping. */
-  readonly play?: { readonly frameRate: number; readonly onFrameRate: (rate: number) => void } | undefined
+  readonly play?: { readonly frameRate: number; readonly onFrameRate?: (rate: number) => void } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly rect: EditorWorldRect
   readonly scale: number
@@ -1761,9 +1761,10 @@ export function NodeOutputPager(props: {
           <Show when={props.count > 1 && props.play}>{(play) =>
             <ProductNumberInput class="node-output-frame-rate" value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
               inputMode="decimal" ariaLabel={message('preview.value.frameRate')}
+              readOnly={play().onFrameRate === undefined}
               onCommit={(raw) => {
                 const rate = Number(raw)
-                if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate(rate)
+                if (Number.isFinite(rate) && rate > 0 && rate <= FRAME_RATE_MAX) play().onFrameRate?.(rate)
               }} />
           }</Show>
           <Show when={fit().detail}>{(detail) => <span class="node-output-heading-detail">{detail()}</span>}</Show>
@@ -2595,6 +2596,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly output: ExecutedImagePreview
+    readonly play?: Parameters<typeof NodeOutputPager>[0]['play']
     readonly download?: NodePreview['download']
     readonly heading?: { readonly state: string | undefined; readonly size: string | undefined; readonly color: string | undefined }
   }[]>([])
@@ -8427,6 +8429,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
           : undefined
         const state = content?.state === 'cached' ? 'last resolved' : content?.state === 'estimate' ? '\u2248 before running' : undefined
+        // Saving outputs use their declared fps; Preview keeps its non-run frame_rate.
+        const rateInput = output?.playable !== true || node.elaborated === undefined || reg?.resolve(node.node.type)?.isOutputNode !== true
+          ? undefined : elabInputsOf(node.elaborated).find((input) => valueKeyOf(input).split('.').at(-1) === 'fps')
+        const rateKey = rateInput === undefined ? 'frame_rate' : valueKeyOf(rateInput)
+        const rate = companionDisplays[node.id]?.[rateKey]?.value ?? node.node.values[rateKey] ??
+          (rateInput?.spec.widget === undefined ? undefined : effectiveWidgetDefault(rateInput.spec.widget))
         return output !== undefined && mediaRect !== undefined
           ? [{
               id: node.id,
@@ -8435,6 +8443,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               preview: mediaRect,
               ...(heading && preview?.compact !== true ? { heading: { state, size, color: content?.colorTransform } } : {}),
               output,
+              ...(output.playable === true ? { play: {
+                frameRate: typeof rate === 'number' && rate > 0 ? rate : 24,
+                ...(companionInputs.get(node.id)?.has(rateKey) === true ? {} : {
+                  onFrameRate: (frameRate: number) => {
+                    void props.app.dispatchEditTo(tab, { command: 'node.setValue', params: {
+                      graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id, inputId: rateKey, value: frameRate,
+                    } })
+                  },
+                }),
+              } } : {}),
               ...(content?.download === undefined || (output.mediaKind !== undefined && output.mediaKind !== 'image')
                 ? {}
                 : { download: content.download }),
@@ -11513,20 +11531,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     savedPaths={[...new Set(current().output.images.flatMap((image) => image.virtualPath === undefined ? [] : [image.virtualPath]))]}
                     strip={current().output.strip}
                     onPick={page}
-                    play={current().output.playable === true ? {
-                      // Preview stores its rate in "frame_rate", a row the run never receives, so typing it is an undoable edit.
-                      frameRate: (() => {
-                        docTick()
-                        const tab = activeTab()
-                        const rate = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[current().id]?.values['frame_rate']
-                        return typeof rate === 'number' && rate > 0 ? rate : 24
-                      })(),
-                      onFrameRate: (frameRate: number) => {
-                        const tab = activeTab()
-                        if (tab) void props.app.dispatchEditTo(tab, { command: 'node.setValue',
-                          params: { graphId: currentGraphId(tab), nodeId: current().id, inputId: 'frame_rate', value: frameRate } })
-                      },
-                    } : undefined}
+                    play={current().play}
                     rect={rect()}
                     scale={editorViewport().scale * current().paintScale}
                     opacity={current().opacity}
