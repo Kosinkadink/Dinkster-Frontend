@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { outputRowKey, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, type BadgePlacement, type SceneNode } from '@dinkster/canvas'
-import { diag, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asGraphDefId, asLineageId, asNodeId, diag, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { problemBoxPlacement } from '@dinkster/canvas'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../src/problem-box.js'
 import { problemFields } from '../src/problem-fields.js'
@@ -39,12 +39,12 @@ describe('problemBoxLines', () => {
         fileReader: { nodeType: 'Reader', input: 'file', output: 'content' },
       })),
     }
-    const document = {
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-files', root: 'g',
-      graphs: { g: { id: 'g', name: 'Files', nodes: { files: { id: 'files', type: schema.type, values: {} } },
+    const document: WorkflowDocument = {
+      format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('media-files'), root: asGraphDefId('g'),
+      graphs: { g: { id: asGraphDefId('g'), name: 'Files', nodes: { files: { id: asNodeId('files'), type: schema.type, values: {} } },
         links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
       view: { graphs: { g: { nodes: {} } } },
-    } as WorkflowDocument
+    }
     const problems = ['image', 'video'].map((row) => line('error', 'compile.input.missing', row))
     const fields = problemFields({ document, schemas: new Map([[schema.type, schema]]),
       groups: [{ key: 'files', graphId: 'g', nodeId: 'files', lines: problems }] })
