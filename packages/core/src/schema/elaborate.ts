@@ -25,9 +25,9 @@
  */
 
 import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
-import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData } from '../format/document.js'
+import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData, type WorkflowDocument } from '../format/document.js'
 import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
-import { t } from '../i18n/index.js'
+import { activeLocale, t } from '../i18n/index.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
@@ -1063,10 +1063,23 @@ export function automaticValueOf(row: InputSpec, value: FormulaValue | Json): Js
 /** Formula values worked out only when the formula reads them. */
 class LazyValues<T = FormulaValue | Unknown> extends Map<string, T> {
   private readonly thunks = new Map<string, () => T | undefined>()
+  private retained: Map<string, T | undefined> | undefined
   setLazy(name: string, thunk: () => T | undefined): void {
     this.thunks.set(name, thunk)
   }
+  snapshot(): void {
+    const visible = new Map(this)
+    this.retained ??= new Map()
+    for (const name of this.thunks.keys()) this.retained.set(name, this.get(name))
+    this.thunks.clear()
+    this.clear()
+    for (const [name, value] of visible) this.set(name, value)
+  }
+  snapshotValues(): ReadonlyMap<string, T | undefined> {
+    return new Map([...this.retained ?? [], ...this])
+  }
   override get(name: string): T | undefined {
+    if (this.retained?.has(name)) return this.retained.get(name)
     if (!super.has(name) && this.thunks.has(name)) {
       const value = this.thunks.get(name)!()
       if (value !== undefined) super.set(name, value)
@@ -1081,6 +1094,158 @@ const sameInUse = (a: ReadonlyMap<string, Json | Unknown>, b: ReadonlyMap<string
 /** Passes a node's choice keys take to settle; a longer chain of formulas is refused. */
 const MAX_CHOICE_PASSES = 8
 
+type InterfaceNode = Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>
+type InterfaceRead = { readonly source: 'connectivity' | 'options'; readonly name: string;
+  readonly args: readonly unknown[]; readonly answer: unknown }
+interface RememberedInterface {
+  readonly schema: NodeSchema
+  readonly node: Readonly<Record<keyof InterfaceNode, unknown>>
+  readonly options: Readonly<Record<string, unknown>>
+  readonly reads: readonly InterfaceRead[]
+  readonly result: ElaboratedInterface
+  readonly contexts: ReadonlyMap<string, FormulaContext>
+}
+
+/** Map values must be settled before retention: a thunk would retain its old document and host. */
+function settleInterfaceValues(value: unknown, seen = new Set<object>()): void {
+  if (value === null || typeof value !== 'object' || seen.has(value)) return
+  seen.add(value)
+  if (value instanceof LazyValues) value.snapshot()
+  if (value instanceof Map || value instanceof Set) {
+    for (const entry of value.values()) settleInterfaceValues(entry, seen)
+  } else {
+    for (const entry of Object.values(value)) settleInterfaceValues(entry, seen)
+  }
+}
+
+function sameInterfaceInput(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (a instanceof LazyValues || b instanceof LazyValues) return a instanceof LazyValues && b instanceof LazyValues &&
+    sameInterfaceInput(a.snapshotValues(), b.snapshotValues())
+  if (a instanceof Map || b instanceof Map) return a instanceof Map && b instanceof Map &&
+    a.size === b.size && [...a].every(([key, value]) => b.has(key) && sameInterfaceInput(value, b.get(key)))
+  if (a instanceof Set || b instanceof Set) return a instanceof Set && b instanceof Set &&
+    a.size === b.size && [...a].every((value) => b.has(value))
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) &&
+    sameInterfaceInput((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+}
+
+let interfaceMemory: ElaborationMemory | undefined
+
+/** Worker-owned, current-document memory. Page callers do not retain interfaces. */
+export class ElaborationMemory {
+  private readonly documents = new Map<string, Map<string, Map<string, RememberedInterface>>>()
+  private readonly reading = new Set<string>()
+  private nodes = new WeakMap<object, string>()
+  private current: Map<string, Map<string, RememberedInterface>> | undefined
+  readonly counts = { hits: 0, evaluated: 0, compared: 0 }
+
+  constructor(private readonly compare = false) {}
+
+  activate(document: WorkflowDocument | undefined): void {
+    interfaceMemory = this
+    this.nodes = new WeakMap()
+    if (document === undefined) { this.current = undefined; return }
+    let current = this.documents.get(document.lineage)
+    if (current === undefined) this.documents.set(document.lineage, current = new Map())
+    this.current = current
+    const live = new Set<string>()
+    for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
+      const key = JSON.stringify([graph.id, node.id])
+      live.add(key)
+      this.nodes.set(node.values, key)
+      const entries = current.get(key)
+      if (entries !== undefined && [...entries.values()].some((entry) => !sameInterfaceInput(entry.node, {
+        values: node.values, dynamic: node.dynamic, additionalInputs: node.additionalInputs, region: node.region,
+      }))) current.delete(key)
+    }
+    for (const key of current.keys()) if (!live.has(key)) current.delete(key)
+  }
+
+  release(lineage: string): void {
+    if (this.current === this.documents.get(lineage)) { this.current = undefined; this.nodes = new WeakMap() }
+    this.documents.delete(lineage)
+  }
+
+  dispose(): void {
+    this.documents.clear()
+    this.current = undefined
+    this.nodes = new WeakMap()
+    if (interfaceMemory === this) interfaceMemory = undefined
+  }
+
+  evaluate(schema: NodeSchema, node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions): ElaboratedInterface {
+    const owner = this.nodes.get(node.values)
+    if (owner === undefined || this.current === undefined || this.reading.has(owner)) return elaborateUnremembered(schema, node, connectivity, options)
+    this.reading.add(owner)
+    try {
+      return this.remember(owner, this.current, schema, node, connectivity, options)
+    } finally {
+      this.reading.delete(owner)
+    }
+  }
+
+  private remember(owner: string, current: Map<string, Map<string, RememberedInterface>>, schema: NodeSchema,
+    node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions): ElaboratedInterface {
+    const plain: Record<string, unknown> = { locale: activeLocale.get().tag }
+    const kind: string[] = []
+    for (const [name, value] of Object.entries(options)) {
+      if (name === 'formulaContexts' || value === undefined) continue
+      if (typeof value === 'function') kind.push(name)
+      else plain[name] = value
+    }
+    for (const name of Object.keys(connectivity)) if (typeof connectivity[name as keyof Connectivity] === 'function') kind.push(`connectivity.${name}`)
+    const key = JSON.stringify([schema.type, options.promoteGhosts ?? true, options.includeDormant ?? false,
+      options.inputPort, options.formulaContexts !== undefined, kind.sort()])
+    const storedNode = { values: node.values, dynamic: node.dynamic, additionalInputs: node.additionalInputs, region: node.region }
+    let entries = current.get(owner)
+    const previous = entries?.get(key)
+    const source = { connectivity, options }
+    const valid = previous !== undefined && sameInterfaceInput(previous.schema, schema) &&
+      sameInterfaceInput(previous.node, storedNode) && sameInterfaceInput(previous.options, plain) && previous.reads.every((read) => {
+        const fn = source[read.source][read.name as never] as (...args: readonly unknown[]) => unknown
+        return sameInterfaceInput(read.answer, fn(...read.args))
+      })
+    if (valid) {
+      this.counts.hits++
+      if (this.compare) {
+        const contexts = options.formulaContexts === undefined ? undefined : new Map<string, FormulaContext>()
+        const fresh = elaborateUnremembered(schema, node, connectivity, { ...options, ...(contexts === undefined ? {} : { formulaContexts: contexts }) })
+        settleInterfaceValues(fresh)
+        settleInterfaceValues(contexts)
+        this.counts.compared++
+        if (!sameInterfaceInput(previous.result, fresh) || (contexts !== undefined && !sameInterfaceInput(previous.contexts, contexts))) {
+          throw new Error(`Remembered interface differs for ${schema.type}`)
+        }
+      }
+      for (const [prefix, context] of previous.contexts) if (!options.formulaContexts?.has(prefix)) options.formulaContexts?.set(prefix, context)
+      return previous.result
+    }
+    const reads: InterfaceRead[] = []
+    const record = <T extends object>(target: T, origin: InterfaceRead['source']): T => Object.fromEntries(Object.entries(target).map(([name, value]) =>
+      [name, typeof value !== 'function' ? value : (...args: readonly unknown[]) => {
+        const answer: unknown = value(...args)
+        if (!reads.some((read) => read.source === origin && read.name === name && sameInterfaceInput(read.args, args))) {
+          reads.push({ source: origin, name, args, answer })
+        }
+        return answer
+      }])) as T
+    const contexts = new Map<string, FormulaContext>()
+    const result = elaborateUnremembered(schema, node, record(connectivity, 'connectivity'), record({ ...options,
+      ...(options.formulaContexts === undefined ? {} : { formulaContexts: contexts }) }, 'options'))
+    settleInterfaceValues(result)
+    settleInterfaceValues(contexts)
+    for (const [prefix, context] of contexts) if (!options.formulaContexts?.has(prefix)) options.formulaContexts?.set(prefix, context)
+    this.counts.evaluated++
+    if (entries === undefined) current.set(owner, entries = new Map())
+    entries.set(key, { schema, node: storedNode, options: plain, reads, result, contexts })
+    return result
+  }
+}
+
 /**
  * Elaborate one node's effective interface. Pure and deterministic over
  * (schema, node.values/node.dynamic/node.additionalInputs, connectivity).
@@ -1090,6 +1255,16 @@ export function elaborateInterface(
   node: Pick<NodeData, 'values' | 'dynamic' | 'additionalInputs' | 'region'>,
   connectivity: Connectivity = EMPTY_CONNECTIVITY,
   options: ElaborateOptions = {},
+): ElaboratedInterface {
+  return interfaceMemory === undefined ? elaborateUnremembered(schema, node, connectivity, options)
+    : interfaceMemory.evaluate(schema, node, connectivity, options)
+}
+
+function elaborateUnremembered(
+  schema: NodeSchema,
+  node: InterfaceNode,
+  connectivity: Connectivity,
+  options: ElaborateOptions,
 ): ElaboratedInterface {
   // A formula may read a choice the walk has not reached yet, such as a led
   // choice declared later. Such a read takes the key the previous pass

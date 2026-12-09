@@ -7,9 +7,10 @@
  * Elaboration never sees solved types - nothing here constructs any.
  */
 import { describe, expect, it } from 'vitest'
-import type { GraphDef } from '../src/format/document.js'
-import { asNodeId } from '../src/ids.js'
-import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type LookupAnswerState } from '../src/schema/elaborate.js'
+import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
+import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
+import { UNKNOWN } from '../src/mirror/formula.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
 import { resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
@@ -2096,4 +2097,44 @@ describe('a conditional output estimate', () => {
     expect(held({ keep: false }, 'incoming')).toBeUndefined()
     expect(held({ keep: true }, 'incoming')).toEqual({ input: 'drawn', rendition: 'regions' })
   })
+})
+
+it('reuses unchanged interfaces without retaining stale file facts or uncloneable lazy values', () => {
+  const schema = schemaOf([
+    socketInput('file', 'ASSET'),
+    intInput('width', { automatic: { formula: 'width(file)' } }),
+    socketInput('unfilled', 'INT'),
+    output('image', 'IMAGE', { mirror: { formula: 'width' } }),
+  ])
+  const file = { digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 12, mediaType: 'image/png', virtualPath: '' }
+  const node = { id: asNodeId('node'), type: schema.type, values: { file } }
+  const graph: GraphDef = { id: asGraphDefId('graph'), name: 'Graph', nodes: { node }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 }
+  const document: WorkflowDocument = { format: 'dinkster-workflow', formatVersion: 1, lineage: asLineageId('memory'),
+    root: graph.id, graphs: { graph }, view: { graphs: {} } }
+  const memory = new ElaborationMemory(true)
+  let width = 31
+  const read = () => {
+    const formulaContexts = new Map<string, FormulaContext>()
+    const result = elaborateInterface(schema, node, connectedInputs('unfilled'), { fileFacts: () => ({ width }), formulaContexts })
+    return { result, context: formulaContexts.get('')! }
+  }
+  try {
+    memory.activate(document)
+    const before = read()
+    expect(elabInputsOf(before.result)[1]!.automatic?.value).toBe(31)
+    expect(read().result).toBe(before.result)
+    expect(before.context.values.values?.get('unfilled')).toBe(UNKNOWN)
+    expect(elabInputsOf(structuredClone(before.result))[1]!.automatic?.value).toBe(31)
+    width = 47
+    const after = read()
+    expect(elabInputsOf(after.result)[1]!.automatic?.value).toBe(47)
+    expect(after.context.values.facts?.get('width(file)')).toBe(47n)
+    expect(before.context.values.facts?.get('width(file)')).toBe(31n)
+    expect(read().result).toBe(after.result)
+    memory.release(document.lineage)
+    memory.activate(document)
+    expect(read().result).not.toBe(after.result)
+  } finally {
+    memory.dispose()
+  }
 })
