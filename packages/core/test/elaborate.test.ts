@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GraphDef } from '../src/format/document.js'
 import { asNodeId } from '../src/ids.js'
-import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type LookupAnswerState } from '../src/schema/elaborate.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, type Connectivity, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
 import { resolveWidgetRepresentation } from '../src/schema/model.js'
 import type { BodyRow, ChoiceSpec, GroupSpec, InputSpec, NodeSchema, OutputSpec, TypeChoiceSpec } from '../src/schema/model.js'
@@ -1214,7 +1214,7 @@ describe('automatic values', () => {
     // The node on screen asks for the call; an answer of any kind arrives,
     // so one that is not a value of the field warns as the run does.
     expect(sites.map((site) => site.call)).toEqual([{ lookup: 'video.rate_of', args: [50] }])
-    expect(sites[0]!.accepts('not a rate')).toBe(true)
+    expect(lookupAnswerFits(sites[0]!, 'not a rate')).toBe(true)
     // A typed value asks, for what emptying the field would give, only while its field is open.
     const typed = automaticOf(() => undefined, { rate: 50, fps: 30 })
     expect(typed.sites).toEqual([])

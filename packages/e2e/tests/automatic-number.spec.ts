@@ -1,5 +1,60 @@
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
+test('lookup scenes cross the worker boundary, refresh and retain validation', async ({ page }, info) => {
+  let answer: unknown = 3
+  let options: unknown = ['first', 'second']
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated test' }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.route('**/api/lookups', (route) => route.fulfill({ json: {
+    answer: route.request().postDataJSON().function === 'first' ? answer : options,
+  } }))
+  await mockProjectPacks(page)
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'Lookup', displayName: 'Lookup', category: 'test', source: 'v3', body: [
+        { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, default: 0,
+          automatic: { lookup: 'first', args: [] }, widget: { widgetType: 'INT', options: {}, default: 0 } },
+        { kind: 'input', id: 'choice', type: { kind: 'concrete', name: 'COMBO' },
+          widget: { widgetType: 'COMBO', options: {}, looked: { options: { lookup: 'choices', args: [] } } } },
+      ],
+    }] as never)
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'lookup-worker', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nodes: { n: { id: 'n', type: 'Lookup', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { root: { nodes: { n: { position: { x: 100, y: 100 } } } } } },
+    } as never, 'Lookup worker')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const value = () => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n')
+    const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')
+    return row?.kind === 'widget' ? row.automatic : undefined
+  })
+  const choices = () => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookups
+    .entry({ function: 'choices', args: [] }))
+  await expect.poll(value).toMatchObject({ value: 3, state: 'worked-out' })
+  await expect.poll(choices).toEqual({ state: 'ready', answer: ['first', 'second'] })
+  await page.screenshot({ path: info.outputPath('lookup-ready.png') })
+
+  answer = 17
+  options = { invalid: true }
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookups.invalidate())
+  await expect.poll(value).toMatchObject({ value: 17, state: 'worked-out' })
+  await expect.poll(choices).toEqual({ state: 'stale', answer: ['first', 'second'], reason: 'wrong-shape' })
+  await page.screenshot({ path: info.outputPath('lookup-refreshed.png') })
+
+  answer = 3.5
+  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookups.invalidate(['first']))
+  await expect.poll(value).toMatchObject({ value: 0, state: 'default' })
+  await page.screenshot({ path: info.outputPath('lookup-invalid.png') })
+})
+
 test('automatic numbers keep their value and default dot at minimum width', async ({ page }, info) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated test' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {

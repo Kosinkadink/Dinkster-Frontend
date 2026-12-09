@@ -137,6 +137,7 @@ import {
   effectiveWidgetDefault,
   parseTypedLiteralWire,
   elabInputsOf,
+  lookupAnswerFits,
   lookupSitesOf,
   formatReadOnlyWidgetValue,
   flattenShellRefusalDiagnostic,
@@ -5006,7 +5007,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const state = found?.item.looked![field]
           if (found === undefined || state === undefined || !('call' in state) || state.call === undefined || isReadOnlyTab(tab)) return
           const site = lookupSitesOf([found.item]).find((candidate) => candidate.call === state.call)
-          lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call, site?.accepts)
+          lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
+            site === undefined ? undefined : (answer) => lookupAnswerFits(site, answer))
         },
       }
     }
