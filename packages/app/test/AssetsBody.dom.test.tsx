@@ -195,7 +195,7 @@ describe('Assets dock body', () => {
       expect(row('song.wav').getAttribute('draggable')).toBe('true')
       const transfer = new Map<string, string>()
       const event = new Event('dragstart', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'dataTransfer', { value: { setData: (type: string, value: string) => transfer.set(type, value) } })
+      Object.defineProperty(event, 'dataTransfer', { value: { clearData: () => transfer.clear(), setData: (type: string, value: string) => transfer.set(type, value) } })
       row('song.wav').dispatchEvent(event)
       expect(readAssetDrag(transfer.get(ASSET_DRAG_TYPE)!)).toEqual({ project: 'default', baseUrl: 'http://engine.test', asset: assets[0] })
     } finally { dispose() }
