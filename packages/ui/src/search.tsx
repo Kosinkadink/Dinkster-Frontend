@@ -18,7 +18,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
 import { nodeSearchWordMatches, parseAssetTypeId, parseListTypeId, parseStreamTypeId } from '@dinkster/core'
-import { ProductIcon, ProductSwitch } from './controls.js'
+import { ProductButton, ProductIcon, ProductSwitch } from './controls.js'
 import { ProductShortcut } from './shortcut.js'
 import { ProductContextMenu, type ProductMenuItem } from './menu.js'
 import { scrollTabRow } from './tab-scroll.js'
@@ -79,6 +79,11 @@ export interface ProductSearchGroup {
   readonly rows: readonly ProductSearchRow[]
   /** Quiet progress or failure feedback, alongside any kept rows. */
   readonly note?: JSX.Element
+  readonly section?: {
+    readonly expanded: boolean
+    readonly label: string
+    readonly onToggle: () => void
+  }
 }
 
 /** A requirement before the query, such as the type a dropped wire carries. */
@@ -373,7 +378,8 @@ export function ProductSearch(props: {
       if (row === undefined || row === null) return
       // Reveal results without scrolling the host and dismissing its menus.
       // The results around the list also scroll when a notice crowds it.
-      for (const scroller of [list, list.parentElement!]) {
+      const section = row.closest<HTMLElement>('.dinkster-search-section-rows')
+      for (const scroller of [...(section ? [section] : []), list, list.parentElement!]) {
         const bounds = row.getBoundingClientRect()
         const top = scroller.getBoundingClientRect().top + scroller.clientTop
         const bottom = top + scroller.clientHeight
@@ -523,8 +529,9 @@ export function ProductSearch(props: {
     )
     return <Show when={row.menu} fallback={content}>{(menu) => <ProductContextMenu label={menu().label} items={menu().items}>{content}</ProductContextMenu>}</Show>
   }
-  const WindowedRows = (groupProps: { rows: readonly ProductSearchRow[] }) => {
+  const WindowedRows = (groupProps: { rows: readonly ProductSearchRow[]; scroller: () => HTMLElement }) => {
     const all = groupProps.rows
+    const viewport = () => groupProps.scroller()
     let body!: HTMLDivElement
     let before!: HTMLDivElement
     let after!: HTMLDivElement
@@ -537,17 +544,17 @@ export function ProductSearch(props: {
       before.style.height = `${Math.max(0, start() * spacing() - gap)}px`
       after.style.height = `${Math.max(0, (all.length - end()) * spacing() - gap)}px`
     })
-    const offset = () => body.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop - list.clientTop
+    const offset = () => body.getBoundingClientRect().top - viewport().getBoundingClientRect().top + viewport().scrollTop - viewport().clientTop
     const update = () => {
       const row = body.querySelector<HTMLElement>('[role="option"]')
       if (row === null) return
       gap = parseFloat(getComputedStyle(body).rowGap) || 0
       stride = row.getBoundingClientRect().height + gap
       if (stride <= 0) return
-      const first = Math.max(0, Math.min(all.length - 1, Math.floor((list.scrollTop - offset()) / stride) - 3))
+      const first = Math.max(0, Math.min(all.length - 1, Math.floor((viewport().scrollTop - offset()) / stride) - 3))
       batch(() => {
         setSpacing(stride)
-        setEnd(Math.min(all.length, first + Math.ceil(list.clientHeight / stride) + 7))
+        setEnd(Math.min(all.length, first + Math.ceil(viewport().clientHeight / stride) + 7))
         setStart(first)
       })
     }
@@ -558,8 +565,8 @@ export function ProductSearch(props: {
         const index = all.findIndex((row) => row.key === key)
         if (index < 0 || stride <= 0) return
         const top = offset() + index * stride
-        if (top < list.scrollTop) list.scrollTop = top
-        else if (top + stride - gap > list.scrollTop + list.clientHeight) list.scrollTop = top + stride - gap - list.clientHeight
+        if (top < viewport().scrollTop) viewport().scrollTop = top
+        else if (top + stride - gap > viewport().scrollTop + viewport().clientHeight) viewport().scrollTop = top + stride - gap - viewport().clientHeight
         update()
       },
     }
@@ -571,7 +578,7 @@ export function ProductSearch(props: {
         if (key === undefined) update()
         else window.reveal(key)
       })
-      observer.observe(list)
+      observer.observe(viewport())
       onCleanup(() => { windows.delete(window); observer.disconnect() })
     })
     return <div ref={body} class="dinkster-search-group">
@@ -580,11 +587,11 @@ export function ProductSearch(props: {
       <div ref={after} hidden={end() === all.length} aria-hidden="true" />
     </div>
   }
-  const GroupRows = (groupProps: { rows: readonly ProductSearchRow[] }) => (
+  const GroupRows = (groupProps: { rows: readonly ProductSearchRow[]; scroller: () => HTMLElement }) => (
     // Editors and result statuses may wrap; only uniform one-line lists window.
-    <Show when={groupProps.rows.length > 100 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth || row.status !== undefined)}
+    <Show when={groupProps.rows.length > 20 && !groupProps.rows.some((row) => row.control !== undefined || row.fullWidth || row.status !== undefined)}
       fallback={<For each={groupProps.rows}>{(row) => <Row row={row} />}</For>}>
-      <WindowedRows rows={groupProps.rows} />
+      <WindowedRows rows={groupProps.rows} scroller={groupProps.scroller} />
     </Show>
   )
   return (
@@ -699,6 +706,7 @@ export function ProductSearch(props: {
             <For each={groups.filter((group) => group.rows.length > 0 || group.note !== undefined)}>
               {(group) => {
                 const heading = `${id}-group-${encodeURIComponent(group.key).replace(/%/gu, '_')}`
+                let section!: HTMLDivElement
                 return (
                   <div
                     class="dinkster-search-group"
@@ -713,13 +721,21 @@ export function ProductSearch(props: {
                           <Show when={group.count !== undefined}>
                             <span>{group.count}</span>
                           </Show>
+                          <Show when={group.section && group.rows.length > 4}>
+                            <ProductButton data-search-show-all density="panel" fill="quiet" onPointerDown={(event) => event.preventDefault()}
+                              onClick={() => group.section?.onToggle()}>{group.section?.label}</ProductButton>
+                          </Show>
                         </div>
                       )}
                     </Show>
                     <Show when={group.note}>
                       {(note) => <div class="dinkster-search-note">{note()}</div>}
                     </Show>
-                    <GroupRows rows={group.rows} />
+                    <div ref={section} class="dinkster-search-section-rows" data-bounded={group.section && !group.section.expanded ? '' : undefined}
+                      onScroll={() => { for (const window of windows) window.update(); queueMicrotask(placeFloating) }}>
+                      <GroupRows rows={group.rows} scroller={() => group.section && !group.section.expanded ? section : list} />
+                    </div>
+                    <ProductScrollbar target={() => section} />
                   </div>
                 )
               }}

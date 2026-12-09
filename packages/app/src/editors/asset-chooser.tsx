@@ -52,7 +52,7 @@ export function ChooserPlaces(props: {
   const Trail = (level: { readonly index: number }): JSX.Element => <Show when={level.index < path().length} fallback={
     <div class="asset-chooser-subfolders">
       <AssetFolderRows rows={props.folders} icon={Folder} label={message('assets.folders.label')}
-        more={(count) => message('assets.folders.more', { count })} scope={JSON.stringify([props.selectedId, props.folder])}
+        heightKey="chooser" scope={JSON.stringify([props.selectedId, props.folder])}
         onOpen={props.onOpenFolder} />
     </div>
   }>

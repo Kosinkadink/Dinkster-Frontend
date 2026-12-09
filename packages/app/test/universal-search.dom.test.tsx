@@ -136,7 +136,7 @@ describe('UniversalSearch', () => {
     dispose()
   })
 
-  it('after typing shows the best three of each kind, then "N more", which opens the rest in place', async () => {
+  it('keeps every result reachable across sections and expands a section without replacing its neighbours', async () => {
     const { app, root, dispose } = fixture([
       { id: 'commands', label: 'Commands', priority: 20, query: () => [row('low', 1), row('high', 10)] },
       { id: 'tabs', label: 'Tabs', priority: 10, query: () => Array.from({ length: 6 }, (_, at) => row(`tab-${at}`, 6 - at)) },
@@ -148,14 +148,18 @@ describe('UniversalSearch', () => {
     expect(input(root).getAttribute('aria-controls')).toBe(listbox.id)
     expect(input(root).getAttribute('aria-activedescendant')).toBe(options(root)[0]?.id)
     expect(titles(root, 'commands')).toEqual(['high', 'low'])
-    expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', '3 more tabs'])
+    expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
     expect(root.querySelector('[role="status"]')?.textContent).toContain('8 results')
     for (let at = 0; at < 5; at += 1) key(root, 'ArrowDown')
-    expect(current(root)?.dataset['kind']).toBe('more')
+    expect(current(root)?.textContent).toContain('tab-3')
     key(root, 'ArrowUp')
     expect(current(root)?.textContent).toContain('tab-2')
     key(root, 'ArrowDown')
-    key(root, 'Enter')
+    const button = root.querySelector<HTMLButtonElement>('[data-group="tabs"] button')!
+    expect(button.textContent).toBe('Show all')
+    button.click()
+    expect(button.textContent).toBe('Show fewer')
+    expect(titles(root, 'commands')).toEqual(['high', 'low'])
     expect(titles(root, 'tabs')).toEqual(['tab-0', 'tab-1', 'tab-2', 'tab-3', 'tab-4', 'tab-5'])
     expect(current(root)?.textContent).toContain('tab-3')
     expect(document.activeElement).toBe(input(root))
