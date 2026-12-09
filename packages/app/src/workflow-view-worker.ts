@@ -75,7 +75,10 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
 
   private startPending(): void {
     for (const slot of this.slots.values()) {
-      if (!same(slot.completed, slot.desired, this.executionOnly) && slot.running === undefined) this.start(slot)
+      if (same(slot.completed, slot.desired, this.executionOnly)) {
+        slot.settle?.()
+        slot.settle = undefined
+      } else if (slot.running === undefined) this.start(slot)
     }
   }
 

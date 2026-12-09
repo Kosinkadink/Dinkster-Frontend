@@ -2631,6 +2631,10 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       await Promise.all([first.completion, other.completion, replacement.completion])
       expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
       expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
+      const superseded = view.snapshot('shown', input, '3')
+      const reused = view.snapshot('shown', latest, '2')
+      expect(reused).toMatchObject({ pending: false, result: 'latest' })
+      await Promise.all([superseded.completion, reused.completion])
     } finally {
       view.dispose()
       ;(globalThis as { Worker?: unknown }).Worker = previousWorker
