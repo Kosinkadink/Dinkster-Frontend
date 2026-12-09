@@ -585,7 +585,7 @@ export function unresolvedAssetImportDiagnostic(args: {
 }): Diagnostic {
   const basename = unresolvedAssetBasename(args.requested)
   return diag(
-    'error',
+    'warning',
     'schema',
     'widget.ASSET.unresolvedImport',
     `imported file "${basename}" is unavailable`,

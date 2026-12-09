@@ -1908,7 +1908,7 @@ describe('positional widget mapping', () => {
     expect(codesOf(diagnostics)).toContain('import.widgets.missing')
   })
 
-  it('parks excess positional values for review instead of shifting them', () => {
+  it('keeps excess positional values silently instead of shifting them', () => {
     const { document, diagnostics } = importLitegraph(
       ksampler([42, 'fixed', 20, 8.0, 'euler', 'normal', 1.0, 'EXTRA1', 'EXTRA2']),
       resolve,
@@ -1917,7 +1917,7 @@ describe('positional widget mapping', () => {
     expect(n.values['denoise']).toBe(1.0)
     expect(n.ext?.['importer.rawWidgetValues']).toBeUndefined()
     expect(n.ext?.['importer.excessWidgetValues']).toEqual(['EXTRA1', 'EXTRA2'])
-    expect(codesOf(diagnostics)).toContain('import.widgets.excess')
+    expect(diagnostics).toEqual([])
   })
 
   it('imports keyed (object-form) widget values directly', () => {
@@ -1930,7 +1930,7 @@ describe('positional widget mapping', () => {
     const n = document!.graphs[document!.root]!.nodes['n1']!
     expect(n.values).toEqual({ text: 'hello' })
     expect(n.ext?.['importer.unknownWidgetValues']).toEqual({ bogus: 1 })
-    expect(codesOf(diagnostics)).toContain('import.widgets.unknownKeys')
+    expect(diagnostics).toEqual([])
   })
 
   it('normalizes numeric strings according to legacy widget schemas', () => {

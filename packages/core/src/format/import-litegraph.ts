@@ -2109,7 +2109,6 @@ function importLitegraphGraph(
       if (saveVideo !== undefined) decodeSaveVideoWidgets(saveVideo, raw, state, nodeLabel, diags)
       else decodePositionalWidgets(positionalRowsOf(schema), raw, state, '', nodeLabel, diags)
       if (state.index < raw.length) {
-        diags.push(imp('warning', 'import.widgets.excess', `node ${n.id} ('${n.type}'): ${raw.length - state.index} positional widget value(s) beyond the current schema; kept raw for review`))
         ext['importer.excessWidgetValues'] = raw.slice(state.index) as Json
       }
     } else if (widgetValues !== undefined) {
@@ -2129,7 +2128,6 @@ function importLitegraphGraph(
         if (!known.has(k)) unknown[k] = v as Json
       }
       if (Object.keys(unknown).length > 0) {
-        diags.push(imp('warning', 'import.widgets.unknownKeys', `node ${n.id} ('${n.type}'): widget values for unknown inputs ${Object.keys(unknown).join(', ')}; kept raw for review`))
         ext['importer.unknownWidgetValues'] = unknown
       }
     }

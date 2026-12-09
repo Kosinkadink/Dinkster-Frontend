@@ -1,9 +1,8 @@
 /**
  * Singleton async dialog request ownership.
  *
- * The app exposes two singleton dialog slots (asset consent, import asset
- * resolution): one Signal each, where the current request is whatever the
- * slot holds. Multiple async operations can race for a slot, so every
+ * The app exposes a singleton asset consent dialog slot: one Signal holding
+ * the current request. Multiple async operations can race for a slot, so every
  * completion must prove that the slot still holds its own request.
  *
  * The rule here: every write to a slot is owner-checked. An operation only
@@ -16,17 +15,15 @@
  * through the problems channel instead of silently lost.
  */
 
-import type { CommandInvocation, Diagnostic, Json, ReadonlySignal } from '@dinkster/core'
+import type { Diagnostic, ReadonlySignal } from '@dinkster/core'
 import type {
   AssetGuessCandidate,
-  AssetGuessMatch,
   DinksterSubmitResult,
   MissingAsset,
   DinksterConnection,
   ModelDownloadRequirement,
   ModelLicenseDecision,
 } from '@dinkster/client'
-import type { ImportAssetPromptReason } from './import-asset-autoresolve.js'
 import type { ModelProviderConnection } from './ModelProvider.js'
 import { ModelDownloadsController, type ModelDownloadState } from './model-downloads.js'
 import { failureMessage } from './request-failure.js'
@@ -71,13 +68,6 @@ export interface ImportAssetReference {
   readonly nodeId: string
   readonly inputId: string
   readonly name: string
-}
-
-export interface ImportAssetResolutionRequest {
-  readonly matches: readonly AssetGuessMatch[]
-  readonly reasons: Readonly<Record<string, ImportAssetPromptReason>>
-  readonly accept: (choices: ReadonlyMap<string, AssetGuessCandidate>) => void | Promise<void>
-  readonly cancel: () => void
 }
 
 export interface ImportAssetRef {
@@ -370,56 +360,4 @@ export function installAssetConsent(p: {
   else install([], p.models)
   if (!owned()) settle()
   else unsubscribe = p.slot.subscribe(() => { if (!owned()) settle() })
-}
-
-/**
- * Install an import-asset-resolution request whose accept/cancel only act
- * while the slot still holds THIS request. A stale dialog closure (another
- * import replaced the slot between render and click) neither dispatches
- * nor clears; accept for a since-closed tab clears its own dialog without
- * dispatching into a dead session.
- */
-export function installImportAssetResolution(p: {
-  readonly matches: readonly AssetGuessMatch[]
-  readonly refs: readonly ImportAssetReference[]
-  readonly reasons: Readonly<Record<string, ImportAssetPromptReason>>
-  readonly slot: RequestSlot<ImportAssetResolutionRequest>
-  readonly tabStillOpen: () => boolean
-  readonly dispatch: (invocation: CommandInvocation) => boolean | Promise<boolean>
-}): void {
-  let pending = false
-  const clearIfOwned = (): void => {
-    if (p.slot.get() === request) p.slot.set(undefined)
-  }
-  const request: ImportAssetResolutionRequest = {
-    matches: p.matches,
-    reasons: p.reasons,
-    cancel: clearIfOwned,
-    accept: async (choices) => {
-      if (p.slot.get() !== request || pending) return
-      if (p.tabStillOpen()) {
-        const invocations: CommandInvocation[] = []
-        for (const ref of p.refs) {
-          const candidate = choices.get(ref.name)
-          if (!candidate) continue
-          const value = assetGuessCandidateToRef(candidate)
-          if (!value) continue
-          invocations.push({ command: 'node.setValue', params: { graphId: ref.graphId, nodeId: ref.nodeId, inputId: ref.inputId, value: {
-            ...value,
-          } } })
-        }
-        if (invocations.length > 0) {
-          pending = true
-          try {
-            const accepted = await p.dispatch({ command: 'batch', params: { invocations } as unknown as Json })
-            if (!accepted && p.tabStillOpen()) return
-          } finally {
-            pending = false
-          }
-        }
-      }
-      clearIfOwned()
-    },
-  }
-  p.slot.set(request)
 }
