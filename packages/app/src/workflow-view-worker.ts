@@ -4,6 +4,7 @@ import { WorkflowWorkerSender } from './workflow-worker-snapshot.js'
 interface ViewInput {
   readonly document: WorkflowDocument | undefined
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly catalogPending?: boolean
 }
 interface Request<Input> {
   readonly input: Input
@@ -33,7 +34,7 @@ const same = <Input extends ViewInput>(a: Request<Input> | undefined, b: Request
     sameExecutionDocument(a.input.document, b.input.document))) &&
   a.input.schemas === b.input.schemas && a.signature === b.signature
 
-/** One running evaluation per view; newer snapshots replace queued work. */
+/** One running evaluation per view; obsolete evaluations are interrupted. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private worker: Worker | undefined
   private sender = new WorkflowWorkerSender()
@@ -52,6 +53,10 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   snapshot(key: string, input: Input, signature: string, read?: (query: ViewRead) => unknown): { readonly result: Result | undefined; readonly pending: boolean; readonly completion: Promise<void> } {
+    if (input.catalogPending) {
+      this.release(key)
+      return { result: undefined, pending: true, completion: Promise.resolve() }
+    }
     if (typeof Worker === 'undefined') return { result: this.evaluate(input, read), pending: false, completion: Promise.resolve() }
     const desired = { input, signature, read }
     let slot = this.slots.get(key)
@@ -60,11 +65,21 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.slots.set(key, slot)
     }
     slot.desired = desired
+    if (slot.running !== undefined && !same(slot.running, desired, this.executionOnly)) this.stopWorker()
     if (!same(slot.completed, desired, this.executionOnly) && slot.settle === undefined) {
       slot.completion = new Promise((resolve) => { slot!.settle = resolve })
     }
-    if (!same(slot.completed, desired, this.executionOnly) && slot.running === undefined) this.start(slot)
+    this.startPending()
     return { result: slot.result, pending: !same(slot.completed, desired, this.executionOnly), completion: slot.completion }
+  }
+
+  private startPending(): void {
+    for (const slot of this.slots.values()) {
+      if (same(slot.completed, slot.desired, this.executionOnly)) {
+        slot.settle?.()
+        slot.settle = undefined
+      } else if (slot.running === undefined) this.start(slot)
+    }
   }
 
   private start(slot: Slot<Input, Result>): void {
@@ -118,23 +133,15 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   release(key: string): void {
     const slot = this.slots.get(key)
     if (slot === undefined) return
-    for (const [id, pending] of this.pending) {
-      if (pending !== slot) continue
-      const frame = this.frames.get(id)
-      if (frame !== undefined) cancelAnimationFrame(frame)
-      const timer = this.timers.get(id)
-      if (timer !== undefined) clearTimeout(timer)
-      this.frames.delete(id)
-      this.timers.delete(id)
-      this.pending.delete(id)
-      this.worker?.postMessage({ id, cancel: true })
-    }
+    if (slot.running !== undefined) this.stopWorker()
     slot.settle?.()
     this.slots.delete(key)
     if (this.slots.size === 0) this.dispose()
+    else this.startPending()
   }
 
-  dispose(): void {
+  private stopWorker(): void {
+    // A cancel message cannot interrupt synchronous work inside the worker.
     if (this.worker !== undefined) {
       this.worker.onmessage = null
       this.worker.onerror = null
@@ -146,8 +153,13 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     for (const timer of this.timers.values()) clearTimeout(timer)
     this.frames.clear()
     this.timers.clear()
+    for (const slot of this.slots.values()) slot.running = undefined
+    this.pending.clear()
+  }
+
+  dispose(): void {
+    this.stopWorker()
     for (const slot of this.slots.values()) slot.settle?.()
     this.slots.clear()
-    this.pending.clear()
   }
 }

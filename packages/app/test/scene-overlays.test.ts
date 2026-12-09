@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_RUN_BADGE, LOG_INFO_BADGE, logWarningBadge, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, SUBGRAPH_BADGE, UNAVAILABLE_BADGE, type Scene } from '@dinkster/canvas'
-import { asConnectionId, asGraphDefId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
@@ -2590,6 +2590,55 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(messages[2]!.input).toEqual({})
     expect(messages[2]!.removedInputKeys).toEqual(['extra'])
     expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+  })
+
+  it('waits for the catalog and interrupts obsolete views without losing other pending results', async () => {
+    const previousWorker = globalThis.Worker
+    const workers: ViewWorker[] = []
+    class ViewWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      stopped = false
+      requests: { id: number; document: { value: WorkflowDocument }; schemas: ReadonlyMap<string, NodeSchema> }[] = []
+      postMessage(message: ViewWorker['requests'][number]): void { this.requests.push(message) }
+      terminate(): void { this.stopped = true }
+      finish(): void {
+        for (const request of this.requests) this.onmessage?.({ data: {
+          id: request.id, result: request.document.value.lineage,
+        } } as MessageEvent)
+      }
+    }
+    ;(globalThis as { Worker?: unknown }).Worker = ViewWorker
+    const view = new WorkflowViewWorker(() => {
+      const worker = new ViewWorker()
+      workers.push(worker)
+      return worker as unknown as Worker
+    }, (input: { document: WorkflowDocument; schemas: ReadonlyMap<string, NodeSchema>; catalogPending?: boolean }) => input.document.lineage,
+    () => {}, { immediate: true })
+    try {
+      const document = boundarySample(1)
+      const input = { document, schemas: new Map<string, NodeSchema>() }
+      expect(view.snapshot('shown', { ...input, catalogPending: true }, '1').pending).toBe(true)
+      expect(workers).toHaveLength(0)
+      const first = view.snapshot('shown', input, '1')
+      const otherDocument = { ...document, lineage: asLineageId('other') }
+      const other = view.snapshot('other', { ...input, document: otherDocument }, '1')
+      const latest = { ...input, document: { ...document, lineage: asLineageId('latest') } }
+      const replacement = view.snapshot('shown', latest, '2')
+      expect(workers[0]!.stopped).toBe(true)
+      workers[0]!.finish()
+      workers[1]!.finish()
+      await Promise.all([first.completion, other.completion, replacement.completion])
+      expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
+      expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
+      const superseded = view.snapshot('shown', input, '3')
+      const reused = view.snapshot('shown', latest, '2')
+      expect(reused).toMatchObject({ pending: false, result: 'latest' })
+      await Promise.all([superseded.completion, reused.completion])
+    } finally {
+      view.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
   })
 
   it('dispatches immediate WorkflowViewWorker snapshots before the next animation frame while keeping background views deferred', () => {

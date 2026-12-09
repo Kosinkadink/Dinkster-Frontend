@@ -15,6 +15,7 @@ export interface WorkflowScenesInput {
   readonly locale: string
   readonly seedControllerEnabled: boolean
   readonly schemasPending: boolean
+  readonly catalogPending?: boolean
   readonly current: { readonly path: readonly string[] } & (
     | { readonly scene: Scene }
     | { readonly graphId: string; readonly presentation: Pick<BuildSceneInput,
