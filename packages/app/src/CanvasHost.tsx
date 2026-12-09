@@ -2318,9 +2318,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     backendsTick()
     tabTargets()
     const tab = activeTab()
-    // Frozen views use their recorded catalog; an offline view keeps its saved table.
+    // Frozen views use their recorded catalog; a refused request keeps the saved table.
     return tab !== undefined && !isReadOnlyTab(tab) && registry() === undefined &&
-      props.app.backendForTab(tab).schemaState.get().status !== 'error'
+      !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status)
   })
   const widgetRegistry = createMemo(() => {
     registry()
