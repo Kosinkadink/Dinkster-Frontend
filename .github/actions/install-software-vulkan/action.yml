@@ -15,11 +15,6 @@ runs:
         echo "display=$display" >> "$GITHUB_OUTPUT"
         echo "snapshot=$snapshot" >> "$GITHUB_OUTPUT"
         echo "key=vulkan-$ID-$VERSION_ID-$(dpkg --print-architecture)-mesa-$mesa-display-$display" >> "$GITHUB_OUTPUT"
-    - name: Refresh package metadata
-      shell: bash
-      env:
-        UBUNTU_SNAPSHOT: ${{ steps.packages.outputs.snapshot }}
-      run: sudo apt-get --snapshot "$UBUNTU_SNAPSHOT" -o APT::Update::Error-Mode=any update
     - uses: actions/cache@v4
       id: downloads
       with:
@@ -27,6 +22,12 @@ runs:
           .ci/vulkan-debs/mesa-vulkan-drivers_*.deb
           .ci/vulkan-debs/libdisplay-info3_*.deb
         key: ${{ steps.packages.outputs.key }}
+    - name: Refresh package metadata on cache miss
+      if: steps.downloads.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        UBUNTU_SNAPSHOT: ${{ steps.packages.outputs.snapshot }}
+      run: sudo apt-get --snapshot "$UBUNTU_SNAPSHOT" -o APT::Update::Error-Mode=any update
     - name: Download exact driver packages on cache miss
       if: steps.downloads.outputs.cache-hit != 'true'
       shell: bash
@@ -43,10 +44,10 @@ runs:
       env:
         MESA_VERSION: ${{ steps.packages.outputs.mesa }}
         DISPLAY_VERSION: ${{ steps.packages.outputs.display }}
-        UBUNTU_SNAPSHOT: ${{ steps.packages.outputs.snapshot }}
       run: |
-        sudo apt-get --snapshot "$UBUNTU_SNAPSHOT" -o Dir::Cache::archives="$GITHUB_WORKSPACE/.ci/vulkan-debs" install \
-          --no-install-recommends --reinstall --yes "mesa-vulkan-drivers=$MESA_VERSION" "libdisplay-info3=$DISPLAY_VERSION"
+        sudo dpkg --install \
+          "$GITHUB_WORKSPACE"/.ci/vulkan-debs/mesa-vulkan-drivers_"$MESA_VERSION"_*.deb \
+          "$GITHUB_WORKSPACE"/.ci/vulkan-debs/libdisplay-info3_"$DISPLAY_VERSION"_*.deb
         test "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers)" = "$MESA_VERSION"
         test "$(dpkg-query -W -f='${Version}' libdisplay-info3)" = "$DISPLAY_VERSION"
         dpkg-query -W -f='${Status}\n' mesa-vulkan-drivers libdisplay-info3 | grep -Fx 'install ok installed'
