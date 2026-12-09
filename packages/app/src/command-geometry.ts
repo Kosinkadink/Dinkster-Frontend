@@ -1,10 +1,10 @@
 import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
-/** Helpers follow their internal wires, with clearance around rendered bodies. */
+/** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
 export function importedHelperGeometry(document: WorkflowDocument,
   groups: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[], scene: Scene,
-  widgetMeasure?: WidgetMeasure, diagnostics: readonly Diagnostic[] = []): WorkflowDocument {
+  widgetMeasure?: WidgetMeasure, diagnostics: readonly Diagnostic[] = [], movePrimaries = false): WorkflowDocument {
   const tx = createTransactionBuilder(document)
   const graphId = scene.graphId
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
@@ -28,12 +28,34 @@ export function importedHelperGeometry(document: WorkflowDocument,
     })
     return { ...node, layout: { ...node.layout, height: bounds.y + bounds.height - node.y } }
   })
-  const obstacles = nodes.filter((node) => !helpers.has(node.id))
   const gap = defaultTokens.padX * 3
   const owners = new Map(groups.filter((group) => group.graphId === graphId)
     .flatMap((group) => group.nodes.map((id) => [id, group.nodeId] as const)))
   const rootOf = (id: string): string => owners.has(id) ? rootOf(owners.get(id)!) : id
-  const roots = new Set([...owners.values()].map(rootOf))
+  const roots = new Set(groups.filter((group) => group.graphId === graphId).map((group) => rootOf(group.nodeId)))
+  const obstacles = nodes.filter((node) => !helpers.has(node.id) && !(movePrimaries && roots.has(node.id)))
+  if (movePrimaries) for (const root of roots) {
+    const primary = nodes.find((node) => node.id === root)
+    if (primary === undefined) continue
+    // Compare four straight escapes so a taller replacement need not jump below an entire column.
+    const positions = [[0, -1], [0, 1], [-1, 0], [1, 0]].map(([dx = 0, dy = 0]) => {
+      let { x, y } = primary
+      let other: typeof primary | undefined
+      while ((other = obstacles.find((node) => x < node.x + node.layout.width &&
+        x + primary.layout.width > node.x && y < node.y + node.layout.height &&
+        y + primary.layout.height > node.y)) !== undefined) {
+        if (dx < 0) x = other.x - primary.layout.width - gap
+        if (dx > 0) x = other.x + other.layout.width + gap
+        if (dy < 0) y = other.y - primary.layout.height - gap
+        if (dy > 0) y = other.y + other.layout.height + gap
+      }
+      return { x, y }
+    }).sort((a, b) => Math.hypot(a.x - primary.x, a.y - primary.y) - Math.hypot(b.x - primary.x, b.y - primary.y))
+    const position = positions[0]!
+    tx.set(['view', 'graphs', graphId, 'nodes', root, 'position'], position)
+    Object.assign(primary, position)
+    obstacles.push(primary)
+  }
   const links = Object.values(document.graphs[graphId]!.links)
     .filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to))
   for (const root of roots) {
