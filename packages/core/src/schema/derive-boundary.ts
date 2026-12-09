@@ -1229,7 +1229,7 @@ export function deriveBoundarySchema(
         ...pin, ...(region === undefined && typeVariable !== undefined ? { typeVariable } : {}), id: item.id, rows: [],
         variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
         ...(selected !== undefined ? { default: selected } : {}),
-        ...displayNameOf(item, route.terminal.slot as InputSpec, slot.displayName),
+        ...displayNameOf(item, route.terminal.slot as InputSpec, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
         ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
       })
       continue
