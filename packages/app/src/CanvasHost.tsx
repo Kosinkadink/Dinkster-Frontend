@@ -8,7 +8,7 @@
  * links) lives in the controller/renderer overlay, never in the document.
  */
 
-import { batch, createEffect, createMemo, createSignal as createSolidSignal, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, mapArray, on, onCleanup, onMount, Show, For, Index, Switch, Match, untrack, type JSX } from 'solid-js'
 import { classifyLibraryChange, type ExecutionLogEntry, type ExecutionState, type LookupClient, type PreviewData } from '@dinkster/client'
 import {
   autoSpecialization,
@@ -2430,7 +2430,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const paintedNodeFor = (nodeId: string): SceneNode | undefined => presentationNodes.get(nodeId)?.[0]()
   let nodePresentationForPaint: CanvasRenderer['nodePresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
   let rowPresentationForPaint: CanvasRenderer['rowPresentationForPaint'] = () => ({ opacity: 1, scale: 1 })
-  const liveEditorSpaces = createMemo(() => editorSpaces().flatMap((item) => {
+  const editorSpacePaint = mapArray(editorSpaces, (item) => createMemo(() => {
     const node = paintedNodeFor(item.nodeId)
     if (node === undefined) return []
     const row = node.layout.rows.find((row) => row.kind === 'editorSpace' && row.valueKey === item.row.valueKey)
@@ -2447,6 +2447,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       space: { x: row.inset, y: row.y, width: row.width ?? node.layout.width - row.inset * 2, height: row.height - defaultTokens.rowGeometry.fieldInsetY },
     }]
   }))
+  const liveEditorSpaces = createMemo(() => editorSpacePaint().flatMap((item) => item()))
   const editorSpaceByKey = createMemo(() => new Map(liveEditorSpaces().map((item) => [item.key, item])))
   /** Later nodes cover earlier nodes' DOM contents. */
   const [paintedNodeOrder, setPaintedNodeOrder] = createSolidSignal<readonly string[]>([])
@@ -5790,9 +5791,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(panelFace === undefined ? [] : [renderer.nodeForPaint(panelFace)])].map((node) => [node.id, node]))
       batch(() => {
         for (const [id, node] of nodes) {
+          const paint = renderer.nodePresentationForPaint(id)
+          const current = paint.opacity === 1 && paint.scale === 1 ? node : { ...node }
           const entry = presentationNodes.get(id)
-          if (entry === undefined) presentationNodes.set(id, createSolidSignal<SceneNode | undefined>(node))
-          else entry[1](node)
+          if (entry === undefined) presentationNodes.set(id, createSolidSignal<SceneNode | undefined>(current))
+          else entry[1](current)
         }
         for (const [id, entry] of presentationNodes) {
           if (nodes.has(id)) continue
@@ -10795,7 +10798,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const covered = () => covers().length > 0
         /** Where the editor's value is written: a group member's goes to its family's owner. */
         const valueTarget = () => {
-          const current = item()
+          const current = editorSpaces().find((item) => item.key === key)
           const tab = activeTab()
           if (current === undefined || tab === undefined) return undefined
           const graphId = currentGraphId(tab)
