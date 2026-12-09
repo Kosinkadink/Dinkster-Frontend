@@ -107,10 +107,10 @@ export function catalogAdmittedTypeIds(source: string, to: TypeExpr, facts: Type
   return cardinalityOf(to) === 'scalar' && parseListTypeId(target) === undefined && facts.batchMerges.includes(target) && typesDirectlyCompatible(typeExprFromTypeId(target), to) ? [target] : []
 }
 
-/** A whole-list input lifts its declared element type only for a list source. */
-export const admittedInputType = (type: TypeExpr, acceptsList: boolean, sourceCardinality: Cardinality): TypeExpr =>
+/** A whole-list input selects its list element type only for a list source. */
+export const admittedInputType = (type: TypeExpr, acceptsList: boolean | string | undefined, sourceCardinality: Cardinality): TypeExpr =>
   acceptsList && type.kind !== 'list' && sourceCardinality === 'list'
-    ? { kind: 'list', element: type }
+    ? { kind: 'list', element: typeof acceptsList === 'string' ? { kind: 'concrete', name: acceptsList } : type }
     : type
 
 /**

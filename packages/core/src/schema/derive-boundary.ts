@@ -1255,7 +1255,7 @@ export function deriveBoundarySchema(
     let satisfiable = inner.optional || (inner.secret !== true && inner.widget !== undefined)
     // The subgraph input takes a whole list only when every target does;
     // one single-value target would receive the list unmapped.
-    let acceptsList = inner.acceptsList === true
+    let acceptsList = inner.acceptsList
     let fanoutOk = true
     if (item.alsoBinds !== undefined) {
       const seenTargets = new Set<string>([targetKeyOf(item.binds)])
@@ -1293,7 +1293,7 @@ export function deriveBoundarySchema(
           fanoutOk = false
         }
         if (!(targetSlot.optional || (targetSlot.secret !== true && targetSlot.widget !== undefined))) satisfiable = false
-        if (targetSlot.acceptsList !== true) acceptsList = false
+        if (targetSlot.acceptsList !== acceptsList) acceptsList = undefined
       }
     }
     if (!fanoutOk) continue
@@ -1330,7 +1330,7 @@ export function deriveBoundarySchema(
       type: shared !== undefined && (shared.kind !== 'variable' || primaryType.kind === 'variable') ? shared : primaryType,
       // Ordinary widgets provide a fallback; secret names retain requiredness.
       optional: satisfiable,
-      ...(acceptsList ? { acceptsList: true as const } : {}),
+      ...(acceptsList ? { acceptsList } : {}),
       ...(promoted && inner.socketless === true ? { socketless: true as const } : {}),
       ...(inner.secret === true ? { secret: true as const } : {}),
       ...(promotedWidget !== undefined

@@ -259,7 +259,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     const spec = specOf(row)
     if (spec !== undefined) return {
       type: spec.type,
-      ...(spec.kind === 'input' ? { optional: spec.optional, acceptsList: spec.acceptsList } : {}),
+      ...(spec.kind === 'input' ? { optional: spec.optional, acceptsList: Boolean(spec.acceptsList) } : {}),
     }
     const binds = row.item.binds
     return { type: binds.kind === 'unbound' ? binds.type : { kind: 'wildcard' } }
@@ -404,7 +404,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     const line = (entry: InputSpec | OutputSpec): BoundaryTreeTemplateRow => ({
       label: textOf(entry.displayName, entry.id),
       side: entry.kind,
-      pin: { type: entry.type, ...(entry.kind === 'input' ? { optional: entry.optional, acceptsList: entry.acceptsList } : {}) },
+      pin: { type: entry.type, ...(entry.kind === 'input' ? { optional: entry.optional, acceptsList: Boolean(entry.acceptsList) } : {}) },
     })
     if (construct === undefined) return []
     if (construct.kind === 'group') return plain(memberRowsOf(construct)).map(line)

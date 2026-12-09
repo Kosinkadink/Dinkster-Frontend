@@ -344,6 +344,28 @@ describe('positional tuple types', () => {
 })
 
 describe('concrete and union edges', () => {
+  it('admits text and integer lists at a text field without admitting float lists', () => {
+    const parsed = parseDinksterSchema('Indexes', { body: [{
+      kind: 'input', id: 'indexes', type: { kind: 'concrete', types: ['STRING'] },
+      default: '0, 2', widget: { type: 'STRING', multiline: false }, acceptsList: 'INT',
+    }] })
+    expect(parsed.diagnostics).toEqual([])
+    const sink = parsed.schema!
+    const string: TypeExpr = { kind: 'concrete', name: 'STRING' }
+    const integer: TypeExpr = { kind: 'list', element: { kind: 'concrete', name: 'INT' } }
+    const float: TypeExpr = { kind: 'list', element: { kind: 'concrete', name: 'FLOAT' } }
+    for (const [type, accepted] of [[string, true], [integer, true], [float, false]] as const) {
+      const source = schemaOf('Source', [output('out', type)])
+      const result = solveGraphTypes(defOf({
+        nodes: { source: { type: source.type }, sink: { type: sink.type } },
+        links: { wire: { from: ['source', 'out'], to: ['sink', 'indexes'] } },
+      }), (name) => name === source.type ? source : sink)
+      expect(result.linkVerdicts.get('wire' as never) === 'ok').toBe(accepted)
+      if (accepted) expect(result.diagnostics).toEqual([])
+      else expect(result.diagnostics.some((item) => item.code === 'solve.linkMismatch')).toBe(true)
+    }
+  })
+
   it('keeps a generic list relay distinct from a list-accepting consumer element', () => {
     const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
     const relay = schemaOf('Relay', [input('in', T('T')), output('out', T('T'))])

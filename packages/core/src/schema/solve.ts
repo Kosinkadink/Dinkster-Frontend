@@ -396,7 +396,7 @@ export function solveGraphTypes(
   const inactiveInputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
-  const wholeListInputs = new Map<NodeId, Set<string>>()
+  const wholeListInputs = new Map<NodeId, Map<string, true | string>>()
   const inputLabels = new Map<NodeId, Map<string, string>>()
   const fileRows = new Map<NodeId, Map<string, InputSpec>>()
   const outputLabels = new Map<NodeId, Map<string, string>>()
@@ -446,9 +446,9 @@ export function solveGraphTypes(
       }
       labels.set(key, item.spec.displayName ?? item.spec.id)
       if (item.spec.acceptsList) {
-        let set = wholeListInputs.get(node.id)
-        if (!set) wholeListInputs.set(node.id, (set = new Set()))
-        set.add(key)
+        let listInputs = wholeListInputs.get(node.id)
+        if (!listInputs) wholeListInputs.set(node.id, (listInputs = new Map()))
+        listInputs.set(key, item.spec.acceptsList)
       }
       const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
       if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
@@ -681,7 +681,7 @@ export function solveGraphTypes(
     type: TypeExpr | undefined,
   ): TypeExpr | undefined =>
     type !== undefined && from !== undefined
-      ? admittedInputType(type, wholeListInputs.get(to.node)?.has(to.port) === true, cardinalityOf(from))
+      ? admittedInputType(type, wholeListInputs.get(to.node)?.get(to.port), cardinalityOf(from))
       : type
 
   const retainInactiveInput = (fromType: TypeExpr | undefined, to: PortRef): boolean => {

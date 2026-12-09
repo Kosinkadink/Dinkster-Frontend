@@ -246,7 +246,7 @@ export function convertLitegraphListConsumers(
             )
             return (
               input !== undefined &&
-              input.spec.acceptsList !== true &&
+              !input.spec.acceptsList &&
               cardinalityOf(input.spec.type) === 'scalar' &&
               sourceIsList(link['from'])
             )

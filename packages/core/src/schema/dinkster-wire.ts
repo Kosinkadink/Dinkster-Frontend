@@ -147,14 +147,17 @@ function acceptsStreamOf(
 }
 
 function acceptsListOf(
-  entry: { readonly role?: unknown; readonly acceptsList?: unknown },
+  entry: { readonly role?: unknown; readonly acceptsList?: unknown; readonly type: TypeExpr },
   where: string,
 ): Pick<InputSpec, 'acceptsList'> {
   if (!Object.hasOwn(entry, 'acceptsList')) return {}
   if (entry.role !== 'input')
     throw new Error(`${where}.acceptsList is only valid on ordinary inputs`)
+  if (typeof entry.acceptsList === 'string' && entry.acceptsList.length > 0 && entry.acceptsList !== '*'
+    && !/[<>]/.test(entry.acceptsList) && entry.type.kind !== 'list')
+    return { acceptsList: entry.acceptsList }
   if (typeof entry.acceptsList !== 'boolean')
-    throw new Error(`${where}.acceptsList must be a boolean`)
+    throw new Error(`${where}.acceptsList must be a boolean or an atom type id`)
   return entry.acceptsList ? { acceptsList: true } : {}
 }
 
@@ -1834,7 +1837,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   const secret = wireBoolean(entry['secret'], `${where}.secret`, false)
   if (secret) {
     if (decoded.type.kind !== 'concrete' || decoded.type.name !== 'STRING' || pin || !sent || lazy
-      || entry['widget'] !== undefined || entry['acceptsList'] === true || automatic !== undefined
+      || entry['widget'] !== undefined || Boolean(entry['acceptsList']) || automatic !== undefined
       || onEdit.length > 0 || afterRun !== undefined) {
       throw new Error(`${where}: a secret requires an unwireable STRING name without a widget, formula, steps or lazy/list behavior`)
     }
@@ -1883,7 +1886,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(entry['automaticFallbackSafe'] === undefined ? {} : { automaticFallbackSafe: wireBoolean(entry['automaticFallbackSafe'], `${where}.automaticFallbackSafe`, false) }),
     ...acceptsStorageOf({ role: 'input', acceptsStorage: entry['acceptsStorage'] }, where),
     ...acceptsStreamOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsStream') ? { acceptsStream: entry['acceptsStream'] } : {}) }, where),
-    ...acceptsListOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
+    ...acceptsListOf({ role: 'input', type: decoded.type, ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
     ...(wireBoolean(entry['acceptsEdits'], `${where}.acceptsEdits`, false) ? { acceptsEdits: true as const } : {}),
     ...mediaPolicyOf(entry, where),
   }
