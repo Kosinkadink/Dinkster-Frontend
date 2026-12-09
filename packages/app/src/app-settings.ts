@@ -9,6 +9,13 @@ export function registerAppSettings(settings: SettingsRegistry): void {
   settings.register({ id: 'canvas.grid.visible', get name() { return t('settings.canvas.grid.visible') }, type: 'boolean', defaultValue: true })
   settings.register({ id: 'canvas.textSpellcheck', get name() { return t('settings.canvas.textSpellcheck') }, type: 'boolean', defaultValue: true })
   settings.register({
+    id: 'canvas.moveNodesAsideForSubgraphs',
+    get name() { return t('settings.canvas.moveNodesAsideForSubgraphs.name') },
+    get description() { return t('settings.canvas.moveNodesAsideForSubgraphs.description') },
+    type: 'boolean',
+    defaultValue: false,
+  })
+  settings.register({
     id: 'canvas.detailMode',
     get name() { return t('settings.canvas.detailMinPercent.name') },
     get description() { return t('settings.canvas.detailMode.description') },

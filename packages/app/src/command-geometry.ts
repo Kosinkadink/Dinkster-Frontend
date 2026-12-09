@@ -99,13 +99,12 @@ export function importedHelperGeometry(document: WorkflowDocument,
 
 /** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
-  invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): CommandInvocation[] {
+  invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
+  moveNeighbours = false): CommandInvocation[] {
   const room: CommandInvocation[] = []
   const requested = new Set<string>()
-  let extractsSelection = false
   const visit = (edit: CommandInvocation): void => {
     const params = edit.params as JsonObject | undefined
-    if (edit.command === 'subgraph.extract') extractsSelection = true
     if (edit.command === 'view.setSubgraphFrame' && typeof params?.graphId === 'string' && typeof params.nodeId === 'string' &&
       (before.view.graphs[params.graphId]?.nodes[params.nodeId]?.frame?.open === true) !== params.open)
       requested.add(JSON.stringify([params.graphId, params.nodeId]))
@@ -141,10 +140,10 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
     working = tx.current
   }
   for (const graphId of graphOrder) {
-    // Extraction may clear its new boundary, but never moves existing graph neighbours.
-    if (extractsSelection && before.graphs[graphId] !== undefined) continue
     const previousScene = sceneOf(before, graphId)
-    const frames = sceneOf(working, graphId).nodes.filter((node) => node.frame !== undefined && node.source === undefined)
+    // New extracted boundaries may clear carried frames without moving outside nodes.
+    const frames = !moveNeighbours && before.graphs[graphId] !== undefined ? []
+      : sceneOf(working, graphId).nodes.filter((node) => node.frame !== undefined && node.source === undefined)
     for (const candidate of frames) {
       const id = candidate.id
       const old = previousScene.nodes.find((node) => node.id === id)

@@ -84,6 +84,7 @@ describe('subgraph lifecycle app plans', () => {
     ] }
     const resolve = (type: string) => type === 'Preview' ? preview : producer
     const app = createWorkflowApp([producer, preview])
+    app.settings.set('canvas.moveNodesAsideForSubgraphs', true)
     try {
       const loaded = loadDocument({ ...document(), lineage: `nested-opening-${background}`,
         graphs: {
@@ -187,6 +188,7 @@ describe('subgraph lifecycle app plans', () => {
 
   it('opening inside a subgraph clears its boundary boxes and Close respects their deliberate moves', async () => {
     const app = createWorkflowApp([schema])
+    app.settings.set('canvas.moveNodesAsideForSubgraphs', true)
     try {
       const loaded = loadDocument({
         ...document(), graphs: {
@@ -308,6 +310,14 @@ describe('subgraph lifecycle app plans', () => {
         const result = await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))
         expect(result.ok).toBe(true)
       }
+      expect(app.settings.get('canvas.moveNodesAsideForSubgraphs')).toBe(false)
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: true })
+      for (const id of ['right', 'fartherRight', 'bottom', 'untouched'])
+        expect(tab.store.doc.view.graphs.root!.nodes[id]).toEqual(initial[id])
+      await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: false })
+      const beforeToggle = tab.store.doc
+      app.settings.set('canvas.moveNodesAsideForSubgraphs', true)
+      expect(tab.store.doc).toBe(beforeToggle)
       await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: true })
       const opened = tab.store.doc.view.graphs.root!.nodes
       expect(opened.frame!.position).toEqual({ x: 200, y: 200 })
@@ -330,6 +340,9 @@ describe('subgraph lifecycle app plans', () => {
       // Returning a deliberately moved node to its displaced position still keeps the user's placement.
       await dispatch('selection.move', { graphId: 'root', nodes: { right: { x: 1100, y: 300 } } })
       await dispatch('node.move', { graphId: 'root', positions: { right: { x: 920, y: 300 } } })
+      const beforeDisable = tab.store.doc
+      app.settings.set('canvas.moveNodesAsideForSubgraphs', false)
+      expect(tab.store.doc).toBe(beforeDisable)
       await dispatch('view.setSubgraphFrame', { graphId: 'root', nodeId: 'frame', open: false })
       const closed = tab.store.doc.view.graphs.root!.nodes
       expect(closed.right!.position).toEqual({ x: 920, y: 300 })
@@ -345,8 +358,9 @@ describe('subgraph lifecycle app plans', () => {
     } finally { app.dispose() }
   })
 
-  it.each([false, true].flatMap((repeat) => [false, true].flatMap((background) => [false, true].map((carriedFrame) => ({ repeat, background, carriedFrame })))))('extraction leaves neighbours in place through undo and redo (repeat: $repeat, background: $background, carried frame: $carriedFrame)', async ({ repeat, background, carriedFrame }) => {
+  it.each([false, true].flatMap((moveNeighbours) => [false, true].flatMap((repeat) => [false, true].flatMap((background) => [false, true].map((carriedFrame) => ({ moveNeighbours, repeat, background, carriedFrame }))))))('extraction respects neighbour preference through undo and redo (move: $moveNeighbours, repeat: $repeat, background: $background, carried frame: $carriedFrame)', async ({ moveNeighbours, repeat, background, carriedFrame }) => {
     const app = createWorkflowApp([schema])
+    app.settings.set('canvas.moveNodesAsideForSubgraphs', moveNeighbours)
     const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',
       resolve: documentResolver(doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure })
@@ -384,12 +398,14 @@ describe('subgraph lifecycle app plans', () => {
       expect(await app.openDocument(doc, 'Selection geometry')).toEqual([])
       const tab = app.activeTab()!
       const invocation = repeat ? repeatExtractInvocation(doc, 'root', plan, [], () => schema, sceneOf,
-        tab.store.allocationActor).invocation! : plan
+        tab.store.allocationActor, moveNeighbours).invocation! : plan
       expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
       const neighbours = () => Object.fromEntries(Object.entries(tab.store.doc.view.graphs.root!.nodes).filter(([id]) => id !== inside.id &&
         doc.graphs.root!.nodes[id] !== undefined))
       const original = Object.fromEntries(Object.entries(doc.view.graphs.root!.nodes).filter(([id]) => id !== inside.id))
-      expect(neighbours()).toEqual(original)
+      const placedNeighbours = neighbours()
+      if (!moveNeighbours) expect(placedNeighbours).toEqual(original)
+      else if (repeat) expect(placedNeighbours).not.toEqual(original)
       if (repeat) {
         const scene = sceneOf(tab.store.doc)
         const frame = scene.nodes.find((node) => node.source === undefined && doc.graphs.root!.nodes[node.id] === undefined)!
@@ -403,7 +419,7 @@ describe('subgraph lifecycle app plans', () => {
       expect(Object.keys(tab.store.doc.graphs)).toEqual(Object.keys(doc.graphs))
       expect(tab.store.redo()).toBe(true)
       expect(tab.store.doc).toEqual(changed)
-      expect(neighbours()).toEqual(original)
+      expect(neighbours()).toEqual(placedNeighbours)
     } finally { app.dispose() }
   })
 

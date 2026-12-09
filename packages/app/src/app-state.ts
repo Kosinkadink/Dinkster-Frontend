@@ -7830,7 +7830,8 @@ export class AppState {
     }] }, undefined, resolve)
     if (invocation === undefined) return
     const planned = repeatExtractInvocation(document, graphId, invocation,
-      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf, tab.store.allocationActor)
+      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf, tab.store.allocationActor,
+      this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs'))
     if (planned.invocation === undefined) this.reportProblems(tab.id, planned.diagnostics)
     else dispatch(planned.invocation)
   }
@@ -7852,7 +7853,7 @@ export class AppState {
         const growth = frameEditGeometry(before, prepared.document, invocation, (document, graphId) => ({
           document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
           seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
-        }))
+        }), this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs'))
         if (growth.length > 0) {
           const leading = invocation.command === 'batch'
             ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
@@ -8093,6 +8094,7 @@ export class AppState {
     const extensionRevision = this.extensionRevision.get()
     const locale = activeLocale.get().tag
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
+    const moveNodesAsideForSubgraphs = this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs')
     const numberPolicy = this.settings.get<string>('automaticFixes.numberOutsideLimits')
     const itemPolicy = this.settings.get<string>('automaticFixes.itemOutsideList')
     const backend = this.backendForTab(tab)
@@ -8111,6 +8113,7 @@ export class AppState {
       this.registryForTab(tab) === activeRegistry &&
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
+      this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs') === moveNodesAsideForSubgraphs &&
       this.settings.get<string>('automaticFixes.numberOutsideLimits') === numberPolicy &&
       this.settings.get<string>('automaticFixes.itemOutsideList') === itemPolicy &&
       backend.lookupGeneration.get() === lookupGeneration && backend.fileFacts.generation.get() === fileGeneration &&
@@ -8136,7 +8139,7 @@ export class AppState {
       }))
       return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
-        locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path,
+        locale, seedControllerEnabled, moveNodesAsideForSubgraphs, graphId: stack.at(-1) ?? document.root, path,
         diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
         checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply',

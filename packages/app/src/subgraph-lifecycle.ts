@@ -147,7 +147,8 @@ export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
 
 /** Selection Repeat and diagnostic repairs preserve the selected nodes' frame origin. */
 export function repeatExtractInvocation(document: WorkflowDocument, graphId: string, invocation: CommandInvocation,
-  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string): {
+  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string,
+  moveNeighbours = false): {
   readonly invocation?: CommandInvocation
   readonly diagnostics: readonly import('@dinkster/core').Diagnostic[]
 } {
@@ -183,10 +184,12 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
   const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
   planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
-  return { diagnostics, invocation: planned }
+  const room = moveNeighbours ? repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
+    (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2) : undefined
+  return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
 }
 
-/** Clear an imported Repeat frame without moving its body or breaking a side's arrangement. */
+/** Clear a Repeat frame without moving its body or breaking a side's arrangement. */
 export function repeatRoomInvocation(
   document: WorkflowDocument,
   scene: Scene,
