@@ -735,7 +735,7 @@ describe('planReplacement rewires', () => {
     }))
   })
 
-  it('two mappings consuming one source connection is fatal', () => {
+  it('two mappings consuming one source connection is fatal, including a shared boundary input', () => {
     const rule: ReplacementRule = {
       from: 'OldNode',
       cases: [
@@ -748,6 +748,16 @@ describe('planReplacement rewires', () => {
     const out = planReplacement(wiredDoc(), 'g0', 'old', rule, resolve)
     expect(out.plan).toBeUndefined()
     expect(out.diagnostics.some((d) => d.code === 'replace.link.doubleConsume')).toBe(true)
+    const boundaryDoc = doc({ g0: graph({ id: 'g0', nodes: { old: node('old', 'OldNode') },
+      boundary: boundaryOf([{ id: 'image', binds: { kind: 'port', ...port('old', 'in_image') } }], []),
+    }) })
+    const helpers: ReplacementRule = { from: 'OldNode', cases: [{ to: 'ListPrimary',
+      nodes: { first: { type: 'ListJoin' }, second: { type: 'ListJoin' } },
+      inputs: { 'first:a': { kind: 'copy', input: 'in_image' }, 'second:a': { kind: 'copy', input: 'in_image' } },
+    }] }
+    const ambiguous = planReplacement(boundaryDoc, 'g0', 'old', helpers, resolve)
+    expect(ambiguous.plan).toBeUndefined()
+    expect(ambiguous.diagnostics.some((entry) => entry.code === 'replace.link.doubleConsume')).toBe(true)
   })
 
   it('unmapped connections drop explicitly with warnings (review-required)', () => {
@@ -780,7 +790,11 @@ describe('planReplacement rewires', () => {
     expect(out.plan!.dropLinks).toEqual([])
   })
 
-  it('a bound port the rule does not map is a hard error, not a silent drop', () => {
+  it.each(['unmapped', 'construct', 'widgetTap'] as const)('rejects a boundary %s binding instead of silently changing its interface', (kind) => {
+    // Whole constructs and widget taps cannot follow an ordinary port mapping.
+    const binding = kind === 'unmapped' ? { kind: 'port' as const, ...port('old', 'in_mask') }
+      : kind === 'construct' ? { kind: 'construct' as const, ...port('old', 'in_image') }
+        : { kind: 'widgetTap' as const, node: asNodeId('old'), tap: asPortId('amount') }
     const d = doc(
       {
         g0: graph({
@@ -790,14 +804,14 @@ describe('planReplacement rewires', () => {
         g1: graph({
           id: 'g1',
           nodes: { old: node('old', 'OldNode') },
-          boundary: boundaryOf([{ id: 'bi', binds: { kind: 'port' as const, ...port('old', 'in_mask') } }], []),
+          boundary: boundaryOf([{ id: 'bi', binds: binding }], []),
         }),
       },
       'g0',
     )
     const out = planReplacement(d, 'g1', 'old', basicRule, resolve)
     expect(out.plan).toBeUndefined()
-    expect(out.diagnostics.some((x) => x.code === 'replace.boundary.unmapped')).toBe(true)
+    expect(out.diagnostics.some((x) => x.code === (kind === 'unmapped' ? 'replace.boundary.unmapped' : 'replace.boundary.dynamic'))).toBe(true)
   })
 
 })
@@ -1363,6 +1377,14 @@ describe('output family replacement', () => {
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(original)
 
+    // An exposed output cannot become a dynamic member of the new interface.
+    const exposed = { ...original, graphs: { ...original.graphs, g0: { ...original.graphs.g0!,
+      boundary: boundaryOf([], [{ id: 'result', binds: { kind: 'port' as const, ...port('old', 'left') } }]),
+    } } }
+    const refused = planReplacement(exposed, 'g0', 'old', rule, outputResolve)
+    expect(refused.plan).toBeUndefined()
+    expect(refused.diagnostics.some((entry) => entry.code === 'replace.boundary.dynamicTarget')).toBe(true)
+
     const baseGraph = original.graphs.g0!
     const staleLink = {
       ...original,
@@ -1613,7 +1635,7 @@ describe('1-to-N replacement planning and apply', () => {
     expect(out.diagnostics.some((d) => d.code === 'replace.helper.collision')).toBe(true)
   })
 
-  it('rejects unknown helper ports and boundary retargeting to a helper', () => {
+  it('rejects unknown helper ports', () => {
     const badPort: ReplacementRule = {
       from: 'OldNode',
       cases: [{
@@ -1627,25 +1649,79 @@ describe('1-to-N replacement planning and apply', () => {
         (d) => d.code === 'replace.target.inputMissing',
       ),
     ).toBe(true)
+  })
 
-    const d = doc({
-      g0: graph({
-        id: 'g0',
-        nodes: { old: node('old', 'OldNode') },
-        boundary: boundaryOf([{ id: 'bound', binds: { kind: 'port' as const, ...port('old', 'in_image') } }], []),
-      }),
-    })
-    const boundaryRule: ReplacementRule = {
-      from: 'OldNode',
-      cases: [{
-        to: 'ListPrimary',
-        nodes: { join: { type: 'ListJoin' } },
-        inputs: { 'join:a': { kind: 'copy', input: 'in_image' } },
-      }],
-    }
-    const out = planReplacement(d, 'g0', 'old', boundaryRule, resolve)
-    expect(out.plan).toBeUndefined()
-    expect(out.diagnostics.some((d) => d.code === 'replace.boundary.helper')).toBe(true)
+  it.each(['resize_type.match', 'image'])('moves shared input %s to a resize helper without changing its other consumers', (sourcePort) => {
+    // Reduced from the MiniMax child containing ResizeImageMaskNode154.
+    const source = schemaOf('ResizeImageMaskNode', [input('input'), sourcePort === 'image' ? input('image') : {
+      kind: 'choice', id: 'resize_type', required: true, shared: [],
+      options: [{ key: 'match size', rows: [input('match')] }],
+    }, output('resized')])
+    const resize = schemaOf('Resize', [input('input'), input('width'), input('height'), output('output')])
+    const dimensions = schemaOf('Dimensions', [input('image'), output('width'), output('height')])
+    const available = [source, resize, dimensions]
+    const resolver = (type: string) => available.find((schema) => schema.type === type)
+    const rule: ReplacementRule = { from: source.type, cases: [{ to: resize.type,
+      nodes: { dimensions: { type: dimensions.type } },
+      inputs: { input: { kind: 'copy', input: 'input' },
+        'dimensions:image': { kind: 'copy', input: sourcePort } },
+      links: [{ from: 'dimensions:width', to: 'width' }, { from: 'dimensions:height', to: 'height' }],
+      outputs: { output: 'resized' },
+    }] }
+    const before = doc({ g0: graph({ id: 'g0', nextOrdinal: 400, nodes: {
+      n147: node('n147', 'Other'), n150: node('n150', 'Other'), n153: node('n153', 'Other'),
+      n154: node('n154', source.type, {}, sourcePort === 'image' ? {} : { dynamic: { resize_type: { selected: 'match size' } } }),
+    }, links: {
+      l305: link('l305', port('n153', 'IMAGE'), port('n154', 'input')),
+      l307: link('l307', port('n154', 'resized'), port('n150', 'background')),
+    }, boundary: boundaryOf([{ id: 'image', binds: { kind: 'port', ...port('n147', 'image') },
+      alsoBinds: [{ kind: 'port', ...port('n150', 'foreground') },
+        { kind: 'port', ...port('n154', sourcePort) }],
+    }], [{ id: 'images', binds: { kind: 'port', ...port('n150', 'image') } }]) }) })
+    const planned = planReplacement(before, 'g0', 'n154', rule, resolver, available)
+    expect(planned.diagnostics).toEqual([])
+    expect(planned.plan).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
+    const invocation = { command: 'node.replace', params: { plan: planned.plan! } as unknown as Record<string, Json> }
+    const applied = store.dispatch(invocation)
+    expect(applied.ok, JSON.stringify(applied.diagnostics)).toBe(true)
+    const after = store.doc.graphs.g0!
+    expect(after.nodes.n154!.type).toBe('Resize')
+    expect(after.nodes['n154:dimensions']!.type).toBe('Dimensions')
+    expect(boundaryItems(after.boundary, 'inputs')).toEqual([{ ...boundaryItems(before.graphs.g0!.boundary, 'inputs')![0],
+      alsoBinds: [{ kind: 'port', ...port('n150', 'foreground') },
+        { kind: 'port', ...port('n154:dimensions', 'image') }],
+    }])
+    expect(boundaryItems(after.boundary, 'outputs')).toEqual(boundaryItems(before.graphs.g0!.boundary, 'outputs'))
+    expect(after.links.l305).toEqual(before.graphs.g0!.links.l305)
+    expect(after.links.l307).toEqual(link('l307', port('n154', 'output'), port('n150', 'background')))
+    expect(Object.values(after.links).map(({ from, to }) => ({ from, to }))).toEqual(expect.arrayContaining([
+      { from: port('n154:dimensions', 'width'), to: port('n154', 'width') },
+      { from: port('n154:dimensions', 'height'), to: port('n154', 'height') },
+    ]))
+    expect(checkDocument(store.doc)).toEqual([])
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs.g0!.boundary).toEqual(before.graphs.g0!.boundary)
+    expect(store.doc.graphs.g0!.links).toEqual(before.graphs.g0!.links)
+    expect(store.doc.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
+    const changed = { ...before, graphs: { g0: { ...before.graphs.g0!, boundary: boundaryOf([
+      { id: 'image', binds: { kind: 'port', ...port('n154', 'input') } },
+    ], []) } } }
+    const staleStore = new DocumentStore(changed, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolver }))
+    const stale = staleStore.dispatch(invocation)
+    expect(stale.ok).toBe(false)
+    expect(stale.diagnostics.some((entry) => entry.code === 'replace.stale')).toBe(true)
+    expect(staleStore.doc).toEqual(changed)
+
+    // A boundary value cannot be promoted to a socket-only helper input.
+    const promoted = { ...before, graphs: { g0: { ...before.graphs.g0!, boundary: boundaryOf([
+      { id: 'image', promoted: true, binds: { kind: 'port', ...port('n154', sourcePort) } },
+    ], []) } } }
+    const refused = planReplacement(promoted, 'g0', 'n154', rule, resolver, available)
+    expect(refused.plan).toBeUndefined()
+    expect(refused.diagnostics.some((entry) => entry.code === 'replace.boundary.promoted')).toBe(true)
   })
 
   it('rewires helper net sinks and sources without reordering unaffected sinks', () => {

@@ -662,6 +662,26 @@ function Gallery() {
                   limitLabel="Limit"
                 />
               </Section>
+              <Section title="Pending memory breakdown" components="ProductResourceUsage">
+                <For each={['Loading...', 'not available']}>{(unknownLabel) =>
+                  <ProductResourceUsage
+                    label="Measured usage with unknown model memory"
+                    total={16}
+                    used={7}
+                    unknownLabel={unknownLabel}
+                    segments={[
+                      { label: 'Models', value: undefined, tone: 'models' },
+                      { label: 'Held, unused', value: 1, tone: 'held' },
+                      { label: 'Other memory', value: undefined, tone: 'other' },
+                    ]}
+                    samples={[]}
+                    now={120_000}
+                    format={(value) => formatByteSize(value * 1024 ** 3)}
+                    historyLabel="Last 2 minutes"
+                    limitLabel="Limit"
+                  />
+                }</For>
+              </Section>
             </Match>
             <Match when={route() === '#desktop-about'}>
               <Section

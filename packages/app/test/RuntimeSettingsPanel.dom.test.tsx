@@ -84,15 +84,34 @@ describe('RuntimeSettingsPanel', () => {
       expect(root.textContent).toContain('Could not load engine settings')
       ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
       await vi.advanceTimersByTimeAsync(199)
-      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')).toBeNull()
+      expect(root.querySelector('[role="status"]')).toBeNull()
       await vi.advanceTimersByTimeAsync(1)
-      expect(root.querySelector('.dinkster-engine-settings-failure [role="status"]')?.textContent).toBe('Loading engine settings...')
+      expect(root.querySelector('[role="status"]')?.textContent).toBe('Loading engine settings...')
       resolve(initial)
       await vi.advanceTimersByTimeAsync(299)
       expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBeNull()
       await vi.advanceTimersByTimeAsync(1)
       expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
     } finally { dispose(); vi.useRealTimers() }
+
+    const warm = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen settingsPage />, root)
+    resolve(initial)
+    await flush()
+    warm()
+    const retained = render(() => <RuntimeSettingsPanel connection={connection} alwaysOpen settingsPage />, root)
+    try {
+      const known = root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')!
+      expect(known.value).toBe('3')
+      reject(new RuntimeSettingsError(503, undefined))
+      await flush()
+      expect(root.querySelector('[aria-label="Maximum running jobs"]')).toBe(known)
+      expect(root.textContent).toContain('Could not refresh')
+      ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+      resolve(initial)
+      await flush()
+      expect(root.textContent).not.toContain('Could not refresh')
+      expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
+    } finally { retained() }
   })
 
   it('resets only the changed engine row to its reported default and restores refused resets', async () => {
