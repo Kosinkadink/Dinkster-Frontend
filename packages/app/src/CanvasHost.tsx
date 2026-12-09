@@ -7290,6 +7290,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const [id, node] of Object.entries(view.nodes)) {
               const prev = baseView?.nodes[id]
+              // A collapse changes the whole layout; a preview-only projection would paint a partial change.
+              if ((node.collapsed === true) !== (prev?.collapsed === true)) continue
               if (node.size !== undefined && (prev?.size?.width !== node.size.width || prev?.size?.height !== node.size.height)) {
                 out.push({ command: 'view.setNodeSize', params: { graphId: viewGraphId, nodeId: id, size: node.size } as unknown as Json })
               }
@@ -10744,7 +10746,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const item = () => valuePreviewById().get(id)
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
