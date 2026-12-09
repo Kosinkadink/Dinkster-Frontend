@@ -83,7 +83,7 @@ export function UploadDestination(props: {
         <Show when={!page.error()} fallback={mountProblem()}>
           <Show when={page.value() !== undefined} fallback={<span class="dinkster-description">{message('uploadDestination.checking')}</span>}>
             <ProductSelect id={`${id}-mount`} testId="upload-destination-mount" selectedId={props.value.mount ?? ''}
-              ariaLabel={message('uploadDestination.folder')} disabled={props.disabled === true || !available()}
+              ariaLabel={message('uploadDestination.folder')} disabled={props.disabled === true}
               options={[
                 { id: '', value: '', label: message('uploadDestination.default') },
                 ...writable().map((mount) => ({ id: mount.id, value: mount.id, label: mount.path ? `${mount.id} - ${mount.path}` : mount.id })),
@@ -115,7 +115,7 @@ export function UploadDestination(props: {
               <Show when={page.value() !== undefined} fallback={<span class="dinkster-description">{message('uploadDestination.checking')}</span>}>
                 <ProductSelect id={attributes.id}
                   ariaDescribedBy={attributes['aria-describedby']} ariaLabel={message('uploadDestination.mountLabel')} testId="upload-destination-mount"
-                  selectedId={selected()?.id ?? ''} disabled={props.disabled === true || !available()}
+                  selectedId={selected()?.id ?? ''} disabled={props.disabled === true}
                   options={writable().map((mount) => ({ id: mount.id, value: mount.id, label: mount.id }))}
                   onSelect={(option) => props.onChange({ ...props.value, mount: option.value, folder: '' })} />
               </Show>
