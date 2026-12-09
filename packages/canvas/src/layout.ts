@@ -1699,7 +1699,7 @@ export function layoutNode(
         ...(spec.optional ? { maybeAbsent: true as const } : {}),
         ...annotate(item),
       }
-      if (spec.ownRow === true) {
+      if (spec.ownRow === true && schema.source !== 'subgraph') {
         pending.push({ kind: 'ports', boxes: chain, output: slot,
           ...rowRemoval(item, chain),
           ...(removable(item, chain) ? { removable: true as const } : {}),

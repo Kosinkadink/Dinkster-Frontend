@@ -3459,7 +3459,7 @@ describe('node chrome paint on the live renderer', () => {
     const integer = { kind: 'concrete', types: ['INT'] }
     const list = { kind: 'list', element: integer }
     const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: list }] }).schema!
-    for (const ownRow of [true, false]) {
+    for (const ownRow of [true, false]) for (const schemaSource of ['v3', 'subgraph'] as const) {
       const parsed = parseDinksterSchema('Edit', { body: [
         { kind: 'input', id: 'mask', label: 'Mask', type: { kind: 'concrete', types: ['MASK'] } },
         { kind: 'output', id: 'dropped', label: 'Dropped', type: { kind: 'concrete', types: ['IMAGE'] }, ownRow },
@@ -3478,13 +3478,13 @@ describe('node chrome paint on the live renderer', () => {
             nets: {}, reroutes: {} } },
           view: { graphs: { g0: { nodes: { edit: { position: { x: 400, y: 100 } } } } } },
         }).document!
-        const scene = buildScene({ document, graphId: 'g0', resolve: (type) => type === 'Edit' ? parsed.schema : source,
+        const scene = buildScene({ document, graphId: 'g0', resolve: (type) => type === 'Edit' ? { ...parsed.schema!, source: schemaSource } : source,
           tokens: defaultTokens, measure, widgetMeasure })
         const text = paint(scene).filter((call) => call.method === 'fillText')
         const mask = text.find((call) => call.args[0] === 'Mask')!
         const dropped = text.find((call) => call.args[0] === 'Dropped')!
         const offsets = text.find((call) => call.args[0] === 'Offsets')!
-        if (ownRow) expect(dropped.args[2]).toBeGreaterThan(mask.args[2] as number)
+        if (ownRow && schemaSource !== 'subgraph') expect(dropped.args[2]).toBeGreaterThan(mask.args[2] as number)
         else expect(dropped.args[2]).toBe(mask.args[2])
         expect(offsets.args[2]).toBeGreaterThan(dropped.args[2] as number)
         expect(text.some((call) => call.args[0] === 'Indexes')).toBe(true)

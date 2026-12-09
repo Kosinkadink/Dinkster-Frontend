@@ -781,7 +781,7 @@ export interface OutputSpec extends PortSpecBase {
   readonly knownValue?: OutputKnownValue
   /** Display-only estimate over held inputs, never an exact known value. */
   readonly mirror?: FormulaSpec
-  /** Layout only: keep this output at its declared position on a separate row. */
+  /** Layout only: keep a native output at its declared position on a separate row. */
   readonly ownRow?: true
   /** Pre-run media facts over held inputs, never values sent for execution. */
   readonly mediaFacts?: Readonly<Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', FormulaSpec>>>
