@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanel, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -1070,6 +1070,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       <Show when={connected() && assetError()}>{(text) => <ProductNotice tone="error" testId="asset-error">{text()}</ProductNotice>}</Show>
       <div class="asset-chooser-columns" data-connected={connected()}>
         <Show when={connected()}>
+          <ProductPanel>
           <Show when={!usesLogicalModelSource()} fallback={
             <ChooserPlaces label={message('assets.place.label')} places={modelPlaces()} selectedId={modelFolder()} folder={modelSubfolder()}
               folders={modelSubfolder() === '' ? modelSubfolders().map((name) => ({ id: name, label: name })) : []}
@@ -1103,9 +1104,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               onFolder={(path) => browse()?.navigate(path)}
               onOpenFolder={(id) => { const controls = browse(); if (!controls) return; const entry = controls.folders().find((candidate) => candidate.id === id); if (entry) controls.navigate(entry.folder?.path ?? '') }} />
           </Show>
+          </ProductPanel>
         </Show>
-        <Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show>
-        <Show when={connected()}><PickedColumn /></Show>
+        <ProductPanel><Show when={usesLogicalModelSource()} fallback={<FilesColumn />}><ModelsColumn /></Show></ProductPanel>
+        <Show when={connected()}><ProductPanel><PickedColumn /></ProductPanel></Show>
       </div>
       <ProductActionFooter status={<Show when={connected() && !usesLogicalModelSource() && !recording()}>
         <div class="asset-chooser-bring">

@@ -486,7 +486,7 @@
 }
 
 /* Places, files and the picked preview keep their own panels. */
-.modal-surface[data-modal='widget-asset']:has(.asset-chooser) { height: min(820px, calc(100vh - var(--dinkster-space-16))); }
+.modal-surface[data-modal='widget-asset']:has(.asset-chooser) { height: min(820px, calc(100vh - var(--dinkster-space-16))); background: var(--dinkster-surface-canvas); }
 .modal-surface[data-modal='widget-asset']:has(.image-place-picker) { height: min(680px, calc(100vh - var(--dinkster-space-16))); }
 .asset-editor.image-place-picker { flex: 1; min-height: 0; }
 .asset-editor.image-place-picker > .asset-editor-body { flex: 1; min-height: 0; }
@@ -499,7 +499,8 @@
 .asset-chooser-columns { display: grid; flex: 1; min-height: 0; gap: var(--dinkster-space-8); padding: 0 var(--dinkster-space-12); grid-template-columns: 176px minmax(0, 1fr) 256px; }
 .asset-chooser:has(.asset-chooser-files.asset-models) .asset-chooser-columns { grid-template-columns: 176px minmax(0, 1fr) 300px; }
 .asset-chooser-columns[data-connected='false'] { grid-template-columns: minmax(0, 1fr); }
-.asset-chooser-columns > * { min-width: 0; min-height: 0; box-sizing: border-box; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-panel); }
+.asset-chooser-columns > .dinkster-panel { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; box-sizing: border-box; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-panel); }
+.asset-chooser-columns > .dinkster-panel > :is(.asset-chooser-places, .asset-chooser-files, .asset-chooser-picked) { flex: 1; min-height: 0; }
 
 .asset-chooser-places { display: flex; flex-direction: column; gap: 2px; padding: var(--dinkster-space-8); overflow-y: auto; }
 .asset-chooser-places .asset-chooser-place.product-button,
