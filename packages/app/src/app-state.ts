@@ -295,7 +295,7 @@ import {
 import { createCoreLensRegistry } from './lenses.js'
 import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
 import { validFile3dAsset } from './file3d-preview.js'
-import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowModelOccurrence } from './workflow-asset-locations.js'
+import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowNamedAssetOccurrence } from './workflow-asset-locations.js'
 import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
@@ -4685,7 +4685,7 @@ export class AppState {
     readonly backend: Backend
     readonly registry: SchemaRegistry | undefined
     document: WorkflowDocument
-    models: readonly WorkflowModelOccurrence[]
+    models: readonly WorkflowNamedAssetOccurrence[]
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
@@ -4698,7 +4698,7 @@ export class AppState {
       if (!this.disposed) for (const tab of this.tabs.get()) void this.refreshWorkflowAssets(tab)
     }, { executionOnly: true })
 
-  private refreshWorkflowModels(tab: Tab, models: readonly WorkflowModelOccurrence[]): void {
+  private refreshWorkflowModels(tab: Tab, models: readonly WorkflowNamedAssetOccurrence[]): void {
     const backend = this.backendForTab(tab)
     const registry = this.registryForTab(tab)
     const document = tab.store.doc
@@ -4728,7 +4728,7 @@ export class AppState {
         ...diagnostics.map((diagnostic) => ({ ...diagnostic, owner: tab.id })),
       ])
     }
-    const problem = (occurrence: WorkflowModelOccurrence, state: string, params: Record<string, string> = {}, plannable = false): Diagnostic =>
+    const problem = (occurrence: WorkflowNamedAssetOccurrence, state: string, params: Record<string, string> = {}, plannable = false): Diagnostic =>
       diag('error', 'validation', `model.availability.${state}`, t(`modelPresence.${state}`, { name: occurrence.name, backend: backend.label, ...params }), {
         refs: [{ graphId: occurrence.graph, nodeId: occurrence.node, valueKey: occurrence.input, direction: 'input' }],
         ...(occurrence.instancePath === undefined ? {} : { anchor: {
@@ -4779,7 +4779,7 @@ export class AppState {
     const registry = this.registryForTab(tab)
     const exactProblems = this.workflowAssetChecks.get(tab.store)?.backend === backend ? ownedProblems.filter((entry) =>
       entry.code === 'asset.availability.missing') : []
-    const matches = (entry: Diagnostic, occurrence: WorkflowModelOccurrence): boolean => occurrence.asset !== undefined &&
+    const matches = (entry: Diagnostic, occurrence: WorkflowNamedAssetOccurrence): boolean => occurrence.asset !== undefined &&
       entry.data?.['digest'] === occurrence.asset.digest && entry.data['graph'] === occurrence.graph &&
       entry.data['node'] === occurrence.node && entry.data['input'] === occurrence.input
     const exactOccurrences = exactProblems.length === 0 ? [] : check!.models.filter((occurrence) =>

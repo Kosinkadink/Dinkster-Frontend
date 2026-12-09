@@ -12,7 +12,8 @@ export interface WorkflowDependenciesInput {
 
 export interface WorkflowDependencies {
   readonly assets: readonly WorkflowAssetOccurrence[]
-  readonly models: readonly WorkflowModelOccurrence[]
+  readonly models: readonly WorkflowNamedAssetOccurrence[]
+  readonly unresolvedFiles: readonly WorkflowNamedAssetOccurrence[]
 }
 
 /** Requirement traversal is separate from the host's availability requests. */
@@ -20,11 +21,13 @@ export function workflowDependencies(input: WorkflowDependenciesInput, read?: (q
   const resolve = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
+  const named = workflowNamedAssetOccurrences(input.document, resolve, (lookup, args) =>
+    read?.({ key: lookupArgsJson([lookup, args], true),
+      method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ElaborateOptions['lookupAnswers']>>)
   return {
     assets: workflowAssetOccurrences(input.document, resolve),
-    models: workflowModelOccurrences(input.document, resolve, (lookup, args) =>
-      read?.({ key: lookupArgsJson([lookup, args], true),
-        method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ElaborateOptions['lookupAnswers']>>),
+    models: named.filter((field) => field.kind.startsWith('model/')),
+    unresolvedFiles: named.filter((field) => !field.kind.startsWith('model/') && field.asset === undefined),
   }
 }
 
@@ -66,7 +69,7 @@ function instancePaths(doc: WorkflowDocument): ReadonlyMap<string, readonly stri
   return paths
 }
 
-export interface WorkflowModelOccurrence {
+export interface WorkflowNamedAssetOccurrence {
   readonly graph: string
   readonly node: string
   readonly input: string
@@ -82,9 +85,18 @@ export function workflowModelOccurrences(
   doc: WorkflowDocument,
   resolveSchema: SchemaResolver,
   lookupAnswers: ElaborateOptions['lookupAnswers'],
-): readonly WorkflowModelOccurrence[] {
+): readonly WorkflowNamedAssetOccurrence[] {
+  return workflowNamedAssetOccurrences(doc, resolveSchema, lookupAnswers).filter((field) => field.kind.startsWith('model/'))
+}
+
+/** Active, unwired file fields, shared by model presence and run notices. */
+function workflowNamedAssetOccurrences(
+  doc: WorkflowDocument,
+  resolveSchema: SchemaResolver,
+  lookupAnswers: ElaborateOptions['lookupAnswers'],
+): readonly WorkflowNamedAssetOccurrence[] {
   const resolve = documentNodeResolver(doc, resolveSchema)
-  const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): WorkflowModelOccurrence[] => {
+  const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): WorkflowNamedAssetOccurrence[] => {
     const graph = doc.graphs[graphId]
     if (graph === undefined || ancestors.has(graphId)) return []
     const nextAncestors = new Set(ancestors).add(graphId)
@@ -111,19 +123,19 @@ export function workflowModelOccurrences(
       const connected = { ...base, isInputConnected: (port: string) => inputs.includes(port), inputPorts: () => inputs }
       return elabInputsOf(elaborateInterface(schema, node, connected, {
         promoteGhosts: false, ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
-      })).flatMap((item): WorkflowModelOccurrence[] => {
+      })).flatMap((item): WorkflowNamedAssetOccurrence[] => {
         const widget = item.spec.widget
         const input = valueKeyOf(item)
         if (item.apiName === undefined || item.spec.sent === false || connected.isInputConnected(input) ||
-            !isAssetWidgetInput(item.spec) || widget?.selection === true || !widget?.kind?.startsWith('model/')) return []
+            !isAssetWidgetInput(item.spec) || widget?.selection === true || widget?.place === true || widget === undefined) return []
         const value = item.derivedValue ?? node.values[input] ?? item.automatic?.value ?? effectiveWidgetDefault(widget)
         const asset = isAssetRef(value) ? value : undefined
         const name = asset?.name ?? value
         if (typeof name !== 'string') return []
-        const valid = name.length > 0 && name.length <= 4096 && !/[\\\x00-\x1f\x7f]/.test(name) && !/^[A-Za-z]:/.test(name) &&
+        const valid = !widget.kind?.startsWith('model/') || (name.length > 0 && name.length <= 4096 && !/[\\\x00-\x1f\x7f]/.test(name) && !/^[A-Za-z]:/.test(name) &&
           !name.split('/').some((part) => part === '' || part === '.' || part === '..') &&
-          (!name.includes('/') || widget.kind === 'model/text-encoder')
-        return [{ graph: graph.id, node: node.id, input, name, kind: widget.kind, valid, instancePath: path,
+          (!name.includes('/') || widget.kind === 'model/text-encoder'))
+        return [{ graph: graph.id, node: node.id, input, name, kind: widget.kind ?? '', valid, instancePath: path,
           ...(asset === undefined ? {} : { asset }),
         }]
       })
