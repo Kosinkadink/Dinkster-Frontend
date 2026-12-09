@@ -26,6 +26,7 @@ import { SharedWorkerTabConnection, type WorkspaceWorkerPortFactory } from '../s
 import { GLSL_EDITOR_KIND } from '../src/editors.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { preparePersistenceValue } from '../src/workflow-persistence-value.js'
+import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -744,6 +745,38 @@ describe('AppState multi-window workspace', () => {
       tab.id, workflow(), coreCommandRegistry(), { actorId: 'other' }, factory,
     )
     expect(other.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
+  })
+
+  it('reports missing nodes after workspace promotion interrupts schema processing', async () => {
+    const app = createEditableApp()
+    const backend = app.backends.get()[0]!
+    backend.registry.set(undefined)
+    await app.openDocument(workflow(), 'Missing node')
+    const local = app.activeTab()!
+    expect(app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType')).toEqual([])
+    let release!: () => void
+    let began!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const snapshot = WorkflowViewWorker.prototype.snapshot
+    let hold = true
+    vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, ...args) {
+      const result = snapshot.apply(this, args)
+      if (!hold || !('extraRules' in args[1])) return result
+      hold = false
+      began()
+      return { ...result, pending: true, completion: held }
+    })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
+    }))
+    await started
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    expect(app.activeTab()!.store).not.toBe(local.store)
+    release()
+    await expect.poll(() => app.problems.get().filter((problem) => problem.owner === local.id &&
+      problem.code === 'schema.unresolvedType').map((problem) => problem.data?.['nodeType'])).toEqual(['X'])
   })
 
   it('queues upgraded nodes after workspace promotion interrupts their preparation', async () => {

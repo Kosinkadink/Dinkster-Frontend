@@ -7070,13 +7070,15 @@ export class AppState {
           if (current !== undefined) return this.upgradeOnOpen(current, yieldControl)
         })
       const finish = async (): Promise<void> => {
-        if (!this.tabs.get().includes(tab) || tab.store !== store) return
-        this.reportUnresolvedTypes(tab)
+        const current = this.liveTabContinuing(store)
+        if (current === undefined) return
+        this.reportUnresolvedTypes(current)
         if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
-          const document = store.doc
-          const scanned = await this.scanTabProblemsInBackground(tab, document)
-          if (this.tabs.get().includes(tab) && tab.store === store && store.doc === document)
-            await this.applyProblemFixes(tab, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
+          const currentStore = current.store
+          const document = currentStore.doc
+          const scanned = await this.scanTabProblemsInBackground(current, document)
+          if (this.tabs.get().includes(current) && current.store === currentStore && currentStore.doc === document)
+            await this.applyProblemFixes(current, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
       if (upgrade === undefined) {
