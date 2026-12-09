@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { outputRowKey, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, type BadgePlacement, type SceneNode } from '@dinkster/canvas'
-import { diag } from '@dinkster/core'
+import { diag, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { problemBoxPlacement } from '@dinkster/canvas'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines } from '../src/problem-box.js'
+import { problemFields } from '../src/problem-fields.js'
 import type { NodeProblemLine } from '../src/problem-display.js'
 
 const widget = (key: string, y: number) => ({ kind: 'widget', y, height: 20, inset: 8, inputId: key, valueKey: key, label: key, type: { kind: 'concrete', name: 'INT' } })
@@ -30,6 +31,29 @@ const line = (kind: 'error' | 'warning', code: string, row?: string): NodeProble
 })
 
 describe('problemBoxLines', () => {
+  it('names file inputs with their content pin kind in the Problems panel', () => {
+    const schema: NodeSchema = {
+      type: 'MediaFiles', displayName: 'Media files', category: 'test', source: 'v3', isOutputNode: false,
+      body: ['IMAGE', 'VIDEO'].map((name) => ({
+        kind: 'input', id: name.toLowerCase(), type: { kind: 'union', names: ['ASSET', name] }, optional: false,
+        fileReader: { nodeType: 'Reader', input: 'file', output: 'content' },
+      })),
+    }
+    const document = {
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-files', root: 'g',
+      graphs: { g: { id: 'g', name: 'Files', nodes: { files: { id: 'files', type: schema.type, values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g: { nodes: {} } } },
+    } as WorkflowDocument
+    const problems = ['image', 'video'].map((row) => line('error', 'compile.input.missing', row))
+    const fields = problemFields({ document, schemas: new Map([[schema.type, schema]]),
+      groups: [{ key: 'files', graphId: 'g', nodeId: 'files', lines: problems }] })
+    expect(problemBoxLines(problems, fields.get('files')!.rows, (row) => row).map((entry) => entry.rowName)).toEqual([
+      { kind: 'input', text: 'image', type: 'IMAGE' },
+      { kind: 'input', text: 'video', type: 'VIDEO' },
+    ])
+  })
+
   it('offers replacement only for the declared secret the service rejected', () => {
     const rows = [
       { key: 'credential', name: 'Service', field: true, secret: true },
