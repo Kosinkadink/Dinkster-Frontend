@@ -228,6 +228,7 @@ import type { ExecutedImagePreview, SceneOverlayModel } from './scene-overlays.j
 import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics, lastRunListCountChoices, lastRunListCounts, retainProvenExecution, withRecordedAutomaticValues, type SelectedInputPreview } from './scene-overlays.js'
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
+import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
@@ -7077,11 +7078,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let publishWorkflowScenes: (() => void) | undefined
     const workflowSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => untrack(() => publishWorkflowScenes?.()))
+      buildWorkflowScenes, () => untrack(() => publishWorkflowScenes?.()), { receiveResult: receiveWorkflowScenes })
     const [displayedSceneTick, setDisplayedSceneTick] = createSolidSignal(0)
     const displayedSceneWorker = new WorkflowViewWorker(
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true })
+      buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true, receiveResult: receiveWorkflowScenes })
     let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
     let displayedScenePending = false
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })

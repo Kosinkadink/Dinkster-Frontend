@@ -1,4 +1,5 @@
 import { workflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
+import { WorkflowSceneSender } from './workflow-scene-transfer.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 import { registerCatalog } from '@dinkster/core'
@@ -16,6 +17,7 @@ const widgetMeasureAnswers = new Map<string, unknown>()
 let cachedWidgetMeasureKey: string | undefined
 const WIDGET_MEASURE_METHODS = new Set(['widgetMeasure', 'representations', 'unavailable'])
 const snapshots = new WorkflowWorkerReceiver()
+let scenes = new WorkflowSceneSender()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
     if (data.cancel) {
@@ -57,9 +59,10 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {
       pending.delete(data.id)
-      self.postMessage({ id: data.id, result: transferable })
+      self.postMessage({ id: data.id, result: scenes.send(transferable) })
     }
   } catch (error) {
+    scenes = new WorkflowSceneSender()
     pending.delete(data.id)
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }

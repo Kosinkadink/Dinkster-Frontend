@@ -44,9 +44,11 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private readonly executionOnly: boolean
   private readonly immediate: boolean
+  private received: Result | undefined
 
   constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
-    private readonly changed: () => void, options?: { readonly executionOnly?: boolean; readonly immediate?: boolean }) {
+    private readonly changed: () => void, private readonly options?: { readonly executionOnly?: boolean; readonly immediate?: boolean;
+      readonly receiveResult?: (previous: Result | undefined, value: unknown) => Result }) {
     this.executionOnly = options?.executionOnly === true
     this.immediate = options?.immediate === true
   }
@@ -79,6 +81,8 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         this.worker = worker
         worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[] }>) => {
           if (this.worker !== worker) return
+          const result = data.result === undefined ? undefined : this.options?.receiveResult === undefined ? data.result
+            : (this.received = this.options.receiveResult(this.received, data.result))
           const slot = this.pending.get(data.id)
           if (slot === undefined) return
           if (data.reads !== undefined) {
@@ -94,8 +98,8 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           }
           const settle = slot.settle
           slot.settle = undefined
-          if (data.result !== undefined) {
-            slot.result = data.result
+          if (result !== undefined) {
+            slot.result = result
             slot.completed = finished
             this.changed()
           } else console.error('Workflow view evaluation failed', data.error)
@@ -141,6 +145,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.worker.terminate()
     }
     this.worker = undefined
+    this.received = undefined
     this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)

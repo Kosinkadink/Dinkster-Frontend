@@ -6,6 +6,8 @@ import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
+import type { WorkflowScenes } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
@@ -2555,6 +2557,72 @@ describe('last run automatic warnings', () => {
 })
 
 describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
+  it('keeps unchanged painted nodes and applies scene updates after a superseded reply', () => {
+    const document = boundarySample(1)
+    const original: WorkflowScenes = [{ path: [], scene: buildScene({ document, graphId: document.root,
+      resolve: documentResolver(document, resolveBoundarySample), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => undefined }) }]
+    const input = { document, schemas: new Map<string, NodeSchema>() }
+    const sender = new WorkflowSceneSender()
+    const posted: { id: number }[] = []
+    class FakeWorker {
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      postMessage(message: { id: number }): void { posted.push(message) }
+      terminate(): void {}
+      reply(id: number, result: WorkflowScenes): void {
+        this.onmessage?.({ data: { id, result: structuredClone(sender.send(result)) } } as MessageEvent)
+      }
+    }
+    const previousWorker = globalThis.Worker
+    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+    const port = new FakeWorker()
+    const worker = new WorkflowViewWorker(() => port as unknown as Worker, () => original, () => {},
+      { immediate: true, receiveResult: receiveWorkflowScenes })
+    try {
+      worker.snapshot('shown', input, '1')
+      port.reply(posted.at(-1)!.id, original)
+      const before = worker.snapshot('shown', input, '1').result!
+      expect(before).toEqual(structuredClone(original))
+
+      const moved: WorkflowScenes = [{ ...original[0]!, scene: { ...original[0]!.scene,
+        nodes: original[0]!.scene.nodes.map((node, index) => index === 0 ? { ...node, x: node.x + 91 } : node) } }]
+      worker.snapshot('shown', input, '2')
+      const superseded = posted.at(-1)!.id
+      worker.snapshot('shown', input, '3')
+      port.reply(superseded, moved)
+      expect(worker.snapshot('shown', input, '3').result).toBe(before)
+      const reordered: WorkflowScenes = [{ ...moved[0]!, scene: { ...moved[0]!.scene,
+        nodes: [moved[0]!.scene.nodes[1]!, moved[0]!.scene.nodes[0]!] } }]
+      port.reply(posted.at(-1)!.id, reordered)
+      const after = worker.snapshot('shown', input, '3').result!
+      expect(after).toEqual(structuredClone(reordered))
+      expect(after[0]!.scene.nodes[0]).toBe(before[0]!.scene.nodes[1])
+      expect(after[0]!.scene.nodes[1]!.x).toBe(before[0]!.scene.nodes[0]!.x + 91)
+
+      worker.snapshot('shown', input, '4')
+      port.reply(posted.at(-1)!.id, structuredClone(reordered))
+      expect(worker.snapshot('shown', input, '4').result).toBe(after)
+      worker.snapshot('shown', input, '5')
+      port.reply(posted.at(-1)!.id, [])
+      expect(worker.snapshot('shown', input, '5').result).toEqual([])
+
+      const nested: WorkflowScenes = [original[0]!, { ...original[0]!, path: ['nested'] }]
+      worker.snapshot('shown', input, '6')
+      port.reply(posted.at(-1)!.id, nested)
+      const both = worker.snapshot('shown', input, '6').result!
+      worker.snapshot('shown', input, '7')
+      port.reply(posted.at(-1)!.id, [nested[1]!, nested[0]!])
+      const swapped = worker.snapshot('shown', input, '7').result!
+      expect(swapped).toEqual(structuredClone([nested[1]!, nested[0]!]))
+      expect(swapped[0]).toBe(both[1])
+      expect(swapped[1]).toBe(both[0])
+    } finally {
+      worker.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
+  })
+
   it('retains per-lineage documents and unchanged input references across interleaved tab updates', () => {
     const sender = new WorkflowWorkerSender()
     const receiver = new WorkflowWorkerReceiver()
