@@ -789,15 +789,8 @@ export function deriveBoundarySchema(
   const routeCache = new WeakMap<object, Partial<Record<'input' | 'output', { node: NodeData; route: BoundaryRoute }>>>()
   const inactiveBindings = new WeakSet<object>()
   const slotTypeBindings = new WeakMap<NodeData, { readonly bindings: ReadonlyMap<string, TypeExpr>; readonly choices: Readonly<Record<string, string>> }>()
-  const interfaces = new WeakMap<NodeData, ReturnType<typeof elaborateInterface>>()
-  const interfaceOf = (node: NodeData): ReturnType<typeof elaborateInterface> => {
-    let result = interfaces.get(node)
-    if (result === undefined) {
-      result = elaborateInterface(resolveNode(node)!, node, (connectivityOf ??= buildGraphConnectivity(graph))(node.id))
-      interfaces.set(node, result)
-    }
-    return result
-  }
+  const interfaceOf = (node: NodeData): ReturnType<typeof elaborateInterface> =>
+    elaborateInterface(resolveNode(node)!, node, (connectivityOf ??= buildGraphConnectivity(graph))(node.id))
 
   /** Elaborate the requested route's selections without retaining replaced scopes. */
   const typeBindingsFor = (node: NodeData, route?: BoundaryRoute): ReadonlyMap<string, TypeExpr> => {

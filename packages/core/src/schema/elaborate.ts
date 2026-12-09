@@ -1166,12 +1166,15 @@ function sameInterfaceInput(a: unknown, b: unknown): boolean {
 }
 
 let interfaceMemory: ElaborationMemory | undefined
+let taskMemory: ElaborationMemory | undefined
 
-/** Worker-owned, current-document memory. Page callers do not retain interfaces. */
+/** Workers retain current-document answers; other callers share only the current task. */
 export class ElaborationMemory {
   private readonly documents = new Map<string, Map<string, RememberedNode>>()
   private readonly reading = new Set<string>()
   private nodes = new WeakMap<object, string | undefined>()
+  private unowned = new WeakMap<object, { readonly key: string; readonly questions: Map<string, RememberedInterface> }>()
+  private nextUnowned = 0
   private readonly identities = new Map<string, string | undefined>()
   private current: Map<string, RememberedNode> | undefined
   readonly counts = { hits: 0, evaluated: 0, compared: 0, unowned: 0, reentrant: 0, inherited: 0 }
@@ -1181,6 +1184,7 @@ export class ElaborationMemory {
   activate(document: WorkflowDocument | undefined): void {
     interfaceMemory = this
     this.nodes = new WeakMap()
+    this.unowned = new WeakMap()
     this.identities.clear()
     if (document === undefined) { this.current = undefined; return }
     let current = this.documents.get(document.lineage)
@@ -1212,17 +1216,28 @@ export class ElaborationMemory {
     this.documents.clear()
     this.current = undefined
     this.nodes = new WeakMap()
+    this.unowned = new WeakMap()
     this.identities.clear()
     if (interfaceMemory === this) interfaceMemory = undefined
   }
 
   evaluate(schema: NodeSchema, node: InterfaceNode, connectivity: Connectivity, options: ElaborateOptions): ElaboratedInterface {
-    const owner = this.nodes.get(node.values) ?? (node.id === undefined ? undefined : this.identities.get(node.id))
-    if (owner === undefined || this.current === undefined || options.inputContext !== undefined) {
+    if (options.inputContext !== undefined) {
       this.counts.evaluated++
-      if (owner === undefined || this.current === undefined) this.counts.unowned++
-      else this.counts.inherited++
+      this.counts.inherited++
       return elaborateUnremembered(schema, node, connectivity, options)
+    }
+    let owner = this.nodes.get(node.values) ?? (node.id === undefined ? undefined : this.identities.get(node.id))
+    let questions = owner === undefined ? undefined : this.current?.get(owner)?.questions
+    if (questions === undefined) {
+      let transient = this.unowned.get(node.values)
+      if (transient === undefined) {
+        transient = { key: `unowned:${++this.nextUnowned}`, questions: new Map() }
+        this.unowned.set(node.values, transient)
+      }
+      this.counts.unowned++
+      owner = transient.key
+      questions = transient.questions
     }
     const plain: Record<string, unknown> = { locale: activeLocale.get().tag }
     const kind: string[] = []
@@ -1242,7 +1257,7 @@ export class ElaborationMemory {
     }
     this.reading.add(request)
     try {
-      return this.remember(this.current.get(owner)!.questions, schema, node, connectivity, options, plain, key, request)
+      return this.remember(questions, schema, node, connectivity, options, plain, key, request)
     } finally {
       this.reading.delete(request)
     }
@@ -1290,7 +1305,7 @@ export class ElaborationMemory {
       const branches = new Set<object>()
       const frame = retainInterface(fromNothing(), branches)
       const shared = [...entries.values()].find((other) => sameInterfaceInput(frame, other.frame))
-      entry = { schema, node: storedNode, options: plain, reads: [...reads], frame: shared?.frame ?? frame,
+      entry = { schema, node: structuredClone(storedNode), options: plain, reads: [...reads], frame: shared?.frame ?? frame,
         branches: shared?.branches ?? branches, deferred: new Map() }
       entries.set(key, entry)
     }
@@ -1334,8 +1349,15 @@ export function elaborateInterface(
   connectivity: Connectivity = EMPTY_CONNECTIVITY,
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
-  return interfaceMemory === undefined ? elaborateUnremembered(schema, node, connectivity, options)
-    : interfaceMemory.evaluate(schema, node, connectivity, options)
+  if (interfaceMemory !== undefined) return interfaceMemory.evaluate(schema, node, connectivity, options)
+  if (taskMemory === undefined) {
+    const memory = taskMemory = new ElaborationMemory()
+    queueMicrotask(() => {
+      memory.dispose()
+      if (taskMemory === memory) taskMemory = undefined
+    })
+  }
+  return taskMemory.evaluate(schema, node, connectivity, options)
 }
 
 function elaborateUnremembered(

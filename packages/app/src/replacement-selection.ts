@@ -153,16 +153,11 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
     const mappings = new Map<string, string | undefined>()
     const address = (node: string, direction: string, port: string) => JSON.stringify([node, direction, port])
     const mappedPins = new Map<string, { before: ElaboratedInput | ElaboratedOutput; after: ElaboratedInput | ElaboratedOutput }>()
-    const interfaces = new Map<string, ReturnType<typeof elaborateInterface>>()
     const inputAt = (ref: PortRef): ElaboratedInput | undefined => {
       const node = graph.nodes[ref.node]
       const schema = node === undefined ? undefined : resolve(node.type)
       if (node === undefined || schema === undefined) return undefined
-      let elaborated = interfaces.get(node.id)
-      if (elaborated === undefined) {
-        elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
-        interfaces.set(node.id, elaborated)
-      }
+      const elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
       return elaborated.items.find((pin): pin is ElaboratedInput => pin.kind === 'input' && pin.address.port === ref.port)
     }
     const compatible = (from: TypeExpr, to: TypeExpr) => {
