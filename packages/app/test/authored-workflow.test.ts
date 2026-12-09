@@ -363,6 +363,11 @@ describe('authored workflows on a native backend', () => {
     expect(tab.store.doc.view.graphs.g0!.nodes.n1!.position).toEqual({ x: 70, y: 125 })
     expect(app.redoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc).toEqual(document)
+    const moved = { x: 370, y: 2000 }
+    expect(tab.store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { n1: moved } } }).ok).toBe(true)
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('OldShortNode')
+    expect(tab.store.doc.view.graphs.g0!.nodes.n1!.position).toEqual(moved)
   })
 
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {

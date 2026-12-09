@@ -6660,6 +6660,11 @@ export class AppState {
       const keys = inverse.find((entry) => entry.op === stale)?.keys ?? []
       const edits = keys.some((key) => key.includes('#values.')) ? numericOwn : own
       if (keys.length === 0 || keys.every((key) => kept.has(key)) || !edits.some((op) => pathsOverlap(op.path, stale.path))) return undefined
+      // A later move keeps the person's position without keeping the replacement itself.
+      if (stale.path[0] === 'view' && stale.path[5] === 'position') {
+        inverse.splice(inverse.findIndex((entry) => entry.op === stale), 1)
+        continue
+      }
       for (const key of keys) kept.add(key)
     }
   }
@@ -8254,7 +8259,9 @@ export class AppState {
       }))
       return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
-        locale, seedControllerEnabled, moveNodesAsideForSubgraphs, moveReplacementNodes: origin === 'automatic', graphId: stack.at(-1) ?? document.root, path,
+        locale, seedControllerEnabled, moveNodesAsideForSubgraphs,
+        moveReplacementNodes: origin === 'automatic' && document.ext?.['importer.comfyWorkflow'] !== undefined,
+        graphId: stack.at(-1) ?? document.root, path,
         diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
         checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply',
