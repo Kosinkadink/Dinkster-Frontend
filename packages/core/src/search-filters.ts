@@ -167,7 +167,7 @@ function* bodyTypes(schema: NodeSchema, side: 'input' | 'output'): Generator<Typ
   for (const row of allRowsOf(schema.body)) {
     if (row.kind === side && !(row.kind === 'input' && row.hidden === true)) {
       types.push((row as InputSpec | OutputSpec).type)
-      if (row.kind === 'input' && row.acceptsList) types.push(admittedInputType(row.type, true, 'list'))
+      if (row.kind === 'input' && row.acceptsList) types.push(admittedInputType(row.type, row.acceptsList, 'list'))
     }
     if (side === 'input' && row.kind === 'typeChoice') {
       if (row.type !== undefined) types.push(row.type)
@@ -306,7 +306,7 @@ export function autoConnectTarget(
     if (item.kind === 'output' && item.wireable === false) continue
     const ok =
       item.kind === 'input'
-        ? typesCompatible(anchorType, admittedInputType(item.spec.type, item.spec.acceptsList === true, cardinalityOf(anchorType)))
+        ? typesCompatible(anchorType, admittedInputType(item.spec.type, item.spec.acceptsList, cardinalityOf(anchorType)))
         : typesCompatible(item.spec.type, anchorType)
     if (!ok) continue
     const frames = materializeFramesOf(items, item)

@@ -295,7 +295,7 @@ import {
 import { createCoreLensRegistry } from './lenses.js'
 import { APP_EDITOR_KIND, EditorBindingRegistry, EditorRegistry, GLSL_EDITOR_KIND, GRAPH_EDITOR_KIND, isReadOnlyTab, type EditorBindingContext, type EditorKindDescriptor } from './editors.js'
 import { validFile3dAsset } from './file3d-preview.js'
-import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowModelOccurrence } from './workflow-asset-locations.js'
+import { isAssetRef, savedAssetLocation, stampAssetLocations, workflowAssetOccurrences, workflowModelOccurrences, workflowDependencies, type AssetLocationHint, type WorkflowAssetOccurrence, type WorkflowDependencies, type WorkflowDependenciesInput, type WorkflowNamedAssetOccurrence } from './workflow-asset-locations.js'
 import { DockLayout } from './dock-layout.js'
 import { EditorSplitStore } from './editor-split-store.js'
 import { setPanelOpen } from './panel-location.js'
@@ -3245,6 +3245,7 @@ export class AppState {
   readonly clearedTabResults = createSignal<ReadonlyMap<string, string>>(new Map())
   readonly problems: Signal<readonly OwnedDiagnostic[]> = createSignal<readonly OwnedDiagnostic[]>([])
   readonly problemReveal = createSignal<Diagnostic | undefined>(undefined)
+  readonly runProblems = createSignal<{ readonly tabId: string; readonly document: WorkflowDocument } | undefined>(undefined)
   /** Session-only reports of the editor's own changes, per tab; never stored in documents. */
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly conversionNotices = createSignal<readonly {
@@ -4673,6 +4674,8 @@ export class AppState {
     readonly registry: SchemaRegistry | undefined
     readonly generation: number
     document: WorkflowDocument
+    readonly unresolvedFiles: readonly WorkflowNamedAssetOccurrence[]
+    readonly wiredOccurrences: ReadonlySet<string>
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
@@ -4685,20 +4688,24 @@ export class AppState {
     readonly backend: Backend
     readonly registry: SchemaRegistry | undefined
     document: WorkflowDocument
-    models: readonly WorkflowModelOccurrence[]
+    models: readonly WorkflowNamedAssetOccurrence[]
     readonly signature: string
     readonly status: ConnectionStatus
     readonly controller: AbortController
   }>()
 
   private readonly emptyDependencySchemas = new Map<string, NodeSchema>()
+  readonly workflowDependenciesChanged = createSignal(0)
   private readonly workflowDependenciesWorker = new WorkflowViewWorker<WorkflowDependenciesInput, WorkflowDependencies>(
     () => new Worker(new URL('./workflow-dependencies-worker-entry.ts', import.meta.url), { type: 'module' }),
     workflowDependencies, () => {
-      if (!this.disposed) for (const tab of this.tabs.get()) void this.refreshWorkflowAssets(tab)
+      if (!this.disposed) {
+        for (const tab of this.tabs.get()) void this.refreshWorkflowAssets(tab)
+        this.workflowDependenciesChanged.update((version) => version + 1)
+      }
     }, { executionOnly: true })
 
-  private refreshWorkflowModels(tab: Tab, models: readonly WorkflowModelOccurrence[]): void {
+  private refreshWorkflowModels(tab: Tab, models: readonly WorkflowNamedAssetOccurrence[]): void {
     const backend = this.backendForTab(tab)
     const registry = this.registryForTab(tab)
     const document = tab.store.doc
@@ -4728,7 +4735,7 @@ export class AppState {
         ...diagnostics.map((diagnostic) => ({ ...diagnostic, owner: tab.id })),
       ])
     }
-    const problem = (occurrence: WorkflowModelOccurrence, state: string, params: Record<string, string> = {}, plannable = false): Diagnostic =>
+    const problem = (occurrence: WorkflowNamedAssetOccurrence, state: string, params: Record<string, string> = {}, plannable = false): Diagnostic =>
       diag('error', 'validation', `model.availability.${state}`, t(`modelPresence.${state}`, { name: occurrence.name, backend: backend.label, ...params }), {
         refs: [{ graphId: occurrence.graph, nodeId: occurrence.node, valueKey: occurrence.input, direction: 'input' }],
         ...(occurrence.instancePath === undefined ? {} : { anchor: {
@@ -4779,7 +4786,7 @@ export class AppState {
     const registry = this.registryForTab(tab)
     const exactProblems = this.workflowAssetChecks.get(tab.store)?.backend === backend ? ownedProblems.filter((entry) =>
       entry.code === 'asset.availability.missing') : []
-    const matches = (entry: Diagnostic, occurrence: WorkflowModelOccurrence): boolean => occurrence.asset !== undefined &&
+    const matches = (entry: Diagnostic, occurrence: WorkflowNamedAssetOccurrence): boolean => occurrence.asset !== undefined &&
       entry.data?.['digest'] === occurrence.asset.digest && entry.data['graph'] === occurrence.graph &&
       entry.data['node'] === occurrence.node && entry.data['input'] === occurrence.input
     const exactOccurrences = exactProblems.length === 0 ? [] : check!.models.filter((occurrence) =>
@@ -4798,6 +4805,38 @@ export class AppState {
     })
     return { models, diagnostics: [...problems, ...exactProblems.filter((entry) =>
       exactOccurrences.some((occurrence) => matches(entry, occurrence)))] }
+  }
+
+  /** Reuse current availability and background compile results; edits never compile on the page. */
+  missingRunAssets(tab: Tab): { readonly files: number; readonly models: number; readonly diagnostics: readonly Diagnostic[] } {
+    const check = this.workflowAssetChecks.get(tab.store)
+    const backend = this.backendForTab(tab)
+    if (isReadOnlyTab(tab) || check?.backend !== backend || check.registry !== this.registryForTab(tab) || check.generation !== backend.lookupGeneration.get() ||
+      !sameExecutionDocument(check.document, tab.store.doc)) return { files: 0, models: 0, diagnostics: [] }
+    const result = this.previewComparisonCompile(tab)
+    const included = result?.ok ? new Set(Object.values(result.artifact.provenance.toSource)) : undefined
+    const wanted = (nodeId: string, path?: readonly string[]): boolean => path !== undefined &&
+      (included ?? check.wiredOccurrences).has(occurrenceKey({ instancePath: path.map(asNodeId), node: asNodeId(nodeId) }))
+    const diagnostics: Diagnostic[] = check.unresolvedFiles.filter((field) => wanted(field.node, field.instancePath)).map((field) => {
+      const name = field.name.split(/[\\/]/).filter(Boolean).at(-1) ?? field.name
+      return diag('warning', 'schema', 'widget.ASSET.unresolvedImport', `${name} could not be found. Click to choose a file.`, {
+        refs: [{ graphId: field.graph, nodeId: field.node, valueKey: field.input, direction: 'input' }],
+        anchor: { occurrence: { instancePath: (field.instancePath ?? []).map(asNodeId), node: asNodeId(field.node) } },
+        data: { requested: field.name, expectedKind: field.kind || 'unspecified' },
+      })
+    })
+    for (const problem of this.problems.get()) {
+      if (problem.owner !== tab.id || (problem.code !== 'model.availability.missing' && problem.code !== 'asset.availability.missing')) continue
+      const ref = problem.refs?.[0]
+      if (ref?.graphId !== undefined && ref.nodeId !== undefined && wanted(ref.nodeId, problem.anchor?.occurrence?.instancePath ?? (ref.graphId === tab.store.doc.root ? [] : undefined))) diagnostics.push(problem)
+    }
+    const files = new Set<string>(), models = new Set<string>()
+    for (const problem of diagnostics) {
+      const model = problem.code === 'model.availability.missing' || String(problem.data?.['kind'] ?? '').startsWith('model/')
+      const key = String(problem.data?.['digest'] ?? JSON.stringify([problem.data?.['kind'] ?? problem.data?.['expectedKind'], problem.data?.['requested'] ?? problem.data?.['name']]))
+      ;(model ? models : files).add(key)
+    }
+    return { files: files.size, models: models.size, diagnostics }
   }
 
   /** Review this workflow's missing models only while its checked document and backend remain current. */
@@ -4923,8 +4962,10 @@ export class AppState {
     }
     const occurrences = snapshot.result.assets
     const models = snapshot.result.models
+    const unresolvedFiles = snapshot.result.unresolvedFiles
+    const wiredOccurrences = snapshot.result.wiredOccurrences
     this.refreshWorkflowModels(tab, models)
-    const signature = JSON.stringify([occurrences, models])
+    const signature = JSON.stringify([occurrences, models, unresolvedFiles, [...wiredOccurrences]])
     if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
         previous.signature === signature && previous.status === status) {
       previous.document = document
@@ -4932,7 +4973,7 @@ export class AppState {
       return previous.completion
     }
     previous?.controller.abort()
-    const check = { backend, registry, generation, document, signature, status, controller: new AbortController(), completion: Promise.resolve() }
+    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve() }
     this.workflowAssetChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&

@@ -750,7 +750,7 @@ export function recordFieldInsertions(args: {
   readonly schemas: Iterable<NodeSchema>
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
-  readonly acceptsList?: boolean
+  readonly acceptsList?: boolean | string
   readonly acceptance?: TypeAcceptance
   readonly graphId: string
   readonly nodeId: string
@@ -785,7 +785,7 @@ export function recordFieldInsertions(args: {
     if (configured.diagnostics.some((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === 'record-field-removed')) return []
     const output = elabOutputsOf(configured).find((item) => item.spec.id === projection.id && item.wireable !== false)
     if (output === undefined || !hasKnownLinkDropAnchorType(output.spec.type) ||
-      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList === true, cardinalityOf(output.spec.type)))) return []
+      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList, cardinalityOf(output.spec.type)))) return []
     const invocations: CommandInvocation[] = [
       ...(args.materialize ?? []).map((step): CommandInvocation => ({ command: 'dynamic.materialize', params: {
         graphId: args.graphId, nodeId: step.nodeId,
@@ -7303,6 +7303,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const [id, node] of Object.entries(view.nodes)) {
               const prev = baseView?.nodes[id]
+              // A collapse changes the whole layout; a preview-only projection would paint a partial change.
+              if ((node.collapsed === true) !== (prev?.collapsed === true)) continue
               if (node.size !== undefined && (prev?.size?.width !== node.size.width || prev?.size?.height !== node.size.height)) {
                 out.push({ command: 'view.setNodeSize', params: { graphId: viewGraphId, nodeId: id, size: node.size } as unknown as Json })
               }
@@ -10764,7 +10766,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const item = () => valuePreviewById().get(id)
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>

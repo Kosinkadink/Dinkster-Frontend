@@ -3381,10 +3381,10 @@ export class CanvasRenderer {
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: dynBin.nodes, links: dynBin.links }, 'dynamic', dynamicIds)
         } else {
           // Preserve exact scene z-order and alpha composition where moving items share a tile with static content.
-          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes])
-          const linkSet = new Set([...staticBin.links, ...dynBin.links])
-          const mergedNodes = this.scene.nodes.filter((n) => nodeSet.has(n))
-          const mergedLinks = this.scene.links.filter((l) => linkSet.has(l))
+          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes].map((node) => node.id))
+          const linkSet = new Set([...staticBin.links, ...dynBin.links].map((link) => link.id))
+          const mergedNodes = this.scene.nodes.filter((node) => nodeSet.has(node.id))
+          const mergedLinks = this.scene.links.filter((link) => linkSet.has(link.id))
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: mergedNodes, links: mergedLinks }, 'tile-merged')
         }
@@ -3867,7 +3867,7 @@ export class CanvasRenderer {
           ctx.stroke()
         }
         if (pin.ghost) {
-          const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
+          const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
           const sockets = pin.innerX === undefined ? [x] : [x, node.x + o.dx + pin.innerX]
           ctx.strokeStyle = pinColorOf(t, pin.type)
           ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
@@ -3877,7 +3877,7 @@ export class CanvasRenderer {
           }
         } else {
           paintTypedPin(ctx, t, pin.type, x, y, scale,
-            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
+            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, Boolean(pin.acceptsList))
           if (pin.innerX !== undefined) {
             const innerX = node.x + o.dx + pin.innerX
             paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
@@ -5888,7 +5888,7 @@ export class CanvasRenderer {
           ? pins[0]!.type
           : { kind: 'wildcard' } as const
         // Keeps the one-value-or-list shape the open node draws when every pin it stands for has it.
-        const acceptsList = pins.every((pin) => pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined)
+        const acceptsList = pins.every((pin) => pin.direction === 'in' && Boolean(pin.acceptsList) && pin.dynamicSlot === undefined)
         const point = edgePinPoint(t, direction, direction === 'in' ? node.x : node.x + l.width, node.y + l.headerHeight / 2)
         paintTypedPin(
           ctx,
@@ -5926,7 +5926,7 @@ export class CanvasRenderer {
       const radius = hovered || associated ? pinRadius + PIN_HOVER_GROWTH : pinRadius
       // A field's output pin shares its input's annotations but sends one value.
       // A type choice draws the displayed variant, not the set of choices.
-      const acceptsList = pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined
+      const acceptsList = pin.direction === 'in' && Boolean(pin.acceptsList) && pin.dynamicSlot === undefined
       const shape = pinShapeOf(pin.type, pin.direction, acceptsList)
       const ringRadius = statusRingRadius(shape, pinRadius, radius)
       if (pin.widgetTap === true &&
@@ -6813,14 +6813,14 @@ export class CanvasRenderer {
       const { x: px, y: py } = edgePinPoint(t, pin.direction, pin.direction === 'in' ? x : x + l.width, y + pin.y)
       if (this.overlay.dropTargets?.has(boundaryTargetKey(bnode.side, pin.portId))) {
         ctx.beginPath()
-        ctx.arc(px, py, statusRingRadius(pinShapeOf(pin.type, pin.direction, pin.acceptsList === true), pinRadius, pinRadius), 0, Math.PI * 2)
+        ctx.arc(px, py, statusRingRadius(pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList)), pinRadius, pinRadius), 0, Math.PI * 2)
         ctx.strokeStyle = t.colors.dropTarget
         ctx.lineWidth = screenAwareStroke(STATUS_RING_STROKE_WIDTH, scale, STATUS_RING_STROKE_WIDTH)
         ctx.stroke()
       }
       const pinColor = pinColorOf(t, pin.type)
       if (pin.ghost) {
-        const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
+        const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
         pinOutlinePath(ctx, shape, px, py, pinShapeRadius(shape, pinRadius))
         ctx.globalAlpha = GHOST_ALPHA
         ctx.strokeStyle = pinColor
@@ -6828,7 +6828,7 @@ export class CanvasRenderer {
         ctx.stroke()
         ctx.globalAlpha = 1
       } else {
-        paintTypedPin(ctx, t, pin.type, px, py, scale, pin.maybeAbsent === true, pin.direction, pinRadius, pin.acceptsList === true)
+        paintTypedPin(ctx, t, pin.type, px, py, scale, pin.maybeAbsent === true, pin.direction, pinRadius, Boolean(pin.acceptsList))
       }
     }
   }

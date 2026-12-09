@@ -239,6 +239,39 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
   return { backend: added, tab }
 }
 
+it('counts missing files on wired loads and keeps all affected rows without counting disconnected loads', async () => {
+  const { backend } = await nativeSetup()
+  const schema: NodeSchema = {
+    type: 'FileLoader', displayName: 'Load file', category: 'test', source: 'v3', isOutputNode: false,
+    body: [
+      { kind: 'input', id: 'file', optional: true, type: { kind: 'concrete', name: 'ASSET' },
+        widget: { widgetType: 'ASSET', kind: 'media/video', options: { accept: ['video/*'] } } },
+      { kind: 'output', id: 'sum', type: { kind: 'concrete', name: 'INT' } },
+    ],
+  }
+  const registry = backend.registry.get()!
+  backend.registry.set({ ...registry, schemas: new Map([...registry.schemas, [schema.type, schema]]),
+    resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+  expect(await app.openDocument({ ...CHAIN_DOC, lineage: 'missing-run-files', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
+    nodes: {
+      n0: { id: 'n0', type: schema.type, values: { file: 'shared.mp4' } },
+      second: { id: 'second', type: schema.type, values: { file: 'shared.mp4' } },
+      unused: { id: 'unused', type: schema.type, values: { file: 'disconnected.mp4' } },
+      n1: { id: 'n1', type: 'std.math.add_ints', values: {} },
+    }, links: { ...CHAIN_DOC.graphs.g0.links,
+      l3: { id: 'l3', from: { node: 'second', port: 'sum' }, to: { node: 'n1', port: 'b' } },
+    }, nextOrdinal: 4,
+  } } }, 'Missing run files')).toEqual([])
+  const tab = app.activeTab()!
+  app.setTabTarget(tab.id, backend.id)
+  await vi.waitFor(() => expect(app.missingRunAssets(tab).files).toBe(1))
+  expect(app.missingRunAssets(tab).diagnostics.map((entry) => entry.refs?.[0]?.nodeId).sort()).toEqual(['n0', 'second'])
+  expect(app.missingRunAssets(tab).models).toBe(0)
+  await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'file', value: null } })
+  await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'second', inputId: 'file', value: null } })
+  await vi.waitFor(() => expect(app.missingRunAssets(tab)).toEqual({ files: 0, models: 0, diagnostics: [] }))
+})
+
 /** A promise whose settlement the test controls. */
 function deferred<T>(): { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void } {
   let resolve!: (v: T) => void

@@ -8,6 +8,7 @@
 
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
+import { LOADING_DELAY_MS } from '@dinkster/ui'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
 import Check from 'lucide-solid/icons/check'
@@ -64,6 +65,7 @@ const PREVIEW_CACHE_SIZE = 400
 interface PreviewLoad {
   readonly promise: Promise<AssetPreview>
   readonly controller: AbortController
+  value?: AssetPreview
   waiters: number
   settled: boolean
 }
@@ -80,12 +82,12 @@ function forget(key: string, load: PreviewLoad): void {
  * every viewer left before it finished is aborted, so scrolling past files
  * does not keep their requests going.
  */
-function acquirePreview(key: string, load: (signal: AbortSignal) => Promise<AssetPreview>): { readonly promise: Promise<AssetPreview>; readonly release: () => void } {
+function acquirePreview(key: string, load: (signal: AbortSignal) => Promise<AssetPreview>): { readonly promise: Promise<AssetPreview>; readonly value: AssetPreview | undefined; readonly release: () => void } {
   let current = previews.get(key)
   if (current === undefined) {
     const controller = new AbortController()
     const entry: PreviewLoad = { promise: load(controller.signal), controller, waiters: 0, settled: false }
-    entry.promise.then(() => { entry.settled = true }, () => { entry.settled = true; if (previews.get(key) === entry) previews.delete(key) })
+    entry.promise.then((value) => { entry.value = value; entry.settled = true }, () => { entry.settled = true; if (previews.get(key) === entry) previews.delete(key) })
     previews.set(key, entry)
     while (previews.size > PREVIEW_CACHE_SIZE) {
       const [oldest, value] = previews.entries().next().value!
@@ -101,6 +103,7 @@ function acquirePreview(key: string, load: (signal: AbortSignal) => Promise<Asse
   let released = false
   return {
     promise: held.promise,
+    value: held.value,
     release: () => {
       if (released) return
       released = true
@@ -199,6 +202,7 @@ export function createAssetPreview(entry: () => CollectionEntry, assetUrl: (dige
     const item = assetItemOf(current)
     const key = `${assetUrl(item?.digest ?? '')}|${item?.digest ?? current.id}|${family}`
     const held = acquirePreview(key, (signal) => loadPreview(current, family, assetUrl, signal))
+    setPreview(held.value)
     let live = true
     held.promise.then((value) => { if (live) setPreview(value) }, () => { if (live) setPreview({}) })
     onCleanup(() => { live = false; held.release() })
@@ -256,12 +260,20 @@ export function Waveform(props: { readonly peaks: readonly number[] | undefined;
 export function AssetPicture(props: { readonly entry: CollectionEntry; readonly preview: AssetPreview | undefined; readonly place: 'card' | 'row' }) {
   const family = () => assetFamilyOf(props.entry)
   const [failed, setFailed] = createSignal<string>()
-  return <span class="asset-picture" data-family={family()} data-place={props.place} aria-hidden="true">
-    <Switch fallback={<Icon icon={ASSET_FAMILY_ICONS[family()]} />}>
+  const [placeholder, setPlaceholder] = createSignal(false)
+  createEffect(() => {
+    const pending = props.preview === undefined && !['model', 'latent', 'file'].includes(family())
+    setPlaceholder(!pending)
+    if (!pending) return
+    const timer = setTimeout(() => setPlaceholder(true), LOADING_DELAY_MS)
+    onCleanup(() => clearTimeout(timer))
+  })
+  return <span class="asset-picture" data-family={family()} data-place={props.place} data-pending={!placeholder() ? '' : undefined} aria-hidden="true">
+    <Switch fallback={<Show when={placeholder()}><Icon icon={ASSET_FAMILY_ICONS[family()]} /></Show>}>
       <Match when={props.preview?.picture !== undefined && failed() !== props.preview?.picture ? props.preview?.picture : undefined}>
         {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setFailed(url())} />}
       </Match>
-      <Match when={family() === 'audio'}>
+      <Match when={family() === 'audio' && placeholder()}>
         <Waveform peaks={props.preview?.peaks} bars={props.place === 'card' ? 32 : 14} />
       </Match>
       <Match when={family() === 'text' ? props.preview?.lines : undefined}>

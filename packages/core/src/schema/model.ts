@@ -642,8 +642,8 @@ export interface InputSpec extends PortSpecBase {
   readonly acceptsStream?: true
   /** The execution consumes recorded media edits without materializing them first. */
   readonly acceptsEdits?: true
-  /** Consume a whole list of the declared type without element mapping or wrapping. */
-  readonly acceptsList?: true
+  /** Consume a whole list of the declared type, or the named atom, without mapping or wrapping. */
+  readonly acceptsList?: true | string
   /** The engine derives one value from this seed for each enclosing round. */
   readonly seed?: true
   /** Widget backing; when present the input has a value unless connected. */
