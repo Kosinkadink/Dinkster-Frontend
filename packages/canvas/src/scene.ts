@@ -1122,7 +1122,9 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
       const owner = row.familyOwner
       const option = choices.get(address(owner?.graphId ?? node.source?.graphId ?? scene.graphId,
         owner?.nodeId ?? node.source?.nodeId ?? node.id))?.get(owner?.valueKey ?? row.selector.construct)
-      return option === undefined ? row : { ...row, derivedValue: row.viewId === 'core.toggle' ? option === 'on' : option }
+      if (option === undefined) return row
+      const derivedValue = row.viewId === 'core.toggle' ? option === 'on' : option
+      return derivedValue === row.derivedValue ? row : { ...row, derivedValue }
     })
     let layout = rows.some((row, index) => row !== node.layout.rows[index]) ? { ...node.layout, rows } : node.layout
     const linesMap = textLines.get(nodeKey)
@@ -1360,6 +1362,12 @@ export function withPendingSceneEdits(scene: Scene, edits: readonly CommandInvoc
       } }),
     }]
   })
+  if (nodes.every((node, index) => node === scene.nodes[index]) &&
+      links.every((link, index) => link === scene.links[index]) &&
+      reroutes.every((reroute, index) => reroute === scene.reroutes[index]) &&
+      groups.length === scene.groups.length && groups.every((group, index) => group === scene.groups[index]) &&
+      netStubs.every((stub, index) => stub === scene.netStubs[index]) &&
+      boundaryNodes.every((panel, index) => panel === scene.boundaryNodes[index])) return scene
   return { ...scene, nodes, links, reroutes, groups, netStubs, boundaryNodes }
 }
 

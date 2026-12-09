@@ -38,7 +38,6 @@ import {
   boundaryFieldNode,
   nodesInGroup,
   partialExecutionButtons,
-  scenesEqual,
   splitPreviewRect,
   pictureCaptionControls,
   toolboxButton,
@@ -7084,6 +7083,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
       buildWorkflowScenes, () => setDisplayedSceneTick((tick) => tick + 1), { immediate: true, receiveResult: receiveWorkflowScenes })
     let displayedRequest: { readonly sources: readonly unknown[]; readonly input: WorkflowScenesInput; readonly signature: string } | undefined
+    let recordedScene: { readonly source: Scene; readonly records: ExecutionState['automaticValues'];
+      readonly artifact: ExecutionState['artifact']; readonly pathKey: string; readonly result: Scene } | undefined
     let displayedScenePending = false
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
@@ -7274,8 +7275,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (snapshot.pending) return undefined
         const fresh = snapshot.result?.[0]?.scene
         if (fresh === undefined) return undefined
-        return recordedAutomatic === undefined ? fresh
-          : withRecordedAutomaticValues(fresh, untrack(() => props.app.executionForTab(tab)), path)
+        if (recordedAutomatic === undefined) {
+          recordedScene = undefined
+          return fresh
+        }
+        const execution = untrack(() => props.app.executionForTab(tab))
+        if (recordedScene?.source !== fresh || recordedScene.records !== recordedAutomatic ||
+            recordedScene.artifact !== execution?.artifact || recordedScene.pathKey !== pathKey) {
+          recordedScene = { source: fresh, records: recordedAutomatic, artifact: execution?.artifact, pathKey,
+            result: withRecordedAutomaticValues(fresh, execution, path) }
+        }
+        return recordedScene.result
       })()
       if (built === undefined) {
         if (previousBuild?.key === key && previousBuild.pathKey === pathKey) {
@@ -7385,14 +7395,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const nextMembership = path.length === 0 &&
               doc.view.graphs[graphId]?.groupMembership !== baseDoc.view.graphs[graphId]?.groupMembership
             ? doc.view.graphs[graphId]?.groupMembership : scene.groupMembership
+          const changedValues = nodes.some((node, index) => node !== positioned.nodes[index]) ||
+            boundaryNodes.some((panel, index) => panel !== positioned.boundaryNodes[index])
           const { groupMembership: _oldMembership, ...restPositioned } = positioned
-          const interimScene = {
+          const interimScene = !changedValues && nextMembership === positioned.groupMembership ? positioned : {
             ...restPositioned,
             nodes,
             boundaryNodes,
             ...(nextMembership === undefined ? {} : { groupMembership: nextMembership }),
           }
-          if (!scenesEqual(interimScene, scene)) {
+          if (interimScene !== scene) {
             scene = interimScene
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
@@ -7498,19 +7510,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         fieldStatus,
         editorControls,
       }
-      // A rebuild can produce a scene identical to the installed one: a
-      // workspace-session swap re-reads an equal document, and an edit in
-      // another graph leaves this one's content untouched. Installing it
-      // anyway would fire scene-replacement listeners - cancelling an
-      // in-flight link drag and hiding tooltips for no observable change -
-      // so the identical scene stays installed. Everything downstream that
-      // rebinds to the live Tab wrapper still runs.
+      // The worker decoder preserves unchanged scene objects. Keep them
+      // installed without walking their fields or firing replacement listeners.
       if (tab.replacesFrozenTabId !== undefined) transferredFrozenViews.add(tab.id)
       const keptSelection = continuesFrozenView ? [
         controller.getSelection(), controller.getLinkSelection(), controller.getRerouteSelection(),
         controller.getGroupSelection(), controller.getNetViewSelection(),
       ] as const : undefined
-      const replaced = key !== sceneKey || (repositioned !== undefined ? scene !== built : !scenesEqual(scene, built))
+      const replaced = key !== sceneKey || scene !== built
       if (replaced) {
         scene = built
         renderer.setScene(scene, previousBuild?.key === key && previousBuild.pathKey === pathKey && previousBuild.registry === shown)
