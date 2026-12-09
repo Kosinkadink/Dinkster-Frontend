@@ -821,7 +821,7 @@ describe('AppState multi-window workspace', () => {
     expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
   })
 
-  it('resumes unfinished edits in order after refresh and workspace promotion without replaying an undone input', async () => {
+  it.each(['catalog-first', 'workspace-first', 'unavailable', 'local'] as const)('resumes unfinished edits after %s startup without replaying an undone input', async (order) => {
     vi.stubGlobal('window', new EventTarget())
     vi.stubGlobal('sessionStorage', memoryStorage())
     const first = createEditableApp()
@@ -843,10 +843,18 @@ describe('AppState multi-window workspace', () => {
     prepare.mockRestore()
     const restored = new AppState()
     editableApps.push(restored)
+    if (order !== 'local') restored.deferPendingEditsUntilWorkspace()
     const factories = authorityFactories()
-    const promotion = restored.enableWorkspaceAuthority(factories.document, factories.workspace)
-    prepareWorkflowApp(restored)
-    await promotion
+    if (order !== 'workspace-first') prepareWorkflowApp(restored)
+    if (order === 'unavailable') {
+      await expect(restored.enableWorkspaceAuthority(factories.document, () => {
+        throw new Error('Workspace unavailable')
+      })).rejects.toThrow('Workspace unavailable')
+    } else if (order !== 'local') {
+      const promotion = restored.enableWorkspaceAuthority(factories.document, factories.workspace)
+      if (order === 'workspace-first') prepareWorkflowApp(restored)
+      await promotion
+    }
     await vi.waitFor(() => {
       const recovered = restored.tabs.get().find((candidate) => candidate.id === tab.id)!
       expect(recovered.store.doc.graphs.g0!.nodes.n1!.title).toBe('Last submitted title')

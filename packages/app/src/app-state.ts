@@ -3455,6 +3455,7 @@ export class AppState {
   }>()
   private workspaceAuthorityEnabled = false
   private workspaceAuthorityDesired = false
+  private pendingEditRecoveryDeferred = false
   private workspacePortFactory: SharedWorkerPortFactory | undefined
   private workspaceTabsPortFactory: WorkspaceWorkerPortFactory | undefined
   private workspaceTabConnection: SharedWorkerTabConnection | undefined
@@ -4159,6 +4160,11 @@ export class AppState {
     for (const backend of [...this.backends.get(), ...this.retiredBackends.values()]) backend.connection.disconnect()
   }
 
+  /** Catalog readiness must not replay input before shared startup is requested. */
+  deferPendingEditsUntilWorkspace(): void {
+    this.pendingEditRecoveryDeferred = true
+  }
+
   /**
    * Move every local workflow onto the same-origin SharedWorker authority.
    * Keep local edits if the workspace changes before the opening reply.
@@ -4219,6 +4225,7 @@ export class AppState {
       })
     } catch (error) {
       this.workspaceAuthorityEnabled = false
+      this.pendingEditRecoveryDeferred = false
       this.resumePendingEdits()
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag(
         'error', 'command', 'workspace.tabs.failed',
@@ -4227,6 +4234,8 @@ export class AppState {
       throw error
     }
     await this.promoteWorkspaceTabs()
+    this.pendingEditRecoveryDeferred = false
+    this.resumePendingEdits()
   }
 
   private workspaceTabRecords(tabs: readonly Tab[] = this.tabs.get()): readonly WorkspaceTabRecord[] {
@@ -7932,7 +7941,7 @@ export class AppState {
   }
 
   private resumePendingEdits(): void {
-    if (this.disposed) return
+    if (this.disposed || this.pendingEditRecoveryDeferred) return
     for (const entry of this.pendingEditRecovery) {
       const tab = this.tabs.get().find((tab) => tab.id === entry.tabId)
       if (tab !== undefined && this.registryForTab(tab) === undefined) continue
