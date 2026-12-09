@@ -60,6 +60,8 @@ export interface ProblemFixActions {
 
 export interface ProblemsPanelProps {
   readonly app: AppState
+  readonly initialSelectionOnly?: boolean | undefined
+  readonly onSelectionOnlyChange?: (selectionOnly: boolean) => void
   readonly diagnostics: () => readonly Diagnostic[]
   readonly compatSkips: () => readonly CompatSkip[]
   readonly packInferenceUnavailable?: () => readonly PackInferenceUnavailable[]
@@ -92,7 +94,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return request !== undefined && tab?.id === request.tabId && sameExecutionDocument(request.document, tab.store.doc)
       ? props.app.missingRunAssets(tab).diagnostics : undefined
   })
-  const [selectionOnly, setSelectionOnly] = createSignal(false)
+  const [selectionOnly, setSelectionOnly] = createSignal(props.initialSelectionOnly ?? false)
+  createEffect(() => props.onSelectionOnlyChange?.(selectionOnly()))
   const [modelsExpanded, setModelsExpanded] = createSignal(false)
   const modelListId = createUniqueId()
   const modelKindLabel = useModelKindLabel()

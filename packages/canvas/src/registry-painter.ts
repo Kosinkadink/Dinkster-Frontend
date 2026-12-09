@@ -613,7 +613,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             const items = stringList(style['items'])
             // Unfolded, the editor shows the picture itself, so the row drops its small copy.
             const thumbnail = alignRight && !row.unfolded ? summary?.thumbnail : undefined
+            const warning = summary === undefined && style['warning'] === true && role === 'widgetValue' && alignRight
             const markReserve = (modeIcon !== undefined && role === 'widgetValue' && alignRight ? modeIconReserve : 0)
+              + (warning ? paint.opener.iconSize + paint.modeIconGap : 0)
               + (sketch !== undefined && role === 'widgetValue' ? sketch.size + paint.curve.gap : 0)
               + (swatch !== undefined ? paint.valueSwatch.size + paint.valueSwatch.gap : 0)
               + (thumbnail !== undefined ? paint.valueThumbnail.size + paint.valueThumbnail.gap : 0)
@@ -653,7 +655,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               const wholeRecord = row.recordSelection !== undefined && row.recordSelection.depth > 0 &&
                 run === translate('canvas.record.wholeRecord')
               ctx.fillStyle = placeholder || wholeRecord ? tokens.colors.label : draggedValue ? tokens.colors.widgetAffordanceActive
-                : marked ? tokens.colors.label : tokens.colors.value
+                : warning ? tokens.colors.warningMark : marked ? tokens.colors.label : tokens.colors.value
               if (placeholder) ctx.font = `italic ${ctx.font}`
               ctx.beginPath()
               ctx.rect(alignRight ? zoneRight - zoneWidth : px + reserveLeft, clipTop, zoneWidth, clipBottom - clipTop)
@@ -682,6 +684,11 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                 // Marks about a value come before it, so values line up at the right.
                 paintSeedModeIcon(ctx, modeIcon, textX - measureWidth(ctx, text) - paint.modeIconGap - modeIconSize,
                   textY - modeIconSize / 2, modeIconSize, tokens.colors.valueMark)
+              }
+              if (warning) {
+                const size = paint.opener.iconSize
+                paintToolboxIcon(ctx, 'triangle-alert', textX - drawnWidth - paint.modeIconGap - size,
+                  textY - size / 2, size, tokens.colors.warningMark)
               }
               if (thumbnail !== undefined) {
                 const { size, radius, gap } = paint.valueThumbnail
