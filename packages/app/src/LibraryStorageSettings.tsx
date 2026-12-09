@@ -1,9 +1,10 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { DinksterConnection, LibraryStorage, ModelSettingsState } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductPageLoad, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductByteSizeInput, ProductConfirmation, ProductDialog, ProductFieldError, ProductInlineProblem, ProductPageAnswer, ProductPageLoad, ProductReservedControl, ProductSettingsSection, ProductSettingRow, ProductSwitch, ProductButton, useProductStrings } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { failureMessage, failureReason, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineRead } from './engine-reads.js'
 import CircleX from 'lucide-solid/icons/circle-x'
 import Eraser from 'lucide-solid/icons/eraser'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
@@ -13,6 +14,7 @@ export function LibraryStorageSettings(props: {
   readonly onCopyId?: (id: string) => void
 }) {
   const message = useAppMessage()
+  const strings = useProductStrings()
   const [modelSettings, setModelSettings] = createSignal<ModelSettingsState>()
   const [readingBusy, setReadingBusy] = createSignal(false)
   const [readingError, setReadingError] = createSignal('')
@@ -25,26 +27,35 @@ export function LibraryStorageSettings(props: {
   let storedLimit: number | null = null
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const load = createMemo(() => {
-    const generation = principal()()
+    principal()()
     const connection = props.connection
-    const page = createPageLoad<{ modelSettings: ModelSettingsState; status: LibraryStorage }>()
+    const readingPage = createPageLoad<ModelSettingsState>()
+    const storagePage = createPageLoad<LibraryStorage>()
     let readingRevision = readingRequest
     let storageRevision = storageRequest
-    const read = retainedPageRead(connection, JSON.stringify(['library-storage', generation]), async () => {
+    const reading = engineRead(connection, 'fetchModelSettings')
+    const storage = engineRead(connection, 'fetchLibraryStorage')
+    const readReading = retainedPageRead(connection, reading.retained.key, async () => {
       const request = readingRequest
-      const storage = storageRequest
       try {
-        const [modelSettings, status] = await Promise.all([
-          connection.fetchModelSettings(), connection.fetchLibraryStorage(),
-        ])
+        const settings = await reading()
         readingRevision = request
-        storageRevision = storage
-        return { modelSettings, status }
+        return settings
+      } catch (cause) {
+        throw pageLoadFailure(cause, message('request.settingsLoadFailed'))
+      }
+    }, () => readingRevision === readingRequest && !readingBusy())
+    const readStorage = retainedPageRead(connection, storage.retained.key, async () => {
+      const request = storageRequest
+      try {
+        const status = await storage()
+        storageRevision = request
+        return status
       } catch (cause) {
         throw pageLoadFailure(cause, message('storageSettings.loadFailed'), message('request.access.storage'))
       }
-    }, () => readingRevision === readingRequest && storageRevision === storageRequest && !readingBusy() && !busy() && !clearing())
-    return { page, read, connection, readingRevision: () => readingRevision, storageRevision: () => storageRevision }
+    }, () => storageRevision === storageRequest && !busy() && !clearing())
+    return { readingPage, storagePage, readReading, readStorage, connection, readingRevision: () => readingRevision, storageRevision: () => storageRevision }
   })
   createEffect(() => {
     const answer = load()
@@ -62,25 +73,29 @@ export function LibraryStorageSettings(props: {
     setClearing(false)
     setClearError('')
     onCleanup(() => { readingGeneration++ })
-    void answer.page.load(answer.read)
+    void answer.readingPage.load(answer.readReading)
+    void answer.storagePage.load(answer.readStorage)
   })
   createEffect(() => {
     const owner = load()
-    const answer = owner.page.value()
-    if (!answer) return
-    if (owner.readingRevision() === readingRequest && !untrack(readingBusy)) {
-      storedReading = answer.modelSettings
-      setModelSettings(answer.modelSettings)
+    const answer = owner.readingPage.value()
+    if (answer && owner.readingRevision() === readingRequest && !untrack(readingBusy)) {
+      storedReading = answer
+      setModelSettings(answer)
     }
-    if (owner.storageRevision() === storageRequest && !untrack(busy) && !untrack(clearing)) {
-      storedLimit = answer.status.limitBytes
-      setStatus(answer.status)
-      setLimit(answer.status.limitBytes)
+  })
+  createEffect(() => {
+    const owner = load()
+    const answer = owner.storagePage.value()
+    if (answer && owner.storageRevision() === storageRequest && !untrack(busy) && !untrack(clearing)) {
+      storedLimit = answer.limitBytes
+      setStatus(answer)
+      setLimit(answer.limitBytes)
     }
   })
   const saveReading = async (enabled: boolean): Promise<void> => {
     const state = modelSettings()
-    if (!state?.changesAllowed) return
+    if (!state?.changesAllowed || load().readingPage.pending() || load().readingPage.error()) return
     const generation = readingGeneration
     const request = ++readingRequest
     const active = () => generation === readingGeneration
@@ -135,8 +150,8 @@ export function LibraryStorageSettings(props: {
   let current = true
   onCleanup(() => { current = false })
   const refresh = async (): Promise<void> => {
-    if (busy() || load().page.pending()) return
-    await load().page.load(load().read)
+    if (busy() || load().storagePage.pending()) return
+    await load().storagePage.load(load().readStorage)
   }
   const save = async (next: number | null, id: string): Promise<void> => {
     const previous = status()
@@ -171,7 +186,7 @@ export function LibraryStorageSettings(props: {
     await storageWrites
   }
   const clear = async (): Promise<void> => {
-    if (busy() || load().page.pending() || !canClear()) return
+    if (busy() || load().storagePage.pending() || !canClear()) return
     const generation = readingGeneration
     const active = () => current && generation === readingGeneration
     setBusy(true)
@@ -201,30 +216,45 @@ export function LibraryStorageSettings(props: {
   }
   const byteFields = ['temporaryBytes', 'adoptedBytes', 'reclaimableBytes'] as const
   return <section class="dinkster-stack" data-testid="library-storage-settings">
-    <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('storageSettings.loading')}>
-    <div class="dinkster-stack">
     <ProductSettingsSection title={message('storageSettings.folderReading')}>
-      <ProductSettingRow id="library-storage-reading" label={message('storageSettings.readFoldersWhileRunning')}
+      <ProductSettingRow id="library-storage-reading" controlKind="switch" label={message('storageSettings.readFoldersWhileRunning')}
         description={message('storageSettings.readingDescription')} error={readingError() || undefined}
         modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: message('storageSettings.readFoldersWhileRunning') })}
         copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.('library-storage-reading')}
         menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
+        <ProductReservedControl visible={false} fallback={<ProductPageAnswer page={load().readingPage} arrival="none" fallback={
+          <Show when={!load().readingPage.error()}><span class="dinkster-setting-locked" role="status">{strings.loading}</span></Show>
+        }>
+        {() => <>
         <Show when={modelSettings()?.changesAllowed} fallback={<output id="library-storage-reading" class="dinkster-setting-locked">{message(modelSettings()?.settings.readFoldersWhileRunning ? 'runtimeSettings.page.on' : 'runtimeSettings.page.off')}</output>}>
         <ProductSwitch id="library-storage-reading" label={message('storageSettings.readFoldersWhileRunning')}
           aria-describedby={`library-storage-reading-description${readingError() ? ' library-storage-reading-error' : ''}`}
+          disabled={load().readingPage.pending() || !!load().readingPage.error()}
           checked={modelSettings()?.settings.readFoldersWhileRunning === true}
           onChange={(enabled) => { void saveReading(enabled) }} />
         </Show>
+        </>}
+        </ProductPageAnswer>}><span class="dinkster-setting-locked">{strings.loading}</span></ProductReservedControl>
       </ProductSettingRow>
-      <Show when={modelSettings()?.changesAllowed === false}><p class="dinkster-settings-note">{message('runtimeSettings.page.locked')}</p></Show>
+      <p class="dinkster-settings-note"><ProductReservedControl visible={modelSettings()?.changesAllowed === false && !load().readingPage.error()} fallback={
+        <Show when={load().readingPage.error()}>
+          {(error) => <ProductInlineProblem message={message('storageSettings.readingLoadFailed')} retryPresentation="text"
+            onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void load().readingPage.load(load().readReading) } : undefined}
+            retryDisabled={load().readingPage.pending()} />}
+        </Show>
+      }>
+        {message('runtimeSettings.page.locked')}
+      </ProductReservedControl></p>
     </ProductSettingsSection>
+    <ProductPageLoad page={load().storagePage} read={load().readStorage} loadingLabel={message('storageSettings.loading')}>
+    <div class="dinkster-stack">
     <Show when={status()}>
       {(loaded) => <>
         <ProductSettingsSection title={message('storageSettings.title')}>
           <dl class="dinkster-settings-facts"><For each={byteFields}>{(field) => <div>
             <dt>{message(`storageSettings.${field}`)}</dt>
             <dd><Show when={field !== 'reclaimableBytes' || loaded()[field] !== null}><output id={`library-storage-${field}`}>{bytes(loaded()[field])}</output></Show>
-              <Show when={field === 'reclaimableBytes' && canClear() && !busy() && !load().page.pending()}><ProductButton density="panel" icon={Eraser} onClick={() => setConfirmClear(true)}>{message('storageSettings.clear')}</ProductButton></Show>
+              <Show when={field === 'reclaimableBytes' && canClear() && !busy() && !load().storagePage.pending()}><ProductButton density="panel" icon={Eraser} onClick={() => setConfirmClear(true)}>{message('storageSettings.clear')}</ProductButton></Show>
             </dd>
           </div>}</For></dl>
           <For each={loaded().blocked}>{(reason) => <p class="dinkster-settings-note">{blockedReason(reason)}</p>}</For>

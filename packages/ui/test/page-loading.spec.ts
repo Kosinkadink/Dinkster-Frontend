@@ -204,7 +204,9 @@ test('the content frame stays fixed, centres loading, and retains the last answe
   const retryBounds = await retry.boundingBox()
   const answerBounds = await answer.boundingBox()
   expect(retryBounds!.y).toBeGreaterThanOrEqual(alertBounds!.y)
-  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(alertBounds!.y + alertBounds!.height)
+  expect(retryBounds!.y + retryBounds!.height).toBeLessThanOrEqual(
+    alertBounds!.y + alertBounds!.height,
+  )
   expect(answerBounds!.y + answerBounds!.height).toBeLessThan(alertBounds!.y)
   expect(await frame.boundingBox()).toEqual(bounds)
   await retry.click()
@@ -279,7 +281,12 @@ test('project headings and actions stay mounted while rows and facts arrive and 
   await expect(list).toHaveCount(0)
   await read.click()
   await page.clock.runFor(200)
-  await expect(section.getByRole('status')).toHaveText('Loading projects')
+  await expect(
+    section.getByRole('status').filter({ hasText: 'Loading projects' }),
+  ).toBeVisible()
+  await expect(
+    section.getByRole('status').filter({ hasText: 'Reading' }),
+  ).toHaveCount(2)
   await create.click()
   await expect(
     section.getByText('New project opened', { exact: true }),
@@ -411,7 +418,9 @@ test('known project detail stays fixed while loading is centered without coverin
     await answer.evaluate((element) => {
       for (const animation of element.getAnimations()) animation.finish()
     })
-    await panel.screenshot({ path: testInfo.outputPath(`${width}-answer.png`) })
+    await panel.screenshot({
+      path: testInfo.outputPath(`${width}-answer.png`),
+    })
     const answerBox = (await answer.boundingBox())!
     expect.soft(answerBox.y - knownBottom).toBe(12)
     await section.getByRole('button', { name: 'Read project detail' }).click()

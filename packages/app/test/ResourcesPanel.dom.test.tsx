@@ -32,24 +32,48 @@ const editLimit = async (root: HTMLElement, name: string, value: string) => {
   await flush()
 }
 
-it('publishes complete resources once and keeps live telemetry updating afterward', async () => {
+it('publishes usage before details and limits, keeps it after their failure and continues live updates', async () => {
   let answerDetails!: (value: MemoryStatus) => void
+  let failDetails!: (cause: Error) => void
   let answerSettings!: (value: unknown) => void
+  let failSettings!: (cause: Error) => void
   let push!: (value: MemoryStatus) => void
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>((resolve) => { answerDetails = resolve }) : Promise.resolve(payload),
+    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>((resolve, reject) => { answerDetails = resolve; failDetails = reject }) : Promise.resolve(payload),
     onMemoryStatus: (listener: (value: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: () => new Promise((resolve) => { answerSettings = resolve }),
+    fetchRuntimeSettings: () => new Promise((resolve, reject) => { answerSettings = resolve; failSettings = reject }),
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   try {
     expect.soft(root.textContent).not.toContain('Loading resources...')
     await flush()
-    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    const card = root.querySelector('.dinkster-resource-card')
+    expect(card).not.toBeNull()
+    expect(root.textContent).toContain('6.5 of 11.2 GB')
+    expect(root.textContent).not.toContain('Flux model')
+    expect(root.textContent).not.toContain('0 models loaded')
+    const memoryPart = (name: string) => root.querySelector(`[data-part="${name}"] dd`)?.textContent
+    expect(memoryPart('models')).toBe('Loading')
+    expect(memoryPart('held')).toBe('477 MB')
+    expect(memoryPart('other')).toBe('Loading')
+    failDetails(new Error('Details unavailable')); failSettings(new Error('Limits unavailable')); await flush()
+    expect(root.querySelector('.dinkster-resource-card')).toBe(card)
+    expect(memoryPart('models')).toBe('Not known')
+    expect(memoryPart('other')).toBe('Not known')
+    expect(card!.querySelectorAll('[role="alert"]')).toHaveLength(1)
+    expect(root.querySelector('.dinkster-resource-footer')).toBeNull()
+    expect(card!.querySelector('[role="alert"]')?.textContent).toContain('Could not load model details')
+    for (const retry of root.querySelectorAll<HTMLButtonElement>('[role="alert"] button')) retry.click()
+    await flush()
     answerDetails(payload); await flush()
-    expect.soft(root.querySelector('.dinkster-resource-card')).toBeNull()
+    expect(root.textContent).toContain('Flux model')
+    expect(root.querySelector('.dinkster-resource-footer')?.textContent).not.toContain('Could not load')
+    expect(memoryPart('models')).toBe('2.8 GB')
+    expect(memoryPart('other')).toBe('3.3 GB')
+    expect(root.textContent).not.toContain('Limits')
     answerSettings({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } })
     await flush()
     expect(root.textContent).toContain('Flux model')
@@ -57,7 +81,6 @@ it('publishes complete resources once and keeps live telemetry updating afterwar
     const first = root.textContent
     await flush()
     expect(root.textContent).toBe(first)
-    const card = root.querySelector('.dinkster-resource-card')
     push({ ...payload, memoryGovernor: { 'vram:cuda:0': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: { freeBytes: 2e9, totalBytes: 12e9, gpuName: 'Measured GPU' } } } })
     await flush()
     expect(root.querySelector('.dinkster-resource-card')).toBe(card)
@@ -75,6 +98,7 @@ it('matches multi-card limit numbers to headings and applies edits to the matchi
   } })
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
     fetchMemoryStatus: async () => snapshot('NVIDIA RTX PRO 6000'),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
@@ -107,6 +131,7 @@ it('stages typed limits until Apply, resets without writing and keeps a rejected
   const section = (value: unknown) => ({ value, writable: true, source: 'persisted', mutability: 'on-worker-restart', persistence: { available: true, persisted: true } })
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => section(value))
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => payload,
     onMemoryStatus: () => () => {},
     fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': section(123456789) } }),
@@ -146,6 +171,32 @@ it('stages typed limits until Apply, resets without writing and keeps a rejected
   unmount()
 })
 
+it('publishes the complete detailed snapshot before a held base read and rejects the superseded base', async () => {
+  let answerBase!: (value: MemoryStatus) => void
+  let answerDetails!: (value: MemoryStatus) => void
+  const connection = {
+    principalGeneration: coreSignal(0),
+    status: coreSignal<ConnectionStatus>('connected'),
+    fetchMemoryStatus: (details = false) => new Promise<MemoryStatus>((resolve) => {
+      if (details) answerDetails = resolve
+      else answerBase = resolve
+    }),
+    onMemoryStatus: () => () => {},
+    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
+  } as unknown as DinksterConnection
+  const root = document.createElement('div'); document.body.append(root)
+  const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
+  try {
+    await flush()
+    answerDetails(payload); await flush()
+    expect(root.textContent).toContain('6.5 of 11.2 GB')
+    expect(root.textContent).toContain('Flux model')
+    answerBase({ ...payload, memoryGovernor: {} }); await flush()
+    expect(root.textContent).toContain('6.5 of 11.2 GB')
+    expect(root.textContent).toContain('Flux model')
+  } finally { unmount() }
+})
+
 it('rejects a base response superseded by push and details invalidated by closing', async () => {
   const status = coreSignal<ConnectionStatus>('connected')
   let push: ((next: MemoryStatus) => void) | undefined
@@ -170,17 +221,23 @@ it('rejects a base response superseded by push and details invalidated by closin
 it('ends initial loading after a telemetry failure and retries before recovery', async () => {
   let reject: ((reason: Error) => void) | undefined
   let push: ((next: MemoryStatus) => void) | undefined
+  let settingsFailed = true
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
-    fetchMemoryStatus: (details = false) => details ? Promise.resolve(payload) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
+    fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>(() => {}) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
+    fetchRuntimeSettings: async () => {
+      if (settingsFailed) throw new Error('Settings unavailable')
+      return { categories: { granted: [], available: [] }, settings: {} }
+    },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   expect(root.textContent).not.toContain('Loading resources...')
   reject!(new RequestFailure('GET', '/memory/status', 503, 'Telemetry unavailable.')); await flush()
   expect(root.textContent).toContain('Could not load resources')
+  expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1)
   expect(root.textContent).not.toContain('Loading resources...')
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   expect(root.textContent).not.toContain('Could not load resources')
@@ -191,6 +248,10 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   expect(root.textContent).toContain('Intel Arc B570 Graphics')
   expect(root.textContent).not.toContain('Intel(R)')
   expect(measured.gpuName).toBe('Intel(R) Arc(TM) B570 Graphics')
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load settings')
+  settingsFailed = false
+  root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+  await flush()
   expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.textContent).not.toContain('Loading resources...')
   unmount()
@@ -205,7 +266,7 @@ it.each([
   const measured = { freeBytes: 5e9, totalBytes: 12e9, ...(allocator ? { torchReservedBytes: inconsistent ? 12e9 : 4e9, torchAllocatedBytes: 3.5e9 } : {}) }
   const { consumerDetails: _details, ...base } = payload
   const status: MemoryStatus = { ...base, ...(models ? { consumerDetails: payload.consumerDetails! } : {}), memoryGovernor: { 'vram:cuda:0': { ...payload.memoryGovernor!['vram:cuda:0']!, measured } } }
-  const connection = { status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } }) } as unknown as DinksterConnection
+  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-headroom'], available: ['memory-headroom'] }, settings: { 'memory-headroom': { value: 1e9, writable: true } } }) } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
@@ -218,7 +279,7 @@ it('preserves untouched sizes and unnamed budgets when applying a named budget',
   const configured = { 'vram:cuda:0': '7G', ram: 123456789, disk: 25e9, 'vram:cuda:1': 6e9, custom: 987654321 }
   const status: MemoryStatus = { ...payload, memoryGovernor: { ...payload.memoryGovernor, ram: { ...payload.memoryGovernor!['vram:cuda:0']!, measured: null }, 'vram:cuda:1': { ...payload.memoryGovernor!['vram:cuda:0']!, measured: null } } }
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
-  const connection = { status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: configured, writable: true } } }), updateRuntimeSetting } as unknown as DinksterConnection
+  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: configured, writable: true } } }), updateRuntimeSetting } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
@@ -266,7 +327,7 @@ it('offers measured-card limits without inventing a reported budget and unloads 
   } }
   const updateRuntimeSetting = vi.fn(async (_category: string, value: unknown) => ({ value, writable: true }))
   const unloadMemory = vi.fn(async () => ({ requestedBytes: 3e9, freedBytes: 3e9 }))
-  const connection = { status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }), updateRuntimeSetting, unloadMemory } as unknown as DinksterConnection
+  const connection = { principalGeneration: coreSignal(0), status: coreSignal<ConnectionStatus>('connected'), fetchMemoryStatus: async () => status, onMemoryStatus: () => () => {}, fetchRuntimeSettings: async () => ({ categories: { granted: ['memory-budgets'], available: ['memory-budgets'] }, settings: { 'memory-budgets': { value: {}, writable: true } } }), updateRuntimeSetting, unloadMemory } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   await flush()
@@ -285,6 +346,7 @@ it('offers measured-card limits without inventing a reported budget and unloads 
 
 it('reports known card totals for closed engines without counting system memory', async () => {
   const connection = (memoryGovernor: MemoryStatus['memoryGovernor']) => ({
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
     fetchMemoryStatus: async () => ({ ...payload, memoryGovernor }),
     onMemoryStatus: () => () => {},
@@ -310,6 +372,7 @@ it('reports known card totals for closed engines without counting system memory'
 
 it('targets a backend repeatedly without collapsing other backends', async () => {
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
     fetchMemoryStatus: async () => ({ ...payload, memoryGovernor: null }),
     onMemoryStatus: () => () => {},
@@ -343,6 +406,7 @@ it('replaces unload only for reported live use and restores it when use ends', a
     { itemId: 'unknown', displayName: 'Unsupported model', bytesByResidency: { 'vram:cuda:0': 1e9 } },
   ] } })
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
     fetchMemoryStatus: async () => snapshot(),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
@@ -368,6 +432,7 @@ it('preserves focused model rows across snapshots and immediately unloads the se
   let push: ((next: MemoryStatus) => void) | undefined
   const unloadMemory = vi.fn(async () => ({ requestedBytes: 3e9, freedBytes: 3e9 }))
   const connection = {
+    principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
     fetchMemoryStatus: async () => payload,
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },

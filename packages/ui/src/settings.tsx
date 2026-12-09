@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
+import { For, Index, Show, children, createEffect, createSignal, createUniqueId, onCleanup, onMount, splitProps, type ComponentProps, type JSX } from 'solid-js'
 import { Plus, X } from 'lucide-solid'
 import { ProductButton, ProductFieldError, ProductIcon, ProductIconButton } from './controls.js'
 import { ProductContextMenu, type ProductMenu } from './menu.js'
@@ -152,6 +152,7 @@ export function ProductSettingRow(props: {
   error?: string | undefined
   warning?: string | undefined
   fullWidth?: boolean
+  controlKind?: 'switch' | undefined
   disabled?: boolean
   modified: boolean
   resetLabel: string
@@ -163,19 +164,24 @@ export function ProductSettingRow(props: {
   children: JSX.Element
 }) {
   const controlId = () => props.controlId ?? props.id
+  const content = children(() => props.children)
   return <ProductContextMenu label={props.menuLabel} items={props.menuItems ?? [
     { label: props.copyIdLabel, description: props.id, onSelect: props.onCopyId },
-  ]}><div class="dinkster-setting-row" data-setting-id={props.id} data-modified={props.modified} data-full-width={props.fullWidth} aria-disabled={props.disabled || undefined}>
+  ]}><div class="dinkster-setting-row" data-setting-id={props.id} data-modified={props.modified} data-full-width={props.fullWidth} data-control-kind={props.controlKind} aria-disabled={props.disabled || undefined}>
     <div class="dinkster-setting-copy">
       <label for={controlId()} id={`${controlId()}-label`}><span><ProductSearchText text={props.label} query={props.markQuery ?? ''} /></span></label>
       <Show when={props.description}><p id={`${controlId()}-description`}>{props.description}</p></Show>
       <Show when={props.warning}><p id={`${controlId()}-warning`} class="dinkster-setting-warning" role="status">{props.warning}</p></Show>
     </div>
     <div class="dinkster-setting-control">
+      <Show when={props.resetLabel}>
       <span data-setting-reset data-label={props.resetLabel}>
         <Show when={props.modified}><ProductButton density="panel" icon={Undo2} disabled={props.disabled} onClick={props.onReset}>{props.resetLabel}</ProductButton></Show>
       </span>
-      {props.children}
+      </Show>
+      <Show when={props.controlKind === 'switch'} fallback={content()}>
+        <span class="dinkster-setting-switch-value">{content()}</span>
+      </Show>
     </div>
     <Show when={props.error}><ProductFieldError id={`${controlId()}-error`}>{props.error}</ProductFieldError></Show>
   </div></ProductContextMenu>

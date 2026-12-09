@@ -15,7 +15,15 @@ export type PageRead<T> = (() => Promise<T>) & {
 
 const retained = new WeakMap<
   object,
-  Map<string, { answer?: { value: unknown }; request: object }>
+  Map<
+    string,
+    {
+      answer?: { value: unknown }
+      request: object
+      pending?: Promise<unknown>
+      retainOnFailure?: true
+    }
+  >
 >()
 
 /** Keep unchanged decoded rows and branches without mutating a retained answer. */
@@ -103,6 +111,36 @@ export function retainedPageValue<T>(read: PageRead<T>): T | undefined {
     : (retained.get(key.owner)?.get(key.key)?.answer?.value as T | undefined)
 }
 
+/** Share decoded entity answers and concurrent reads, without grouping their consumers. */
+export function sharedPageRead<T>(
+  owner: object,
+  key: string,
+  read: () => Promise<T>,
+): PageRead<T> & { readonly retained: PageReadKey } {
+  return retainedPageRead(owner, key, () => {
+    let values = retained.get(owner)
+    if (!values) retained.set(owner, (values = new Map()))
+    let entry = values.get(key)
+    if (!entry) values.set(key, (entry = { request: {} }))
+    entry.retainOnFailure = true
+    if (entry.pending) return entry.pending as Promise<T>
+    const current = entry
+    const pending = read()
+    void pending.then(
+      (value) => {
+        if (retained.get(owner)?.get(key) === current)
+          current.answer = { value: keepEqual(current.answer?.value, value) }
+        if (current.pending === pending) delete current.pending
+      },
+      () => {
+        if (current.pending === pending) delete current.pending
+      },
+    )
+    current.pending = pending
+    return pending
+  })
+}
+
 /** Writes discard prior observations, including any reads still in flight. */
 export function invalidatePageReads(owner: object): void {
   for (const entry of retained.get(owner)?.values() ?? []) entry.request = {}
@@ -152,7 +190,9 @@ export function createPageLoad<T>(initial?: T) {
     const changed = key?.owner !== identity?.owner || key?.key !== identity?.key
     identity = key
     const request = {}
-    let entry: { answer?: { value: unknown }; request: object } | undefined
+    let entry:
+      | { answer?: { value: unknown }; request: object; retainOnFailure?: true }
+      | undefined
     if (key !== undefined) {
       let values = retained.get(key.owner)
       if (!values) retained.set(key.owner, (values = new Map()))
@@ -250,7 +290,11 @@ export function createPageLoad<T>(initial?: T) {
         }
         setResult(next)
       } else if (key !== undefined) {
-        if (entry?.request === request) retained.get(key.owner)?.delete(key.key)
+        if (
+          entry?.request === request &&
+          (!entry.retainOnFailure || entry.answer === undefined)
+        )
+          retained.get(key.owner)?.delete(key.key)
         if (
           options.retainValue === false ||
           options.retainValue === 'until-loading'

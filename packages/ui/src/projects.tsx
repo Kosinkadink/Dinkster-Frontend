@@ -445,6 +445,10 @@ export function ProductProjectHeader(props: {
 export interface ProductProjectFact {
   label: string
   value: JSX.Element
+  /** An unavailable fact keeps its place without exposing its content or actions. */
+  visible?: boolean | undefined
+  /** Keep the label row as tall as a late panel-density action. */
+  reserveAction?: boolean | undefined
   detail?: string | undefined
   note?: JSX.Element
   noteAlign?: 'row' | 'value'
@@ -585,7 +589,8 @@ export function ProductProjectFacts(props: {
             <dl class="dinkster-project-facts-box">
               <For each={column()}>
                 {(item) => (
-                  <div class="dinkster-project-fact">
+                  <div class="dinkster-project-fact" data-visible={item.visible} data-reserve-action={item.reserveAction || undefined}
+                    aria-hidden={item.visible === false || undefined} inert={item.visible === false}>
                     <dt>
                       {item.label}
                       <Show when={item.info}>
