@@ -335,13 +335,13 @@ export function ModelSettings(props: {
                 <Show when={props.backendUrl !== undefined && desktopFileBridge()?.revealModelLocation}>
                   <ProductReservedControl visible={nativeChoice()} fallback={
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>
-                      {(error) => <ProductInlineProblem compact message={error().message}
+                      {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
                         onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void native.load(nativeRead()) } : undefined}
                         retryDisabled={native.pending()} />}
                     </Show>
                   }><ProductButton icon={ExternalLink} disabled={busy() || native.pending() || !!native.error()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></ProductReservedControl>
                   <ProductReservedControl visible={nativeChoice() && !!native.error()}>
-                    <ProductInlineProblem compact message={native.error()?.message ?? message('folders.choiceFailed')}
+                    <ProductInlineProblem message={native.error()?.message ?? message('folders.choiceFailed')} retryPresentation="text"
                       onRetry={() => { void native.load(nativeRead()) }}
                       retryDisabled={native.pending() || native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
                   </ProductReservedControl>

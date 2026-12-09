@@ -490,7 +490,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
   expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
     && failure.serverMessage === 'Project library cannot be read')).toBe(true)
-  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usage')
+  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usageTry again')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
   usageUnavailable = false

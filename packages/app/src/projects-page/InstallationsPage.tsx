@@ -88,7 +88,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
     return count == null ? undefined : message('installations.usedBy', { count })
   }
   return <ProductProjectHeader title={props.name} subtitle={props.status} detail={detail()}
-    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem compact message={error().message}
+    actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryDisabled={usage.pending()} />}</Show>} />
 }
 
@@ -219,7 +219,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       <Show when={props.primary} fallback={<span class="dinkster-project-fact-detail">{message('installations.factsNotLoaded')}</span>}><FactProblem /></Show>
     </Show>
   }>{(value) => <>{props.children(value)}<Show when={page.error() && props.primary}>{' '}<FactProblem /></Show></>}</ProductPageAnswer>
-  const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem compact message={error().message}
+  const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
     onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
     retryDisabled={space.pending()} />}</Show>
   const primaryFacts = createMemo(() => [
