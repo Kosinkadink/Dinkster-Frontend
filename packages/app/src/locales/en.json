@@ -1250,7 +1250,7 @@
   "assets.selection.empty.detail": "Click an asset in the list to view its details.",
   "assets.selection.empty.title": "Nothing selected",
   "assets.selection.missingFile": "This node asked for {name}, which could not be found.",
-  "assets.missingFile.hint": "{name} could not be found. Click to choose a file.",
+  "canvas.hover.widget.missingFile": "{name} could not be found. Click to choose a file.",
   "assets.selection.title": "Selection",
   "assets.source.all": "All assets",
   "assets.source.ariaLabel": "Asset source",

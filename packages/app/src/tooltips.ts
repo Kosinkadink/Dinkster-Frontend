@@ -270,9 +270,9 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)
       ? values[row.valueKey]
       : effectiveWidgetDefault(row.spec)
-    if (!t.connected && row.spec.widgetType === 'ASSET' && row.spec.selection !== true && row.spec.place !== true &&
-      !row.spec.kind?.startsWith('model/') && typeof value === 'string') {
-      return { lines: [translate('assets.missingFile.hint', { name: value.split(/[\\/]/).filter(Boolean).at(-1) ?? value })] }
+    if (!t.connected && row.viewId === 'core.asset' && row.spec.selection !== true && row.spec.place !== true &&
+      row.spec.kind?.split('/', 1)[0] !== 'model' && typeof value === 'string') {
+      return { lines: [translate('canvas.hover.widget.missingFile', { name: value.split(/[\\/]/).filter(Boolean).at(-1) ?? value })] }
     }
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const input = portSpecOf(schema, t.hit.node.node, 'input', row.inputId)
