@@ -9756,7 +9756,7 @@ export class AppState {
         current.store.doc.graphs[ref.graphId]?.nodes[ref.nodeId]?.values[ref.inputId] === ref.name)
       const fileNames = new Set(this.legacyAssetReferences(current, backend, false).map((ref) => ref.name))
       const missingFiles = new Set(leftoverRefs.filter((ref) => fileNames.has(ref.name)).map((ref) => ref.name))
-      if (missingFiles.size > 0) this.showTransientStatus(t('importAssets.missingFiles', { count: missingFiles.size }))
+      if (missingFiles.size > 0) this.showTransientStatus(t('importAssets.missingFiles', { count: missingFiles.size }), { tone: 'info' })
     } catch (error) {
       const owner = liveTab()
       if (owner === undefined) return
