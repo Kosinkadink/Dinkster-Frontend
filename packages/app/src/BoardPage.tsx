@@ -4,7 +4,7 @@ import Images from 'lucide-solid/icons/images'
 import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
-import { boardTakeValues, type BoardEntry } from './board-workspace.js'
+import { boardMediaRects, boardTakeValues, type BoardEntry } from './board-workspace.js'
 import { ExecutedImageViewer } from './ExecutedImageViewer.js'
 import { CanvasCornerControls, MINIMAP_SWITCHES, type CanvasCornerMenu } from './CanvasChrome.js'
 import { boardMinimapGraph, setupMinimapSurface } from './minimap.js'
@@ -327,9 +327,10 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         setError(failureMessage(reason, 'The Blueprint could not be opened.'))
     }
   }
+  let importSequence = 0
   const [imports, setImports] = createSignal<readonly {
     files: readonly File[]; point: { x: number; y: number }; entry: BoardEntry; backend: Backend; project: string
-    abort: AbortController; progress: readonly (number | undefined)[]
+    id: number; abort: AbortController; progress: readonly (number | undefined)[]; places: ReturnType<typeof boardMediaRects>
   }[]>([])
   const cancelImports = () => {
     for (const request of imports()) request.abort.abort()
@@ -352,8 +353,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       return
     }
     const abort = new AbortController()
-    const request = { files: [...files], point: { ...point }, entry: props.entry, backend, project: activeProjectId(), abort,
-      progress: files.map(() => undefined as number | undefined) }
+    const request = { files: [...files], point: { ...point }, entry: props.entry, backend, project: activeProjectId(), abort, id: ++importSequence,
+      progress: files.map(() => undefined as number | undefined), places: boardMediaRects(files.map((file) => ({ mediaType: file.type })), point) }
     setImports((items) => [...items, request])
     const current = () => live && !abort.signal.aborted && props.entry === request.entry &&
       activeProjectId() === request.project && props.app.backends.get().some((backend) =>
@@ -365,6 +366,8 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         inspected.push(await inspectBoardMedia(file, abort.signal))
         if (!current()) return
       }
+      const places = boardMediaRects(inspected.map(({ file, ...metadata }) => ({ ...metadata, mediaType: file.type })), request.point)
+      setImports((items) => items.map((item) => item.abort === abort ? { ...item, places } : item))
       await props.app.boards.importMedia(request.entry.id, inspected, request.point, {}, abort.signal, (index, value) => {
         if (!current()) return
         const progress = value.phase === 'copying' && value.total !== null && value.total > 0 ? value.received / value.total : undefined
@@ -406,11 +409,10 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     start={{ hint: t('board.start.message'), or: t('templatesEntry.or'), workflow: t('board.start.addWorkflow') }}
     wheelNavigationMode={wheelNavigationMode()}
     pendingRuns={[...pendingRuns(), ...imports().flatMap((request) => request.files.map((file, index) => ({
-      job: `import-${imports().indexOf(request)}-${index}`, card: '', running: true,
+      job: `import-${request.id}-${index}`, card: '', running: true,
       label: t('fileDrop.addingFile', { name: file.name }),
       ...(request.progress[index] === undefined ? {} : { progress: request.progress[index] }),
-      places: [{ x: request.point.x + (index % 4) * 344, y: request.point.y + Math.floor(index / 4) * 199,
-        width: file.type.startsWith('audio/') ? 320 : 280, height: file.type.startsWith('audio/') ? 80 : 175 }],
+      places: [request.places[index]!],
     })))]}
     sectionRun={(id) => {
       const run = sectionRuns().get(props.app.boardCardKey(props.entry, id))

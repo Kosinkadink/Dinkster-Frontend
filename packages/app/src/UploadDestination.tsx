@@ -52,10 +52,12 @@ export function UploadDestination(props: {
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); load() }))
     untrack(load)
   })
-  const writable = () => settings()?.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError &&
-    (locations() === undefined || locations()?.activeMounts?.some((active) => active.id === mount.id && active.mode === 'readwrite' && active.state === 'ready' && !active.saveError)))
-    .map((mount) => ({ ...mount, path: locations()?.mounts.find((row) => row.id === mount.id)?.path ?? mount.path })) ?? []
-  const selected = () => writable().find((mount) => mount.id === (props.value.mount || settings()?.importMount))
+  const writable = () => {
+    const known = settings()?.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError) ?? []
+    return locations() === undefined ? known : locations()?.activeMounts?.filter((mount) =>
+      mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError && known.some((configured) => configured.id === mount.id)) ?? []
+  }
+  const selected = () => writable().find((mount) => mount.id === (props.value.mount || (locations() ?? settings())?.importMount))
   const unavailable = () => settings() !== undefined && locations() !== undefined && Boolean(props.value.mount) && selected() === undefined
   const folderError = () => {
     const folder = props.value.folder ?? ''
