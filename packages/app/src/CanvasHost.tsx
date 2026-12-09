@@ -102,7 +102,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -750,7 +750,7 @@ export function recordFieldInsertions(args: {
   readonly schemas: Iterable<NodeSchema>
   readonly fromType: TypeExpr
   readonly toType: TypeExpr
-  readonly acceptsList?: boolean
+  readonly acceptsList?: boolean | string
   readonly acceptance?: TypeAcceptance
   readonly graphId: string
   readonly nodeId: string
@@ -785,7 +785,7 @@ export function recordFieldInsertions(args: {
     if (configured.diagnostics.some((diagnostic) => diagnostic.severity === 'error' || diagnostic.code === 'record-field-removed')) return []
     const output = elabOutputsOf(configured).find((item) => item.spec.id === projection.id && item.wireable !== false)
     if (output === undefined || !hasKnownLinkDropAnchorType(output.spec.type) ||
-      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList === true, cardinalityOf(output.spec.type)))) return []
+      !compatible(output.spec.type, admittedInputType(args.toType, args.acceptsList, cardinalityOf(output.spec.type)))) return []
     const invocations: CommandInvocation[] = [
       ...(args.materialize ?? []).map((step): CommandInvocation => ({ command: 'dynamic.materialize', params: {
         graphId: args.graphId, nodeId: step.nodeId,
@@ -2314,6 +2314,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const tab = activeTab()
     return tab ? props.app.keptRegistryForTab(tab) : undefined
   })
+  const catalogPending = createMemo(() => {
+    backendsTick()
+    tabTargets()
+    const tab = activeTab()
+    // Frozen views use their recorded catalog; a refused request keeps the saved table.
+    return tab !== undefined && !isReadOnlyTab(tab) && registry() === undefined &&
+      !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status)
+  })
   const widgetRegistry = createMemo(() => {
     registry()
     return props.app.widgetRegistryForTab(activeTab())
@@ -2830,6 +2838,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [linkConfirm, setLinkConfirm] = createSolidSignal<{ place: ButtonPlace; url: string; answer: (open: boolean) => void }>()
   const [buttonHover, setButtonHover] = createSolidSignal<{ place: ButtonPlace; box: ButtonBox }>()
   const [sceneVersion, setSceneVersion] = createSolidSignal(0)
+  const [sceneOpening, setSceneOpening] = createSolidSignal(false)
   let assetFieldTargetCurrent = (_editor: WidgetEditorState): boolean => false
   const assetFieldImports = createAssetFieldImports(props.app, (ed) => assetFieldTargetCurrent(ed))
   onCleanup(() => assetFieldImports.dispose())
@@ -7094,6 +7103,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const focusRequest = diagnosticFocus()
       const reg = registry()
       const shown = reg ?? keptRegistry()
+      const waitingForCatalog = catalogPending()
       const tab = activeTab()
       if (!tab) return
       const doc = tab.store.doc
@@ -7246,7 +7256,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const widgetMeasureKey = `${extensionsGeneration}:${currentExtensionRevision}:${currentLocale}:${props.app.backendForTab(tab).protocol !== 'dinkster'}`
         const sources = [tab.store, doc, key, pathKey, currentLocale, shown, extensionsGeneration, currentExtensionRevision,
           seedControllerEnabled, plannerAvailable, recordedAutomatic, countEstimates, countFallback, inputFactsExecution, lookups, lookupGeneration,
-          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey]
+          keptRows, noticeHeights, fieldStatus, editorControls, reg === undefined, widgetMeasureKey, waitingForCatalog]
         // Session promotion can replace the store with an identical document.
         // Its pending picture remains valid only when every rendering input agrees.
         if (displayedRequest !== undefined && tab.store !== displayedRequest.sources[0] &&
@@ -7258,6 +7268,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            catalogPending: waitingForCatalog,
             widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
             ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
@@ -7290,6 +7301,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }
             for (const [id, node] of Object.entries(view.nodes)) {
               const prev = baseView?.nodes[id]
+              // A collapse changes the whole layout; a preview-only projection would paint a partial change.
+              if ((node.collapsed === true) !== (prev?.collapsed === true)) continue
               if (node.size !== undefined && (prev?.size?.width !== node.size.width || prev?.size?.height !== node.size.height)) {
                 out.push({ command: 'view.setNodeSize', params: { graphId: viewGraphId, nodeId: id, size: node.size } as unknown as Json })
               }
@@ -7409,8 +7422,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setSceneVersion((version) => version + 1)
         }
         presentedDocument = doc
+        setSceneOpening(scene.nodes.length === 0 && scene.boundaryNodes.length === 0 &&
+          (Object.keys(doc.graphs[graphId]?.nodes ?? {}).length > 0 || doc.graphs[graphId]?.boundary !== undefined))
         return
       }
+      setSceneOpening(false)
       displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
@@ -7424,7 +7440,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
       workflowSceneOwner = tab.id
       const nonCurrentSources = [tab.id, doc.root, doc.graphs, graphId, JSON.stringify(path), shown, currentLocale,
-        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows]
+        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows, waitingForCatalog]
       const nonCurrentViews = new Map(Object.entries(doc.view.graphs).filter(([id]) => id !== graphId))
       const sameNonCurrent = workflowSceneNonCurrent !== undefined &&
         nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
@@ -7444,7 +7460,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         workflowSceneNonCurrent = state
         const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
-          schemasPending: reg === undefined, current: { scene: built, path }, live: lookupBackend !== undefined }
+          schemasPending: reg === undefined, catalogPending: waitingForCatalog,
+          current: { scene: built, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
         publishWorkflowScenes = () => {
@@ -10532,6 +10549,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         data-reroute-selection={rerouteSelectionSize()}
         data-group-selection={groupSelectionSize()}
       />
+      <Show when={sceneOpening()}>
+        <ProductCanvasHint testId="canvas-opening" hint={message('canvas.opening', { name: activeTab()?.title ?? '' })} or="" />
+      </Show>
       <Show when={canvasListsShown()}>
         <CanvasSemanticNavigator
           owner={semanticScene().owner}
@@ -10744,7 +10764,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const item = () => valuePreviewById().get(id)
         const projected = () => {
           const current = item()
-          return current === undefined ? undefined : mediaScreenRect(current.node, current.preview, editorViewport(), canvasClientRect(), current.paintScale)
+          return current === undefined ? undefined : mediaScreenRect(dragged(current.node, current.id), current.preview, editorViewport(), canvasClientRect(), current.paintScale)
         }
         return (
           <Show when={item() !== undefined && projected() !== undefined}>

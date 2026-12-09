@@ -1,6 +1,6 @@
 import {
   buildGraphConnectivity, canonicalTypeIdOf, documentNodeResolver, documentPrimitiveResolver,
-  documentResolver, elaborateInterface, occurrenceDynamicView, subgraphDefIdOf,
+  documentResolver, elaborateInterface, fileRowPinType, occurrenceDynamicView, subgraphDefIdOf,
   type NodeId, type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
@@ -45,7 +45,7 @@ export function problemFields({ document: doc, schemas, groups }: ProblemFieldsI
             name: '', record: choice.record, field: true,
           })
         } else if (item.kind === 'input' || item.kind === 'output') {
-          const type = canonicalTypeIdOf(item.spec.type)
+          const type = canonicalTypeIdOf(item.kind === 'input' ? fileRowPinType(item.spec) : item.spec.type)
           rows.push({
             key: item.kind === 'output' ? outputRowKey(item.address.port) : item.address.port,
             name: item.spec.displayName ?? item.spec.id,
