@@ -1185,11 +1185,14 @@ function sameInterfaceInput(a: unknown, b: unknown): boolean {
 
 let interfaceMemory: ElaborationMemory | undefined
 let taskMemory: ElaborationMemory | undefined
+let comparingInterface = false
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 
 /** Workers retain current-document answers; other callers share only the current task. */
 export class ElaborationMemory {
   private readonly documents = new Map<string, Map<string, RememberedNode>>()
+  // Derived schemas are immutable but may be rebuilt by several resolvers.
+  private equalSchemas = new WeakMap<NodeSchema, WeakSet<NodeSchema>>()
   private readonly reading = new Set<string>()
   private nodes = new WeakMap<object, string | undefined>()
   private unowned = new WeakMap<object, { readonly key: string; readonly questions: Map<string, RememberedInterface> }>()
@@ -1234,6 +1237,7 @@ export class ElaborationMemory {
 
   dispose(): void {
     this.documents.clear()
+    this.equalSchemas = new WeakMap()
     this.current = undefined
     this.nodes = new WeakMap()
     this.unowned = new WeakMap()
@@ -1293,7 +1297,14 @@ export class ElaborationMemory {
       const fn = source[read.source][read.name as never] as (...args: readonly unknown[]) => unknown
       return sameInterfaceInput(read.answer, fn(...read.args))
     })
-    const valid = previous !== undefined && sameInterfaceInput(previous.schema, schema) &&
+    const sameSchema = previous !== undefined && (previous.schema === schema || this.equalSchemas.get(previous.schema)?.has(schema) ||
+      sameInterfaceInput(previous.schema, schema))
+    if (sameSchema && previous.schema !== schema) {
+      let equivalents = this.equalSchemas.get(previous.schema)
+      if (equivalents === undefined) this.equalSchemas.set(previous.schema, equivalents = new WeakSet())
+      equivalents.add(schema)
+    }
+    const valid = previous !== undefined && sameSchema &&
       sameInterfaceInput(previous.node, storedNode) && sameInterfaceInput(previous.options, plain) && readsMatch(previous.reads)
     const reads: InterfaceRead[] = []
     const record = <T extends object>(target: T, origin: InterfaceRead['source']): T => Object.fromEntries(Object.entries(target).map(([name, value]) =>
@@ -1305,11 +1316,17 @@ export class ElaborationMemory {
         return answer
       }])) as T
     let fresh: InterfaceFrame | undefined
+    const freshValue = <T>(read: () => T): T => {
+      // Reference calculations must not inherit cached answers from nested nodes.
+      const previous = comparingInterface
+      comparingInterface ||= this.compare
+      try { return read() } finally { comparingInterface = previous }
+    }
     const fromNothing = (): InterfaceFrame => {
       if (fresh !== undefined) return fresh
       const contexts = new Map<string, FormulaContext>()
-      const result = elaborateUnremembered(schema, node, record(connectivity, 'connectivity'), record({ ...options,
-        ...(options.formulaContexts === undefined ? {} : { formulaContexts: contexts }) }, 'options'))
+      const result = freshValue(() => elaborateUnremembered(schema, node, record(connectivity, 'connectivity'), record({ ...options,
+        ...(options.formulaContexts === undefined ? {} : { formulaContexts: contexts }) }, 'options')))
       this.counts.evaluated++
       return fresh = { result, contexts }
     }
@@ -1339,9 +1356,11 @@ export class ElaborationMemory {
           const remembered = entry.deferred.get(deferred)?.get(name)
           const reusable = remembered !== undefined && readsMatch(remembered.reads)
           if (reusable && !this.compare) return remembered.answer
-          let current: unknown = fromNothing()
-          for (const key of deferred.path) current = current instanceof Map ? current.get(key) : (current as Record<string, unknown>)[key]
-          const answer: unknown = (current as ReadonlyMap<string, unknown>).get(name)
+          const answer = freshValue(() => {
+            let current: unknown = fromNothing()
+            for (const key of deferred.path) current = current instanceof Map ? current.get(key) : (current as Record<string, unknown>)[key]
+            return (current as ReadonlyMap<string, unknown>).get(name)
+          })
           if (reusable && !sameInterfaceInput(remembered.answer, answer)) throw new Error(`Remembered formula value differs for ${schema.type}: ${name}`)
           let answers = entry.deferred.get(deferred)
           if (answers === undefined) entry.deferred.set(deferred, answers = new Map())
@@ -1367,6 +1386,7 @@ export function elaborateInterface(
   connectivity: Connectivity = EMPTY_CONNECTIVITY,
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
+  if (comparingInterface) return elaborateUnremembered(schema, node, connectivity, options)
   if (interfaceMemory !== undefined) return interfaceMemory.evaluate(schema, node, connectivity, options)
   if (taskMemory === undefined) {
     const memory = taskMemory = new ElaborationMemory()
