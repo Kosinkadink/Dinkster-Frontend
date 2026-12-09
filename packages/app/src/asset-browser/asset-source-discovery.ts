@@ -29,11 +29,11 @@ function classifyMounts(
       continue
     }
     if (mount.state === 'ready') {
-      if (mount.entryCount === 0) continue
       if (mount.kinds !== undefined) {
         if (mount.kinds.some((entryKind) => assetKindMatches(entryKind, kind))) known.push(mount)
         continue
       }
+      if (mount.entryCount === 0) continue
     }
     probing.push(mount)
   }

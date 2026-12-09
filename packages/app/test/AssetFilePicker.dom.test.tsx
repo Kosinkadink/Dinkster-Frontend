@@ -16,7 +16,7 @@ it('previews selected sounds without autoplay and stops on selection changes and
     connection: {
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
-      listMounts: async () => [{ id: 'sounds', kind: 'media/audio', state: 'ready' }],
+      listMounts: async () => [{ id: 'sounds', state: 'ready', entryCount: 0, kinds: ['media/audio'] }],
       listMountEntries: async () => ({ entries: [first, second] }),
       fetchAssetBlob: async () => new Blob(['sound']),
       assetUrl: () => 'blob:sound',
