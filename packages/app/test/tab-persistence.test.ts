@@ -80,6 +80,7 @@ describe('open-tab persistence', () => {
     window.dispatchEvent(leaving)
     expect(leaving.defaultPrevented).toBe(false)
     first.dispose()
+    first.backendsTick.update((value) => value + 1)
     prepare.mockRestore()
     const restored = createEditableApp()
     await vi.advanceTimersByTimeAsync(1000)
