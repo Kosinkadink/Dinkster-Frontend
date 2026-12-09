@@ -60,6 +60,8 @@ export interface ProblemFixActions {
 
 export interface ProblemsPanelProps {
   readonly app: AppState
+  readonly initialSelectionOnly?: boolean | undefined
+  readonly onSelectionOnlyChange?: (selectionOnly: boolean) => void
   readonly diagnostics: () => readonly Diagnostic[]
   readonly compatSkips: () => readonly CompatSkip[]
   readonly packInferenceUnavailable?: () => readonly PackInferenceUnavailable[]
@@ -82,7 +84,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const names = useAppNames()
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
-  const [selectionOnly, setSelectionOnly] = createSignal(false)
+  const [selectionOnly, setSelectionOnly] = createSignal(props.initialSelectionOnly ?? false)
+  createEffect(() => props.onSelectionOnlyChange?.(selectionOnly()))
   const [modelsExpanded, setModelsExpanded] = createSignal(false)
   const modelListId = createUniqueId()
   const modelKindLabel = useModelKindLabel()
