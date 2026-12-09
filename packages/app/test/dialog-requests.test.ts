@@ -6,18 +6,14 @@
  * busy toggles on someone else's request, no stale accept/cancel dispatch.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { asConnectionId, createSignal, type CommandInvocation } from '@dinkster/core'
-import { DinksterConnection, type AssetGuessCandidate, type AssetGuessMatch, type DinksterSubmitResult, type MissingAsset, type ModelDownloadJob, type WebSocketLike } from '@dinkster/client'
+import { asConnectionId, createSignal } from '@dinkster/core'
+import { DinksterConnection, type AssetGuessCandidate, type DinksterSubmitResult, type MissingAsset, type ModelDownloadJob, type WebSocketLike } from '@dinkster/client'
 import { ModelDownloadsController, modelDownloadTotals } from '../src/model-downloads.js'
 import '../src/locale.js'
 import {
   assetGuessCandidateToRef,
   installAssetConsent,
-  installImportAssetResolution,
   type AssetConsentRequest,
-  type ImportAssetReference,
-  type ImportAssetResolutionRequest,
-  type RequestSlot,
 } from '../src/dialog-requests.js'
 
 const slotOf = <T>() => {
@@ -823,36 +819,10 @@ describe('installAssetConsent ownership', () => {
 
 })
 
-// ---------------------------------------------------------------------------
-// installImportAssetResolution
-// ---------------------------------------------------------------------------
-
 const candidate = (name: string): AssetGuessCandidate =>
   ({ digest: `blake3:${'a'.repeat(64)}`, name, confidence: 'name', held: true, virtualPath: `models/${name}`, size: 42, mediaType: 'application/octet-stream' })
 
-const match = (query: string): AssetGuessMatch => ({ query, candidates: [candidate(query)] })
-
-const ref = (name: string): ImportAssetReference => ({ graphId: 'g0', nodeId: 'n1', inputId: 'model', name })
-
-const installResolution = (slot: RequestSlot<ImportAssetResolutionRequest>, overrides: {
-  readonly tabStillOpen?: () => boolean
-} = {}): { dispatch: ReturnType<typeof vi.fn> } => {
-  const dispatch = vi.fn().mockReturnValue(true)
-  installImportAssetResolution({
-    matches: [match('model.safetensors')],
-    refs: [ref('model.safetensors')],
-    reasons: { 'model.safetensors': 'ambiguous' },
-    slot,
-    tabStillOpen: overrides.tabStillOpen ?? (() => true),
-    dispatch: dispatch as unknown as (invocation: CommandInvocation) => boolean,
-  })
-  return { dispatch }
-}
-
-const choicesFor = (name: string): ReadonlyMap<string, AssetGuessCandidate> =>
-  new Map([[name, candidate(name)]])
-
-describe('installImportAssetResolution ownership', () => {
+describe('executable asset candidates', () => {
   it('accepts only complete executable candidate descriptors without requiring held', () => {
     expect(assetGuessCandidateToRef({ ...candidate('model.safetensors'), held: false, virtualPath: 'models/model.safetensors' })).toEqual({
       digest: `blake3:${'a'.repeat(64)}`, name: 'model.safetensors', size: 42,
@@ -862,62 +832,6 @@ describe('installImportAssetResolution ownership', () => {
     expect(assetGuessCandidateToRef({ ...candidate('model.safetensors'), size: Number.MAX_SAFE_INTEGER + 1 })).toBeUndefined()
     const { virtualPath: _missingPath, ...withoutVirtualPath } = candidate('model.safetensors')
     expect(assetGuessCandidateToRef(withoutVirtualPath)).toBeUndefined()
-  })
-
-  it('accept dispatches one batch of asset values and clears its own dialog', async () => {
-    const slot = slotOf<ImportAssetResolutionRequest>()
-    const { dispatch } = installResolution(slot)
-    await slot.value!.accept(choicesFor('model.safetensors'))
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    const batch = dispatch.mock.calls[0]![0] as { command: string; params: { invocations: Array<{ params: { value: { digest: string } } }> } }
-    expect(batch.command).toBe('batch')
-    expect(batch.params.invocations[0]!.params.value).toEqual({
-      digest: `blake3:${'a'.repeat(64)}`,
-      name: 'model.safetensors',
-      size: 42,
-      mediaType: 'application/octet-stream',
-      virtualPath: 'models/model.safetensors',
-    })
-    expect(slot.value).toBeUndefined()
-  })
-
-  it('a stale accept (slot claimed by a newer import) neither dispatches nor clears', () => {
-    const slot = slotOf<ImportAssetResolutionRequest>()
-    const { dispatch } = installResolution(slot)
-    const stale = slot.value!
-    installResolution(slot) // newer import claims the dialog
-    const owner = slot.value
-    stale.accept(choicesFor('model.safetensors'))
-    expect(dispatch).not.toHaveBeenCalled()
-    expect(slot.value).toBe(owner)
-  })
-
-  it('cancel clears its own dialog', () => {
-    const slot = slotOf<ImportAssetResolutionRequest>()
-    installResolution(slot)
-    slot.value!.cancel()
-    expect(slot.value).toBeUndefined()
-  })
-
-  it.each([false, true])('waits for acceptance=%s and permits retry after refusal', async (accepted) => {
-    const slot = slotOf<ImportAssetResolutionRequest>()
-    const { dispatch } = installResolution(slot)
-    let finish!: (accepted: boolean) => void
-    dispatch.mockImplementation(() => new Promise<boolean>((resolve) => { finish = resolve }))
-    const request = slot.value!
-    const pending = request.accept(choicesFor('model.safetensors'))
-    await request.accept(choicesFor('model.safetensors'))
-    expect(dispatch).toHaveBeenCalledTimes(1)
-    expect(slot.value).toBe(request)
-    finish(accepted)
-    await pending
-    expect(slot.value).toBe(accepted ? undefined : request)
-    if (!accepted) {
-      const retry = request.accept(choicesFor('model.safetensors'))
-      finish(true)
-      await retry
-      expect(slot.value).toBeUndefined()
-    }
   })
 
 })

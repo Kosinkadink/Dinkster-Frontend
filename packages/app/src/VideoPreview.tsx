@@ -217,7 +217,7 @@ export function VideoPreview(props: {
     if (typeof selector === 'string') {
       const time = Number(selector.slice(0, -1))
       setPosition(time)
-      if (video && Number.isFinite(video.duration)) video.currentTime = Math.min(time, video.duration)
+      if (video) video.currentTime = Number.isFinite(video.duration) ? Math.min(time, video.duration) : time
       const fps = localFps()
       if (fps !== undefined) setShownFrame(frameAt(time, fps))
     }

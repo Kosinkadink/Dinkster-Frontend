@@ -276,10 +276,8 @@ import { ModelDownloadsController, type ModelDownloadState, type ModelDownloadTa
 import {
   assetGuessCandidateToRef,
   installAssetConsent,
-  installImportAssetResolution,
   type AssetConsentRequest,
   type ImportAssetReference,
-  type ImportAssetResolutionRequest,
 } from './dialog-requests.js'
 import {
   decodePackLocaleCatalog,
@@ -290,7 +288,6 @@ import {
 import {
   importAssetBasenamesForNames,
   importAssetDigestHintsForNames,
-  importAssetMatchesForNames,
   planImportAssetAutoresolution,
   type ImportAssetDigestHint,
 } from './import-asset-autoresolve.js'
@@ -942,7 +939,7 @@ export function workflowExportFilename(title: string): string {
   return `${stem || 'workflow'}.json`
 }
 
-export type { AssetConsentRequest, ImportAssetReference, ImportAssetResolutionRequest } from './dialog-requests.js'
+export type { AssetConsentRequest, ImportAssetReference } from './dialog-requests.js'
 
 function legacyAssetDigestHints(json: unknown): readonly ImportAssetDigestHint[] {
   if (typeof json !== 'object' || json === null) return []
@@ -3363,7 +3360,6 @@ export class AppState {
   }
   readonly storageOpenRequest = createSignal<{ readonly id: string; readonly hiddenModels: boolean } | undefined>(undefined)
   private modelReview: AbortController | undefined
-  readonly importAssetResolution: Signal<ImportAssetResolutionRequest | undefined> = createSignal<ImportAssetResolutionRequest | undefined>(undefined)
   /**
    * Live solver diagnostics for the current workflow (type
    * mismatches, stale DynamicSlot specializations, ...). Unlike the owned
@@ -7854,7 +7850,8 @@ export class AppState {
     }] }, undefined, resolve)
     if (invocation === undefined) return
     const planned = repeatExtractInvocation(document, graphId, invocation,
-      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf, tab.store.allocationActor)
+      [{ node: target.node.id, port: asPortId(target.port) }], resolve, sceneOf, tab.store.allocationActor,
+      this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs'))
     if (planned.invocation === undefined) this.reportProblems(tab.id, planned.diagnostics)
     else dispatch(planned.invocation)
   }
@@ -7876,7 +7873,7 @@ export class AppState {
         const growth = frameEditGeometry(before, prepared.document, invocation, (document, graphId) => ({
           document, graphId, resolve: documentResolver(document, resolve), tokens: defaultTokens, ...measures,
           seedControllerEnabled: this.settings.get<boolean>('features.seedController.enabled'),
-        }))
+        }), this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs'))
         if (growth.length > 0) {
           const leading = invocation.command === 'batch'
             ? (invocation.params as JsonObject)['invocations'] as readonly Json[] : [invocation as unknown as Json]
@@ -8150,6 +8147,7 @@ export class AppState {
     const extensionRevision = this.extensionRevision.get()
     const locale = activeLocale.get().tag
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
+    const moveNodesAsideForSubgraphs = this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs')
     const numberPolicy = this.settings.get<string>('automaticFixes.numberOutsideLimits')
     const itemPolicy = this.settings.get<string>('automaticFixes.itemOutsideList')
     const backend = this.backendForTab(tab)
@@ -8168,6 +8166,7 @@ export class AppState {
       this.registryForTab(tab) === activeRegistry &&
       (this.registryForTab(tab) ?? this.keptRegistryForTab(tab)) === registry && this.extensionRevision.get() === extensionRevision &&
       activeLocale.get().tag === locale && this.settings.get<boolean>('features.seedController.enabled') === seedControllerEnabled &&
+      this.settings.get<boolean>('canvas.moveNodesAsideForSubgraphs') === moveNodesAsideForSubgraphs &&
       this.settings.get<string>('automaticFixes.numberOutsideLimits') === numberPolicy &&
       this.settings.get<string>('automaticFixes.itemOutsideList') === itemPolicy &&
       backend.lookupGeneration.get() === lookupGeneration && backend.fileFacts.generation.get() === fileGeneration &&
@@ -8193,7 +8192,7 @@ export class AppState {
       }))
       return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
-        locale, seedControllerEnabled, graphId: stack.at(-1) ?? document.root, path,
+        locale, seedControllerEnabled, moveNodesAsideForSubgraphs, graphId: stack.at(-1) ?? document.root, path,
         diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
         checkNumbers: activeRegistry !== undefined && numberPolicy === 'apply',
@@ -9381,7 +9380,7 @@ export class AppState {
       if (legacy) await diagnostics
       const current = this.liveTabContinuing(tab.store)
       if (this.disposed || current === undefined) return tab
-      if (legacy && importBackend?.protocol === 'dinkster') void this.offerImportAssetResolution(current, importBackend, digestHints)
+      if (legacy && importBackend?.protocol === 'dinkster') void this.resolveImportedAssets(current, importBackend, digestHints)
       const needsBackend = importVia ?? this.backendForTab(tab)
       if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
         Object.values(tab.store.doc.graphs).some((graph) => Object.keys(graph.nodes).length > 0)) {
@@ -9758,14 +9757,13 @@ export class AppState {
     return refs
   }
 
-  private async offerImportAssetResolution(
+  private async resolveImportedAssets(
     tab: Tab,
     backend: Backend & { protocol: 'dinkster' },
     digestHints: readonly ImportAssetDigestHint[],
     includeModels = true,
   ): Promise<void> {
     const registry = backend.registry.get()
-    const resolution = this.importAssetResolution.get()
     const refs = this.legacyAssetReferences(tab, backend, includeModels)
     const names = [...new Set(refs.map((ref) => ref.name))]
     if (names.length === 0) return
@@ -9814,27 +9812,11 @@ export class AppState {
           )))
         }
       }
-      if (this.importAssetResolution.get() !== resolution) return
       const leftoverRefs = liveRefs.filter((ref) => !appliedNames.has(ref.name) &&
         current.store.doc.graphs[ref.graphId]?.nodes[ref.nodeId]?.values[ref.inputId] === ref.name)
-      const leftoverNames = [...new Set(leftoverRefs.map((ref) => ref.name))]
-      if (leftoverNames.length === 0) return
-      // The navigation signals identify this document owner across a shared
-      // workspace promotion while excluding a same-lineage replacement.
-      installImportAssetResolution({
-        matches: importAssetMatchesForNames(leftoverNames, matches, basenameMatches),
-        refs: leftoverRefs,
-        reasons: plan.prompt,
-        slot: this.importAssetResolution,
-        tabStillOpen: () => {
-          const owner = liveTab()
-          return owner !== undefined && this.backendForTab(owner) === backend && backend.registry.get() === registry
-        },
-        dispatch: async (invocation) => {
-          const owner = liveTab()
-          return owner !== undefined && (await this.dispatchTo(owner, invocation)).ok
-        },
-      })
+      const fileNames = new Set(this.legacyAssetReferences(current, backend, false).map((ref) => ref.name))
+      const missingFiles = new Set(leftoverRefs.filter((ref) => fileNames.has(ref.name)).map((ref) => ref.name))
+      if (missingFiles.size > 0) this.showTransientStatus(t('importAssets.missingFiles', { count: missingFiles.size }), { tone: 'info' })
     } catch (error) {
       const owner = liveTab()
       if (owner === undefined) return
@@ -10603,7 +10585,7 @@ export class AppState {
       }
       if (!this.tabs.get().includes(tab)) return false
       if (replacePage && !this.pages.replaceWithWorkflow(replacePage, tab)) return false
-      void this.offerImportAssetResolution(tab, backend, [], false)
+      void this.resolveImportedAssets(tab, backend, [], false)
       return true
     } catch (e) {
       if (this.ownerStillLive(backend)) {
@@ -10625,7 +10607,7 @@ export class AppState {
       const tab = await this.openDocumentOnBackend(readableRegionTemplateLayout(document), title, backend, stillWanted)
       if (!tab || !this.tabs.get().includes(tab)) return false
       if (replacePage && !this.pages.replaceWithWorkflow(replacePage, tab)) return false
-      void this.offerImportAssetResolution(tab, backend, [], false)
+      void this.resolveImportedAssets(tab, backend, [], false)
       return true
     } catch (error) {
       if (this.ownerStillLive(backend)) {

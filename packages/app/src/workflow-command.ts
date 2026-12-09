@@ -19,6 +19,7 @@ export interface WorkflowCommandInput {
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
   readonly locale: string
   readonly seedControllerEnabled: boolean
+  readonly moveNodesAsideForSubgraphs?: boolean
   readonly graphId: string
   readonly path: readonly string[]
   readonly diagnostics?: readonly Diagnostic[]
@@ -100,7 +101,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         if (Object.keys(positions).length > 0) growth.push({ command: 'node.move', params: { graphId, positions } })
         placed = next
       }
-      growth.push(...frameEditGeometry(input.document, placed, command, sceneInput))
+      growth.push(...frameEditGeometry(input.document, placed, command, sceneInput, input.moveNodesAsideForSubgraphs))
       if (growth.length > 0) {
         const leading = command.command === 'batch'
           ? (command.params as JsonObject)['invocations'] as readonly Json[] : [command as unknown as Json]

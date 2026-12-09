@@ -2,9 +2,10 @@ import { expect, mockProjectPacks, nativeTest as test, subgraphMarkPoint, waitFo
 
 
 async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): Promise<{ x: number; y: number }> {
-  return page.evaluate(({ nodeId, inputId, at }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ nodeId, inputId, at }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
@@ -12,6 +13,7 @@ async function rowPoint(page: Page, nodeId: string, inputId: string, at = 0.5): 
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
   }, { nodeId, inputId, at })
+  return (await point.jsonValue())!
 }
 
 async function openSampler(page: Page, access?: 'readOnly' | 'disabled', preview = false): Promise<void> {
@@ -1055,9 +1057,29 @@ test('past a limit the side part says what Enter stores; the field follows the c
 
 test('Tab stores and moves between field rows; Ctrl+Enter stores and runs', async ({ page }) => {
   await openSampler(page)
+  await page.evaluate(() => {
+    const result = window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'node.add', params: {
+      graphId: 'g0', type: 'Sampler', position: { x: 550, y: 100 },
+    } })
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
   const canUndo = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)
-  expect(await canUndo()).toBe(false)
   const steps = await rowPoint(page, 'n1', 'steps')
+  const title = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n1')!
+    const viewport = window.__dinksterTest!.renderer!.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: rect.top + (node.y + 12) * viewport.scale + viewport.y }
+  })
+  await page.mouse.click(title.x, title.y)
+  await page.keyboard.press('Tab')
+  await expect.poll(() => openLabel(page)).toBe('steps')
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.undo())
+  expect(await canUndo()).toBe(false)
   // Criterion 4: Tab through every row without typing; nothing to undo.
   await page.mouse.click(steps.x, steps.y)
   expect(await openLabel(page)).toBe('steps')
