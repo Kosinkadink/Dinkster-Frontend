@@ -3191,6 +3191,52 @@ describe('groups', () => {
 })
 
 describe('boundary pseudo-nodes', () => {
+  it('keeps type-choice input names consistent after boundary replacement and Undo', () => {
+    const schema: NodeSchema = {
+      type: 'Picture', displayName: 'Picture', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'typeChoice', id: 'input', required: true, rows: [], variants: [
+        { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
+        { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [] },
+      ] }],
+    }
+    for (const keepUnusedPins of [false, true]) for (const displayName of [undefined, 'My picture']) {
+      const document = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'boundary-names', root: 'root',
+        graphs: {
+          root: { id: 'root', name: 'Root', nodes: { use: { id: 'use', type: '#body', values: {} } },
+            links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 },
+          body: { id: 'body', name: 'Body', nodes: { work: { id: 'work', type: 'Picture', values: {},
+            dynamic: { input: { selected: 'image' } } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+            keepUnusedPins, boundary: { body: [
+              { kind: 'input', id: 'original', displayName: 'Original picture', binds: { kind: 'port', node: 'work', port: 'input' } },
+              { kind: 'input', id: 'replacement', ...(displayName === undefined ? {} : { displayName }),
+                binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } },
+            ] } },
+        }, view: { graphs: {} },
+      }).document!
+      const store = new DocumentStore(document, coreCommandRegistry())
+      const labels = (graphId: string) => {
+        const scene = buildScene({ document: store.doc, graphId,
+          resolve: documentResolver(store.doc, (type) => type === schema.type ? schema : undefined),
+          tokens: defaultTokens, measure, widgetMeasure })
+        const pins = graphId === 'root' ? scene.nodes.find((node) => node.id === 'use')!.layout.pins
+          : scene.boundaryNodes.find((node) => node.side === 'inputs')!.layout.pins
+        return pins.filter((pin) => pin.portId !== '__add__').map((pin) => [pin.portId, pin.label])
+      }
+      const before = labels('root')
+      expect(labels('body')).toEqual(before)
+      expect(store.dispatch({ command: 'batch', params: { invocations: [
+        { command: 'boundary.unbind', params: { graphId: 'body', side: 'inputs', itemId: 'original', node: 'work', port: 'input' } },
+        { command: 'boundary.addBinding', params: { graphId: 'body', itemId: 'replacement', node: 'work', port: 'input' } },
+      ] } }).ok).toBe(true)
+      expect(labels('root')).toEqual([['replacement', displayName ?? 'input']])
+      expect(labels('body')).toEqual([['replacement', displayName ?? 'input']])
+      expect(store.undo()).toBe(true)
+      expect(labels('root')).toEqual(before)
+      expect(labels('body')).toEqual(before)
+    }
+  })
+
   it.each(['local', 'shared'] as const)('keeps %s panels fixed through graph edits and undo without changing an opened document', async (kind) => {
     const doc = loadDocument(readJson('fixtures/workflows/exec-subgraph.json')).document as WorkflowDocument
     const options = {
