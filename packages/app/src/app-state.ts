@@ -6251,7 +6251,7 @@ export class AppState {
   async applyReplacements(tab: Tab, items: readonly ReplacementScanItem[]): Promise<boolean> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return false
-    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values())
+    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values(), tab.store.allocationActor)
     return invocation !== undefined && (await this.dispatchTo(tab, invocation)).ok
   }
 
@@ -6905,7 +6905,7 @@ export class AppState {
       const schema = registry.resolve(type)
       return schema === undefined ? [] : [[type, schema] as const]
     }))
-    const input: WorkflowReplacementsInput = { document, schemas, extraRules: [...this.extraRules],
+    const input: WorkflowReplacementsInput = { document, schemas, extraRules: [...this.extraRules], actor: store.allocationActor,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() }
     const key = `replacement-${++this.nextReplacementScan}`
     const pending = this.replacementWorker.snapshot(key, input, '')
