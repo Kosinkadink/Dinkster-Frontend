@@ -2220,6 +2220,9 @@ button.dinkster-row-main { cursor: pointer; }
 }
 /* The panel color under the bar keeps the canvas from showing through the neutral fill; the outline is the other floating canvas controls' outline. */
 .workflow-queue-buttons { position: relative; display: flex; align-items: stretch; width: fit-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
+.workflow-run-missing { position: absolute; top: calc(100% + var(--dinkster-space-8)); right: 0; width: max-content; border-radius: var(--dinkster-radius-control); outline: var(--dinkster-border-width) solid var(--dinkster-border-subtle); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-low); }
+.workflow-run-missing .dinkster-button { white-space: nowrap; color: var(--dinkster-text-primary); }
+.workflow-run-missing .dinkster-button > svg:first-child { color: var(--dinkster-warning-foreground); }
 /* Run, or Start engine in its place, is the add look on the opaque accent fill, so the canvas does not show through; hover and press take the shared solid step. */
 .workflow-queue-buttons .dinkster-button[data-role='add'] { background: var(--dinkster-accent-fill); }
 .workflow-queue-buttons .dinkster-button[data-role='add']:not(:disabled, [aria-disabled='true']):hover { background: var(--dinkster-accent-fill); filter: brightness(0.9); }
