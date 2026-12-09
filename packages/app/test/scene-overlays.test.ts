@@ -8,6 +8,7 @@ import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUp
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
+import { executionAtIterations } from '../src/region-iteration.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import '../src/locale.js'
@@ -640,9 +641,10 @@ describe('recorded text output overlay', () => {
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
         tokens: defaultTokens, measure: (text) => text.length * 6,
         widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
-      const output = (run = execution, frozen = true, exact = true) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
+      const output = (run = execution, frozen = true, exact = true, iterationSelections?: Record<string, number>) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
         graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
         instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
+        ...(iterationSelections === undefined ? {} : { iterationSelections }),
         exactProducer: (id) => exact && (id === 'loop.math' || id === 'loop.text') })
       const id = (name: string) => viewed.nodes.find((node) => entered ? node.id === name
         : node.source?.nodeId === name && node.source.instancePath[0] === 'loop')!.id
@@ -658,6 +660,15 @@ describe('recorded text output overlay', () => {
       expect(output(completed).outputTexts[id('math')]?.text).toBe('99')
       expect(output(completed).outputTexts[id('text')]?.text).toBe('unfinished')
       expect(output({ ...execution, nodes: {} }).outputTexts[id('text')]).toBeUndefined()
+      const withHistory = exec({ ...completed, status: 'completed', activities: [2, 10, 11].map((round) => ({
+        kind: 'lazy_demand', nodeId: `loop[${round}]/math`, round: 1, status: 'ready',
+        requestedInputs: [], newInputs: [], demandedInputs: ['a'], producerNodes: [],
+      })) })
+      for (const [round, expected] of [[2, '17'], [10, '41'], [11, '99']] as const) {
+        const selections = { loop: round }
+        const selected = executionAtIterations(withHistory, selections)
+        expect(output(selected, false, true, selections).outputTexts[id('math')]?.text).toBe(expected)
+      }
     }
   })
 

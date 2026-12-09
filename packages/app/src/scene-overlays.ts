@@ -1387,15 +1387,21 @@ export function deriveSceneOverlays(args: {
   const executedImages: Record<string, ExecutedImagePreview> = {}
   const selectedInputPreviews: Record<string, SelectedInputPreview> = {}
   const outputTexts: Record<string, NodeOutputText> = {}
+  // Activity history can name unselected rounds; preview records are already filtered.
+  const previewRecordIds = exec === undefined ? [] : new Set([
+    ...Object.keys(exec.nodes),
+    ...Object.keys(exec.outputs),
+    ...Object.keys(exec.previews),
+    ...exec.artifacts.map((artifact) => artifact.nodeId),
+  ])
   const previewOccurrences = new Map<string, NonNullable<typeof occ>>()
-  if (occ !== undefined) previewOccurrences.set(JSON.stringify(instancePath), occ)
   const previewRuntimeIds = (node: Scene['nodes'][number], own: boolean, id = node.source?.nodeId ?? node.id): readonly string[] => {
     const path = node.source?.instancePath ?? instancePath
     if (path === undefined || exec === undefined) return []
     const key = JSON.stringify(path)
     let view = previewOccurrences.get(key)
     if (view === undefined) {
-      view = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(exec.nodes), toSource: executionToSource })
+      view = occurrencesForView({ instancePath: path, runtimeIds: previewRecordIds, toSource: executionToSource })
       previewOccurrences.set(key, view)
     }
     const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
