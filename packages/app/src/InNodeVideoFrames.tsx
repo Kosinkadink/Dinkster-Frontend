@@ -65,6 +65,8 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
     }), undefined, signal)
     try {
       await wait('loadeddata', () => { video.src = backend.connection.assetUrl(chosen.asset.digest) })
+      // A supported audio track can load while the browser cannot decode the video track.
+      if (video.videoWidth === 0 || video.videoHeight === 0) throw new Error('The video frame could not be read')
     } catch (error) {
       if (signal.aborted) throw error
       video.removeAttribute('src'); video.load()
