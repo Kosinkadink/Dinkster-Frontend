@@ -1699,6 +1699,13 @@ export function layoutNode(
         ...(spec.optional ? { maybeAbsent: true as const } : {}),
         ...annotate(item),
       }
+      if (spec.ownRow === true && schema.source !== 'subgraph') {
+        pending.push({ kind: 'ports', boxes: chain, output: slot,
+          ...rowRemoval(item, chain),
+          ...(removable(item, chain) ? { removable: true as const } : {}),
+        })
+        continue
+      }
       if (schema.source === 'subgraph') {
         // A subgraph node's outputs keep the place the author gave them: an
         // output shares the line of the pin-only input directly above it in
