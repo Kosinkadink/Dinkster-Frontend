@@ -3021,7 +3021,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     buttonBoxHeights.set(box, height)
     setButtonBoxMeasureVersion((version) => version + 1)
   }
-  let moveEditorRow = (_from: { readonly nodeId: string } & ({ readonly valueKey: string } | { readonly buttonId: string }), _direction: 1 | -1): void => {}
+  let moveEditorRow = (_from: { readonly nodeId: string; readonly valueKey?: string; readonly buttonId?: string }, _direction: 1 | -1): boolean => false
   let onRowFocusKey = (_event: KeyboardEvent): void => {}
   let editsRowsInPlace = (): boolean => false
   let focusEditorRow = (_from: { readonly nodeId: string; readonly valueKey: string }, _options: { readonly markOnly?: boolean; readonly tooltipOnly?: boolean } = {}): void => {}
@@ -8938,7 +8938,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const found = rowNodeOf(from.nodeId)
       const node = found?.node
       // Zoomed out to the overview, rows cannot be clicked and Tab does nothing.
-      if (tab === undefined || node === undefined || renderer.getDetailLevel() === 'overview') return
+      if (tab === undefined || node === undefined || renderer.getDetailLevel() === 'overview') return false
       // Buttons keep their place even while disabled or working. A field or
       // text edited in place opens; other rows only take the focus.
       const opensInPlace = (row: WidgetLayoutRow): boolean =>
@@ -8949,8 +8949,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const index = stops.findIndex((row) => row.kind === 'button'
         ? 'buttonId' in from && row.buttonId === from.buttonId
         : 'valueKey' in from && row.valueKey === from.valueKey)
-      if (index < 0) return
-      const row = stops[(index + direction + stops.length) % stops.length]!
+      if (stops.length === 0 || index < 0 && ('valueKey' in from || 'buttonId' in from)) return false
+      const start = index < 0 ? (direction === 1 ? -1 : 0) : index
+      const row = stops[(start + direction + stops.length) % stops.length]!
       const width = row.width ?? node.layout.width - row.inset * 2
       // A row partly outside the canvas moves into view by the least needed.
       const viewport = renderer.getViewport()
@@ -8970,6 +8971,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         canvasEl.focus()
         focusEditorRow({ nodeId: node.id, valueKey: row.valueKey })
       }
+      return true
     }
 
     const rowHit = (node: SceneNode, row: WidgetLayoutRow): Extract<Hit, { kind: 'widget' }> => {
@@ -9114,7 +9116,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     onRowFocusKey = (event: KeyboardEvent): void => {
       const focus = rowFocus()
       if (focus?.markOnly) { setRowFocus(undefined); return }
-      if (focus === undefined || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+      if (focus === undefined) {
+        const selected = controller.getSelection()
+        if (event.key === 'Tab' && editsRowsInPlace() && selected.size === 1 &&
+            moveEditorRow({ nodeId: [...selected][0]! }, event.shiftKey ? -1 : 1)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        return
+      }
       const from = focus.button === undefined
         ? { nodeId: focus.nodeId, valueKey: focus.valueKey }
         : { nodeId: focus.nodeId, buttonId: focus.button.id }
