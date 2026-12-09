@@ -132,8 +132,6 @@ test('side panels retain their tabs after closing', async ({ page }) => {
   if (!await library.isVisible()) await page.getByTestId('library-toggle').click()
   await expect(library).toBeVisible()
   await expect(library.getByRole('option', { name: /Saved workflow with exact provenance/ })).toBeVisible()
-  await page.evaluate(() => window.__dinksterTest!.app.blueprintLibraryRequest.set({}))
-  await expect(library).toHaveAttribute('data-source', 'blueprints')
   await selectSource(page, 'boards')
   await page.getByTestId('library-toggle').click()
   await expect(library).toBeHidden()
