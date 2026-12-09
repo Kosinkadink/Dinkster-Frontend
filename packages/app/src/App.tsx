@@ -1591,6 +1591,7 @@ export function App(props: {
   const newBoardFromLibrary = (): void => {
     void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
   }
+  let problemsSelectionOnly = false
   let librarySourceId: string | undefined
   const LibraryBody = () => {
     onCleanup(() => app.blueprintLibraryRequest.set(undefined))
@@ -2233,6 +2234,8 @@ export function App(props: {
       placement: 'rail', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 20,
       indicator: problemsIndicator,
       component: () => <ProblemsPanel app={app} diagnostics={problemDiagnostics}
+        initialSelectionOnly={problemsSelectionOnly}
+        onSelectionOnlyChange={(selectionOnly) => { problemsSelectionOnly = selectionOnly }}
         fixes={problemFixActions} importedNodes={importedNodes}
         compatSkips={() => activeBackend().compatSkips.get()}
         packInferenceUnavailable={() => activeBackend().packInferenceUnavailable.get()}
