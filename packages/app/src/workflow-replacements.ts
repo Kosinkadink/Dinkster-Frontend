@@ -7,7 +7,7 @@ import {
 export interface WorkflowReplacementsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
-  readonly actor?: string
+  readonly actor?: string | undefined
   readonly extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
