@@ -199,14 +199,6 @@ jobs:
         with:
           clean: true
           persist-credentials: false
-          repository: Comfy-Org/ComfyUI
-          ref: 15eb748b3ec5f8a0a2d470b7fb280e2d7579f916
-          path: .ci/ComfyUI
-
-      - uses: actions/checkout@v4
-        with:
-          clean: true
-          persist-credentials: false
           repository: Kosinkadink/Dinkster
           ref: ${{ env.DINKSTER_REF }}
           path: .ci/Dinkster
@@ -227,9 +219,6 @@ jobs:
           python-version: "3.12"
 
       - run: pnpm install --frozen-lockfile
-      - run: uv venv --python 3.12 .ci/ComfyUI/venv
-      - run: uv pip install --python .ci/ComfyUI/venv/bin/python torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
-      - run: uv pip install --python .ci/ComfyUI/venv/bin/python -r .ci/ComfyUI/requirements.txt
       - uses: ./.github/actions/prepare-native-generation
         if: matrix.project != 'native-startup'
         with:
@@ -238,24 +227,34 @@ jobs:
         if: matrix.project == 'native-startup'
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - uses: ./.github/actions/install-software-vulkan
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }}
+      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }} --reporter=line,json,./custom-widget-server-reporter.ts
         env:
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
-          DINKSTER_E2E_COMFY_ROOT: ${{ github.workspace }}/.ci/ComfyUI
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/browser-results.json
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15410"
-          DINKSTER_E2E_COMFY_PORT: "15411"
           DINKSTER_E2E_NATIVE_PORT: "15412"
           DINKSTER_E2E_USE_NATIVE: "1"
           DINKSTER_NATIVE_BACKEND: http://127.0.0.1:15412
       - name: Prove the ordinary third-party pack contract
         if: matrix.name == 'backend serial 1/2'
-        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --trace=retain-on-failure --output=extension-test-results
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --trace=retain-on-failure --output=extension-test-results --reporter=line,json
         env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/.ci/extension-contract-results.json
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15420"
           DINKSTER_E2E_NATIVE_PORT: "15421"
+      - name: Retain browser test timings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-timings-${{ strategy.job-index }}
+          path: |
+            .ci/browser-results.json
+            .ci/extension-contract-results.json
+          retention-days: 7
+          if-no-files-found: warn
       - name: Retain live Vitest results
         if: always() && matrix.name == 'native startup'
         uses: actions/upload-artifact@v4
