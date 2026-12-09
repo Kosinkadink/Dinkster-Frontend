@@ -254,6 +254,28 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
   const rate = pager.getByLabel('Frames per second')
   await expect(rate).toHaveAttribute('aria-valuenow', '8')
   await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'animation.webp')
+  await page.clock.install()
+  await page.clock.pauseAt(new Date(Date.now() + 100))
+  for (const width of [208, 440]) {
+    await page.evaluate(async (width) => {
+      const app = window.__dinksterTest!.app
+      await app.dispatchEditTo(app.activeTab()!, { command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'save', size: { width, height: 550 } } })
+    }, width)
+    await page.clock.runFor(32)
+    const index = () => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['save']!.index!)
+    const before = await index()
+    await pager.getByRole('button', { name: 'Play', exact: true }).click({ timeout: 3000 })
+    await page.clock.runFor(250)
+    await expect.poll(index).toBe((before + 2) % 24)
+    await pager.getByRole('button', { name: 'Pause', exact: true }).click()
+    await page.clock.runFor(250)
+    expect(await index()).toBe((before + 2) % 24)
+    await pager.getByRole('button', { name: 'Play', exact: true }).press('Space')
+    await page.clock.runFor(125)
+    await expect.poll(index).toBe((before + 3) % 24)
+    await pager.getByRole('button', { name: 'Pause', exact: true }).press('Space')
+  }
+  await page.clock.resume()
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.dispatchEditTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'save', inputId: 'video.fps', value: 12 } })
