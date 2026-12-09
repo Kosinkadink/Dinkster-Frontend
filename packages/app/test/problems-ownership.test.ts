@@ -860,6 +860,26 @@ describe('workflow asset presence', () => {
 })
 
 describe('late async results and dead owners', () => {
+  it('settles pending schema-arrival scans without reporting a problem after editor disposal', async () => {
+    await open('pending-problem-scan')
+    let started = false
+    class HeldWorker {
+      onmessage = null
+      onerror = null
+      constructor(readonly url: URL) {}
+      postMessage() { if (this.url.pathname.endsWith('workflow-problem-worker-entry.ts')) started = true }
+      terminate() {}
+    }
+    app.settings.set('execution.reviewUpgrades', true)
+    app.settings.set('automaticFixes.numberOutsideLimits', 'apply')
+    vi.stubGlobal('Worker', HeldWorker)
+    app.registry.set({ connection: app.connection.id, schemas: new Map(), diagnostics: [], hash: 'pending-scan', resolve: () => undefined })
+    await vi.waitFor(() => expect(started).toBe(true))
+    app.dispose()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(app.problems.get()).toEqual([])
+  })
+
   it('reconciles kept group warnings after Run, Undo and Redo without losing unrelated run problems', async () => {
     const { backend } = await nativeSetup()
     backend.registry.set(buildDinksterRegistry(backend.id, { ...nodesPayload, nodes: {
