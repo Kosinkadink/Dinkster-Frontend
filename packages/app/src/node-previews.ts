@@ -19,7 +19,9 @@ import {
   type TypeDisplayNames,
   type WidgetRegistry,
   elaborateInterface,
+  elabInputsOf,
   elabOutputsOf,
+  valueKeyOf,
   t,
 } from '@dinkster/core'
 import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type RecordedTextOutput } from './data-lens.js'
@@ -130,6 +132,7 @@ export interface PreviewSource {
   readonly declaredIntent?: true
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
   readonly output?: { readonly index: number; readonly count: number }
+  readonly download?: NodePreview['download']
   /** Exact schema output the imagery is attributed to, where known. */
   readonly outputId?: string | undefined
   readonly imageBatch?: ExecutedImageBatch | undefined
@@ -509,6 +512,7 @@ export function deriveNodePreviewSurface(args: {
   let source: PreviewSource | undefined
   let executedOutput: NodePreviewExecutionOutput | undefined
   let itemSource: ((index: number | undefined) => PreviewSource | undefined) | undefined
+  let savingDownload: NodePreview['download']
   if (exec !== undefined) {
     const currentRuntimeIds = args.runtimeIds.filter((runtimeId) => args.retainedRuntimeIds?.has(runtimeId) !== true)
     const retainedRuntimeIds = args.runtimeIds.filter((runtimeId) => args.retainedRuntimeIds?.has(runtimeId) === true)
@@ -538,9 +542,14 @@ export function deriveNodePreviewSurface(args: {
       }
       retainedSource = source !== undefined
     }
+    const savingFrames = args.schema?.isOutputNode === true && elaborated !== undefined &&
+      elabInputsOf(elaborated).some((input) => valueKeyOf(input).split('.').at(-1) === 'fps')
+    if (savingFrames) savingDownload = source?.download
+    // Saving previews play their returned frames so editing fps can retime them without a run.
     // Finished native outputs outrank late frames just like recorded assets.
     // Retained frames belong to an older job, not this execution's value API.
-    if (args.values !== undefined && (source === undefined || (!args.running && !retainedSource && source.key.startsWith('frame:')))) {
+    if (args.values !== undefined && (source === undefined || (!args.running && !retainedSource &&
+        (source.key.startsWith('frame:') || (savingFrames && source.mediaKind === 'image'))))) {
       const outputOrder = outputs.map((item) => item.id)
       const aliases = exec.artifact?.provenance.outputAliases
       const recorded = peekCandidatesFor({
@@ -616,7 +625,7 @@ export function deriveNodePreviewSurface(args: {
   if (refusal !== undefined) executedOutput = { key: args.outputKey, images: [], count: 1, index: 0, mediaKind: 'image', refusal }
   if (batch !== undefined) {
     executedOutput = {
-      key: args.outputKey, images: [], batch, count: batch.count,
+      key: args.outputKey, images: executedOutput?.images ?? [], batch, count: batch.count,
       index: Math.max(0, Math.min(args.outputIndex?.(args.outputKey) ?? 0, batch.count - 1)), mediaKind: 'image',
     }
   } else if (executedOutput === undefined && source.listCount !== undefined) {
@@ -676,9 +685,10 @@ export function deriveNodePreviewSurface(args: {
       ? ringAnimationFor(exec, source.runtimeId, args.loader)
       : undefined
   const animatedPreview = animation === undefined ? base : { ...base, animation }
+  const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
   const preview = representedOutput
-    ? { ...animatedPreview, state: 'estimate' as const }
-    : animatedPreview
+    ? { ...downloadedPreview, state: 'estimate' as const }
+    : downloadedPreview
   const retainedPreview = source.runtimeId !== undefined && (
     args.retainedRuntimeIds?.has(source.runtimeId) === true ||
     (!args.frozen && !args.running && args.exactProducer?.(source.runtimeId) !== true)
@@ -1088,6 +1098,7 @@ export function createPreviewLoader(deps: {
           failureKey: `asset-url:${previewUrl ?? artifactUrl}`,
           runtimeId: artifact.nodeId,
           mediaKind: artifactKind,
+          download,
           output: { index: artifactIndex, count: artifacts.length },
           load: async (signal) => {
             if (associatedPreview !== undefined && previewUrl !== undefined) {
