@@ -859,7 +859,7 @@
 .asset-folder-section { position: relative; flex: none; min-height: 0; margin-bottom: var(--dinkster-space-12); }
 .asset-folder-heading { display: flex; justify-content: space-between; padding: var(--dinkster-space-4); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .asset-folders { display: flex; flex-direction: column; overflow: auto; }
-.asset-folders[data-scrolling] { min-height: 52px; max-height: 40vh; }
+.asset-folders[data-scrolling] { min-height: 52px; max-height: 40vh; padding-inline-end: var(--dinkster-scrollbar-size); }
 .asset-folders > [role='listitem'] { flex: none; }
 .asset-folder-spacer { flex: none; }
 .asset-folders .asset-folder-row { display: flex; width: 100%; height: 26px; min-height: 26px; align-items: center; justify-content: flex-start; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-4); font-weight: var(--dinkster-weight-regular); }
