@@ -413,7 +413,7 @@ describe('authored workflows on a native backend', () => {
       ] } },
     }))
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'turbo.safetensors', held: true,
-      confidence: 'other' as const, virtualPath: 'models/turbo.safetensors', size: 17,
+      confidence: 'path' as const, virtualPath: 'models/turbo.safetensors', size: 17,
       mediaType: 'application/octet-stream' }
     vi.spyOn(backend.connection, 'guessAssets').mockImplementation(async (names) => names.map((query) => ({
       query, candidates: query === 'turbo.safetensors' ? [asset] : [],
@@ -436,15 +436,9 @@ describe('authored workflows on a native backend', () => {
     }, 'Promoted models'))).toEqual([])
     const tab = app.activeTab()!
     const before = structuredClone(tab.store.doc)
-    await vi.waitFor(() => expect(app.importAssetResolution.get()?.matches.map((match) => match.query).sort()).toEqual([
-      'base.safetensors', 'sibling.safetensors', 'turbo.safetensors',
-    ]))
-    expect(tab.store.doc).toEqual(before)
-    expect(tab.store.canUndo).toBe(false)
-    await app.importAssetResolution.get()!.accept(new Map([['turbo.safetensors', asset]]))
     const accepted = { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath,
       size: asset.size, mediaType: asset.mediaType }
-    expect(tab.store.doc.graphs.g0!.nodes.n1!.values['file-boundary']).toEqual(accepted)
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.n1!.values['file-boundary']).toEqual(accepted))
     expect(tab.store.doc.graphs.g0!.nodes.n2!.values['file-boundary']).toBe('sibling.safetensors')
     expect(tab.store.doc.graphs['model-body']!.nodes.n3!.values.file).toBe('base.safetensors')
     const compiled = app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [asNodeId('n1')], node: asNodeId('n3') }] })
@@ -455,7 +449,7 @@ describe('authored workflows on a native backend', () => {
     expect(tab.store.canUndo).toBe(false)
   })
 
-  it.each(['accepted', 'refused', 'closed', 'replaced', 'newer dialog'])('awaits asset autoresolution before provenance and leftover prompts: %s', async (completion) => {
+  it.each(['accepted', 'refused', 'closed', 'replaced'])('awaits asset autoresolution before provenance and one leftover-file toast: %s', async (completion) => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, {
       schemaVersion: 2,
@@ -485,26 +479,24 @@ describe('authored workflows on a native backend', () => {
     const original = structuredClone(tab.store.doc)
     await vi.waitFor(() => expect(finish).toBeDefined())
     expect(tab.store.doc).toEqual(original)
-    expect(app.importAssetResolution.get()).toBeUndefined()
+    expect(app.toastNotifications.get()).toEqual([])
     expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(false)
     if (completion === 'closed') app.closeTab(tab.id)
     if (completion === 'replaced') await app.openDocument(original, 'Replacement')
-    const newer = { matches: [], reasons: {}, accept: () => {}, cancel: () => {} }
-    if (completion === 'newer dialog') app.importAssetResolution.set(newer)
     finish!()
     await delivered
     await Promise.resolve()
     if (completion === 'accepted' || completion === 'refused') {
-      expect(app.importAssetResolution.get()?.matches.map((match) => match.query)).toEqual(
-        completion === 'accepted' ? ['missing.png'] : ['known.png', 'missing.png'])
+      expect(app.toastNotifications.get().map((toast) => toast.message)).toEqual([completion === 'accepted'
+        ? '1 file this workflow uses is not on this computer.'
+        : '2 files this workflow uses are not on this computer.'])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(completion === 'accepted')
       expect(tab.store.doc.graphs.g0!.nodes.n1!.values.file).toEqual(completion === 'accepted'
         ? { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath, size: asset.size, mediaType: asset.mediaType }
         : 'known.png')
       if (completion === 'accepted') { expect(tab.store.undo()).toBe(true); expect(tab.store.doc).toEqual(original) }
-    } else if (completion === 'newer dialog') expect(app.importAssetResolution.get()).toBe(newer)
-    else {
-      expect(app.importAssetResolution.get()).toBeUndefined()
+    } else {
+      expect(app.toastNotifications.get()).toEqual([])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(false)
       if (completion === 'replaced') expect(app.activeTab()!.store.doc).toEqual(original)
     }

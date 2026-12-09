@@ -1229,7 +1229,7 @@ export function deriveBoundarySchema(
         ...pin, ...(region === undefined && typeVariable !== undefined ? { typeVariable } : {}), id: item.id, rows: [],
         variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
         ...(selected !== undefined ? { default: selected } : {}),
-        ...(item.displayName !== undefined ? { displayName: item.displayName } : {}),
+        ...displayNameOf(item, route.terminal.slot as InputSpec, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
         ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
       })
       continue
@@ -1368,7 +1368,13 @@ export function deriveBoundarySchema(
         fail('boundary.missingInput', `boundary output '${item.id}' passes through a missing input '${item.binds.fromInput}'`)
         continue
       }
-      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type })
+      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type,
+        ...(fromInput === undefined && item.binds.viaReroute === undefined &&
+          !(region?.kind === 'repeat' && region.outputRoles?.[item.id]?.kind === 'state') ? { unavailable: {
+          code: 'boundary.outputUnbound', inactive: true as const,
+          message: `[${def.id}] Output '${item.displayName ?? item.id}' has no inside wire supplying a value. Connect an inside wire or remove the output.`,
+        } } : {}),
+      })
       continue
     }
     if (item.alsoBinds !== undefined) {

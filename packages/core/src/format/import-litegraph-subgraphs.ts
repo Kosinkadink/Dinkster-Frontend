@@ -305,9 +305,6 @@ export function importLitegraphSubgraphs(
           if (controllerId !== undefined && typeof value === 'boolean') controllers[controllerId] = value ? 'randomize' : 'fixed'
           else if (controllerId !== undefined && ['fixed', 'increment', 'decrement', 'randomize'].includes(value)) controllers[controllerId] = value
           else if (id !== undefined && controllerId === undefined) values[id] = value
-          else diagnostics.push(diag('warning', 'import', 'import.subgraphs.widgetUnresolved', `Subgraph ${node['id']}: promoted widget ${index} has no matching input`, {
-            refs: [{ graphId, nodeId: `n${node['id']}` }],
-          }))
         }
       } else if (object(rawValues)) {
         for (const slot of def.raw['inputs']) {

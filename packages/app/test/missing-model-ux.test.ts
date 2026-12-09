@@ -17,7 +17,7 @@ describe('unresolved imported ASSET diagnostics', () => {
     expect(mediaAcceptsFile(['image/*', '.latent'], 'audio/wav', 'example.wav')).toBe(false)
   })
 
-  it('uses a distinct anchored error with the original path, basename, and expected kind', () => {
+  it('uses a distinct anchored warning with the original path, basename, and expected kind', () => {
     const diagnostic = unresolvedAssetImportDiagnostic({
       graphId: 'g0',
       nodeId: 'loader',
@@ -27,7 +27,7 @@ describe('unresolved imported ASSET diagnostics', () => {
       expectedKind: 'model/checkpoint',
     })
 
-    expect(diagnostic.severity).toBe('error')
+    expect(diagnostic.severity).toBe('warning')
     expect(diagnostic.code).toBe('widget.ASSET.unresolvedImport')
     expect(diagnostic.code).not.toBe('widget.ASSET.badValue')
     expect(diagnostic.message).toBe('imported file "missing-model.safetensors" is unavailable')

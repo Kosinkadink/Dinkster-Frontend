@@ -804,7 +804,7 @@ describe('LiteGraph subgraphs', () => {
   it.each([
     { value: false, controllers: { in: 'fixed' }, warnings: [] },
     { value: true, controllers: { in: 'randomize' }, warnings: [] },
-    { value: null, controllers: {}, warnings: ['import.subgraphs.widgetUnresolved'] },
+    { value: null, controllers: {}, warnings: [] },
   ])('decodes promoted controller $value without shifting the following literal', ({ value, controllers, warnings }) => {
     const seeded: NodeSchema = { ...schema, body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
@@ -818,7 +818,6 @@ describe('LiteGraph subgraphs', () => {
     const before = JSON.stringify(raw)
     const result = importLitegraph(raw as JsonObject, resolver)
     expect(result.diagnostics.map((item) => item.code)).toEqual(warnings)
-    if (value === null) expect(result.diagnostics[0]!.refs).toEqual([{ graphId: 'g0', nodeId: 'n10' }])
     expect(result.document!.graphs.g0!.nodes.n10!.controllers).toEqual(controllers)
     expect(result.document!.graphs.g0!.nodes.n10!.values).toEqual({ in: 29 })
     expect(result.document!.graphs.inner!.nodes.n1!.controllers).toEqual({ value: 'decrement' })

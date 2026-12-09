@@ -76,7 +76,6 @@ import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
 import { AssetConsentDialog } from './AssetConsentDialog.js'
 import { AssetsBody } from './AssetsBody.js'
 import { CollabPanel } from './CollabPanel.js'
-import { ImportAssetResolutionDialog } from './ImportAssetResolutionDialog.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
@@ -3746,7 +3745,6 @@ export function App(props: {
       <div class="shell" aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
       <AssetConsentDialog app={app} />
       <MachineSignInDialog session={account} />
-      <ImportAssetResolutionDialog app={app} />
       <Show when={pendingClose()} keyed>
         {(pending) => (
           <ProductConfirmationDialog
