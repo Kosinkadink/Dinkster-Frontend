@@ -20,6 +20,7 @@ export interface WorkflowCommandInput {
   readonly locale: string
   readonly seedControllerEnabled: boolean
   readonly moveNodesAsideForSubgraphs?: boolean
+  readonly moveReplacementNodes?: boolean
   readonly graphId: string
   readonly path: readonly string[]
   readonly diagnostics?: readonly Diagnostic[]
@@ -84,16 +85,18 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         if (edit.command === 'batch' && Array.isArray(params?.invocations))
           (params.invocations as unknown as CommandInvocation[]).forEach(visit)
         const plan = params?.plan as JsonObject | undefined
-        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string' || !Array.isArray(plan.createdNodes)) return
-        const nodes = (plan.createdNodes as JsonObject[]).flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
-        if (nodes.length > 0) helpers.set(plan.graphId, [...helpers.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
+        if (edit.command !== 'node.replace' || typeof plan?.graphId !== 'string' || typeof plan.nodeId !== 'string') return
+        const nodes = (Array.isArray(plan.createdNodes) ? plan.createdNodes as JsonObject[] : [])
+          .flatMap((created) => typeof created.nodeId === 'string' ? [created.nodeId] : [])
+        if (nodes.length > 0 || input.moveReplacementNodes) helpers.set(plan.graphId,
+          [...helpers.get(plan.graphId) ?? [], { graphId: plan.graphId, nodeId: plan.nodeId, nodes }])
       }
       visit(command)
       const growth: CommandInvocation[] = []
       let placed = result.doc
       for (const [graphId, groups] of helpers) {
-        const nodes = new Set(groups.flatMap((group) => group.nodes))
-        const next = importedHelperGeometry(placed, groups, buildScene(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics)
+        const nodes = new Set(groups.flatMap((group) => [...group.nodes, ...input.moveReplacementNodes ? [group.nodeId] : []]))
+        const next = importedHelperGeometry(placed, groups, buildScene(sceneInput(placed, graphId)), widgetMeasure, input.diagnostics, input.moveReplacementNodes)
         const positions = Object.fromEntries([...nodes].flatMap((id) => {
           const position = next.view.graphs[graphId]?.nodes[id]?.position
           return position !== undefined && position !== placed.view.graphs[graphId]?.nodes[id]?.position ? [[id, { ...position }]] : []

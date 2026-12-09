@@ -966,7 +966,7 @@ function* importLitegraphSteps(
       document = tx.result().doc
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
-      if (planned.plan.createdNodes?.length) helperGroups.push({ graphId, nodeId, nodes: planned.plan.createdNodes.map((helper) => helper.nodeId) })
+      helperGroups.push({ graphId, nodeId, nodes: (planned.plan.createdNodes ?? []).map((helper) => helper.nodeId) })
       for (const helper of planned.plan.createdNodes ?? []) {
         pending.push({ nodeId: helper.nodeId, sources: ancestry, sourceClass: helper.type })
       }
