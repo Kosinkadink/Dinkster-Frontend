@@ -352,6 +352,37 @@ describe('workflow-open requirements', () => {
     expect(app.problems.get().filter((entry) => entry.code === 'project.needs')).toEqual([])
   })
 
+  it('treats the recorded pack version as a minimum without hiding missing or older installations', async () => {
+    app = prepareWorkflowApp(new AppState())
+    loadDinksterSchemas()
+    const backend = app.backends.get()[0]!
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    vi.spyOn(backend.connection, 'getProject').mockResolvedValue({
+      id: 'default', name: 'Film', created: '2026-11-18T12:00:00Z', revision: 7, deleted: false,
+    })
+    const needs = vi.spyOn(backend.connection, 'projectNeeds').mockResolvedValue({
+      packs: [{ pack: 'vhs.video', version: '0.0.20' }], extra: [], unknown: [], installed: [],
+    })
+    await open(docJson('minimum-pack-version', ['std.b'], {
+      packs: { 'vhs.video': { version: '0.0.20' } },
+      nodes: { 'std.b': { pack: 'vhs.video', signature: 'sig-b-1' } },
+    }))
+    for (const [version, asks] of [
+      ['0.0.21', false], ['0.0.20', false], ['0.0.19', true],
+      ['0.0.9', true], ['0.0.100', false], ['1.0.0', false],
+      ['0.0.20rc1', true], ['0.0.20.post1', false], ['0.0.20+local', false],
+      [null, true], [undefined, true],
+    ] as const) {
+      needs.mockResolvedValue({ packs: [{ pack: 'vhs.video', version: '0.0.20' }], extra: [], unknown: [],
+        installed: version === undefined ? [] : [{ pack: 'vhs.video', version }],
+      })
+      await app.checkProjectNeeds(backend)
+      expect(app.projectNeedsReview.get()?.changes ?? [], String(version)).toEqual(asks
+        ? [{ pack: 'vhs.video', version: '0.0.20' }] : [])
+      expect(app.problems.get().some((entry) => entry.code === 'project.needs'), String(version)).toBe(asks)
+    }
+  })
+
   it('reviews only workflow-used packs and preserves extras when enabling an installed pack', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()

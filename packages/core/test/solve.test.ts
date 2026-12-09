@@ -184,6 +184,80 @@ const defOf = (parts: {
 
 const n = asNodeId
 
+it('follows the first present group member without constraining later media', () => {
+  const media = { kind: 'variable', templateId: 'media', allowed: ['IMAGE', 'MASK'] }
+  const parsed = parseDinksterSchema('test.stitch', {
+    schemaVersion: 2,
+    nodeType: 'test.stitch',
+    body: [
+      { kind: 'output', id: 'out', type: media, typeFromFirst: 'items' },
+      {
+        kind: 'group',
+        id: 'items',
+        value: { kind: 'input', id: 'item', type: media, required: true },
+        keys: { numbered: { prefix: 'item', start: 0 } },
+        grows: 'link',
+        minMembers: 1,
+        maxMembers: 50,
+        independentTypes: true,
+        optionalAfterMinimum: true,
+      },
+    ],
+  })
+  expect(parsed.diagnostics).toEqual([])
+  const stitch = parsed.schema!
+  const definition = {
+    ...defOf({ nodes: { inner: { type: stitch.type } } }),
+    id: 'detail',
+    boundary: {
+      body: [
+        { kind: 'input', id: 'pictures', binds: { kind: 'construct', node: 'inner', port: 'items' } },
+        { kind: 'output', id: 'out', binds: { kind: 'port', node: 'inner', port: 'out' } },
+      ],
+    },
+  } as unknown as GraphDef
+  const boundary = deriveBoundarySchema(definition, () => stitch).schema!
+  for (const [target, groupId, variable] of [
+    [stitch, 'items', 'media'],
+    [boundary, 'pictures', 'inner:media'],
+  ] as const) {
+    const resolve = (type: string) => (type === target.type ? target : schemas[type])
+    for (const [members, connected, expected] of [
+      [[], [], T(variable, ['IMAGE', 'MASK'])],
+      [['item0'], ['item0'], { kind: 'concrete', name: 'IMAGE' }],
+      [['item0', 'item7'], ['item0', 'item7'], { kind: 'concrete', name: 'IMAGE' }],
+      [['item7'], ['item7'], { kind: 'concrete', name: 'MASK' }],
+      [['item7', 'item0'], ['item0', 'item7'], { kind: 'concrete', name: 'MASK' }],
+    ] as const) {
+      const graph = defOf({
+        nodes: {
+          image: { type: 'ImageSrc' },
+          mask: { type: 'DinksterMaskSrc' },
+          stitch: { type: target.type, dynamic: { [groupId]: { members: [...members] } } },
+        },
+        links: Object.fromEntries(
+          connected.map((key) => [
+            key,
+            {
+              from: [key === 'item0' ? 'image' : 'mask', 'out'] as TestEndpoint,
+              to: ['stitch', `${groupId}.${key}`] as TestEndpoint,
+            },
+          ]),
+        ),
+      })
+      const solved = solveGraphTypes(graph, resolve)
+      expect(solved.diagnostics).toEqual([])
+      expect(solved.portTypeOf(n('stitch'), 'output', 'out')).toEqual(expected)
+      for (const key of connected) {
+        expect(solved.portTypeOf(n('stitch'), 'input', `${groupId}.${key}`)).toEqual({
+          kind: 'concrete',
+          name: key === 'item0' ? 'IMAGE' : 'MASK',
+        })
+      }
+    }
+  }
+})
+
 describe('solver problems in the reader\'s words', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const latent: TypeExpr = { kind: 'concrete', name: 'LATENT' }
@@ -344,6 +418,28 @@ describe('positional tuple types', () => {
 })
 
 describe('concrete and union edges', () => {
+  it('admits text and integer lists at a text field without admitting float lists', () => {
+    const parsed = parseDinksterSchema('Indexes', { body: [{
+      kind: 'input', id: 'indexes', type: { kind: 'concrete', types: ['STRING'] },
+      default: '0, 2', widget: { type: 'STRING', multiline: false }, acceptsList: 'INT',
+    }] })
+    expect(parsed.diagnostics).toEqual([])
+    const sink = parsed.schema!
+    const string: TypeExpr = { kind: 'concrete', name: 'STRING' }
+    const integer: TypeExpr = { kind: 'list', element: { kind: 'concrete', name: 'INT' } }
+    const float: TypeExpr = { kind: 'list', element: { kind: 'concrete', name: 'FLOAT' } }
+    for (const [type, accepted] of [[string, true], [integer, true], [float, false]] as const) {
+      const source = schemaOf('Source', [output('out', type)])
+      const result = solveGraphTypes(defOf({
+        nodes: { source: { type: source.type }, sink: { type: sink.type } },
+        links: { wire: { from: ['source', 'out'], to: ['sink', 'indexes'] } },
+      }), (name) => name === source.type ? source : sink)
+      expect(result.linkVerdicts.get('wire' as never) === 'ok').toBe(accepted)
+      if (accepted) expect(result.diagnostics).toEqual([])
+      else expect(result.diagnostics.some((item) => item.code === 'solve.linkMismatch')).toBe(true)
+    }
+  })
+
   it('keeps a generic list relay distinct from a list-accepting consumer element', () => {
     const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
     const relay = schemaOf('Relay', [input('in', T('T')), output('out', T('T'))])

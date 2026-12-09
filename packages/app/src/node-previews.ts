@@ -1156,6 +1156,13 @@ export function createPreviewLoader(deps: {
             } catch (error) {
               if (preview === undefined) URL.revokeObjectURL(src)
               else release(preview)
+              if (mediaKind === 'video' && !signal?.aborted) {
+                const response = await (deps.fetchRecordedOutput ?? fetch)(`${url}/video`, signal === undefined ? undefined : { signal })
+                if (!response.ok) throw error
+                const rendered = URL.createObjectURL(await response.blob())
+                try { return await decodeVideo(rendered, 'video/mp4', signal) }
+                catch (error) { URL.revokeObjectURL(rendered); throw error }
+              }
               throw error
             }
           }

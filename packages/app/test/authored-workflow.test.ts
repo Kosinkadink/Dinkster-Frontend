@@ -488,8 +488,8 @@ describe('authored workflows on a native backend', () => {
     await Promise.resolve()
     if (completion === 'accepted' || completion === 'refused') {
       expect(app.toastNotifications.get().map((toast) => toast.message)).toEqual([completion === 'accepted'
-        ? '1 file this workflow uses is not on this computer.'
-        : '2 files this workflow uses are not on this computer.'])
+        ? '1 file this workflow uses could not be found.'
+        : '2 files this workflow uses could not be found.'])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(completion === 'accepted')
       expect(tab.store.doc.graphs.g0!.nodes.n1!.values.file).toEqual(completion === 'accepted'
         ? { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath, size: asset.size, mediaType: asset.mediaType }
