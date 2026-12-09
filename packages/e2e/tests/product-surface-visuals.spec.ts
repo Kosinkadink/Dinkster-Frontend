@@ -814,18 +814,20 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   })
   await boot(page)
   await closeGallery(page)
-  const connect = () => page.evaluate(async () => {
-    const app = window.__dinksterTest!.app as unknown as {
-      activeTab(): { id: string }
-      addBackend(url: string, label: string, persist: boolean, protocol: string): { id: string; connection: { status: { set(value: string): void } } }
-      setTabTarget(tab: string, backend: string): void
-      refreshBackendSchemas(backend: unknown): Promise<void>
-    }
-    const backend = app.addBackend('/collection-visual', 'Collection visual', false, 'dinkster')
-    app.setTabTarget(app.activeTab().id, backend.id)
-    backend.connection.status.set('connected')
-    await app.refreshBackendSchemas(backend)
-  })
+  const connect = async () => {
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const backend = app.addBackend('/collection-visual', 'Collection visual', false, 'dinkster')!
+      app.setTabTarget(app.activeTab()!.id, backend.id)
+      const status = backend.connection.status as unknown as { set(value: string): void }
+      status.set('connected')
+    })
+    // Connecting starts the schema refresh; observe readiness without returning its promise across CDP.
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      return app.backendForTab(app.activeTab()!).schemaState.get().status
+    })).toBe('ready')
+  }
   await openDock(page, 'library-toggle')
   const library = page.getByTestId('library-overlay')
   for (const state of ['empty', 'loading', 'error'] as const) {
