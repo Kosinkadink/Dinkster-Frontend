@@ -2906,7 +2906,7 @@
   "shell.sharedSession": "Shared session ({status})",
   "shell.status.backendsCount": "Backends ({count})",
   "shell.status.composingPacks": "composing packs {done}/{total}",
-  "shell.status.frameRate": "{fps} FPS / slowest {slowest} ms",
+  "shell.status.frameRate": "{fps} FPS / slowest {slowest} ms / work peak {work} ms",
   "shell.status.frameRateMeasuring": "Measuring frame rate...",
   "shell.status.loadingSchemas": "Loading nodes...",
   "shell.status.nodesNotLoaded": "Nodes not loaded",

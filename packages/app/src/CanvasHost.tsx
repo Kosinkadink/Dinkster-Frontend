@@ -10180,6 +10180,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // owns the app-level bridge; an unfocused sibling never publishes.
     const bridge: CanvasBridge = {
       selectedNodes: () => [...controller.getSelection()],
+      frameWork: () => renderer.getFrameWork(),
       groupMembers: (graphId, groupId) => {
         if (scene.graphId !== graphId) return undefined
         const group = scene.groups.find((g) => g.id === groupId)

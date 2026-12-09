@@ -1019,6 +1019,7 @@ export class CanvasRenderer {
   private rafId: number | undefined
   private paintEnded = -Infinity
   private paintDuration = 0
+  private frameWork: Readonly<{ started: number; ended: number }> | undefined
   private disposed = false
   private hasRunningNodes = false
   private reducedMotion = false
@@ -2819,8 +2820,14 @@ export class CanvasRenderer {
     this.rafId = requestAnimationFrame(this.loop)
   }
 
+  /** Application work in the latest frame callback, excluding browser frame pacing. */
+  getFrameWork(): Readonly<{ started: number; ended: number }> | undefined {
+    return this.frameWork
+  }
+
   private loop(timestamp: number): void {
     if (this.disposed) return
+    const started = performance.now()
     this.rafId = undefined
     const animation = this.viewportAnimation
     if (animation && !this.dirty && this.beforePaintCallbacks.size === 0 &&
@@ -2829,6 +2836,7 @@ export class CanvasRenderer {
       // Yield one frame for input delivery only after an over-budget paint.
       for (const cb of this.viewportListeners) cb(this.viewport)
       this.scheduleFrame()
+      this.frameWork = { started, ended: performance.now() }
       return
     }
     if (animation) {
@@ -2866,6 +2874,7 @@ export class CanvasRenderer {
       this.paintDuration = this.paintEnded - started
     }
     if (this.dirty || animateExecution || animateStructure || this.viewportAnimation) this.scheduleFrame()
+    this.frameWork = { started, ended: performance.now() }
   }
 
   private refreshConnectivity(): void {

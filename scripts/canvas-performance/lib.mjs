@@ -217,6 +217,7 @@ export async function installProbe(page) {
       on: false,
       frames: [],
       renders: [],
+      work: [],
       inputs: [],
       minimap: [],
     })
@@ -246,6 +247,15 @@ export async function installProbe(page) {
       )
     }
     const r = window.__dinksterTest?.renderer
+    if (r) {
+      const loop = r.loop
+      r.loop = function () {
+        const result = loop.apply(this, arguments)
+        const work = r.getFrameWork()
+        if (P.on && work) P.work.push(work.started, work.ended)
+        return result
+      }
+    }
     if (r && typeof r.render === 'function') {
       const original = r.render
       r.render = function patched() {
@@ -265,6 +275,7 @@ export async function probeStart(page) {
     const P = window.__probe
     P.frames.length = 0
     P.renders.length = 0
+    P.work.length = 0
     P.inputs.length = 0
     P.on = true
   })
@@ -277,6 +288,7 @@ export async function probeStop(page) {
     return {
       frames: P.frames.slice(),
       renders: P.renders.slice(),
+      work: P.work.slice(),
       inputs: P.inputs.slice(),
     }
   })
@@ -307,6 +319,11 @@ export function summarise(rec) {
   return {
     fps: span > 0 ? Math.round(((frameTs.length - 1) / span) * 10000) / 10 : 0,
     frameMs: stats(intervals),
+    workMs: stats(
+      rec.work
+        .filter((_, i) => i % 2 === 0)
+        .map((start, i) => rec.work[i * 2 + 1] - start),
+    ),
     renderMs: stats(renders.map(([a, b]) => b - a)),
     rendersPerSec:
       span > 0 ? Math.round((renders.length / span) * 10000) / 10 : 0,
