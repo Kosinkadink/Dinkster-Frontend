@@ -3,19 +3,21 @@ description: Cache exact driver downloads while installing and checking them in 
 runs:
   using: composite
   steps:
-    - name: Identify pinned driver packages
+    - name: Refresh package metadata
+      shell: bash
+      run: sudo apt-get update
+    - name: Identify available driver packages
       id: packages
       shell: bash
       run: |
-        mesa=26.0.8-1ubuntu0.3
-        display=0.3.0-1
+        mesa=$(LC_ALL=C apt-cache policy mesa-vulkan-drivers | awk '/Candidate:/ {print $2}')
+        display=$(LC_ALL=C apt-cache policy libdisplay-info3 | awk '/Candidate:/ {print $2}')
+        test -n "$mesa" && test "$mesa" != '(none)'
+        test -n "$display" && test "$display" != '(none)'
         . /etc/os-release
         echo "mesa=$mesa" >> "$GITHUB_OUTPUT"
         echo "display=$display" >> "$GITHUB_OUTPUT"
         echo "key=vulkan-$ID-$VERSION_ID-$(dpkg --print-architecture)-mesa-$mesa-display-$display" >> "$GITHUB_OUTPUT"
-    - name: Refresh package metadata
-      shell: bash
-      run: sudo apt-get update
     - uses: actions/cache@v4
       id: downloads
       with:
