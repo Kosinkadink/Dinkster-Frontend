@@ -1,4 +1,5 @@
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import type { LookupClient } from '@dinkster/client'
 
 test('lookup scenes cross the worker boundary, refresh and retain validation', async ({ page }, info) => {
   let answer: unknown = 3
@@ -34,9 +35,9 @@ test('lookup scenes cross the worker boundary, refresh and retain validation', a
   const value = () => page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n')
     const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')
-    return row?.kind === 'widget' ? row.automatic : undefined
+    return (row as typeof row & { automatic?: { value: number; state: string } })?.automatic
   })
-  const choices = () => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookups
+  const choices = () => page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.lookups as LookupClient)
     .entry({ function: 'choices', args: [] }))
   await expect.poll(value).toMatchObject({ value: 3, state: 'worked-out' })
   await expect.poll(choices).toEqual({ state: 'ready', answer: ['first', 'second'] })
@@ -44,13 +45,13 @@ test('lookup scenes cross the worker boundary, refresh and retain validation', a
 
   answer = 17
   options = { invalid: true }
-  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookups.invalidate())
+  await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.lookups as LookupClient).invalidate())
   await expect.poll(value).toMatchObject({ value: 17, state: 'worked-out' })
   await expect.poll(choices).toEqual({ state: 'stale', answer: ['first', 'second'], reason: 'wrong-shape' })
   await page.screenshot({ path: info.outputPath('lookup-refreshed.png') })
 
   answer = 3.5
-  await page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.lookups.invalidate(['first']))
+  await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.lookups as LookupClient).invalidate(['first']))
   await expect.poll(value).toMatchObject({ value: 0, state: 'default' })
   await page.screenshot({ path: info.outputPath('lookup-invalid.png') })
 })
