@@ -2351,6 +2351,7 @@ export function replacementInvocation(
   document: WorkflowDocument,
   resolve: ReplacementSchemaResolver,
   schemas: Iterable<NodeSchema> = [],
+  actor?: string,
 ): CommandInvocation | undefined {
   const available = [...schemas]
   const nodeReplaceCommand = REPLACE_COMMANDS.find((command) => command.id === 'node.replace')!
@@ -2382,7 +2383,7 @@ export function replacementInvocation(
         ? { ...planned.plan, migrationArchive: hop.plan.migrationArchive, migrationGuard: planned.plan.migrationArchive }
         : planned.plan
       const params = { plan } as unknown as Json
-      const tx = createTransactionBuilder(scratch)
+      const tx = createTransactionBuilder(scratch, actor)
       const diagnostics = nodeReplaceCommand.run(scratch, params, tx, {
         kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve),
       })
@@ -2392,9 +2393,10 @@ export function replacementInvocation(
     }
   }
   if (invocations.length === 0) return undefined
-  if (invocations.length === 1) return invocations[0]
+  if (invocations.length === 1) return { ...invocations[0]!, ...(actor === undefined ? {} : { actor }) }
   return {
     command: 'batch',
     params: { invocations } as unknown as Json,
+    ...(actor === undefined ? {} : { actor }),
   }
 }

@@ -1,7 +1,7 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
-import { storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
@@ -46,15 +46,21 @@ describe('native open-time replacement', () => {
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-  it('imports dependent pass-through replacements together and restores their original wires with one undo', async () => {
+  it.each([false, true])('imports dependent pass-through replacements together and restores their original wires with one undo, shared=%s', async (shared) => {
     const backend = app.backends.get()[0]!
     const mask = { kind: 'concrete', types: ['MASK'] }
     const integer = { kind: 'concrete', types: ['INT'] }
     backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      ...(shared ? {
+        OldSource: { body: [{ kind: 'output', id: 'mask', type: mask }] },
+        OldSink: { body: [{ kind: 'input', id: 'mask', type: mask }] },
+      } : {}),
       Source: { body: [{ kind: 'output', id: 'mask', type: mask }], replacements: [{
         from: 'OldSource', sourceBody: [{ kind: 'output', id: 'mask', type: mask }],
-        cases: [{ to: 'Source', outputs: { mask: 'mask' } }],
+        cases: [{ to: 'Source', nodes: { helper: { type: 'Relay' } },
+          links: [{ from: 'mask', to: 'helper:image' }], outputs: { 'helper:mask': 'mask' } }],
       }] },
+      Relay: { body: [{ kind: 'input', id: 'image', type: mask }, { kind: 'output', id: 'mask', type: mask }] },
       Info: { body: [{ kind: 'input', id: 'image', type: mask }, { kind: 'output', id: 'width', type: integer }],
         replacements: [{ from: 'OldInfo', sourceBody: [
           { kind: 'input', id: 'mask', type: mask }, { kind: 'output', id: 'mask', type: mask },
@@ -69,7 +75,7 @@ describe('native open-time replacement', () => {
       }] },
       NumberSink: { outputNode: true, body: [{ kind: 'input', id: 'value', type: integer }] },
     } }))
-    const source: JsonObject = { nodes: [
+    const source = { nodes: [
       { id: 1, type: 'OldInfo', inputs: [{ name: 'mask', link: 1 }],
         outputs: [{ name: 'mask', links: [2, 3] }, { name: 'width', links: [4] }] },
       { id: 2, type: 'OldSource', outputs: [{ name: 'mask', links: [1] }] },
@@ -77,26 +83,48 @@ describe('native open-time replacement', () => {
       { id: 4, type: 'OldSink', inputs: [{ name: 'mask', link: 3 }] },
       { id: 5, type: 'NumberSink', inputs: [{ name: 'value', link: 4 }] },
     ], links: [[1, 2, 0, 1, 0, 'MASK'], [2, 1, 0, 3, 0, 'MASK'], [3, 1, 0, 4, 0, 'MASK'], [4, 1, 1, 5, 0, 'INT']] }
+    if (shared) source.nodes.splice(0, 2, source.nodes[1]!, source.nodes[0]!)
+    app.settings.set('execution.reviewUpgrades', shared)
     expect(await app.openDocument(source, 'Mask information')).toEqual([])
-    const tab = app.activeTab()!
-    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type), JSON.stringify(app.problems.get()))
-      .toEqual(['Info', 'Source', 'Sink', 'Sink', 'NumberSink'])
+    let tab = app.activeTab()!
+    let session: Awaited<ReturnType<typeof connectSharedSession>> | undefined
+    if (shared) {
+      const resolve = backend.registry.get()!.resolve
+      const original = tab.store.doc
+      session = await connectSharedSession({
+        sessionId: 'mask-replacements',
+        fetchSnapshot: async () => ({ revision: 0, document: original }),
+        onEvent: () => () => {}, close: () => {}, sendPresence: () => {},
+        postOp: async () => { throw new Error('Offline test connection') },
+        fetchOps: async () => { throw new Error('Offline test connection') },
+        putSnapshot: async () => { throw new Error('Offline test connection') },
+      }, coreCommandRegistry([], resolve), { actorId: 'mask-editor', schemaResolverFor: () => resolve })
+      tab = { ...tab, store: session }
+      app.tabs.set(app.tabs.get().map((current) => current.id === tab.id ? tab : current))
+      const items = app.scanTabReplacements(tab)
+      expect(items.every((item) => item.safe), JSON.stringify(items)).toBe(true)
+      expect(await app.applyReplacements(tab, items), JSON.stringify(app.problems.get())).toBe(true)
+    }
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type).sort(), JSON.stringify(app.problems.get()))
+      .toEqual(['Info', 'NumberSink', 'Relay', 'Sink', 'Sink', 'Source'])
     const compiled = app.compileTab(tab)!
     expect(compiled.ok, JSON.stringify(compiled)).toBe(true)
     if (compiled.ok) {
-      expect(compiled.artifact.prompt.n1!.inputs.image).toEqual(['n2', 0])
-      expect(compiled.artifact.prompt.n3!.inputs.image).toEqual(['n2', 0])
-      expect(compiled.artifact.prompt.n4!.inputs.image).toEqual(['n2', 0])
+      expect(compiled.artifact.prompt.n1!.inputs.image).toEqual(['n2%3Ahelper', 0])
+      expect(compiled.artifact.prompt.n3!.inputs.image).toEqual(['n2%3Ahelper', 0])
+      expect(compiled.artifact.prompt.n4!.inputs.image).toEqual(['n2%3Ahelper', 0])
+      expect(compiled.artifact.prompt['n2%3Ahelper']!.inputs.image).toEqual(['n2', 0])
       expect(compiled.artifact.prompt.n5!.inputs.value).toEqual(['n1', 0])
     }
     expect(tab.store.undo()).toBe(true)
-    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type))
-      .toEqual(['OldInfo', 'OldSource', 'OldSink', 'OldSink', 'NumberSink'])
+    expect(Object.values(tab.store.doc.graphs.g0!.nodes).map((node) => node.type).sort())
+      .toEqual(['NumberSink', 'OldInfo', 'OldSink', 'OldSink', 'OldSource'])
     expect(tab.store.doc.graphs.g0!.links.l2!.from).toEqual({ node: 'n1', port: 'mask' })
     expect(tab.store.doc.graphs.g0!.links.l3!.from).toEqual({ node: 'n1', port: 'mask' })
     expect(tab.store.canUndo).toBe(false)
     expect(tab.store.redo()).toBe(true)
     expect(app.compileTab(tab)!.ok).toBe(true)
+    session?.close()
   })
 
   it.each([

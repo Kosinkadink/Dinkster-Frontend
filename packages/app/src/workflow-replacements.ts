@@ -7,6 +7,7 @@ import {
 export interface WorkflowReplacementsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly actor?: string | undefined
   readonly extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
@@ -45,7 +46,7 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
     const scanned = scanReplacements(document, registry, resolve, input.schemas.values())
       .filter((item) => item.hops.length > 0 && pending.has(JSON.stringify([item.graphId, item.nodeId])))
     if (scanned.length === 0) break
-    const invocation = replacementInvocation(scanned, document, resolve, input.schemas.values())
+    const invocation = replacementInvocation(scanned, document, resolve, input.schemas.values(), input.actor)
     if (invocation === undefined) return { items: [], diagnostics, invocation: undefined }
     invocations.push(...(invocation.command === 'batch'
       ? (invocation.params as unknown as { invocations: CommandInvocation[] }).invocations : [invocation]))
@@ -56,7 +57,7 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
           .filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message)) })
     }
     if (pending.size === 0) break
-    const tx = createTransactionBuilder(document)
+    const tx = createTransactionBuilder(document, input.actor)
     const applied = commands.get(invocation.command)!.run(document, invocation.params as Json, tx,
       { kind: 'initial', schemaResolverFor: () => resolve })
     if (applied.some((entry) => entry.severity === 'error'))
@@ -65,5 +66,6 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
   }
   return { items, diagnostics, invocation: invocations.length === 0 ? undefined
     : invocations.length === 1 ? invocations[0]
-      : { command: 'batch', params: { invocations } as unknown as Json } }
+      : { command: 'batch', params: { invocations } as unknown as Json,
+        ...(input.actor === undefined ? {} : { actor: input.actor }) } }
 }
