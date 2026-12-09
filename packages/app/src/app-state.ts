@@ -1362,6 +1362,13 @@ interface SubmittedEditView {
   readonly companions: readonly ((tab: Tab, invocation: CommandInvocation, after: WorkflowDocument) => CommandInvocation | undefined)[]
 }
 
+interface PendingEditRecovery {
+  readonly tabId: string
+  readonly invocation: CommandInvocation
+  readonly stack: readonly string[]
+  readonly path: readonly string[]
+}
+
 interface TabViewState {
   readonly graphViewports: Readonly<Record<string, TabGraphViewport>>
   readonly appScroll?: {
@@ -3449,6 +3456,7 @@ export class AppState {
   }>()
   private workspaceAuthorityEnabled = false
   private workspaceAuthorityDesired = false
+  private pendingEditRecoveryDeferred = false
   private workspacePortFactory: SharedWorkerPortFactory | undefined
   private workspaceTabsPortFactory: WorkspaceWorkerPortFactory | undefined
   private workspaceTabConnection: SharedWorkerTabConnection | undefined
@@ -3484,12 +3492,8 @@ export class AppState {
   private readonly workspaceExecutionEvents = new Set<string>()
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>()
   private readonly receiveWorkspaceEvent = (event: MessageEvent<unknown>): void => this.receiveWorkspaceExecution(event.data)
-  private readonly handleBeforeUnload = (event: BeforeUnloadEvent): void => {
+  private readonly handleBeforeUnload = (): void => {
     this.flushPersistTabs(true)
-    if (!this.tabs.get().some((tab) => this.pendingEditsFor(tab).length > 0) &&
-      !this.boards.entries.get().some((entry) => entry.shared !== undefined && this.boards.isDirty(entry.id))) return
-    event.preventDefault()
-    event.returnValue = ''
   }
   private readonly handlePageHide = (event: PageTransitionEvent): void => {
     if (event.persisted) {
@@ -3971,7 +3975,18 @@ export class AppState {
       this.boardRecovery.set(board.id, board)
       if (board.snapshot !== undefined) {
         const entry = this.boards.restoreRecovery(board.snapshot)
-        if (entry) this.pages.open(`board:${entry.id}`, undefined, false)
+        if (entry) {
+          this.pages.open(`board:${entry.id}`, undefined, false)
+          const interrupted = (board.snapshot as Partial<BoardRecovery>).interruptedImports
+          if (Array.isArray(interrupted) && interrupted.every((name) => typeof name === 'string')) {
+            this.showTransientStatus('File import did not finish', {
+              tone: 'info', detailBelow: true,
+              detail: `The page reloaded before ${interrupted.join(', ')} was added to ${entry.title}. Import again.`,
+            }, 'interrupted-board-imports')
+            this.boardRecovery.set(board.id, { id: board.id, revision: board.revision + 1,
+              snapshot: this.boards.recovery().find((snapshot) => snapshot.document.lineage === board.id) })
+          }
+        }
       }
     }
     this.lastBoardRecovery = new Map(this.boards.recovery().map((snapshot) => [snapshot.document.lineage, snapshot]))
@@ -3988,11 +4003,20 @@ export class AppState {
       this.schemaDiagnosticsPending.add(tab.id)
       this.legacyBooleanPending.add(tab.id)
     }
+    try {
+      const pending: unknown = JSON.parse(globalThis.sessionStorage?.getItem(scopedStorageKey('dinkster.pendingEdits')) ?? '[]')
+      if (Array.isArray(pending)) this.pendingEditRecovery = pending.filter((entry): entry is PendingEditRecovery =>
+        entry !== null && typeof entry === 'object' && typeof entry.tabId === 'string' &&
+        entry.invocation !== null && typeof entry.invocation === 'object' && typeof entry.invocation.command === 'string' &&
+        Array.isArray(entry.stack) && entry.stack.every((id: unknown) => typeof id === 'string') &&
+        Array.isArray(entry.path) && entry.path.every((id: unknown) => typeof id === 'string'))
+    } catch { /* Unavailable browser storage does not block opening a project. */ }
     this.backendsTick.subscribe(() => {
       this.selectExtensionWorld()
       this.pruneExtensionWorlds()
       this.drainLegacyBooleans()
       this.drainSchemaDiagnostics()
+      this.resumePendingEdits()
       for (const tab of this.tabs.get()) this.refreshWorkflowAssets(tab)
     })
     // Mirror tab, document, and active-tab changes back into storage.
@@ -4072,6 +4096,7 @@ export class AppState {
 
   dispose(): void {
     if (this.disposed) return
+    this.persistPendingEdits()
     this.disposed = true
     for (const controller of this.projectNeedsChecks.values()) controller.abort()
     this.projectNeedsChecks.clear()
@@ -4136,6 +4161,11 @@ export class AppState {
     for (const backend of [...this.backends.get(), ...this.retiredBackends.values()]) backend.connection.disconnect()
   }
 
+  /** Catalog readiness must not replay input before shared startup is requested. */
+  deferPendingEditsUntilWorkspace(): void {
+    this.pendingEditRecoveryDeferred = true
+  }
+
   /**
    * Move every local workflow onto the same-origin SharedWorker authority.
    * Keep local edits if the workspace changes before the opening reply.
@@ -4196,6 +4226,8 @@ export class AppState {
       })
     } catch (error) {
       this.workspaceAuthorityEnabled = false
+      this.pendingEditRecoveryDeferred = false
+      this.resumePendingEdits()
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag(
         'error', 'command', 'workspace.tabs.failed',
         failureMessage(error, 'Shared tab workspace unavailable.'),
@@ -4203,6 +4235,8 @@ export class AppState {
       throw error
     }
     await this.promoteWorkspaceTabs()
+    this.pendingEditRecoveryDeferred = false
+    this.resumePendingEdits()
   }
 
   private workspaceTabRecords(tabs: readonly Tab[] = this.tabs.get()): readonly WorkspaceTabRecord[] {
@@ -4514,6 +4548,7 @@ export class AppState {
         !('status' in tab.store))
       .map((tab) => this.startWorkspaceTabPromotion(tab))
     await Promise.all(pending)
+    this.resumePendingEdits()
   }
 
   private startWorkspaceTabPromotion(tab: Tab): Promise<void> {
@@ -5167,7 +5202,8 @@ export class AppState {
       const previous = this.lastBoardRecovery.get(id)
       if (previous?.document !== snapshot.document || previous.title !== snapshot.title ||
         previous.baseUrl !== snapshot.baseUrl || previous.saved?.record !== snapshot.saved?.record ||
-        previous.saved?.snapshot !== snapshot.saved?.snapshot || previous.viewport !== snapshot.viewport)
+        previous.saved?.snapshot !== snapshot.saved?.snapshot || previous.viewport !== snapshot.viewport ||
+        JSON.stringify(previous.interruptedImports) !== JSON.stringify(snapshot.interruptedImports))
         this.boardRecovery.set(id, { id, revision, snapshot })
     }
     // A close must survive older window snapshots without reintroducing the Board.
@@ -5191,6 +5227,7 @@ export class AppState {
 
   /** Write any pending (debounced) tab snapshot immediately. */
   flushPersistTabs(forceStage = false): void {
+    if (!this.disposed) this.persistPendingEdits()
     for (const flush of this.tabViewFlushers) flush()
     if (this.viewPersistTimer !== undefined) this.persistTabViewsNow()
     if (this.persistTimer === undefined) {
@@ -7074,7 +7111,8 @@ export class AppState {
           const outcome = prepared.ok ? prepared.commit() : prepared
           if (!outcome.ok && outcome.diagnostics.length > 0 &&
             outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
-          if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
+          if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics.map((diagnostic) =>
+            diagnostic.code === 'command.threw' ? { ...diagnostic, message: 'This workflow could not be updated. Please try again.' } : diagnostic))
           return this.acceptPendingRedoBranch(tab, invocation, outcome)
         }
         return undefined
@@ -7180,7 +7218,7 @@ export class AppState {
             'warning',
             'schema',
             'schema.unresolvedType',
-            `${type}${count > 1 ? ` (${count})` : ''}: not available on backend ${backend.label}`,
+            `${type}${count > 1 ? ` (${count})` : ''} is not installed on ${backend.label}`,
             { data: { nodeType: type } },
           ),
         ),
@@ -7928,6 +7966,40 @@ export class AppState {
   readonly editCompanions = new Set<SubmittedEditView['companions'][number]>()
 
   private readonly workflowCommandWorker = new WorkflowCommandWorker()
+  private pendingEditRecovery: readonly PendingEditRecovery[] = []
+
+  private persistPendingEdits(): void {
+    if (this.disposed) return
+    const pending = [...this.pendingEditRecovery]
+    for (const tab of this.tabs.get()) for (const invocation of this.pendingEditsFor(tab)) {
+      const { stack, path } = this.pendingEditAuthority.get(invocation)!.view
+      pending.push({ tabId: tab.id, invocation, stack, path })
+    }
+    try {
+      // Each window replays only its own unfinished input, never another window's edits.
+      globalThis.sessionStorage?.setItem(scopedStorageKey('dinkster.pendingEdits'), JSON.stringify(pending))
+    } catch { /* The accepted workflow still uses the normal recovery storage. */ }
+  }
+
+  private resumePendingEdits(): void {
+    if (this.disposed || this.pendingEditRecoveryDeferred) return
+    for (const entry of this.pendingEditRecovery) {
+      const tab = this.tabs.get().find((tab) => tab.id === entry.tabId)
+      if (tab !== undefined && this.registryForTab(tab) === undefined) continue
+      // Keep the journal until every replayed edit can use the shared session.
+      if (tab !== undefined && this.workspaceAuthorityEnabled && !('status' in tab.store)) continue
+      this.pendingEditRecovery = this.pendingEditRecovery.filter((candidate) => candidate !== entry)
+      if (tab === undefined) {
+        this.showTransientStatus('An unfinished edit could not be restored because its workflow is no longer open.')
+        continue
+      }
+      void this.dispatchEditInBackground(tab, entry.invocation, () => {
+        this.showTransientStatus('An unfinished edit could not be restored. Your other workflow changes were kept.')
+      }, { stack: entry.stack, path: entry.path, companions: [...this.editCompanions] })
+    }
+    this.persistPendingEdits()
+  }
+
   private readonly backgroundEdits = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
   private pendingEditOrder = 0
   private readonly restoringPendingEdits = new WeakSet<CommandInvocation>()
@@ -8109,6 +8181,7 @@ export class AppState {
         return next
       })
       if (this.backgroundEdits.get(store) === result) this.backgroundEdits.delete(store)
+      if (!this.disposed) this.persistPendingEdits()
     })
     this.backgroundEdits.set(store, result)
     this.pendingEdits.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
@@ -12324,7 +12397,7 @@ export class AppState {
       if (typeof nodeType !== 'string' || occurrence === undefined) return diagnostic
       return {
         ...diagnostic,
-        message: `${nodeType}: not available on backend ${backend.label}`,
+        message: `${nodeType} is not installed on ${backend.label}`,
       }
     })
   }

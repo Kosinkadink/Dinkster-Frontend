@@ -821,6 +821,49 @@ describe('AppState multi-window workspace', () => {
     expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
   })
 
+  it.each(['catalog-first', 'workspace-first', 'unavailable', 'local'] as const)('resumes unfinished edits after %s startup without replaying an undone input', async (order) => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('sessionStorage', memoryStorage())
+    const first = createEditableApp()
+    await first.openDocument(workflow(), 'Recover queued edits')
+    const tab = first.activeTab()!
+    const prepare = vi.spyOn(first, 'prepareEditInBackground').mockImplementation(() => new Promise(() => {}))
+    const title = (value: string) => ({ command: 'node.setTitle', params: {
+      graphId: 'g0', nodeId: 'n1', title: value,
+    } })
+    void first.dispatchEditInBackground(tab, title('First submitted title'))
+    void first.dispatchEditInBackground(tab, title('Last submitted title'))
+    void first.dispatchEditInBackground(tab, title('Undone title'))
+    first.commands.get('edit.undo')!.run()
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    first.dispose()
+    first.backendsTick.update((value) => value + 1)
+    prepare.mockRestore()
+    const restored = new AppState()
+    editableApps.push(restored)
+    if (order !== 'local') restored.deferPendingEditsUntilWorkspace()
+    const factories = authorityFactories()
+    if (order !== 'workspace-first') prepareWorkflowApp(restored)
+    if (order === 'unavailable') {
+      await expect(restored.enableWorkspaceAuthority(factories.document, () => {
+        throw new Error('Workspace unavailable')
+      })).rejects.toThrow('Workspace unavailable')
+    } else if (order !== 'local') {
+      const promotion = restored.enableWorkspaceAuthority(factories.document, factories.workspace)
+      if (order === 'workspace-first') prepareWorkflowApp(restored)
+      await promotion
+    }
+    await vi.waitFor(() => {
+      const recovered = restored.tabs.get().find((candidate) => candidate.id === tab.id)!
+      expect(recovered.store.doc.graphs.g0!.nodes.n1!.title).toBe('Last submitted title')
+    })
+    const recovered = restored.tabs.get().find((candidate) => candidate.id === tab.id)!
+    expect(recovered.store.undo()).toBe(true)
+    expect(recovered.store.doc.graphs.g0!.nodes.n1!.title).toBe('First submitted title')
+  })
+
   it('keeps background edits through unchanged promotion but refuses a changed or closed workflow', async () => {
     for (const change of ['none', 'during-edit', 'edit', 'close'] as const) {
       const authority = new SharedWorkerDocumentAuthority()
