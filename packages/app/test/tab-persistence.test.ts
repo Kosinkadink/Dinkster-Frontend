@@ -63,6 +63,32 @@ afterEach(() => {
 const flush = (): void => void vi.advanceTimersByTime(500)
 
 describe('open-tab persistence', () => {
+  it('resumes unfinished edits in order after refresh without replaying an undone input', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('sessionStorage', fakeStorage())
+    const first = createEditableApp()
+    const tab = first.activeTab()!
+    const prepare = vi.spyOn(first, 'prepareEditInBackground').mockImplementation(() => new Promise(() => {}))
+    const title = (value: string) => ({ command: 'node.setTitle', params: {
+      graphId: tab.store.doc.root, nodeId: 'n0', title: value,
+    } })
+    void first.dispatchEditInBackground(tab, title('First submitted title'))
+    void first.dispatchEditInBackground(tab, title('Last submitted title'))
+    void first.dispatchEditInBackground(tab, title('Undone title'))
+    first.commands.get('edit.undo')!.run()
+    const leaving = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(leaving)
+    expect(leaving.defaultPrevented).toBe(false)
+    first.dispose()
+    prepare.mockRestore()
+    const restored = createEditableApp()
+    await vi.advanceTimersByTimeAsync(1000)
+    const recovered = restored.tabs.get().find((candidate) => candidate.id === tab.id)!
+    expect(recovered.store.doc.graphs[recovered.store.doc.root]!.nodes['n0']!.title).toBe('Last submitted title')
+    expect(recovered.store.undo()).toBe(true)
+    expect(recovered.store.doc.graphs[recovered.store.doc.root]!.nodes['n0']!.title).toBe('First submitted title')
+  })
+
   it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
     vi.stubGlobal('window', new EventTarget())
     const first = createEditableApp()
