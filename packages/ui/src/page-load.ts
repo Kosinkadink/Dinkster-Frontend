@@ -282,7 +282,8 @@ export function createPageLoad<T>(initial?: T) {
         }
         setResult(next)
       } else if (key !== undefined) {
-        if (entry?.request === request) retained.get(key.owner)?.delete(key.key)
+        if (entry?.request === request && entry.answer === undefined)
+          retained.get(key.owner)?.delete(key.key)
         if (
           options.retainValue === false ||
           options.retainValue === 'until-loading'

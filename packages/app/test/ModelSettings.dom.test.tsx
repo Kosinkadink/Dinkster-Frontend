@@ -308,6 +308,13 @@ it('shows known model preferences on another page while rechecking, but never fo
     reject(new Error('Recheck unavailable'))
     await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
     expect(preference()?.getAttribute('aria-checked')).toBe('true')
+    setStorage(false)
+    expect(root.textContent).toContain('/existing/checkpoints')
+    setStorage(true)
+    expect(preference()?.getAttribute('aria-checked')).toBe('true')
+    expect(preference()?.disabled).toBe(true)
+    reject(new Error('Recheck still unavailable'))
+    await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
     const oldAnswer = finish
     connection.principalGeneration.set(1)
