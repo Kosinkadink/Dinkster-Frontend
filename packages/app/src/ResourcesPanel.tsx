@@ -77,7 +77,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const runtime = engineRead(connection(), 'fetchRuntimeSettings')
   const readSettings = retainedPageRead(connection(), runtime.retained.key, async () => {
     try { return await runtime() }
-    catch (cause) { throw pageLoadFailure(cause, message('request.resourcesLoadFailed')) }
+    catch (cause) { throw pageLoadFailure(cause, message('request.settingsLoadFailed')) }
   })
   createEffect(() => {
     const next = settingsPage.value()
@@ -284,7 +284,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
           </ProductDisclosure>
         </Show>
         </ProductPageLoad>
-        <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" loadingLabel={message('resources.loading')} arrival="none">
+        <ProductPageLoad page={settingsPage} read={readSettings} reserve={limitsOpen() ? undefined : 'heading'} presentation="inline" feedback={page.value() !== undefined} loadingLabel={message('runtimeSettings.engine.loading')} arrival="none">
         <Show when={hasLimits()}>
           <ProductDisclosure title={message('resources.limits')} onToggle={setLimitsOpen}>
             <ResourceLimits connection={connection()} settings={settings()!} devicesPage={page} readDevices={read} stale={stale() || settingsPage.pending() || !!settingsPage.error()} onSaved={(next) => { invalidatePageReads(connection()); setSettings(next) }}

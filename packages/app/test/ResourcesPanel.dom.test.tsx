@@ -221,18 +221,23 @@ it('rejects a base response superseded by push and details invalidated by closin
 it('ends initial loading after a telemetry failure and retries before recovery', async () => {
   let reject: ((reason: Error) => void) | undefined
   let push: ((next: MemoryStatus) => void) | undefined
+  let settingsFailed = true
   const connection = {
     principalGeneration: coreSignal(0),
     status: coreSignal<ConnectionStatus>('connected'),
     fetchMemoryStatus: (details = false) => details ? new Promise<MemoryStatus>(() => {}) : new Promise<MemoryStatus>((_resolve, rejectRequest) => { reject = rejectRequest }),
     onMemoryStatus: (listener: (next: MemoryStatus) => void) => { push = listener; return () => {} },
-    fetchRuntimeSettings: async () => ({ categories: { granted: [], available: [] }, settings: {} }),
+    fetchRuntimeSettings: async () => {
+      if (settingsFailed) throw new Error('Settings unavailable')
+      return { categories: { granted: [], available: [] }, settings: {} }
+    },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <ResourcesPanel backends={[{ id: 'local', label: 'Local', connection }]} activeBackendId="local" />, root)
   expect(root.textContent).not.toContain('Loading resources...')
   reject!(new RequestFailure('GET', '/memory/status', 503, 'Telemetry unavailable.')); await flush()
   expect(root.textContent).toContain('Could not load resources')
+  expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1)
   expect(root.textContent).not.toContain('Loading resources...')
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
   expect(root.textContent).not.toContain('Could not load resources')
@@ -243,6 +248,10 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   expect(root.textContent).toContain('Intel Arc B570 Graphics')
   expect(root.textContent).not.toContain('Intel(R)')
   expect(measured.gpuName).toBe('Intel(R) Arc(TM) B570 Graphics')
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain('Could not load settings')
+  settingsFailed = false
+  root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
+  await flush()
   expect(root.querySelector('[role="alert"]')).toBeNull()
   expect(root.textContent).not.toContain('Loading resources...')
   unmount()
