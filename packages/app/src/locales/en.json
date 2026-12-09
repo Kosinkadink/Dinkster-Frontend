@@ -84,6 +84,7 @@
   "inNodeTrim.kept": "keeps {start} to {end}, {count} frames",
   "inNodeTrim.keptToEnd": "keeps {start} to the end, {count} frames",
   "canvas.path.unnamed": "New Subgraph",
+  "canvas.opening": "Opening {name}...",
   "collab.guest": "Guest",
   "collab.guest.numbered": "Guest {number}",
   "collab.loading": "Loading shared workflows",
