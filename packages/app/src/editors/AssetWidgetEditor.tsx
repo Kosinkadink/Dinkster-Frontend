@@ -65,6 +65,7 @@ interface AssetPreview {
   readonly src: string
   readonly name: string
   readonly mime?: string
+  readonly fallbackSrc?: string
   /** The engine's exact facts for a picked video, which let the player step frames. */
   readonly facts?: Partial<Record<'width' | 'height' | 'frames' | 'fps' | 'duration', number>>
 }
@@ -82,7 +83,7 @@ function AssetVideoPreview(props: {
     }
   }
   return <div class="asset-video-preview" data-testid="asset-video-preview">
-    <VideoPreview media={media()}
+    <VideoPreview media={media()} fallbackSrc={props.preview.fallbackSrc}
       preferences={preferences()} onPreferences={setPreferences}
       onDimensions={(dimensions) => {
         if (dimensions.width > 0 && dimensions.height > 0) props.onDimensions(dimensions)
@@ -369,6 +370,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       const url = URL.createObjectURL(new Blob([blob], { type: ref.mediaType }))
       const facts = kind === 'video' ? backend.fileFacts.read(ref.digest) : undefined
       replaceAssetPreview({ kind, src: url, name: ref.name,
+        ...(kind === 'video' ? { fallbackSrc: `${backend.connection.assetUrl(ref.digest)}/video` } : {}),
         ...(facts === undefined ? {} : { facts }),
       }, url)
     } catch (error) {
@@ -488,6 +490,8 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       } else {
         if (!await stageAssetSelection(() => [ref])) return false
       }
+      const preview = assetPreview()
+      if (preview?.kind === 'video') setAssetPreview({ ...preview, fallbackSrc: `${backend.connection.assetUrl(ref.digest)}/video` })
       setAssetSelectedModel(undefined)
       setRefreshTick((tick) => tick + 1)
       return true

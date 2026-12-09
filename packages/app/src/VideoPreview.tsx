@@ -29,6 +29,8 @@ export function VideoPreview(props: {
   /** What Download saves now: the video, or the frame shown while stepping. */
   readonly onDownload?: ((download: NonNullable<NodePreview['download']> | undefined) => void) | undefined
   readonly poster?: string | undefined
+  /** The source's browser rendition, used only when direct video decoding fails. */
+  readonly fallbackSrc?: string | undefined
   readonly ariaLabel?: string | undefined
   readonly appView?: boolean
   readonly overview?: boolean
@@ -45,6 +47,7 @@ export function VideoPreview(props: {
   let selectionRequest: AbortController | undefined
   let selection = 0
   let selectedUrl: string | undefined
+  let fallbackTime: number | undefined
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
@@ -123,6 +126,15 @@ export function VideoPreview(props: {
   }
   const canPlay = () => mime()?.startsWith('video/') !== false && src() !== undefined
   const unavailable = () => decodeFailed() || !canPlay()
+  const useFallback = (): boolean => {
+    const fallback = props.fallbackSrc
+    if (fallback === undefined || src() === fallback) return false
+    fallbackTime = position()
+    setMime('video/mp4')
+    setSrc(fallback)
+    setDecodeFailed(false)
+    return true
+  }
   const source = createMemo(() => props.media.src)
   const autoplay = createMemo(() => props.autoplay ?? preferences().autoplay)
   const muted = () => props.overview === true || preferences().muted
@@ -178,6 +190,7 @@ export function VideoPreview(props: {
   }
   createEffect(on(source, () => {
     selection++
+    fallbackTime = undefined
     presentedTime = undefined
     if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
     selectionRequest?.abort()
@@ -190,6 +203,7 @@ export function VideoPreview(props: {
     setMime(props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
     setPosition(0)
     setDuration(0)
+    setRendered(undefined)
     setInspecting(false)
     setShownFrame(undefined)
     setError(undefined)
@@ -197,6 +211,9 @@ export function VideoPreview(props: {
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
     setBusy(false)
+  }))
+  createEffect(on(() => props.fallbackSrc, () => {
+    if (decodeFailed() || rendered()?.width === 0) useFallback()
   }))
   createEffect(() => {
     if (video === undefined) return
@@ -384,6 +401,11 @@ export function VideoPreview(props: {
             aria-label={props.ariaLabel ?? message('videoPreview.preview')} playsinline preload="metadata" loop={preferences().loop}
             muted={muted()}
             onLoadedMetadata={(event) => {
+              if (event.currentTarget.videoWidth === 0 && useFallback()) return
+              if (fallbackTime !== undefined) {
+                event.currentTarget.currentTime = fallbackTime
+                fallbackTime = undefined
+              }
               sync()
               if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
               trackPresentation()
@@ -392,6 +414,7 @@ export function VideoPreview(props: {
               if (autoplay()) void play()
             }} onTimeUpdate={sync} onPlay={sync} onPause={sync}
             onError={() => {
+              if (useFallback()) return
               video?.pause()
               if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
               setPlaying(false)

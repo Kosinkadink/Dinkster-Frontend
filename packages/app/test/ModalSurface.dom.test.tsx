@@ -1509,7 +1509,7 @@ describe('ASSET widget modal integration', () => {
     unmount()
   })
 
-  it('renders selected video bytes through an owned blob and reports playback failure in the preview', async () => {
+  it('plays selected video bytes directly or through the source rendition without losing the scrubber', async () => {
     const root = document.createElement('div')
     document.body.append(root)
     const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
@@ -1556,7 +1556,7 @@ describe('ASSET widget modal integration', () => {
     expect(createObjectUrl).toHaveBeenCalledOnce()
     expect(video.autoplay).toBe(false)
     expect(play).not.toHaveBeenCalled()
-    Object.defineProperties(video, { videoWidth: { value: 317 }, videoHeight: { value: 181 } })
+    Object.defineProperties(video, { videoWidth: { configurable: true, value: 317 }, videoHeight: { configurable: true, value: 181 } })
     video.dispatchEvent(new Event('loadedmetadata'))
     expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('317')
     expect(root.querySelector('[data-testid="asset-picked-fact"]')?.textContent).toContain('181')
@@ -1580,6 +1580,18 @@ describe('ASSET widget modal integration', () => {
     root.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     expect(video.muted).toBe(true)
 
+    position.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    for (let index = 0; index < 7; index++) position.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
+    Object.defineProperties(video, { videoWidth: { configurable: true, value: 0 }, videoHeight: { configurable: true, value: 0 } })
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(video.getAttribute('src')).toBe(`/api/assets/${encodeURIComponent(digest)}/video`)
+    Object.defineProperties(video, { videoWidth: { value: 96 }, videoHeight: { value: 64 } })
+    video.currentTime = 0
+    video.dispatchEvent(new Event('loadedmetadata'))
+    expect(video.currentTime).toBeCloseTo(0.7)
+    root.querySelector<HTMLButtonElement>('[aria-label="Play video"]')!.click()
+    expect(video.currentTime).toBeCloseTo(0.7)
+    root.querySelector<HTMLButtonElement>('[aria-label="Pause video"]')!.click()
     video.dispatchEvent(new Event('error'))
     expect(root.querySelector('[data-testid="asset-video-preview"] [role="alert"]')?.textContent).toBe('This video could not be played.')
     expect(root.querySelector('.video-preview-controls, video')).toBeNull()
