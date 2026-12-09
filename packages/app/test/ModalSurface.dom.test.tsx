@@ -1521,7 +1521,11 @@ describe('ASSET widget modal integration', () => {
       this.dispatchEvent(new Event('pause'))
     })
     const digest = `blake3:${'e'.repeat(64)}`
-    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-preview')
+    const createObjectUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValueOnce('blob:video-preview').mockReturnValue('blob:video-rendition')
+    const fetch = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => String(input).endsWith('/video')
+      ? Promise.resolve(new Response(new Blob([new Uint8Array([4, 5, 6])], { type: 'video/mp4' })))
+      : fetch(input, init))
     const revokeObjectUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const ed: WidgetEditorState = {
       tab: {} as Tab,
@@ -1584,7 +1588,7 @@ describe('ASSET widget modal integration', () => {
     for (let index = 0; index < 7; index++) position.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))
     Object.defineProperties(video, { videoWidth: { configurable: true, value: 0 }, videoHeight: { configurable: true, value: 0 } })
     video.dispatchEvent(new Event('loadedmetadata'))
-    expect(video.getAttribute('src')).toBe(`/api/assets/${encodeURIComponent(digest)}/video`)
+    await vi.waitFor(() => expect(video.getAttribute('src')).toBe('blob:video-rendition'))
     Object.defineProperties(video, { videoWidth: { value: 96 }, videoHeight: { value: 64 } })
     video.currentTime = 0
     video.dispatchEvent(new Event('loadedmetadata'))
@@ -1597,6 +1601,7 @@ describe('ASSET widget modal integration', () => {
     expect(root.querySelector('.video-preview-controls, video')).toBeNull()
     unmount()
     expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-preview')
+    expect(revokeObjectUrl).toHaveBeenCalledWith('blob:video-rendition')
   })
 
   it('replaces an undecodable selected image with a semantic download fallback', async () => {

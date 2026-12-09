@@ -48,6 +48,8 @@ export function VideoPreview(props: {
   let selection = 0
   let selectedUrl: string | undefined
   let fallbackTime: number | undefined
+  let fallbackRequest: AbortController | undefined
+  let fallbackUrl: string | undefined
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
@@ -128,11 +130,28 @@ export function VideoPreview(props: {
   const unavailable = () => decodeFailed() || !canPlay()
   const useFallback = (): boolean => {
     const fallback = props.fallbackSrc
-    if (fallback === undefined || src() === fallback) return false
+    if (fallback === undefined || fallbackRequest !== undefined) return false
+    const controller = new AbortController()
+    fallbackRequest = controller
     fallbackTime = position()
-    setMime('video/mp4')
-    setSrc(fallback)
-    setDecodeFailed(false)
+    setBusy(true)
+    void (async () => {
+      try {
+        const response = await fetch(fallback, { signal: controller.signal })
+        if (!response.ok) throw new Error('Video rendition unavailable')
+        const blob = await response.blob()
+        if (controller.signal.aborted) return
+        // A local blob permits seeking even when the rendition endpoint has no byte ranges.
+        fallbackUrl = URL.createObjectURL(blob)
+        setMime('video/mp4')
+        setSrc(fallbackUrl)
+        setDecodeFailed(false)
+      } catch {
+        if (!controller.signal.aborted) setDecodeFailed(true)
+      } finally {
+        if (!controller.signal.aborted) setBusy(false)
+      }
+    })()
     return true
   }
   const source = createMemo(() => props.media.src)
@@ -190,6 +209,10 @@ export function VideoPreview(props: {
   }
   createEffect(on(source, () => {
     selection++
+    fallbackRequest?.abort()
+    fallbackRequest = undefined
+    if (fallbackUrl) URL.revokeObjectURL(fallbackUrl)
+    fallbackUrl = undefined
     fallbackTime = undefined
     presentedTime = undefined
     if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
@@ -369,6 +392,8 @@ export function VideoPreview(props: {
   }
   onCleanup(() => {
     selection++
+    fallbackRequest?.abort()
+    if (fallbackUrl) URL.revokeObjectURL(fallbackUrl)
     selectionRequest?.abort()
     video?.pause()
     if (presentationRequest !== undefined) video?.cancelVideoFrameCallback?.(presentationRequest)
