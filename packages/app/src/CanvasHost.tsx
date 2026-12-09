@@ -262,6 +262,7 @@ import { assetQuickListAllowed } from './editors/AssetQuickList.js'
 import { GLSL_EDITOR_KIND, type EditorHostContext } from './editors.js'
 import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation, type LifecycleSelectionSnapshot } from './subgraph-lifecycle.js'
 import { classifyDroppedFile, dropFolderLoader, dropLoader, dropLoaderInvocation, watchFileDropGraphOwner, type DropLoader } from './file-drop.js'
+import { ASSET_DRAG_TYPE, activeAssetDrag, readAssetDrag } from './asset-browser/drag.js'
 import { importAssetFile } from './asset-browser/import-file.js'
 import { failureMessage } from './request-failure.js'
 import { assetUploadPolicy, mediaAcceptsFile, mediaKindForAccept } from './asset-browser/helpers.js'
@@ -9387,7 +9388,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     let fileDragDepth = 0
     const acceptedFileTransfer = (transfer: DataTransfer | null): transfer is DataTransfer =>
-      transfer !== null && transfer.types.includes('Files')
+      transfer !== null && (transfer.types.includes(ASSET_DRAG_TYPE) || transfer.types.includes('Files'))
 
     const externallyModalLocked = (): boolean =>
       modalPanel() !== '' ||
@@ -9438,6 +9439,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     const draggedFileType = (transfer: DataTransfer): string => {
+      if (transfer.types.includes(ASSET_DRAG_TYPE)) return activeAssetDrag()?.asset.mediaType ?? ''
       const files = [...transfer.items].filter((item) => item.kind === 'file')
       return files.length === 1 ? files[0]!.type : ''
     }
@@ -9748,6 +9750,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       event.preventDefault()
       fileDragDepth = 0
       controller.setFileDropTarget(undefined)
+      if (transfer.types.includes(ASSET_DRAG_TYPE)) {
+        try {
+          const data = readAssetDrag(transfer.getData(ASSET_DRAG_TYPE))
+          const disabled = fileDropDisabledReason()
+          if (disabled !== undefined) { dropRefused(data.asset.name, disabled); return }
+          const tab = activeTab()!
+          const backend = props.app.backendForTab(tab)
+          if (data.project !== activeProjectId() || data.baseUrl !== backend.baseUrl) {
+            dropRefused(data.asset.name, 'The file must come from this workflow\'s project and engine.')
+            return
+          }
+          const asset = data.asset as unknown as Json
+          const field = fileDropFieldAt(event.clientX, event.clientY, data.asset.mediaType, data.asset.name)
+          if (field !== undefined) {
+            const row = field.row
+            void props.app.dispatchEditTo(tab, widgetInputValueCommand(currentGraphId(tab), {
+              kind: 'input', nodeId: field.node.id, valueKey: row.valueKey,
+              ...(row.familyOwner !== undefined ? { familyOwner: row.familyOwner } : {}),
+              ...(row.materialize !== undefined ? { materialize: row.materialize } : {}),
+              ...(row.selector !== undefined ? { selector: row.selector } : {}),
+            }, asset))
+            return
+          }
+          const loader = dropLoader([...(props.app.registryForTab(tab)?.schemas.values() ?? [])], data.asset.mediaType, data.asset.name)
+          if (!loader) { dropRefused(data.asset.name, message('fileDrop.noLoader')); return }
+          const rect = canvasEl.getBoundingClientRect()
+          const world = renderer.toWorld(event.clientX - rect.left, event.clientY - rect.top)
+          void dispatchInsertion(tab, dropLoaderInvocation(currentGraphId(tab), { x: Math.round(world.x), y: Math.round(world.y) }, loader, asset))
+        } catch (error) {
+          dropRefused('Asset', failureMessage(error))
+        }
+        return
+      }
       const files = [...transfer.files]
       if (files.length === 0) return
       // A file dropped onto a node's matching field fills that field; the

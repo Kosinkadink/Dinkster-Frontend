@@ -789,7 +789,7 @@ describe('app page tabs', () => {
     }
   })
 
-  it('requires file confirmation, cancels late uploads without edits, and imports a confirmed batch with undo', async () => {
+  it('imports dropped files immediately with pending placement and one undoable edit', async () => {
     const app = createWorkflowApp()
     const root = document.createElement('div')
     document.body.append(root)
@@ -816,30 +816,18 @@ describe('app page tabs', () => {
       const surface = root.querySelector('.dinkster-board')!
       const drop = () => {
         const event = new Event('drop', { bubbles: true, cancelable: true })
-        Object.defineProperty(event, 'dataTransfer', { value: { files: [new File(['image'], 'Portrait.png', { type: 'image/png' })] } })
+        Object.defineProperty(event, 'dataTransfer', { value: { types: ['Files'], files: [new File(['image'], 'Portrait.png', { type: 'image/png' })] } })
         Object.defineProperties(event, { clientX: { value: 70 }, clientY: { value: 90 } })
         surface.dispatchEvent(event)
       }
-      const cancel = () => [...root.querySelectorAll<HTMLButtonElement>('[data-testid="board-import-dialog"] button')]
-        .find((button) => button.textContent === 'Cancel')!.click()
       drop()
-      expect(root.querySelector('[data-testid="board-import-dialog"]')?.textContent).toContain('Portrait.png')
-      expect(upload).not.toHaveBeenCalled()
-      cancel()
-      expect(entry.session.doc.order).toEqual([])
-      drop()
-      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')?.disabled).toBe(false))
-      root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
       await vi.waitFor(() => expect(uploadSignal).toBeDefined())
-      cancel()
-      expect(uploadSignal!.aborted).toBe(true)
-      release()
-      await vi.waitFor(() => expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull())
+      expect(root.querySelector('[data-testid="board-import-dialog"]')).toBeNull()
+      expect(root.querySelector('[data-board-pending]')?.textContent).toContain('Portrait.png')
       expect(entry.session.doc.order).toEqual([])
-      drop()
-      await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')?.disabled).toBe(false))
-      root.querySelector<HTMLButtonElement>('[data-testid="board-import-confirm"]')!.click()
+      release()
       await vi.waitFor(() => expect(entry.session.doc.order).toHaveLength(1))
+      expect(root.querySelector('[data-board-pending]')).toBeNull()
       expect(entry.session.doc.items[entry.session.doc.order[0]!]!).toMatchObject({
         kind: 'picture', asset: { name: 'Portrait.png', width: 300, height: 600 }, rect: { width: 280, height: 560 },
       })
@@ -871,7 +859,9 @@ describe('app page tabs', () => {
       const surface = root.querySelector('.dinkster-board')!
       const drop = (value: unknown) => {
         const event = new Event('drop', { bubbles: true, cancelable: true })
-        Object.defineProperty(event, 'dataTransfer', { value: { files: [], getData: (type: string) => type === ASSET_DRAG_TYPE ? JSON.stringify(value) : '' } })
+        Object.defineProperty(event, 'dataTransfer', { value: { types: [ASSET_DRAG_TYPE, 'Files'],
+          files: [new File(['thumbnail'], 'browser-thumbnail.webp', { type: 'image/webp' })],
+          getData: (type: string) => type === ASSET_DRAG_TYPE ? JSON.stringify(value) : '' } })
         Object.defineProperties(event, { clientX: { value: 70 }, clientY: { value: 90 } })
         surface.dispatchEvent(event)
       }

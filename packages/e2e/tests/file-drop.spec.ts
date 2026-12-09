@@ -173,6 +173,35 @@ test('closing the last workflow releases its editor and a workflow drop restores
   await expect(page.getByTestId('runs-panel')).toContainText('No runs for this workflow')
 })
 
+test('stored asset drops beat browser thumbnail files and fill a matching field without adding a node', async ({ page }) => {
+  await installImageDropBackend(page, `blake3:${'a'.repeat(64)}`)
+  const drop = async (digit: string, at: { x: number; y: number }) => page.getByTestId('graph-canvas').evaluate((canvas, { digit, at }) => {
+    const app = window.__dinksterTest!.app
+    const backend = app.backends.get()[0]!
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([Uint8Array.from([1, 2, 3])], 'browser-thumbnail.webp', { type: 'image/webp' }))
+    transfer.setData('application/x-dinkster-media-asset+json', JSON.stringify({
+      project: 'default', baseUrl: backend.baseUrl,
+      asset: { digest: `blake3:${digit.repeat(64)}`, name: `original-${digit}.png`, mediaType: 'image/png', size: 456, virtualPath: `mounts/imports/original-${digit}.png` },
+    }))
+    canvas.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, clientX: at.x, clientY: at.y, dataTransfer: transfer }))
+  }, { digit, at })
+  await drop('b', { x: 420, y: 320 })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+  const values = () => page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
+  await expect.poll(values).toContain('original-b.png')
+  const field = await page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
+    const row = node.layout.rows.find((item) => item.kind === 'widget')!
+    const canvas = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
+  })
+  await drop('c', field)
+  await expect.poll(values).toContain('original-c.png')
+  expect(await values()).not.toContain('original-b.png')
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
+})
+
 test('a file that cannot be added, dropped onto a node, leaves its field and history unchanged', async ({ page }) => {
   await installImageDropBackend(page, `blake3:${'a'.repeat(64)}`)
   await dropBytes(page, pngBytes(), 'held.png', 'image/png')
