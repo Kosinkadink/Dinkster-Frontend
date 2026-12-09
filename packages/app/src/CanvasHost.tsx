@@ -729,7 +729,7 @@ export function linkDropInvocations(
   if (drop.boundarySource !== undefined) {
     const { side, item } = drop.boundarySource
     out.push({ command: side === 'inputs' ? 'boundary.addBinding' : 'boundary.setBinding',
-      params: { graphId, side, itemId: item, ...newEnd } })
+      params: { graphId, side, itemId: item, node: nodeId, port: target.port } })
   } else {
     out.push({ command: 'link.connect', params: { graphId: scene?.graphId ?? graphId, from: from!, to: to! } })
   }
