@@ -1938,8 +1938,7 @@ export class CanvasRenderer {
     for (const sceneNode of this.scene.nodes) {
       if (!o.selection.has(sceneNode.id)) continue
       const live = this.nodeForPaint(sceneNode)
-      const { dx, dy } = off(live.id)
-      const moved = { ...live, x: live.x + dx, y: live.y + dy }
+      const moved = live
       // A placed node grows in about its center, tabs included.
       const { scale } = this.nodePresentationForPaint(live.id)
       const { width, height } = moved.layout
@@ -1981,11 +1980,10 @@ export class CanvasRenderer {
     const tabsShown = this.getDetailLevel() !== 'overview'
     for (const sceneNode of this.scene.nodes) {
       if (!this.overlay.selection?.has(sceneNode.id)) continue
-      const o = off(sceneNode.id)
       // The box goes around the node's tabs, never through them.
       const node = this.nodeForPaint(sceneNode)
       const b = (tabsShown ? this.badgedNodeBounds(node) : undefined) ?? { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height }
-      boxes.push({ x1: b.x + o.dx, y1: b.y + o.dy, x2: b.x + o.dx + b.width, y2: b.y + o.dy + b.height })
+      boxes.push({ x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height })
     }
     for (const node of this.scene.boundaryNodes) {
       const id = boundarySceneId(node.side)
@@ -2984,7 +2982,6 @@ export class CanvasRenderer {
   }
 
   private render(): void {
-    const presenting = this.placements.size > 0 || this.wirePlacements.size > 0 || this.folds.size > 0
     this.updatePresentation()
     const ctx = this.canvas.getContext('2d')
     if (!ctx) return
@@ -3057,7 +3054,7 @@ export class CanvasRenderer {
     this.drawPresence(ctx, scale)
     this.drawCanvasLayers('foreground', ctx, view, scale)
     ctx.setTransform(1, 0, 0, 1, 0, 0)
-    if (presenting) for (const listener of this.presentationListeners) listener()
+    for (const listener of this.presentationListeners) listener()
   }
 
   /** Full-scene repaints share the retained images' raster origins and alpha composition, not their candidate bins or pixels. */
@@ -3093,24 +3090,21 @@ export class CanvasRenderer {
 
   private dynamicNodePaintBounds(entry: SceneNode): ReturnType<typeof linkBounds> {
     const node = this.nodeForPaint(entry)
-    const offset = this.overlay.dragOffsets?.get(node.id) ?? ZERO_OFFSET
     const layout = node.layout
     const pad = structureCullPad(this.viewport.scale, this.tokens.pinRadius, this.getDetailLevel())
     const badges = this.getDetailLevel() !== 'overview' ? this.badgedNodeBounds(node) : undefined
     return {
-      minX: Math.min(node.x - pad, badges?.x ?? node.x) + offset.dx,
-      maxX: Math.max(node.x + layout.width + pad, badges ? badges.x + badges.width : node.x + layout.width) + offset.dx,
-      minY: Math.min(node.y - pad, badges?.y ?? node.y) + offset.dy,
-      maxY: Math.max(node.y + layout.height + pad, badges ? badges.y + badges.height : node.y + layout.height) + offset.dy,
+      minX: Math.min(node.x - pad, badges?.x ?? node.x),
+      maxX: Math.max(node.x + layout.width + pad, badges ? badges.x + badges.width : node.x + layout.width),
+      minY: Math.min(node.y - pad, badges?.y ?? node.y),
+      maxY: Math.max(node.y + layout.height + pad, badges ? badges.y + badges.height : node.y + layout.height),
     }
   }
 
   private dynamicLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const a = this.overlay.dragOffsets?.get(sceneEndId(link.from)) ?? ZERO_OFFSET
-    const b = this.overlay.dragOffsets?.get(sceneEndId(link.to)) ?? ZERO_OFFSET
-    const bounds = linkBounds(from.x + a.dx, from.y + a.dy, to.x + b.dx, to.y + b.dy)
+    const bounds = linkBounds(from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -3432,9 +3426,8 @@ export class CanvasRenderer {
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
       const node = this.nodeForPaint(sceneNode)
-      const o = off(node.id)
-      this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
-      this.drawCarryLines(ctx, node, o.dx, o.dy)
+      this.drawNode(ctx, node, detailLevel, view, 0, 0)
+      this.drawCarryLines(ctx, node, 0, 0)
     }
 
     // Groups draw first: rectangles UNDER links and nodes.
@@ -3524,14 +3517,12 @@ export class CanvasRenderer {
         productMotion.easeOutCurve,
       )
       if (wireProgress === 0) continue
-      const o1 = off(sceneEndId(link.from))
-      const o2 = off(sceneEndId(link.to))
       const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
       const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-      const x1 = from.x + o1.dx
-      const y1 = from.y + o1.dy
-      const x2 = to.x + o2.dx
-      const y2 = to.y + o2.dy
+      const x1 = from.x
+      const y1 = from.y
+      const x2 = to.x
+      const y2 = to.y
       // Cull on the curve's control hull (shared with hit testing), not the
       // endpoint box: a long reverse link bulges far past both endpoints.
       // Pad by paint thickness so a selected stroke or the midpoint dot
@@ -3844,13 +3835,12 @@ export class CanvasRenderer {
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
       const node = this.nodeForPaint(sceneNode)
-      const o = off(node.id)
       ctx.save()
       ctx.font = `${t.fontSize}px ${t.fontFamily}`
       ctx.textBaseline = 'middle'
       for (const pin of node.layout.pins) {
-        const x = node.x + o.dx + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
-        const y = node.y + o.dy + pin.y
+        const x = node.x + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
+        const y = node.y + pin.y
         const count = pin.direction === 'in' && pin.portId === node.node.region?.countPort
         const connected = this.connectedInputPins.has(`${node.id}\u0000${pin.portId}`)
         const target = this.overlay.dropTargets?.has(dropTargetKey(node.id, pin.portId, pin.direction, false)) ?? false
@@ -3863,12 +3853,12 @@ export class CanvasRenderer {
           ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
           ctx.lineWidth = canvasPaintTokens.link.stroke
           ctx.moveTo(x, y)
-          ctx.lineTo(node.x + o.dx + pin.innerX, y)
+          ctx.lineTo(node.x + pin.innerX, y)
           ctx.stroke()
         }
         if (pin.ghost) {
           const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
-          const sockets = pin.innerX === undefined ? [x] : [x, node.x + o.dx + pin.innerX]
+          const sockets = pin.innerX === undefined ? [x] : [x, node.x + pin.innerX]
           ctx.strokeStyle = pinColorOf(t, pin.type)
           ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
           for (const socket of sockets) {
@@ -3879,14 +3869,14 @@ export class CanvasRenderer {
           paintTypedPin(ctx, t, pin.type, x, y, scale,
             pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, Boolean(pin.acceptsList))
           if (pin.innerX !== undefined) {
-            const innerX = node.x + o.dx + pin.innerX
+            const innerX = node.x + pin.innerX
             paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
               pin.direction === 'in' ? 'out' : 'in')
           }
         }
         if (pin.repeatControl !== undefined && contentDetail) {
           this.drawRepeatControlIcon(ctx, pin.repeatControl,
-            node.x + o.dx + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
+            node.x + (pin.repeatControl === 'round' ? canvasPaintTokens.region.wallWidth / 2
               : node.layout.width - canvasPaintTokens.region.wallWidth / 2), y)
         }
         if (!contentDetail || pin.label === undefined || count) {
@@ -3898,7 +3888,7 @@ export class CanvasRenderer {
         const left = pin.repeatControl === 'round' || pin.repeatControl === undefined && pin.direction === 'in'
         ctx.textAlign = left ? 'left' : 'right'
         const label = fitText(ctx, pin.label, t.nodeMinWidth)
-        const labelX = node.x + o.dx + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX)
+        const labelX = node.x + (pin.innerX ?? pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width)) + (left ? t.padX : -t.padX)
         // Keep crossing wires from reading as strokes through wall names.
         ctx.save()
         ctx.strokeStyle = tintHex(t.colors.canvasBackground, t.colors.nodeBody, Math.min(1, (node.frame!.depth + 1) / 3))
@@ -3910,9 +3900,8 @@ export class CanvasRenderer {
         ctx.restore()
       }
       if (contentDetail) {
-        const drawn = { ...node, x: node.x + o.dx, y: node.y + o.dy }
         for (const row of node.layout.rows) {
-          if (row.kind === 'widget') this.drawFieldRow(ctx, node, drawn, row)
+          if (row.kind === 'widget') this.drawFieldRow(ctx, node, node, row)
         }
       }
       ctx.restore()
@@ -3924,27 +3913,26 @@ export class CanvasRenderer {
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
       const node = this.nodeForPaint(sceneNode)
-      const o = off(node.id)
       const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
       // External tabs can remain visible after the body leaves the viewport.
       if (
-        (badges ? Math.max(node.x + node.layout.width + structurePad, badges.x + badges.width) : node.x + node.layout.width + structurePad) + o.dx < view.x ||
-        (badges ? Math.min(node.x - structurePad, badges.x) : node.x - structurePad) + o.dx > view.x + view.w ||
-        (badges ? Math.max(node.y + node.layout.height + structurePad, badges.y + badges.height) : node.y + node.layout.height + structurePad) + o.dy < view.y ||
-        (badges ? Math.min(node.y - structurePad, badges.y) : node.y - structurePad) + o.dy > view.y + view.h
+        (badges ? Math.max(node.x + node.layout.width + structurePad, badges.x + badges.width) : node.x + node.layout.width + structurePad) < view.x ||
+        (badges ? Math.min(node.x - structurePad, badges.x) : node.x - structurePad) > view.x + view.w ||
+        (badges ? Math.max(node.y + node.layout.height + structurePad, badges.y + badges.height) : node.y + node.layout.height + structurePad) < view.y ||
+        (badges ? Math.min(node.y - structurePad, badges.y) : node.y - structurePad) > view.y + view.h
       ) {
         continue
       }
       const size = this.nodePresentationForPaint(node.id).scale
       if (size === 1) {
-        this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+        this.drawNode(ctx, node, detailLevel, view, 0, 0)
         continue
       }
       ctx.save()
-      ctx.translate(node.x + o.dx + node.layout.width / 2, node.y + o.dy + node.layout.height / 2)
+      ctx.translate(node.x + node.layout.width / 2, node.y + node.layout.height / 2)
       ctx.scale(size, size)
-      ctx.translate(-node.x - o.dx - node.layout.width / 2, -node.y - o.dy - node.layout.height / 2)
-      this.drawNode(ctx, node, detailLevel, view, o.dx, o.dy)
+      ctx.translate(-node.x - node.layout.width / 2, -node.y - node.layout.height / 2)
+      this.drawNode(ctx, node, detailLevel, view, 0, 0)
       ctx.restore()
     }
 
@@ -4509,10 +4497,12 @@ export class CanvasRenderer {
     fallbackY: number,
     frameId?: string,
   ): { readonly x: number; readonly y: number } {
+    const offset = this.overlay.dragOffsets?.get(sceneEndId(end)) ?? ZERO_OFFSET
+    const fallback = { x: fallbackX + offset.dx, y: fallbackY + offset.dy }
     if ((end.kind !== 'port' && end.kind !== 'widgetTap') ||
         (end.node !== this.overlay.resizePreview?.nodeId && end.node !== this.overlay.textBoxLines?.nodeId &&
           end.node !== this.overlay.pictureHeight?.nodeId && !this.folds.has(end.node) && !this.placements.has(end.node))) {
-      return { x: fallbackX, y: fallbackY }
+      return fallback
     }
     const sceneNode = this.scene.nodes.find((candidate) => candidate.id === end.node)
     const node = sceneNode === undefined ? undefined : this.nodeForPaint(sceneNode)
@@ -4524,7 +4514,7 @@ export class CanvasRenderer {
           (candidate.direction === pinDirection || candidate.repeatControl !== undefined && candidate.direction === direction) &&
           candidate.portId === end.port && candidate.widgetTap !== true,
         )
-    if (node === undefined || pin === undefined) return { x: fallbackX, y: fallbackY }
+    if (node === undefined || pin === undefined) return fallback
     const scale = this.nodePresentationForPaint(node.id).scale
     return {
       x: node.x + node.layout.width / 2 + (((node.id === frameId ? pin.innerX ?? pin.x : pin.x) ??
@@ -4535,6 +4525,8 @@ export class CanvasRenderer {
 
   /** Live geometry shared by canvas paint and host overlays; scene and hit geometry stay committed. */
   nodeForPaint(node: SceneNode): SceneNode {
+    const offset = this.overlay.dragOffsets?.get(node.id)
+    if (offset !== undefined) node = { ...node, x: node.x + offset.dx, y: node.y + offset.dy }
     const preview = this.overlay.resizePreview
     const frameBounds = node.frame !== undefined && preview?.nodeId === node.id
       ? preview : undefined
@@ -4555,7 +4547,7 @@ export class CanvasRenderer {
             const end = entering ? link.to : link.from
             const point = this.linkEndForPaint(end, entering ? 'in' : 'out',
               entering ? link.x2 : link.x1, entering ? link.y2 : link.y1, link.source.frameId)
-            const next = point.y + (this.overlay.dragOffsets?.get(sceneEndId(end))?.dy ?? 0) - frameBounds.y
+            const next = point.y - frameBounds.y
             bindingY = entering ? Math.min(bindingY ?? Infinity, next) : next
           }
           y = bindingY ?? y
