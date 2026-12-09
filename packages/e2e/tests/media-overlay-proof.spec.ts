@@ -929,6 +929,11 @@ test('editors and media stay usable until the configured node details cutoff', a
   await page.route('**/api/mounts', (route) => route.fulfill({ json: {
     activeOutputMount: 'output', mounts: [{ id: 'output', mode: 'readwrite', state: 'ready' }],
   } }))
+  await page.route('**/api/models/settings?*', (route) => route.fulfill({ json: {
+    settings: { version: 1, downloadLocation: null, locations: [] },
+    locations: [], revision: 'zoom-proof', project: 'default', changesAllowed: true,
+    restartRequired: false, pendingRemovals: [],
+  } }))
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const concrete = (name: string) => ({ kind: 'concrete' as const, name })
