@@ -7,7 +7,7 @@ import { activateProblem } from '../src/ProblemsPanel.js'
 import { compilerProblemMessage, deriveProblemProjection, groupNodeProblems } from '../src/problem-display.js'
 import { deriveSceneOverlays } from '../src/scene-overlays.js'
 import '../src/locale.js'
-import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatRoomInvocation } from '../src/subgraph-lifecycle.js'
+import { commitExtract, extractInvocation, flattenInvocation, hasExtractSelection, isFlattenSelection, repeatExtractInvocation } from '../src/subgraph-lifecycle.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 
@@ -345,70 +345,66 @@ describe('subgraph lifecycle app plans', () => {
     } finally { app.dispose() }
   })
 
-  it.each([false, true])('makes room for Repeat without moving selected nodes and restores all neighbours in one undo (above needs room: %s)', (aboveNeedsRoom) => {
+  it.each([false, true].flatMap((repeat) => [false, true].flatMap((background) => [false, true].map((carriedFrame) => ({ repeat, background, carriedFrame })))))('extraction leaves neighbours in place through undo and redo (repeat: $repeat, background: $background, carried frame: $carriedFrame)', async ({ repeat, background, carriedFrame }) => {
+    const app = createWorkflowApp([schema])
     const widgetMeasure: WidgetMeasure = () => ({ viewId: 'core.line', rows: 1 })
     const sceneOf = (doc: WorkflowDocument) => buildScene({ document: doc, graphId: 'root',
       resolve: documentResolver(doc, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure })
-    const initial = document()
+    const base = document()
+    const initial = carriedFrame ? loadDocument({ ...base,
+      graphs: { root: { ...base.graphs.root, nodes: { ...base.graphs.root!.nodes,
+        inside: { id: 'inside', type: '#body', values: {} } } },
+      body: { id: 'body', name: 'Body', nodes: { child: { id: 'child', type: 'Plain', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2, boundary: { body: [] } } },
+      view: { graphs: { root: { ...base.view.graphs.root, nodes: { ...base.view.graphs.root!.nodes,
+        inside: { position: { x: 20, y: 20 }, frame: { open: true, width: 500, height: 300 } } } },
+      body: { nodes: { child: { position: { x: 0, y: 0 } } } } } },
+    }).document! : base
     const firstScene = sceneOf(initial)
     const inside = firstScene.nodes.find((node) => node.id === 'inside')!
     const gap = defaultTokens.padX * 2
-    const doc = loadDocument({ ...initial, graphs: { root: { ...initial.graphs.root,
+    const doc = loadDocument({ ...initial, graphs: { ...initial.graphs, root: { ...initial.graphs.root,
       nodes: { ...initial.graphs.root!.nodes, farther: { id: 'farther', type: 'Plain', values: {} },
         above: { id: 'above', type: 'Plain', values: {} }, below: { id: 'below', type: 'Plain', values: {} },
         upperRight: { id: 'upperRight', type: 'Plain', values: {} }, lowerRight: { id: 'lowerRight', type: 'Plain', values: {} },
         upperLeft: { id: 'upperLeft', type: 'Plain', values: {} } } } },
-      view: { graphs: { root: { nodes: { ...initial.view.graphs.root!.nodes,
+      view: { graphs: { ...initial.view.graphs, root: { nodes: { ...initial.view.graphs.root!.nodes,
         outside: { position: { x: inside.x + inside.layout.width + gap, y: inside.y } },
         farther: { position: { x: inside.x + inside.layout.width + gap + 300, y: inside.y } },
-        above: { position: { x: inside.x, y: aboveNeedsRoom ? inside.y - inside.layout.height - gap : -800 } },
+        above: { position: { x: inside.x, y: inside.y - inside.layout.height - gap } },
         below: { position: { x: inside.x, y: 800 } },
         upperRight: { position: { x: inside.x + inside.layout.width + gap + 300, y: -800 } },
         lowerRight: { position: { x: inside.x + inside.layout.width + gap + 300, y: 800 } },
         upperLeft: { position: { x: -800, y: -800 } },
       } } } },
     }).document!
-    const original = sceneOf(doc)
     const selected = [{ id: inside.id, kind: 'node' as const, x: inside.x, y: inside.y, width: inside.layout.width, height: inside.layout.height }]
     const plan = extractInvocation(doc, 'root', [], { nodeIds: [inside.id], geometry: selected }, undefined, () => schema)!
-    const preview = new DocumentStore(doc, coreCommandRegistry())
-    expect(preview.dispatch({ ...plan, params: { ...plan.params as object, repeat: true } as Json }).ok).toBe(true)
-    const projected = sceneOf(preview.doc)
-    const frame = projected.nodes.find((node) => node.frame !== undefined)!
-    const pos = preview.doc.view.graphs.root!.nodes[frame.id]!.position!
-    const origin = { x: frame.frame!.offsetX - pos.x, y: frame.frame!.offsetY - pos.y }
-    const extract = { ...plan, params: { ...plan.params as object, repeat: true, repeatFrameOrigin: origin } as Json }
-    const room = repeatRoomInvocation(preview.doc, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y }, selected, gap)!
-    const store = new DocumentStore(doc, coreCommandRegistry())
-    expect(store.dispatch({ command: 'batch', params: { invocations: [extract, room] as unknown as Json[] } }).ok).toBe(true)
-    const after = sceneOf(store.doc)
-    const created = after.nodes.find((node) => node.frame !== undefined)!
-    const child = after.nodes.find((node) => node.source?.frameId === created.id)!
-    expect({ x: child.x, y: child.y }).toEqual({ x: inside.x, y: inside.y })
-    const outside = after.nodes.find((node) => node.id === 'outside')!
-    expect(outside.x - created.x - created.layout.width).toBe(gap)
-    expect(after.nodes.find((node) => node.id === 'farther')!.x - outside.x).toBe(300)
-    const above = after.nodes.find((node) => node.id === 'above')!
-    const beforeAbove = original.nodes.find((node) => node.id === 'above')!
-    const topShift = aboveNeedsRoom ? created.y - gap - beforeAbove.layout.height - beforeAbove.y : 0
-    expect({ x: above.x, y: above.y }).toEqual({ x: beforeAbove.x, y: beforeAbove.y + topShift })
-    expect(after.nodes.find((node) => node.id === 'below')).toEqual(original.nodes.find((node) => node.id === 'below'))
-    const rightShift = outside.x - original.nodes.find((node) => node.id === 'outside')!.x
-    for (const id of ['upperRight', 'lowerRight', 'upperLeft']) {
-      const beforeCorner = original.nodes.find((node) => node.id === id)!
-      const corner = after.nodes.find((node) => node.id === id)!
-      expect({ x: corner.x, y: corner.y }).toEqual({
-        x: beforeCorner.x + (id === 'upperLeft' ? 0 : rightShift),
-        y: beforeCorner.y + (id === 'lowerRight' ? 0 : topShift),
-      })
-    }
-    const changed = store.doc
-    store.undo()
-    expect(store.doc.view).toEqual(doc.view)
-    expect(store.doc.graphs.root!.nodes).toEqual(doc.graphs.root!.nodes)
-    expect(Object.keys(store.doc.graphs)).toEqual(Object.keys(doc.graphs))
-    store.redo()
-    expect(store.doc).toEqual(changed)
+    try {
+      expect(await app.openDocument(doc, 'Selection geometry')).toEqual([])
+      const tab = app.activeTab()!
+      const invocation = repeat ? repeatExtractInvocation(doc, 'root', plan, [], () => schema, sceneOf,
+        tab.store.allocationActor).invocation! : plan
+      expect((await (background ? app.dispatchEditInBackground(tab, invocation) : app.dispatchTo(tab, invocation))).ok).toBe(true)
+      const neighbours = () => Object.fromEntries(Object.entries(tab.store.doc.view.graphs.root!.nodes).filter(([id]) => id !== inside.id &&
+        doc.graphs.root!.nodes[id] !== undefined))
+      const original = Object.fromEntries(Object.entries(doc.view.graphs.root!.nodes).filter(([id]) => id !== inside.id))
+      expect(neighbours()).toEqual(original)
+      if (repeat) {
+        const scene = sceneOf(tab.store.doc)
+        const frame = scene.nodes.find((node) => node.source === undefined && doc.graphs.root!.nodes[node.id] === undefined)!
+        const child = scene.nodes.find((node) => node.source?.frameId === frame.id)!
+        expect({ x: child.x, y: child.y }).toEqual({ x: inside.x, y: inside.y })
+      }
+      const changed = tab.store.doc
+      expect(tab.store.undo()).toBe(true)
+      expect(tab.store.doc.view).toEqual(doc.view)
+      expect(tab.store.doc.graphs.root!.nodes).toEqual(doc.graphs.root!.nodes)
+      expect(Object.keys(tab.store.doc.graphs)).toEqual(Object.keys(doc.graphs))
+      expect(tab.store.redo()).toBe(true)
+      expect(tab.store.doc).toEqual(changed)
+      expect(neighbours()).toEqual(original)
+    } finally { app.dispose() }
   })
 
   it('snapshots selected group contents and creates the new occurrence', () => {

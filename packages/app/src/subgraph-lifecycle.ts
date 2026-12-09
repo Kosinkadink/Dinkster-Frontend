@@ -145,7 +145,7 @@ export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly groupMembership?: GroupMembership
 }
 
-/** Selection Repeat and diagnostic repairs preserve the same frame origin and room. */
+/** Selection Repeat and diagnostic repairs preserve the selected nodes' frame origin. */
 export function repeatExtractInvocation(document: WorkflowDocument, graphId: string, invocation: CommandInvocation,
   inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string): {
   readonly invocation?: CommandInvocation
@@ -183,12 +183,10 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
   const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
   planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
-  const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
-    (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
-  return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
+  return { diagnostics, invocation: planned }
 }
 
-/** Clear a newly created Repeat frame without moving its body or breaking a side's arrangement. */
+/** Clear an imported Repeat frame without moving its body or breaking a side's arrangement. */
 export function repeatRoomInvocation(
   document: WorkflowDocument,
   scene: Scene,
