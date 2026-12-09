@@ -30,7 +30,54 @@ async function home(page: Page) {
   await expect(page.getByTestId('projects-page')).toBeVisible()
 }
 
+test.afterEach(async ({ page }, testInfo) => {
+  if (testInfo.status === testInfo.expectedStatus) return
+  const diagnostics = await page.evaluate(() => {
+    const workers = Reflect.get(window, '__projectWorkerRequests')
+    return workers === undefined ? undefined : { capturedAt: performance.now(), workers }
+  })
+  if (diagnostics === undefined) return
+  await testInfo.attach('project-worker-requests', {
+    body: JSON.stringify(diagnostics, null, 2), contentType: 'application/json',
+  })
+})
+
 test('Projects counts only this browser and person recoverable unsaved workflows', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const workers: {
+      url: string
+      name: string
+      pending: Record<number, { kind: string; startedAt: number }>
+      replies: number
+      errors: string[]
+    }[] = []
+    Reflect.set(window, '__projectWorkerRequests', workers)
+    window.SharedWorker = new Proxy(window.SharedWorker, {
+      construct(target, args, newTarget) {
+        const worker = Reflect.construct(target, args, newTarget) as SharedWorker
+        const state = { url: String(args[0]), name: String(args[1]?.name ?? ''),
+          pending: {} as Record<number, { kind: string; startedAt: number }>, replies: 0, errors: [] as string[] }
+        workers.push(state)
+        worker.port.postMessage = new Proxy(worker.port.postMessage, {
+          apply(send, port, args) {
+            const request = args[0]
+            if (typeof request?.id === 'number' && typeof request.kind === 'string') {
+              state.pending[request.id] = { kind: request.kind, startedAt: performance.now() }
+            }
+            return Reflect.apply(send, port, args)
+          },
+        })
+        worker.port.addEventListener('message', ({ data }) => {
+          if (typeof data?.id !== 'number') return
+          delete state.pending[data.id]
+          state.replies++
+          if (data.kind === 'error') state.errors.push(String(data.message))
+        })
+        worker.addEventListener('error', (error) => state.errors.push(error.message))
+        return worker
+      },
+    })
+  })
   const entries = [...projects, { ...projects[0]!, id: 'empty', name: 'Saved work' }]
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', route => {

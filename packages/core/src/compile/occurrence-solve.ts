@@ -138,7 +138,9 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     if (at === undefined || at.node.region !== undefined || effective === undefined) return []
     return effective.projectedParentLinks.flatMap(({ from, to }) => {
       if (from.graphId !== at.bodyGraph.id || !isPortEndpoint(from.endpoint) || !isPortEndpoint(to.endpoint) || to.instancePath.length >= at.bodyPath.length) return []
-      const consumer = solveProjectionGraph(to.graphId, to.instancePath)
+      // A consumer can constrain the producer, but not with a type it learned
+      // from that same delivery (the producer's input may be detached inside).
+      const consumer = solveProjectionGraph(to.graphId, to.instancePath, to.endpoint)
       const type = consumer?.result.portTypeOf(to.endpoint.node, 'input', to.endpoint.port)
       return type === undefined ? [] : [{ ...from.endpoint, side: 'output' as const, type }]
     })
@@ -193,8 +195,8 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     outputListCountFactOf(graph, path, node, port, undefined, estimate)
     return estimate.read
   }
-  const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[]): ProjectionSolve | undefined => {
-    const key = JSON.stringify([sourceGraphId, instancePath])
+  const solveProjectionGraph = (sourceGraphId: string, instancePath: readonly NodeId[], withoutDriver?: PortRef): ProjectionSolve | undefined => {
+    const key = JSON.stringify([sourceGraphId, instancePath, withoutDriver?.node, withoutDriver?.port])
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const graph = document.graphs[sourceGraphId]
@@ -204,7 +206,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       node: instancePath[instancePath.length - 1]!,
     }
     const effective = owner === undefined ? undefined : effectiveOccurrenceTopology(document, resolve, owner)
-    const occurrenceView = occurrenceDynamicView(document, resolve, instancePath)
+    const occurrenceView = occurrenceDynamicView(document, resolve, instancePath, document.root, resolveDocumentNode)
     const solveGraph: GraphDef = {
       ...graph,
       reroutes: effective?.bodyGraph.reroutes ?? graph.reroutes,
@@ -251,11 +253,16 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
         outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputKeys.get(nodeId) ?? [])])],
       }
     }
-    const result = solveGraphTypes(solveGraph, resolve, {
+    const keepDriver = (to: LinkEndpoint) => !isPortEndpoint(to) || to.node !== withoutDriver?.node || to.port !== withoutDriver.port
+    const constraints = withoutDriver === undefined ? projectedInputs : projectedInputs.filter(({ to }) => keepDriver(to))
+    const result = solveGraphTypes(withoutDriver === undefined ? solveGraph : { ...solveGraph,
+      links: Object.fromEntries(Object.entries(solveGraph.links).filter(([, link]) => keepDriver(link.to))),
+      nets: Object.fromEntries(Object.entries(solveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter(keepDriver) }])),
+    }, resolve, {
       ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,
-      projectedInputs,
+      projectedInputs: constraints,
       boundaryTypes: boundaryTypesOf(owner, effective),
       outputListCountOf: outputListCountOf(solveGraph, instancePath),
       outputListCountEstimateOf: outputListCountEstimateOf(solveGraph, instancePath),
@@ -266,7 +273,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     const solved = {
       graph: solveGraph,
       result,
-      projectedInputs: projectedInputs.map((constraint, index) => ({ ...constraint, type: result.projectedInputTypeOf(index) ?? constraint.type })),
+      projectedInputs: constraints.map((constraint, index) => ({ ...constraint, type: result.projectedInputTypeOf(index) ?? constraint.type })),
       variableSources,
     }
     cache.set(key, solved)
@@ -317,13 +324,14 @@ export function estimatedListCountValues(
   const result = new Map<string, Readonly<Record<string, number>>>()
   const graph = document.graphs[graphId]
   if (graph === undefined) return result
-  const view = occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
+  let view: ReturnType<typeof occurrenceDynamicView> | undefined
   let solved: SolveResult | undefined
   for (const node of Object.values(graph.nodes)) {
     const schema = resolve(node.type)
     if (schema === undefined) continue
     const fields = inputsOf(schema).filter(field => field.listCountOf !== undefined)
     if (fields.length === 0) continue
+    view ??= occurrenceDynamicView(document, resolve, instancePath, instancePath.length === 0 ? graphId : document.root)
     const saved = document.occurrenceListCounts?.[occurrenceKey({ instancePath, node: node.id })]
     const values = saved?.graphId === graphId ? { ...(view.values.get(node.id) ?? node.values), ...saved.counts }
       : view.values.get(node.id) ?? node.values

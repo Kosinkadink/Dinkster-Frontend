@@ -288,6 +288,23 @@ describe('reconnect capability invalidation', () => {
     ;(backend.connection.status as unknown as { set(v: string): void }).set(s)
   }
 
+  it('keeps added and replaced frontend schemas when reconnect reuses the engine catalog', async () => {
+    const catalog = reg(backend, 2)
+    vi.spyOn(nativeConnection(), 'fetchSchemas').mockResolvedValue(catalog)
+    setStatus('connected')
+    await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+    for (const displayName of ['Caption', 'Updated caption']) {
+      const schema = { type: 'SecretCaption', displayName, category: 'test', source: 'v3' as const,
+        isOutputNode: false, body: [] }
+      app.registerSchemas([schema])
+      setStatus('reconnecting')
+      setStatus('connected')
+      await vi.waitFor(() => expect(backend.schemaState.get().status).toBe('ready'))
+      expect(backend.registry.get()!.resolve('SecretCaption')).toBe(schema)
+    }
+    app.dispose()
+  })
+
   it.each([
     ['success', 'before'], ['failure', 'before'], ['success', 'after'], ['failure', 'after'],
   ] as const)('keeps reconnect schema health when startup %s completes %s refresh', async (outcome, order) => {

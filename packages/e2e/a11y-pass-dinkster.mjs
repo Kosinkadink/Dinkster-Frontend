@@ -36,21 +36,22 @@ const demoWorkflow = {
         },
         scale: {
           id: 'scale',
-          type: 'dinkster.image.image_scale_by',
-          values: { upscale_method: 'nearest-exact', scale_by: 1 },
+          type: 'dinkster.image.resize',
+          dynamic: { to: { selected: 'scale' } },
+          values: { 'to.scale': 1, method: 'nearest-exact' },
         },
-        prev: { id: 'prev', type: 'dinkster.image.preview_image', values: {} },
+        prev: { id: 'prev', type: 'dinkster.utilities.preview', values: {} },
       },
       links: {
         l1: {
           id: 'l1',
           from: { node: 'gen', port: 'IMAGE' },
-          to: { node: 'scale', port: 'image' },
+          to: { node: 'scale', port: 'input' },
         },
         l2: {
           id: 'l2',
-          from: { node: 'scale', port: 'IMAGE' },
-          to: { node: 'prev', port: 'images' },
+          from: { node: 'scale', port: 'output' },
+          to: { node: 'prev', port: 'input' },
         },
       },
       nets: {},
@@ -63,7 +64,10 @@ const demoWorkflow = {
       g0: {
         nodes: {
           gen: { position: { x: 80, y: 120 } },
-          scale: { position: { x: 400, y: 120 } },
+          scale: {
+            position: { x: 400, y: 120 },
+            sections: { details: { collapsed: false } },
+          },
           prev: { position: { x: 720, y: 120 } },
         },
       },
@@ -330,7 +334,7 @@ async function clickWidgetRow(nodeId, inputId) {
   await page.waitForTimeout(700)
 }
 await safe('combo editor', async () => {
-  await clickWidgetRow('scale', 'upscale_method')
+  await clickWidgetRow('scale', 'method')
   await audit(page, '09-widget-combo-editor', 'COMBO widget editor open')
   await page.keyboard.press('Escape')
 })

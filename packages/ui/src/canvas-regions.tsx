@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import { For, Index, Show, createEffect, createSignal, createUniqueId, onCleanup, onMount } from 'solid-js'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
 import { CanvasClosedRow, CanvasRowField } from './canvas-field.js'
@@ -241,4 +241,67 @@ export function CanvasRegions(props: {
         }} />}</Show>
     </div>
   </ProductContextMenu>
+}
+
+/**
+ * Regions drawn for looking only: numbered boxes with their labels, a filled
+ * outline for a region with a mask, on `background` when given and inside a
+ * dashed frame of `frame`'s size when not.
+ */
+export function CanvasRegionsPicture(props: {
+  frame: { readonly width: number; readonly height: number }
+  regions: readonly { readonly box: CanvasCropBox; readonly label?: string | undefined; readonly mask?: string | undefined }[]
+  /** Numbered dots; an undefined point is hidden and keeps its number. */
+  points?: readonly ({ readonly x: number; readonly y: number } | undefined)[] | undefined
+  color: string
+  background?: string | undefined
+  label: string
+}) {
+  let svg!: SVGSVGElement
+  const [layout, setLayout] = createSignal({ width: 0, height: 0 })
+  const id = createUniqueId()
+  onMount(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setLayout({ width: entry.contentRect.width, height: entry.contentRect.height })
+    })
+    observer.observe(svg)
+    onCleanup(() => observer.disconnect())
+  })
+  const fit = () => {
+    const scale = Math.min(layout().width / props.frame.width, layout().height / props.frame.height)
+    const width = props.frame.width * scale, height = props.frame.height * scale
+    return { scale, x: (layout().width - width) / 2, y: (layout().height - height) / 2, width, height }
+  }
+  return <svg ref={svg} class="dinkster-regions-picture" role="img" aria-label={props.label}
+    viewBox={`0 0 ${layout().width} ${layout().height}`}>
+    <Show when={fit().scale > 0}>
+      <Show when={props.background} fallback={<rect class="dinkster-regions-picture-frame"
+        x={fit().x + 0.5} y={fit().y + 0.5} width={Math.max(0, fit().width - 1)} height={Math.max(0, fit().height - 1)} />}>
+        {(href) => <image href={href()} x={fit().x} y={fit().y} width={fit().width} height={fit().height} preserveAspectRatio="none" />}
+      </Show>
+      <For each={props.regions}>{(region, index) => {
+        const box = () => ({ x: fit().x + region.box.x * fit().scale, y: fit().y + region.box.y * fit().scale,
+          width: region.box.width * fit().scale, height: region.box.height * fit().scale })
+        return <g class="dinkster-region" color={props.color}>
+          <Show when={region.mask}>{(mask) => <>
+            <mask id={`${id}-${index()}`} maskUnits="userSpaceOnUse" x={fit().x} y={fit().y} width={fit().width} height={fit().height}>
+              <image href={mask()} x={fit().x} y={fit().y} width={fit().width} height={fit().height} preserveAspectRatio="none" />
+            </mask>
+            <rect class="dinkster-region-mask" x={fit().x} y={fit().y} width={fit().width} height={fit().height}
+              fill={props.color} mask={`url(#${id}-${index()})`} />
+          </>}</Show>
+          <rect x={box().x} y={box().y} width={box().width} height={box().height} stroke={props.color} fill={props.color} />
+          <foreignObject x={box().x + 4} y={box().y + 4} width={Math.max(0, box().width - 8)} height={Math.max(0, box().height - 8)}>
+            <div class="dinkster-region-tag"><span>{index() + 1}{region.label ? ` ${region.label}` : ''}</span></div>
+          </foreignObject>
+        </g>
+      }}</For>
+      <For each={props.points ?? []}>{(point, index) => <Show when={point}>{(at) =>
+        <g class="dinkster-point" color={props.color}>
+          <circle cx={fit().x + at().x * fit().scale} cy={fit().y + at().y * fit().scale} r={4.5} fill={props.color} />
+          <text x={fit().x + at().x * fit().scale + 8} y={fit().y + at().y * fit().scale + 4}>{index() + 1}</text>
+        </g>
+      }</Show>}</For>
+    </Show>
+  </svg>
 }

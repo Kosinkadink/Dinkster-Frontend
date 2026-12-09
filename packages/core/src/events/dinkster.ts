@@ -379,13 +379,17 @@ export class DinksterNormalizer implements EventNormalizer {
         if (nodeId === undefined || iteration === undefined || !Number.isInteger(iteration) || iteration < 0) {
           return this.malformed(`${msg.type} with malformed detail`)
         }
+        const status = detail?.['status'] ?? 'completed'
+        if (msg.type === 'region_iteration_finished' && status !== 'completed' && status !== 'failed' && status !== 'cancelled') {
+          return this.malformed('region_iteration_finished with malformed status')
+        }
         return [{
           kind: 'regionIteration',
           execution,
           timestamp,
           runtimeNodeId: nodeId,
           iteration,
-          state: msg.type === 'region_iteration_started' ? 'running' : 'completed',
+          state: msg.type === 'region_iteration_started' ? 'running' : status as 'completed' | 'failed' | 'cancelled',
         }]
       }
       case 'node_started':

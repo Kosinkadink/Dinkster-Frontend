@@ -21,6 +21,8 @@ export interface VideoInspection {
   readonly thumbnailCount?: number
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
+  /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
+  poster?(index: number, signal?: AbortSignal): Promise<RenditionResult>
 }
 
 export type VideoNodePreview = NodePreview & { readonly videoInspection?: VideoInspection }
@@ -86,12 +88,33 @@ export async function videoInspectionFor(
   const videoCandidates = candidates.filter((candidate) => candidate.mediaKind === 'video' ||
     (candidate.node === initial.node && candidate.output === initial.output))
   const entries = await Promise.all(videoCandidates.map(async (candidate) => {
-    const peek = await values.peek({ jobId, nodeId: candidate.node, outputId: candidate.output },
-      signal === undefined ? undefined : { signal })
-    return { candidate, count: peek.available ? peek.descriptor.length ?? 1 : 1 }
+    // Every video of a list, through nested lists, outer items first: the
+    // same order fetchPeekRendition steps through.
+    let visited = 0
+    const items = async (element: readonly number[]): Promise<(readonly number[])[]> => {
+      const peek = await values.peek({ jobId, nodeId: candidate.node, outputId: candidate.output, ...(element.length === 0 ? {} : { element: [...element] }) },
+        signal === undefined ? undefined : { signal })
+      if (!peek.available || peek.descriptor.length === undefined || element.length >= 32) return [element]
+      const found: (readonly number[])[] = []
+      for (let index = 0; index < peek.descriptor.length; index++) {
+        if (++visited > 4096) throw new Error('Video list preview has too many items')
+        found.push(...await items([...element, index]))
+      }
+      return found
+    }
+    return { candidate, items: await items([]) }
   }))
   signal?.throwIfAborted()
-  const count = entries.reduce((sum, entry) => sum + entry.count, 0)
+  const count = entries.reduce((sum, entry) => sum + entry.items.length, 0)
+  const placeOf = (selected: number) => {
+    if (!Number.isSafeInteger(selected) || selected < 0) return undefined
+    let offset = selected
+    for (const entry of entries) {
+      if (offset < entry.items.length) return { candidate: entry.candidate, offset, element: entry.items[offset]! }
+      offset -= entry.items.length
+    }
+    return undefined
+  }
   const make = (result: PeekMedia, index: number): VideoInspection => {
     const capability = (kind: 'frame' | 'thumbs') => result.video?.renditions.find(
       (rendition) => rendition.kind === kind && rendition.parameters?.includes(kind) === true,
@@ -116,17 +139,31 @@ export async function videoInspectionFor(
           ...(info.version === undefined ? {} : { rendererVersion: info.version }),
         })
       },
+      poster: async (selected, signal) => {
+        const place = placeOf(selected)
+        if (place === undefined) throw new Error('Video selection is out of range')
+        const { candidate, element } = place
+        const query = { jobId, nodeId: candidate.node, outputId: candidate.output, ...(element.length === 0 ? {} : { element: [...element] }) }
+        const options = signal === undefined ? {} : { signal }
+        const peek = await values.peek(query, options)
+        const info = peek.available ? peek.renditions.find((entry) => entry.kind === 'frame' && entry.parameters?.includes('frame') === true) : undefined
+        if (!peek.available || info === undefined) {
+          return { available: false, status: 406, reason: 'unadvertised-rendition', error: 'frame selector is not advertised' }
+        }
+        return values.rendition(query, 'frame', { ...options, frame: 0, descriptor: peek.descriptor,
+          ...(info.version === undefined ? {} : { rendererVersion: info.version }) })
+      },
       select: async (selected, signal) => {
         if (!Number.isSafeInteger(selected) || selected < 0 || selected >= count) throw new Error('Video selection is out of range')
         let offset = selected
         for (const entry of entries) {
-          if (offset < entry.count) {
+          if (offset < entry.items.length) {
             const result = await fetchPeekRendition(values, jobId, [entry.candidate], validate, {
               elementIndex: offset, ...(signal === undefined ? {} : { signal }),
             })
             return { ...result, inspection: make(result, selected) }
           }
-          offset -= entry.count
+          offset -= entry.items.length
         }
         throw new Error('Video selection unavailable')
       },
@@ -135,7 +172,7 @@ export async function videoInspectionFor(
   let index = 0
   for (const entry of entries) {
     if (entry.candidate.node === initial.node && entry.candidate.output === initial.output) break
-    index += entry.count
+    index += entry.items.length
   }
   return make(initial, index)
 }

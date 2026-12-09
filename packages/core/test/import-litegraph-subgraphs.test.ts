@@ -51,6 +51,59 @@ const prompt = (document: WorkflowDocument, resolver = resolve) => {
 }
 
 describe('LiteGraph subgraphs', () => {
+  it('resolves renamed boundary ports before replacing nodes without retained source schemas', () => {
+    const target: NodeSchema = { ...schema, type: 'NativeRelay', body: [
+      { kind: 'input', id: 'newValue', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {}, default: 5 } },
+      { kind: 'output', id: 'newResult', type: { kind: 'concrete', name: 'INT' } },
+    ] }
+    const targetResolve = (type: string) => type === target.type ? target : undefined
+    const raw = { nodes: [instance(10)], links: [], definitions: { subgraphs: [definition()] } }
+    const original = structuredClone(raw)
+    const result = importLitegraph(raw as JsonObject, targetResolve, undefined, [{ schema: target, rule: {
+      from: 'Relay', cases: [{ to: target.type,
+        inputs: { newValue: { kind: 'copy', input: 'value' } }, outputs: { newResult: 'result' } }],
+    } }])
+    expect(result.diagnostics).toEqual([])
+    const body = result.document!.graphs.inner!
+    expect(body.nodes.n1).toMatchObject({ type: 'NativeRelay', values: { newValue: 7 } })
+    expect(boundaryItems(body.boundary, 'inputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: 'newValue' })
+    expect(boundaryItems(body.boundary, 'outputs')[0]!.binds).toEqual({ kind: 'port', node: 'n1', port: 'newResult' })
+    expect(prompt(result.document!, targetResolve)['n10.n1']!.inputs).toEqual({ newValue: 19 })
+    expect(raw).toEqual(original)
+
+    const multiple: NodeSchema = { ...target, body: [
+      { kind: 'input', id: 'newOther', type: { kind: 'concrete', name: 'INT' }, optional: false,
+        widget: { widgetType: 'INT', options: {} } }, ...target.body,
+    ] }
+    for (const widgets of [[640, 384], { value: 640, other: 384 }]) {
+      const imported = importLitegraph({ nodes: [{ id: 1, type: 'Relay', widgets_values: widgets }], links: [] },
+        (type) => type === multiple.type ? multiple : undefined, undefined, [{ schema: multiple, rule: {
+          from: 'Relay', cases: [{ to: multiple.type, inputs: {
+            newOther: { kind: 'copy', input: 'other' }, newValue: { kind: 'copy', input: 'value' },
+          }, outputs: { newResult: 'result' } }],
+        } }])
+      if (Array.isArray(widgets)) {
+        expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: 'Relay', values: {},
+          ext: { 'importer.rawWidgetValues': [640, 384], 'importer.unmarkedWidgets': true } })
+        expect(imported.diagnostics.map((item) => item.code)).toContain('import.translation.unmarkedWidgets')
+        const ordered = importLitegraph({ nodes: [{ id: 1, type: 'Relay', widgets_values: widgets }], links: [] },
+          (type) => type === multiple.type ? multiple : undefined, undefined, [{ schema: multiple, rule: {
+            from: 'Relay', migration: { historicalInputs: ['value', 'other'] }, cases: [{ to: multiple.type, inputs: {
+              newOther: { kind: 'copy', input: 'other' }, newValue: { kind: 'copy', input: 'value' },
+            }, outputs: { newResult: 'result' } }],
+          } }])
+        expect(ordered.document!.graphs.g0!.nodes.n1).toMatchObject({ type: multiple.type,
+          values: { newValue: 640, newOther: 384 } })
+        expect(ordered.diagnostics).toEqual([])
+      } else {
+        expect(imported.document!.graphs.g0!.nodes.n1).toMatchObject({ type: multiple.type,
+          values: { newValue: 640, newOther: 384 } })
+        expect(imported.diagnostics).toEqual([])
+      }
+    }
+  })
+
   it('keeps an obsolete exposed input unbound without breaking valid boundary inputs', () => {
     const raw = { nodes: [instance(10)], links: [], definitions: { subgraphs: [{
       ...definition(),
@@ -751,7 +804,7 @@ describe('LiteGraph subgraphs', () => {
   it.each([
     { value: false, controllers: { in: 'fixed' }, warnings: [] },
     { value: true, controllers: { in: 'randomize' }, warnings: [] },
-    { value: null, controllers: {}, warnings: ['import.subgraphs.widgetUnresolved'] },
+    { value: null, controllers: {}, warnings: [] },
   ])('decodes promoted controller $value without shifting the following literal', ({ value, controllers, warnings }) => {
     const seeded: NodeSchema = { ...schema, body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false,
@@ -765,7 +818,6 @@ describe('LiteGraph subgraphs', () => {
     const before = JSON.stringify(raw)
     const result = importLitegraph(raw as JsonObject, resolver)
     expect(result.diagnostics.map((item) => item.code)).toEqual(warnings)
-    if (value === null) expect(result.diagnostics[0]!.refs).toEqual([{ graphId: 'g0', nodeId: 'n10' }])
     expect(result.document!.graphs.g0!.nodes.n10!.controllers).toEqual(controllers)
     expect(result.document!.graphs.g0!.nodes.n10!.values).toEqual({ in: 29 })
     expect(result.document!.graphs.inner!.nodes.n1!.controllers).toEqual({ value: 'decrement' })

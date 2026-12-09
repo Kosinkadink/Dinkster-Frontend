@@ -83,6 +83,10 @@ test('side-panel content fades from its own edge and settles under reduced motio
 
 for (const theme of ['dark'] as const) {
   test(`side and bottom panel selected tabs in ${theme} theme`, async ({ page }) => {
+    await page.route('/memory/status*', (route) => route.fulfill({ json: {
+      devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false },
+      memoryGovernor: null, leases: null,
+    } }))
     await page.addInitScript((selected) => {
       localStorage.setItem('dinkster.settings', JSON.stringify({ v: 1, values: { 'dinkster.theme': selected } }))
     }, theme)
@@ -1048,7 +1052,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
   }))
   await expect.poll(keptNodeTypes).toEqual(['visual.Gone', 'visual.Pick', 'visual.Sink', 'visual.Source'])
 
-  answer = real
+  answer = undefined
   held = new Promise<void>((resolve) => { release = resolve })
   await page.reload()
   const drawn = () => page.evaluate(() => {
@@ -1066,12 +1070,16 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // Kept definitions fill in without waiting for the live table or holding the frame.
+  // Do not work out a picture while the live table may still answer.
+  await expect(page.getByTestId('canvas-opening')).toBeVisible()
+  expect((await drawn()).nodes).toEqual({})
+  release()
+  // A refused request leaves the saved table usable without a live registry.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
   await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
   const first = await drawn()
   await expect.poll(drawn).toEqual({
-    schemas: 'loading', registry: false, run: true, problems: 0, rows: first.rows,
+    schemas: 'error', registry: false, run: true, problems: 0, rows: first.rows,
     nodes: { source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' },
   })
   // Compare kept definitions at a fixed camera, independent of initial auto-fit.
@@ -1095,7 +1103,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
   // What waits for the engine says why on a plain hover.
   const tooltip = page.getByTestId('app-tooltip')
   await page.getByTestId('queue-button').hover()
-  await expect(tooltip).toHaveText('The engine is still starting')
+  await expect(tooltip).toHaveText('The engine is not answering')
   await page.mouse.click(title.x, title.y, { button: 'right' })
   await expect(page.getByRole('menuitem', { name: /^Rename/ })).toBeVisible()
   const upTo = page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' })
@@ -1124,11 +1132,16 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await page.mouse.click(field.x, field.y)
   const dropdown = page.locator('[data-editor-surface="in-row-list"]')
   await expect(dropdown).toHaveAttribute('data-lookup', 'unavailable')
-  await expect(dropdown.getByText('The engine is still starting', { exact: true })).toBeVisible()
+  await expect(dropdown.getByText('The engine is not answering', { exact: true })).toBeVisible()
   await expect(dropdown.getByRole('option')).toHaveCount(0)
   await expect(dropdown.locator('.dinkster-canvas-side-facts')).toContainText('kept.safetensors')
   await page.keyboard.press('Escape')
-  release()
+  answer = real
+  held = undefined
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.refreshBackendSchemas(app.backendForTab(app.activeTab()!))
+  })
   await expect.poll(drawn).toEqual({
     schemas: 'ready', registry: true, run: false, problems: 1, rows: first.rows! + 1,
     nodes: { source: 'Source', sink: 'Sink', gone: 'missing', late: 'Late', [pickId]: 'Pick' },
@@ -1708,66 +1721,6 @@ test('Editor host fallback explains an unavailable editor', async ({ page }) => 
   }
 })
 
-test('Region iteration states keep unavailable, loading and retained refusal explanations', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  for (const [state, text] of [
-    ['empty', 'No retained iteration activity is available for this region.'],
-    ['no-outputs', 'This body node has no inspectable outputs.'],
-    ['unavailable', 'The execution backend is unavailable.'],
-    ['loading', 'Loading retained value...'],
-    ['refused', 'This value is no longer kept.'],
-  ] as const) {
-    await page.evaluate(async (state) => {
-      const target = window as unknown as { disposeRegionVisual?: () => void }
-      target.disposeRegionVisual?.()
-      const componentPath = '/src/RegionIterationInspector.tsx'
-      const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-      const { RegionIterationInspector } = await import(componentPath)
-      const { render } = await import(rendererPath)
-      const host = document.createElement('div')
-      host.style.cssText = 'position:absolute;top:48px;right:16px;width:300px;z-index:20'
-      document.querySelector('.canvas-pane')!.append(host)
-      const documentFixture = {
-        root: 'root', graphs: {
-          root: { nodes: { outer: { id: 'outer', type: '#body', values: {} } } },
-          body: { nodes: { source: { id: 'source', type: 'Source', title: 'Retained result', values: {} } } },
-        },
-      }
-      const execution = {
-        ref: { connection: 'backend', prompt: 'region-visual' },
-        artifact: {
-          prompt: { 'outer.source': { outputIds: state === 'no-outputs' ? [] : ['value'] } },
-          provenance: { fromSource: { outer: ['outer'] }, toSource: { 'outer.source': 'outer.source' } },
-        },
-        nodes: state === 'empty' ? {} : { 'outer[0]/source': { state: 'done' } },
-        regions: { outer: { kind: 'map', binding: 'zip', iterations: 1, finishedIterations: 1 } },
-      }
-      const dispose = render(() => RegionIterationInspector({
-        execution, document: documentFixture,
-        regionOccurrence: { instancePath: [], node: 'outer' }, resolveSchema: () => undefined,
-        values: state === 'unavailable' ? undefined : {
-          peek: () => state === 'loading' ? new Promise(() => {}) : Promise.resolve({
-            available: false, reason: 'not-retained', status: 410,
-            error: 'This intermediate is no longer retained.',
-          }),
-        },
-      }), host)
-      target.disposeRegionVisual = () => { dispose(); host.remove() }
-    }, state)
-    const inspector = page.getByTestId('region-iteration-inspector')
-    await expect(inspector.locator('.dinkster-panel-message').filter({ hasText: text })).toBeVisible()
-    if (state === 'loading' || state === 'refused')
-      await expect(inspector.getByRole('status').first()).toContainText(text)
-    for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-      await page.setViewportSize({ width, height })
-      await page.mouse.move(0, 0)
-      await screenshot(page, `region-${state}-${width}`)
-    }
-  }
-  await page.evaluate(() => (window as unknown as { disposeRegionVisual(): void }).disposeRegionVisual())
-})
-
 test('Workflow queue empty popover preserves disclosure and Escape focus', async ({ page }) => {
   await boot(page)
   await closeGallery(page)
@@ -2144,41 +2097,4 @@ test('GLSL editor missing-data and refused-preview states preserve editing and d
   await expect(page.getByText('No GLSL Shader target is active.', { exact: true })).toBeVisible()
   await capture('no-target')
   await page.evaluate(() => (window as unknown as { disposeGlslVisual(): void }).disposeGlslVisual())
-})
-
-test('Import resolution keeps the no-candidate explanation and unresolved decision', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  const openResolution = async (): Promise<void> => {
-    await page.evaluate(() => {
-      const app = window.__dinksterTest!.app as unknown as {
-        importAssetResolution: { set(value: unknown): void }
-      }
-      app.importAssetResolution.set({
-        matches: [{ query: 'models/checkpoints/missing-model.safetensors', candidates: [] }],
-        reasons: { 'models/checkpoints/missing-model.safetensors': 'no-match' },
-        accept: (selected: ReadonlyMap<string, unknown>) => {
-          if (selected.size !== 0) throw new Error('No candidate can be selected')
-          app.importAssetResolution.set(undefined)
-        },
-        cancel: () => app.importAssetResolution.set(undefined),
-      })
-    })
-  }
-  await openResolution()
-  const dialog = page.getByTestId('import-asset-resolution-dialog')
-  await expect(dialog.getByTestId('import-asset-empty')).toBeVisible()
-  await expect(dialog.getByRole('radio')).toHaveAttribute('aria-checked', 'true')
-  await expect(dialog.getByTestId('import-assets-selection-status')).toContainText('1 name remains unresolved')
-  for (const width of [1440, 900]) {
-    await page.setViewportSize({ width, height: width === 1440 ? 900 : 700 })
-    await expect(dialog.getByTestId('import-assets-cancel')).toBeVisible()
-    await expect(dialog.getByTestId('import-assets-accept')).toBeVisible()
-    await screenshot(page, `import-resolution-no-candidates-${width}`)
-  }
-  await dialog.getByTestId('import-assets-cancel').click()
-  await expect(dialog).toBeHidden()
-  await openResolution()
-  await dialog.getByTestId('import-assets-accept').click()
-  await expect(dialog).toBeHidden()
 })

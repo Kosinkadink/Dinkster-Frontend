@@ -396,7 +396,7 @@ export function solveGraphTypes(
   const inactiveInputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
-  const wholeListInputs = new Map<NodeId, Set<string>>()
+  const wholeListInputs = new Map<NodeId, Map<string, true | string>>()
   const inputLabels = new Map<NodeId, Map<string, string>>()
   const fileRows = new Map<NodeId, Map<string, InputSpec>>()
   const outputLabels = new Map<NodeId, Map<string, string>>()
@@ -446,9 +446,9 @@ export function solveGraphTypes(
       }
       labels.set(key, item.spec.displayName ?? item.spec.id)
       if (item.spec.acceptsList) {
-        let set = wholeListInputs.get(node.id)
-        if (!set) wholeListInputs.set(node.id, (set = new Set()))
-        set.add(key)
+        let listInputs = wholeListInputs.get(node.id)
+        if (!listInputs) wholeListInputs.set(node.id, (listInputs = new Map()))
+        listInputs.set(key, item.spec.acceptsList)
       }
       const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
       if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
@@ -681,7 +681,7 @@ export function solveGraphTypes(
     type: TypeExpr | undefined,
   ): TypeExpr | undefined =>
     type !== undefined && from !== undefined
-      ? admittedInputType(type, wholeListInputs.get(to.node)?.has(to.port) === true, cardinalityOf(from))
+      ? admittedInputType(type, wholeListInputs.get(to.node)?.get(to.port), cardinalityOf(from))
       : type
 
   const retainInactiveInput = (fromType: TypeExpr | undefined, to: PortRef): boolean => {
@@ -1678,6 +1678,23 @@ export function solveGraphTypes(
   const exactCountOf = (node: NodeId, side: 'input' | 'output', port: string): number | undefined => {
     const fact = countOf(node, side, port)
     return fact?.kind === 'known' ? fact.count : undefined
+  }
+
+  for (const node of Object.values(def.nodes)) {
+    const region = node.region
+    if (region?.kind !== 'repeat' || (region.binding ?? 'zip') !== 'zip' ||
+        node.mode !== undefined && node.mode !== 'active') continue
+    let first: { port: string; count: number } | undefined
+    for (const port of region.elementPorts ?? []) {
+      const count = isListPort(node.id, 'input', port) ? exactCountOf(node.id, 'input', port) : undefined
+      if (count === undefined) continue
+      if (first === undefined) first = { port, count }
+      else if (count !== first.count) {
+        diagnostics.push(problem('error', 'solve.region.unequalCounts', { node: node.id, port: asPortId(port) }, 'input',
+          names`Side by side needs equal list lengths: ${rowName({ node: node.id, port: asPortId(first.port) }, 'input')} has ${first.count} items, but ${rowName({ node: node.id, port: asPortId(port) }, 'input')} has ${count}.`))
+        break
+      }
+    }
   }
 
   return {

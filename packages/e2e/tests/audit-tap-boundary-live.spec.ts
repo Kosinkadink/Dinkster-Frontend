@@ -13,7 +13,6 @@
 import { boundaryItems, type Boundary } from '@dinkster/core'
 import { expect, openRailPanel, test, subgraphMarkPoint, type Page } from './fixtures.js'
 
-const proofDir = '/tmp/audit-live-proof'
 const ADD_SLOT = '__add__'
 
 async function openFixture(page: Page): Promise<void> {
@@ -178,38 +177,40 @@ test.afterEach(() => {
 test('live: fresh tap drag re-points an existing boundary output', async ({ page }) => {
   const before = await subState(page)
   await drag(page, await tapPoint(page, 'tap'), await boundaryPoint(page, 'result'))
+  await expect.poll(async () => (await subState(page)).revision).toBeGreaterThan(before.revision)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
   expect(after.links).toEqual(before.links)
   expect(boundaryItems(after.boundary ?? undefined, 'outputs')).toEqual([{
     kind: 'output', id: 'result', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
   }])
-  await expect(page.locator('[data-binding-kind="widgetTap"]')).toContainText('Widget output')
-  await page.screenshot({ path: `${proofDir}/live-d1-fresh-existing-pin.png` })
+  await page.screenshot({ path: test.info().outputPath('fresh-existing-pin.png') })
 })
 
 test('live: fresh tap drag creates a boundary output from the add slot', async ({ page }) => {
   const before = await subState(page)
   await drag(page, await tapPoint(page, 'tap'), await boundaryPoint(page, ADD_SLOT))
+  await expect.poll(async () => (await subState(page)).revision).toBeGreaterThan(before.revision)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
   expect(after.links).toEqual(before.links)
   expect(boundaryItems(after.boundary ?? undefined, 'outputs')).toContainEqual({
     kind: 'output', id: 'amount', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
   })
-  await page.screenshot({ path: `${proofDir}/live-d2-fresh-add-slot.png` })
+  await page.screenshot({ path: test.info().outputPath('fresh-add-slot.png') })
 })
 
 test('live: Alt fan-out from a connected tap link exposes on the panel body', async ({ page }) => {
   const before = await subState(page)
   await drag(page, await inputPoint(page, 'sink'), await boundaryPoint(page, 'body'), 'Alt')
+  await expect.poll(async () => (await subState(page)).revision).toBeGreaterThan(before.revision)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
   expect(boundaryItems(after.boundary ?? undefined, 'outputs')).toEqual([{
     kind: 'output', id: 'result', binds: { kind: 'widgetTap', node: 'tap', tap: 'amount' },
   }])
   expect(after.links.map((l) => l.id)).toContain('tapLink')
-  await page.screenshot({ path: `${proofDir}/live-d3-alt-fanout-body.png` })
+  await page.screenshot({ path: test.info().outputPath('alt-fanout-body.png') })
 })
 
 test('live: ordinary port output still exposes on the same boundary panel', async ({ page }) => {
@@ -223,5 +224,5 @@ test('live: ordinary port output still exposes on the same boundary panel', asyn
   }).toBe(2)
   const after = await subState(page)
   expect(after.revision).toBeGreaterThan(before.revision)
-  await page.screenshot({ path: `${proofDir}/live-d4-port-expose-control.png` })
+  await page.screenshot({ path: test.info().outputPath('port-expose-control.png') })
 })

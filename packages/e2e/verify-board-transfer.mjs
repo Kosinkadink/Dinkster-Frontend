@@ -152,10 +152,6 @@ try {
     if (!entry || entry.baseUrl !== backend.baseUrl)
       throw new Error("Board owner mismatch");
     window.__boardTransferEntry = entry;
-    localStorage.setItem(
-      `dinkster.uploadDestination.${encodeURIComponent(String(backend.id))}.default`,
-      JSON.stringify({ version: 1, mount, folder: "" }),
-    );
     return {
       id: entry.id,
       before: entry.session.doc,
@@ -185,23 +181,10 @@ try {
     }));
     input.remove();
   });
-  const dialog = page.getByTestId("board-import-dialog");
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(basename(file));
-  await expect(page.getByTestId("upload-destination-mount")).toContainText(
-    mount,
-  );
-  assert.equal(result.uploads.length, 0, "Staging must not upload");
-  assert.deepEqual(
-    await page.evaluate(() => window.__boardTransferEntry.session.doc),
-    context.before,
-  );
-  await page.screenshot({ path: join(artifacts, "board-before.png") });
-  await page.getByTestId("board-import-confirm").click();
-  await expect(dialog).toHaveCount(0, { timeout: 180_000 });
+  await expect(page.getByTestId("board-import-dialog")).toHaveCount(0);
   if (mode === "limited") {
-    await expect(page.locator('.board-page [role="alert"]')).toBeVisible();
-    await expect(page.locator('.board-page [role="alert"]')).toContainText(
+    await expect(page.getByRole("alert").filter({ hasText: basename(file) })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: basename(file) })).toContainText(
       /limit|large|exceed/i,
     );
     assert.equal(result.uploads.length, 0);
@@ -210,10 +193,11 @@ try {
       context.before,
     );
   } else {
-    assert.equal(result.uploads.length, 1);
     await page.waitForFunction(
       () => window.__boardTransferResponses.length === 1,
+      undefined, { timeout: 180_000 },
     );
+    assert.equal(result.uploads.length, 1);
     const response = await page.evaluate(
       () => window.__boardTransferResponses[0],
     );

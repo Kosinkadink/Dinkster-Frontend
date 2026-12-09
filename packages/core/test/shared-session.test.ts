@@ -363,15 +363,48 @@ const nodeIds = (s: SharedDocumentSession): string[] => Object.keys(s.doc.graphs
 // ---------------------------------------------------------------------------
 
 describe('shared DocumentSession', () => {
-  it('undoes an extracted subgraph after opening it while still refusing foreign layout edits', async () => {
+  it('undoes and redoes an edit that initializes an omitted required choice', async () => {
+    const schema: NodeSchema = {
+      type: 'X', displayName: 'X', category: '', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'choice', id: 'set_by', shared: [], required: true,
+        options: [{ key: 'edges', rows: [] }, { key: 'mask', rows: [] }] }],
+    }
     const original = baseDoc()
+    const { session, conn, conflicts, errors } = await makeShared('actorA', original, () => () => schema, () => schema)
+    conn.emit({ kind: 'connected', descriptor: conn.descriptor() })
+    try {
+      expect(session.dispatch(setTitle('n1', 'Changed')).ok).toBe(true)
+      await session.settle()
+      const edited = session.doc
+      expect(edited.graphs.g0!.nodes.n1!.dynamic).toEqual({ set_by: { selected: 'edges' } })
+      expect(session.undo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1).toEqual(original.graphs.g0!.nodes.n1)
+      expect(session.redo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1).toEqual(edited.graphs.g0!.nodes.n1)
+      expect(session.undo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1).toEqual(original.graphs.g0!.nodes.n1)
+      expect(conflicts).toEqual([])
+      expect(errors).toEqual([])
+    } finally {
+      session.close()
+    }
+  })
+
+  it('undoes an extracted subgraph after opening it while still refusing foreign layout edits', async () => {
+    const base = baseDoc()
+    const original: WorkflowDocument = { ...base, graphs: { ...base.graphs, g0: {
+      ...base.graphs.g0!, nodes: { ...base.graphs.g0!.nodes, outside: node('outside') },
+    } }, view: { graphs: { g0: { nodes: { outside: { position: { x: 170, y: 50 } } } } } } }
     const { session, conn, conflicts, errors } = await makeShared('actorA', original)
     expect(session.dispatch({
       command: 'subgraph.extract',
       params: {
         graphId: 'g0', instancePath: [], selection: { nodeIds: ['n1'] },
         selectionFingerprint: lifecycleSelectionFingerprint(session.doc, 'g0', { nodeIds: ['n1'] })!,
-        specializedSlotRoots: [], widgetTapSources: [], placementCenter: { x: 0, y: 0 },
+        widgetTapSources: [], placementCenter: { x: 0, y: 0 },
         resolvedGeometry: [{ id: 'n1', kind: 'node', x: 0, y: 0, width: 140, height: 80 }],
         name: 'Extracted',
       },
@@ -379,11 +412,9 @@ describe('shared DocumentSession', () => {
     await session.settle()
     const extracted = session.doc
     const frame = Object.values(extracted.graphs.g0!.nodes).find((node) => node.type.startsWith('#'))!
-    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
+    expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true,
+      neighbours: { outside: { x: 500, y: 50 } } } }).ok).toBe(true)
     await session.settle()
-    expect(session.undo()).toBe(true)
-    await session.settle()
-    expect(session.doc.view.graphs.g0?.nodes[frame.id]?.frame?.open).not.toBe(true)
     expect(session.undo()).toBe(true)
     await session.settle()
     expect(session.doc.graphs.g0!.nodes).toEqual(original.graphs.g0!.nodes)
@@ -391,8 +422,6 @@ describe('shared DocumentSession', () => {
     expect(session.redo()).toBe(true)
     await session.settle()
     expect(session.doc.graphs).toEqual(extracted.graphs)
-    expect(session.redo()).toBe(true)
-    await session.settle()
     expect(conflicts).toEqual([])
     const envelope = JSON.parse(JSON.stringify(
       serializeSelection(session.doc, 'g0', { nodes: [frame.id], reroutes: [] }),
@@ -417,8 +446,6 @@ describe('shared DocumentSession', () => {
     expect(session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: frame.id, open: true } }).ok).toBe(true)
     await session.settle()
     conn.appendForeign('peer', [{ op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', frame.id, 'position'], value: { x: 120, y: 85 } }])
-    expect(session.undo()).toBe(true)
-    await session.settle()
     expect(session.undo()).toBe(false)
     expect(session.doc.view.graphs.g0!.nodes[frame.id]!.position).toEqual({ x: 120, y: 85 })
     expect(conflicts).toHaveLength(1)
@@ -426,7 +453,7 @@ describe('shared DocumentSession', () => {
     session.close()
   })
 
-  it('shares and undoes frame opening, size and close separately without overwriting foreign movement', async () => {
+  it('keeps frame navigation outside edit history while sharing size and refusing foreign movement', async () => {
     const document = doc({
       g0: graph({ id: 'g0', nodes: { frame: { ...node('frame'), type: '#body' } } }),
       body: graph({ id: 'body', nodes: { inner: node('inner') } }),
@@ -435,23 +462,19 @@ describe('shared DocumentSession', () => {
     const open = (open: boolean) => session.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'g0', nodeId: 'frame', open } })
     expect(open(true).ok).toBe(true)
     await session.settle()
-    expect(session.canUndo).toBe(true)
+    expect(session.canUndo).toBe(false)
     expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'frame', size: { width: 610, height: 340 } } }).ok).toBe(true)
     await session.settle()
     expect(open(false).ok).toBe(true)
     await session.settle()
     expect(session.undo()).toBe(true)
     await session.settle()
-    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true, width: 610, height: 340 })
-    expect(session.undo()).toBe(true)
+    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: false })
+    expect(open(true).ok).toBe(true)
     await session.settle()
-    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true })
     expect(session.redo()).toBe(true)
     await session.settle()
     expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: true, width: 610, height: 340 })
-    expect(session.redo()).toBe(true)
-    await session.settle()
-    expect(session.doc.view.graphs.g0!.nodes.frame!.frame).toEqual({ open: false, width: 610, height: 340 })
     expect(conflicts).toEqual([])
     expect(errors).toEqual([])
     session.close()
@@ -462,8 +485,8 @@ describe('shared DocumentSession', () => {
     await moved.session.settle()
     expect(moved.session.undo()).toBe(true)
     await moved.session.settle()
-    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toEqual({ x: 75, y: 40 })
-    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.frame).toBeUndefined()
+    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toBeUndefined()
+    expect(moved.session.doc.view.graphs.g0!.nodes.frame!.frame?.open).toBe(true)
     expect(moved.conflicts).toEqual([])
     expect(moved.session.redo()).toBe(true)
     await moved.session.settle()
@@ -472,8 +495,6 @@ describe('shared DocumentSession', () => {
     moved.conn.appendForeign('peer', [
       { op: 'replace', path: ['view', 'graphs', 'g0', 'nodes', 'frame', 'position'], value: { x: 120, y: 85 } },
     ])
-    expect(moved.session.undo()).toBe(true)
-    await moved.session.settle()
     expect(moved.session.undo()).toBe(false)
     expect(moved.session.doc.view.graphs.g0!.nodes.frame!.position).toEqual({ x: 120, y: 85 })
     expect(moved.conflicts).toHaveLength(1)
@@ -846,7 +867,6 @@ describe('shared DocumentSession', () => {
         instancePath: [],
         selection: { nodeIds: ['n1'] },
         selectionFingerprint: lifecycleSelectionFingerprint(document, 'g0', { nodeIds: ['n1'] })!,
-        specializedSlotRoots: [],
         widgetTapSources: [],
         placementCenter: { x: 0, y: 0 },
         resolvedGeometry: [{ id: 'n1', kind: 'node', x: 0, y: 0, width: 140, height: 80 }],

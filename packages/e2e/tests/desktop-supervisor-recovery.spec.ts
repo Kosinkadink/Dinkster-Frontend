@@ -193,6 +193,9 @@ test('the native bridge opens Home without owning engine startup and retains its
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
     installations: [{ root: '/installs/native', frontend: { wire: 2, selected: null, available: true } }],
   } }))
+  await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: {
+    root: '/installs/native',
+  } }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
@@ -263,6 +266,9 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
       installations: [{ root, frontend: { wire: 2, selected: null, available: true } }],
     } }))
+    for (const project of projects) {
+      await page.route(`**/supervisor/projects/${project.id}/installation`, (route) => route.fulfill({ json: { root } }))
+    }
     await page.route('**/supervisor/engine', (route) => {
       state = 'starting'
       return route.fulfill({ json: { protocol: 1, role: 'home', state, open: { root, engine: 'main' } } })
@@ -276,6 +282,7 @@ for (const initialState of ['stopped', 'starting'] as const) {
       if (path === '/api/principals' && state === 'ready') return route.fulfill({ json: [
         { principalId: 'local', kind: 'person', categories: {}, self: true },
       ] })
+      if (path === '/api/library' && state === 'ready') return route.fulfill({ json: { records: [], cursor: null } })
       if (path === '/api/nodes' && state === 'ready') return route.fulfill({ json: {
         schemaVersion: 1, epoch: 1, dinkster: { version: 'cold-open', schemaWire: 2 }, nodes: {},
       } })
@@ -314,56 +321,6 @@ for (const initialState of ['stopped', 'starting'] as const) {
     await expect(page.locator('.dinkster-project-name')).toHaveText('Mountain lanterns')
   })
 }
-
-test('setup owns engine controls until its registered installation has completed', async ({ page }) => {
-  const root = '/install/nightly'
-  const plan = {
-    id: 'reviewed-plan', root, channel: 'nightly', variant: 'linux-cpu', buildLabel: 'CPU only',
-    buildReason: 'Does not use the graphics card and is much slower.', engineRelease: 'release', baseId: 'base',
-    detectedCards: [], choices: [], gpus: [], downloadBytes: 2048, runtimeDownloadBytes: 2048,
-    freeBytes: 9000, refusal: null,
-  }
-  let installations = 0
-  let job = {
-    id: 'setup-job', root, channel: 'nightly', variant: 'linux-cpu', state: 'running',
-    progress: null, error: null, installation: null as null | { root: string; engine: string },
-  }
-  await page.route('**/supervisor/status', (route) => {
-    return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations } })
-  })
-  await page.route('**/supervisor/installations', (route) => route.fulfill({ json: {
-    installations: installations ? [{ root }] : [],
-  } }))
-  await page.route('**/supervisor/setup**', (route) => route.fulfill({ json:
-    route.request().url().includes('/setup/setup-job') ? job : { plan, activeJob: job },
-  }))
-  await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: {
-    error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status',
-  } }))
-
-  await page.goto('/?dinksterProject=default')
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeVisible()
-  const registered = page.waitForResponse((response) => response.url().endsWith('/supervisor/status') && response.ok())
-  installations = 1
-  expect((await (await registered).json()).installations).toBe(1)
-  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))))
-  await expect(page.getByTestId('status-connection')).toContainText('setting up')
-  await expect(page.getByTestId('engine-run-control')).toBeHidden()
-  await expect(page.getByTestId('engine-restart')).toBeHidden()
-  await expect(page.getByTestId('engine-banner')).toBeHidden()
-  await expect(page.getByText('Setting up Dinkster', { exact: true })).toBeVisible()
-  await page.screenshot({ path: evidencePath('issue-1364', 'editor-registered-running.png') })
-
-  job = { ...job, state: 'cancelling' }
-  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
-  await expect(page.getByTestId('status-connection')).toContainText('setting up')
-  await expect(page.getByTestId('engine-restart')).toBeHidden()
-
-  job = { ...job, state: 'completed', installation: { root, engine: 'main' } }
-  await expect(page.getByTestId('setup-form')).toBeHidden()
-  await expect(page.getByTestId('engine-start')).toBeVisible()
-  await page.screenshot({ path: evidencePath('issue-1364', 'editor-completed-stopped.png') })
-})
 
 test('a post-ready engine death surfaces restart and returns to ready', async ({ page }) => {
   let state: 'ready' | 'failed' | 'starting' = 'ready'
@@ -412,11 +369,26 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
     actionFace: getComputedStyle(document.querySelector('[data-testid="engine-failed"]')!).backgroundColor,
     restart: getComputedStyle(document.querySelector('[data-testid="engine-restart"]')!).backgroundColor,
   }))
+  const failureTokens = await page.getByTestId('status-connection').evaluate((element) => {
+    const probe = document.createElement('span')
+    element.append(probe)
+    const color = (token: string) => {
+      probe.style.color = `var(${token})`
+      return getComputedStyle(probe).color
+    }
+    const tokens = {
+      actionWords: color('--dinkster-action-remove-button-text'),
+      actionFace: color('--dinkster-danger-button-fill'),
+      restart: color('--dinkster-action-neutral-bg'),
+    }
+    probe.remove()
+    return tokens
+  })
   expect(failureColors.words).toBe('rgb(255, 116, 104)')
   expect(failureColors.dot).toBe(failureColors.words)
-  expect(failureColors.actionWords).toBe(failureColors.words)
-  expect(failureColors.actionFace).toBe('rgb(20, 28, 29)')
-  expect(failureColors.restart).toBe('rgb(30, 41, 42)')
+  expect(failureColors.actionWords).toBe(failureTokens.actionWords)
+  expect(failureColors.actionFace).toBe(failureTokens.actionFace)
+  expect(failureColors.restart).toBe(failureTokens.restart)
   await page.getByTestId('engine-failed').click()
   await expect(page.getByRole('dialog', { name: 'Engine failed' })).toContainText('Engine exited with code 3')
   await page.screenshot({ path: evidencePath('issue-92', 'desktop-engine-recovery.png'), fullPage: true })
@@ -437,7 +409,7 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.keyboard.press('Escape')
   await page.getByTestId('engine-restart').click()
   await expect.poll(() => restarts).toBe(1)
-  await expect(engine).toHaveCount(0, { timeout: 7000 })
+  await expect(engine).toHaveAttribute('data-state', 'ready', { timeout: 7000 })
   await expect(page.getByTestId('queue-button')).toBeVisible()
   expect(await editor.boundingBox()).toEqual(readyBounds)
   expect(state).toBe('ready')

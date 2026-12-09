@@ -77,7 +77,7 @@ export default async function runLiveVitest(): Promise<void> {
         "test/executable-examples.test.ts",
         "test/boundary-execution.live.test.ts",
       ],
-      count: 57,
+      count: 56,
     },
     {
       name: "native-app",

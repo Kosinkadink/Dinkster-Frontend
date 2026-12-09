@@ -1,7 +1,7 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
-import { buildScene, defaultTokens, planNodeDrop } from '@dinkster/canvas'
+import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
@@ -245,6 +245,92 @@ describe('authored workflows on a native backend', () => {
     }
   })
 
+  it.each([[false, false], [true, false], [false, true], [true, true]])('imports helper columns clear of tall bodies without moving source nodes, chained: %s, obstacles: %s', async (chained, obstacles) => {
+    loadNativeSchemas()
+    const tall: NodeSchema = {
+      type: 'TallHelper', displayName: 'Tall helper', category: 'test', source: 'v3', isOutputNode: false,
+      emitsPreviews: chained,
+      body: Array.from({ length: 18 }, (_, index) => ({ kind: 'output', id: `out${index}`,
+        type: { kind: 'concrete', name: index === 0 ? 'MASK' : 'INT' } })),
+    }
+    app.registerSchemas([tall, {
+      ...tall, type: 'ImportedWarning', body: [
+        { kind: 'input', id: 'value', optional: true, type: { kind: 'concrete', name: 'INT' },
+          widget: { widgetType: 'INT', options: {} } },
+      ],
+    }, {
+      ...tall, type: 'Intermediate', body: [], replacements: [{ from: 'ChainedRecipe', cases: [{
+        to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
+      }] }],
+    }, {
+      ...tall, type: 'Final', emitsPreviews: false,
+      body: [{ kind: 'input', id: 'mask', optional: true, type: { kind: 'concrete', name: 'MASK' } }],
+      replacements: [{ from: 'Intermediate', cases: [{
+        to: 'Final', nodes: { next: { type: 'TallHelper' } },
+      }] }],
+    }, {
+      ...tall, type: 'RecipeTarget', body: [
+        { kind: 'input', id: 'mask', optional: true, type: { kind: 'concrete', name: 'MASK' } },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
+      ], replacements: [{ from: 'OldRecipe', cases: [{
+        to: 'RecipeTarget', nodes: { tall: { type: 'TallHelper' }, next: { type: 'PreviewImage' } },
+        links: [{ from: 'tall:out0', to: 'mask' }, { from: 'image', to: 'next:images' }],
+      }] }],
+    }])
+    expect(await app.openDocument({ nodes: [
+      { id: 1, type: chained ? 'ChainedRecipe' : 'OldRecipe', pos: [70, 125] },
+      { id: 2, type: 'EmptyImage', pos: [20, 800] },
+      { id: 3, type: 'TallHelper', pos: [obstacles ? -300 : 1500, 125] },
+      { id: 4, type: 'TallHelper', pos: [obstacles ? 350 : 1500, 800] },
+      { id: 5, type: 'ImportedWarning', pos: [obstacles ? -300 : 1500, 700], widgets_values: [] },
+    ], links: [] }, 'Tall helpers')).toEqual([])
+    const document = app.activeTab()!.store.doc
+    const positions = document.view.graphs.g0!.nodes
+    expect(positions.n1!.position).toEqual({ x: 70, y: 125 })
+    expect(positions.n2!.position).toEqual({ x: 20, y: 800 })
+    expect(positions.n3!.position).toEqual({ x: obstacles ? -300 : 1500, y: 125 })
+    expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
+    const imported = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
+      tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const scene = CanvasRenderer.sceneWithBodyRegions(imported, undefined, defaultTokens,
+      Object.fromEntries(imported.nodes.filter((node) => node.node.type === 'TallHelper' || node.previewCapable).map((node) =>
+        [node.id, { image: {} as CanvasImageSource, width: 320, height: 240 }])))
+    const first = scene.nodes.find((node) => node.id === 'n1:tall')!
+    const next = scene.nodes.find((node) => node.id === 'n1:next')!
+    if (!chained) expect(first.layout.height).toBeGreaterThan(400)
+    const primary = scene.nodes.find((node) => node.id === 'n1')!
+    if (chained) {
+      expect(first.x).toBeGreaterThanOrEqual(primary.x + primary.layout.width + 30)
+      expect(next.x).toBe(first.x)
+      expect(next.y - first.y - first.layout.height).toBeGreaterThanOrEqual(30)
+    } else {
+      expect(first.x + first.layout.width).toBeLessThanOrEqual(primary.x - 30)
+      expect(next.x).toBeGreaterThanOrEqual(primary.x + primary.layout.width + 30)
+      if (obstacles) {
+        const neighbor = scene.nodes.find((node) => node.id === 'n5')!
+        expect(first.y - neighbor.y - neighbor.layout.height).toBeGreaterThanOrEqual(50)
+      }
+    }
+    if (!obstacles) {
+      expect(first.y).toBe(125)
+      if (chained) expect(next.y - first.y - first.layout.height).toBe(30)
+      else expect(next.y).toBe(125)
+    }
+    for (const helper of [first, next]) for (const other of scene.nodes) {
+      if (helper.id === other.id) continue
+      expect(helper.x >= other.x + other.layout.width || helper.x + helper.layout.width <= other.x ||
+        helper.y >= other.y + other.layout.height || helper.y + helper.layout.height <= other.y).toBe(true)
+    }
+    const store = app.activeTab()!.store
+    expect(app.undoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.n1!.type).toBe(chained ? 'ChainedRecipe' : 'OldRecipe')
+    expect(store.doc.graphs.g0!.nodes['n1:tall']).toBeUndefined()
+    expect(store.doc.graphs.g0!.nodes['n1:next']).toBeUndefined()
+    expect(app.redoAdjustments(app.activeTab()!.id)).toBe(true)
+    expect(store.doc).toEqual(document)
+  })
+
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
     const backend = app.backends.get()[0]!
     const type = 'dinkster.text.string_length'
@@ -273,12 +359,18 @@ describe('authored workflows on a native backend', () => {
     const tab = app.activeTab()!
     const graph = tab.store.doc.graphs.g0!
     expect(graph.nodes.n1).toMatchObject({ type, values: { string: 'Specific preserved text' } })
-    expect(graph.nodes.n1!.ext!['importer.comfyTranslation']).toEqual({ sourceClass: 'StringLength' })
     expect(graph.nodes.n2!.ext!['importer.rawWidgetValues']).toEqual([17, 'retain raw'])
     expect(Object.values(graph.links).map(({ from, to }) => [from, to])).toEqual([
       [{ node: 'n1', port: 'length' }, { node: 'n2', port: 'value' }],
     ])
     expect(resolveImportedNodePacks(tab.store.doc, backend.registry.get()!.resolve).map(({ status }) => status)).toEqual(['installed', 'unknown'])
+    const normalized = tab.store.doc
+    expect(app.adjustmentNotices.get().get(tab.id)!.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['n1'])
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.n1).toMatchObject({ type: 'StringLength', values: { string: 'Specific preserved text' } })
+    expect(tab.store.doc.graphs.g0!.links).toEqual(graph.links)
+    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc).toEqual(normalized)
     expect(tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n2', title: 'Still editable' } }).ok).toBe(true)
   })
 
@@ -321,7 +413,7 @@ describe('authored workflows on a native backend', () => {
       ] } },
     }))
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'turbo.safetensors', held: true,
-      confidence: 'other' as const, virtualPath: 'models/turbo.safetensors', size: 17,
+      confidence: 'path' as const, virtualPath: 'models/turbo.safetensors', size: 17,
       mediaType: 'application/octet-stream' }
     vi.spyOn(backend.connection, 'guessAssets').mockImplementation(async (names) => names.map((query) => ({
       query, candidates: query === 'turbo.safetensors' ? [asset] : [],
@@ -344,15 +436,9 @@ describe('authored workflows on a native backend', () => {
     }, 'Promoted models'))).toEqual([])
     const tab = app.activeTab()!
     const before = structuredClone(tab.store.doc)
-    await vi.waitFor(() => expect(app.importAssetResolution.get()?.matches.map((match) => match.query).sort()).toEqual([
-      'base.safetensors', 'sibling.safetensors', 'turbo.safetensors',
-    ]))
-    expect(tab.store.doc).toEqual(before)
-    expect(tab.store.canUndo).toBe(false)
-    await app.importAssetResolution.get()!.accept(new Map([['turbo.safetensors', asset]]))
     const accepted = { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath,
       size: asset.size, mediaType: asset.mediaType }
-    expect(tab.store.doc.graphs.g0!.nodes.n1!.values['file-boundary']).toEqual(accepted)
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.n1!.values['file-boundary']).toEqual(accepted))
     expect(tab.store.doc.graphs.g0!.nodes.n2!.values['file-boundary']).toBe('sibling.safetensors')
     expect(tab.store.doc.graphs['model-body']!.nodes.n3!.values.file).toBe('base.safetensors')
     const compiled = app.compileTab(tab, { kind: 'partial', targets: [{ instancePath: [asNodeId('n1')], node: asNodeId('n3') }] })
@@ -363,7 +449,7 @@ describe('authored workflows on a native backend', () => {
     expect(tab.store.canUndo).toBe(false)
   })
 
-  it.each(['accepted', 'refused', 'closed', 'replaced', 'newer dialog'])('awaits asset autoresolution before provenance and leftover prompts: %s', async (completion) => {
+  it.each(['accepted', 'refused', 'closed', 'replaced'])('awaits asset autoresolution before provenance and one leftover-file toast: %s', async (completion) => {
     const backend = app.backends.get()[0]!
     backend.registry.set(buildDinksterRegistry(backend.id, {
       schemaVersion: 2,
@@ -393,26 +479,24 @@ describe('authored workflows on a native backend', () => {
     const original = structuredClone(tab.store.doc)
     await vi.waitFor(() => expect(finish).toBeDefined())
     expect(tab.store.doc).toEqual(original)
-    expect(app.importAssetResolution.get()).toBeUndefined()
+    expect(app.toastNotifications.get()).toEqual([])
     expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(false)
     if (completion === 'closed') app.closeTab(tab.id)
     if (completion === 'replaced') await app.openDocument(original, 'Replacement')
-    const newer = { matches: [], reasons: {}, accept: () => {}, cancel: () => {} }
-    if (completion === 'newer dialog') app.importAssetResolution.set(newer)
     finish!()
     await delivered
     await Promise.resolve()
     if (completion === 'accepted' || completion === 'refused') {
-      expect(app.importAssetResolution.get()?.matches.map((match) => match.query)).toEqual(
-        completion === 'accepted' ? ['missing.png'] : ['known.png', 'missing.png'])
+      expect(app.toastNotifications.get().map((toast) => toast.message)).toEqual([completion === 'accepted'
+        ? '1 file this workflow uses could not be found.'
+        : '2 files this workflow uses could not be found.'])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(completion === 'accepted')
       expect(tab.store.doc.graphs.g0!.nodes.n1!.values.file).toEqual(completion === 'accepted'
         ? { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath, size: asset.size, mediaType: asset.mediaType }
         : 'known.png')
       if (completion === 'accepted') { expect(tab.store.undo()).toBe(true); expect(tab.store.doc).toEqual(original) }
-    } else if (completion === 'newer dialog') expect(app.importAssetResolution.get()).toBe(newer)
-    else {
-      expect(app.importAssetResolution.get()).toBeUndefined()
+    } else {
+      expect(app.toastNotifications.get()).toEqual([])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(false)
       if (completion === 'replaced') expect(app.activeTab()!.store.doc).toEqual(original)
     }

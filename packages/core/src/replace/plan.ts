@@ -64,6 +64,8 @@ import {
   type InputFamilyMapping,
   type MappingSource,
   type ReplacementCase,
+  type ReplacementNode,
+  type ReplacementLink,
   type ReplacementPredicate,
   type ReplacementRule,
 } from './model.js'
@@ -243,6 +245,7 @@ interface SourceState {
   readonly node: NodeData
   /** Exposed inputs can be driven by an occurrence outside this definition. */
   readonly boundaryInputs: ReadonlySet<string>
+  readonly connectedOutputs: ReadonlySet<string>
   /** Source input path -> link ids feeding its memberless endpoint. */
   readonly linksIn: ReadonlyMap<string, readonly string[]>
   /** Source input path -> nets with a memberless sink on it. */
@@ -283,6 +286,8 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
     .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
     .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
+  const connectedOutputs = new Set<string>((boundaryItems(def.boundary, 'outputs') ?? [])
+    .flatMap((item) => item.binds.kind === 'port' && item.binds.node === node.id ? [item.binds.port] : []))
   const linksIn = new Map<string, string[]>()
   const linksOut = new Map<string, string[]>()
   const tapLinksOut = new Map<string, string[]>()
@@ -301,6 +306,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   for (const link of Object.values(def.links)) {
     if (isPortEndpoint(link.to) && link.to.node === node.id) push(linksIn, link.to.port, link.id)
     if (isPortEndpoint(link.from) && link.from.node === node.id) {
+      connectedOutputs.add(link.from.port)
       const flat = flatMemberOutput(link.from.port)
       if (flat !== undefined) {
         memberLinks.push(link.id)
@@ -314,6 +320,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   }
   for (const net of Object.values(def.nets)) {
     if (net.source.node === node.id) {
+      if (net.sinks.length > 0) connectedOutputs.add(net.source.port)
       const flat = flatMemberOutput(net.source.port)
       if (flat !== undefined) {
         memberNets.push(net.id)
@@ -329,6 +336,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   return {
     node,
     boundaryInputs,
+    connectedOutputs,
     linksIn,
     netsIn,
     linksOut,
@@ -356,6 +364,8 @@ export const evaluatePredicate = (p: ReplacementPredicate, s: SourceState): bool
       return true
     case 'inputConnected':
       return isConnected(s, p.input)
+    case 'outputConnected':
+      return s.connectedOutputs.has(p.output)
     case 'valuePresent':
       return storedSourceValue(s, p.input) !== undefined
     case 'valueEquals':
@@ -382,6 +392,7 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
     case 'valuePresent':
     case 'always':
     case 'inputConnected':
+    case 'outputConnected':
       return []
   }
 }
@@ -790,6 +801,52 @@ function planReplacementForCase(
   if (!matched)
     return { diagnostics: [diag('error', 'replace.case.none', `replace: no case of rule '${rule.from}' matched (missing fallback?)`)] }
 
+  if (matched.indexedInputs !== undefined) {
+    const chain = matched.indexedInputs
+    const count = Object.hasOwn(node.values, chain.countInput) ? node.values[chain.countInput] : chain.minCount
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < chain.minCount || count > chain.maxCount ||
+        (state.linksIn.get(chain.countInput)?.length ?? 0) > 0 || (state.netsIn.get(chain.countInput)?.length ?? 0) > 0) {
+      return { diagnostics: [diag('error', 'replace.count.invalid', 'Indexed input count must be a saved integer within its declared range')] }
+    }
+    const [output, sourceOutput] = Object.entries(matched.outputs!)[0]!
+    const nodes: Record<string, ReplacementNode> = {}
+    const links: ReplacementLink[] = []
+    const families: Record<string, InputFamilyMapping> = {}
+    const variants: Record<string, string> = {}
+    const inputs: Record<string, MappingSource> = {}
+    const occupied = new Set([def.nodes, def.links, def.nets, def.reroutes].flatMap(Object.keys))
+    let previous = ''
+    for (let start = 1; start <= count;) {
+      let helper = start === 1 ? '' : `batch${start}`
+      if (helper) {
+        let suffix = 1
+        while (occupied.has(`${nodeId}:${helper}`)) helper = `batch${start}_${suffix++}`
+        occupied.add(`${nodeId}:${helper}`)
+      }
+      const prefix = helper ? `${helper}:` : ''
+      const offset = helper ? 1 : 0
+      if (helper) {
+        nodes[helper] = { type: matched.to }
+        links.push({ from: `${previous}${output}`, to: `${prefix}${chain.targetFamily}.${chain.memberPrefix}0` })
+      }
+      const end = Math.min(count + 1, start + chain.capacity - offset)
+      families[`${prefix}${chain.targetFamily}`] = { kind: 'members', members: [
+        ...(helper ? [{ suffix: `${chain.memberPrefix}0`, inputs: {} }] : []),
+        ...Array.from({ length: end - start }, (_, index) => ({
+          suffix: `${chain.memberPrefix}${index + offset}`,
+          inputs: { [chain.targetMember]: { kind: 'copy' as const, input: `${chain.sourcePrefix}_${start + index}` } },
+        })),
+      ] }
+      for (const [key, value] of Object.entries(matched.slotVariants ?? {})) variants[`${prefix}${key}`] = value
+      for (const [key, value] of Object.entries(matched.inputs ?? {})) inputs[`${prefix}${key}`] = value
+      previous = prefix
+      start = end
+    }
+    const { indexedInputs: _, ...template } = matched
+    matched = { ...template, nodes, links, inputFamilies: families, slotVariants: variants, inputs,
+      outputs: { [`${previous}${output}`]: sourceOutput } }
+  }
+
   const migrationUsedFallback = rule.migration !== undefined &&
     (matched.when === undefined || matched.when.kind === 'always')
   const primaryConstructPaths = Object.keys(matched.slotVariants ?? {}).filter((path) => !path.includes(':'))
@@ -1178,7 +1235,7 @@ function planReplacementForCase(
       ) errors.push(diag('error', 'replace.target.dynamicInvalid', `replace: ${diagnostic.message}`))
     }
     const inputs = new Map<string, ElaboratedInput>()
-    const activeChoices = new Set<string>()
+    const activeChoices = new Set(Object.keys(elaborated.choices ?? {}))
     for (const input of elabInputsOf(elaborated)) {
       if (input.apiName !== undefined) inputs.set(input.apiName, input)
       // A required type choice with nothing stored is refused by elaboration;
@@ -1218,6 +1275,12 @@ function planReplacementForCase(
         )
       }
     }
+    const automaticChoices = grouped.filter((choice) => {
+      const declared = choiceAt(localId, choice.address.port, targetDynamic)
+      return declared?.kind === 'choice' && declared.leader !== undefined
+    })
+    // A rule checks automatic choices, but must not pin their future results.
+    for (const choice of automaticChoices) delete targetDynamic[choice.address.port]
     activeInputs.set(key, inputs)
     activeOutputs.set(key, new Set(elabOutputsOf(elaborated)
       .filter((output) => output.wireable !== false && (output.ancestry?.length ?? 0) === 0)
@@ -2213,13 +2276,22 @@ function planReplacementForCase(
   })
   const hasTargetChoiceState = dynamicStatesHaveSelection(dynamic) ||
     [...helperDynamic.values()].some(dynamicStatesHaveSelection)
+  const schemaHashes = new Map<NodeSchema, string>()
+  const schemaHash = (schema: NodeSchema): string => {
+    let hash = schemaHashes.get(schema)
+    if (hash === undefined) {
+      hash = fnv1a64(canonicalJson(schema))
+      schemaHashes.set(schema, hash)
+    }
+    return hash
+  }
   const targetSchemaGuards = [
     ...(dynamicStatesHaveSelection(dynamic)
-      ? [{ nodeId, type: target.type, schemaHash: fnv1a64(canonicalJson(target)) }]
+      ? [{ nodeId, type: target.type, schemaHash: schemaHash(target) }]
       : []),
     ...[...helperTargets.entries()].flatMap(([localId, helper]) =>
       dynamicStatesHaveSelection(helperDynamic.get(localId)!)
-        ? [{ nodeId: helper.nodeId, type: helper.type, schemaHash: fnv1a64(canonicalJson(helper.schema)) }]
+        ? [{ nodeId: helper.nodeId, type: helper.type, schemaHash: schemaHash(helper.schema) }]
         : []),
   ]
 
@@ -2279,6 +2351,7 @@ export function replacementInvocation(
   document: WorkflowDocument,
   resolve: ReplacementSchemaResolver,
   schemas: Iterable<NodeSchema> = [],
+  actor?: string,
 ): CommandInvocation | undefined {
   const available = [...schemas]
   const nodeReplaceCommand = REPLACE_COMMANDS.find((command) => command.id === 'node.replace')!
@@ -2310,7 +2383,7 @@ export function replacementInvocation(
         ? { ...planned.plan, migrationArchive: hop.plan.migrationArchive, migrationGuard: planned.plan.migrationArchive }
         : planned.plan
       const params = { plan } as unknown as Json
-      const tx = createTransactionBuilder(scratch)
+      const tx = createTransactionBuilder(scratch, actor)
       const diagnostics = nodeReplaceCommand.run(scratch, params, tx, {
         kind: 'initial', schemaResolverFor: () => Object.assign((type: string) => resolve(type, 'target'), resolve),
       })
@@ -2320,9 +2393,10 @@ export function replacementInvocation(
     }
   }
   if (invocations.length === 0) return undefined
-  if (invocations.length === 1) return invocations[0]
+  if (invocations.length === 1) return { ...invocations[0]!, ...(actor === undefined ? {} : { actor }) }
   return {
     command: 'batch',
     params: { invocations } as unknown as Json,
+    ...(actor === undefined ? {} : { actor }),
   }
 }

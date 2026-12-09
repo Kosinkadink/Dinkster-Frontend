@@ -36,9 +36,52 @@ export interface Model3dCameraState {
   frustum?: { left: number; right: number; top: number; bottom: number }
 }
 
+/**
+ * A value the host draws by its kind in DOM over the preview area: text
+ * that can be selected, numbers, a json tree, or the facts of a kind with no
+ * picture. The canvas paints only the area and the caption row.
+ */
+export type NodeValueContent =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'json'; readonly json: unknown }
+  | { readonly kind: 'lines'; readonly lines: readonly string[] }
+  | { readonly kind: 'facts'; readonly rows: readonly (readonly [string, string])[]; readonly message: string }
+  /** `empty`: the value has nothing to draw, said in the shared message box as the audio row says it. */
+  | { readonly kind: 'message'; readonly message: string; readonly empty?: true }
+  /**
+   * Regions drawn one frame at a time on the picture they were made for or,
+   * without one, inside a dashed frame of that picture's size. `background`
+   * gives frame `index`'s picture as an object URL the caller revokes.
+   */
+  | { readonly kind: 'regions'; readonly frame: { readonly width: number; readonly height: number };
+    readonly frames: readonly (readonly NodeValueRegion[])[];
+    readonly background?: (index: number, signal: AbortSignal) => Promise<string | undefined> }
+  /**
+   * Points drawn as numbered dots, one frame at a time, the same way as
+   * regions. A point hidden in a frame is undefined there and keeps its number.
+   */
+  | { readonly kind: 'points'; readonly frame: { readonly width: number; readonly height: number };
+    readonly frames: readonly (readonly ({ readonly x: number; readonly y: number } | undefined)[])[];
+    readonly background?: (index: number, signal: AbortSignal) => Promise<string | undefined> }
+
+/** One region as a value preview draws it, in the pixels of the picture it was made for. */
+export interface NodeValueRegion {
+  readonly box: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  readonly label?: string
+  readonly score?: number
+  /** The region's mask over the whole picture: row-major bits (least significant first) or float32 values, base64. */
+  readonly mask?: { readonly kind: 'packed' | 'soft'; readonly shape: readonly [number, number]; readonly data: string }
+  /** Every extra property, as text or as a list of colours drawn as swatches. */
+  readonly properties: readonly (readonly [string, string | { readonly colors: readonly string[] }])[]
+}
+
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {
-  readonly kind?: 'image' | 'video' | 'audio' | 'model3d'
+  readonly kind?: 'image' | 'video' | 'audio' | 'model3d' | 'value'
+  /** What a `value` preview holds; the host draws it. */
+  readonly value?: NodeValueContent
+  /** The facts line on the caption row, in place of the picture's size. */
+  readonly caption?: string
   readonly image?: CanvasImageSource
   /** Live sampling animation; `image` stays the newest frame fallback. */
   readonly animation?: NodePreviewAnimation
@@ -81,6 +124,7 @@ export interface NodePreview {
   readonly height?: number
   readonly status?: 'loading' | 'unavailable' | 'failed'
   readonly statusMessage?: string
+  readonly statusCaption?: string
   /** Keep the initial file's picture space fixed while its selection and decode finish. */
   readonly reservePanel?: true
   /** Total image count for a list or pageable execution output. */
@@ -139,7 +183,7 @@ export function minimizedStripContent(
  * panel to stay.
  */
 export function previewHasPanel(preview: NodePreview): boolean {
-  return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined)) ||
+  return (preview.status === undefined && (preview.image !== undefined || preview.src !== undefined || preview.value !== undefined)) ||
     preview.reservePanel === true || preview.index !== undefined || (preview.count ?? 0) > 1 || preview.download !== undefined
 }
 

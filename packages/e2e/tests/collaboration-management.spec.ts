@@ -253,7 +253,8 @@ test('management list distinguishes loading, empty, unavailable, and failure', a
   let release!: () => void
   const loaded = new Promise<void>((resolve) => { release = resolve })
   let fail = false
-  await routeSessions(page, async (route) => {
+  await page.route((url) => url.pathname.endsWith('/api/sessions') &&
+    ['shared', 'shared:board:default'].includes(url.searchParams.get('scope') ?? ''), async (route) => {
     if (fail) {
       await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'fixture unavailable' }) })
       return

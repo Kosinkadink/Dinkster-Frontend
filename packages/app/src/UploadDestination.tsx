@@ -26,47 +26,54 @@ export function UploadDestination(props: {
 }) {
   const message = useAppMessage()
   const id = createUniqueId()
-  const page = createPageLoad<{ settings: MountSettings; locations: MountLocations }>()
-  const settings = () => page.value()?.settings
-  const locations = () => page.value()?.locations
+  const page = createPageLoad<MountSettings>()
+  const paths = createPageLoad<MountLocations>()
+  const settings = () => page.value()
+  const locations = () => paths.value()
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const read = createMemo(() => {
     const connection = props.connection
     const key = JSON.stringify(['upload-destination', principal()()])
-    return retainedPageRead(connection, key, async () => {
-      try {
-        const [settings, locations] = await Promise.all([connection.fetchMountSettings(), connection.fetchMountLocations()])
-        return { settings, locations }
-      } catch (cause) {
-        throw pageLoadFailure(cause, message('folders.choiceFailed'))
-      }
-    })
+    return {
+      settings: retainedPageRead(connection, `${key}:settings`, async () => {
+        try { return await connection.fetchMountSettings() }
+        catch (cause) { throw pageLoadFailure(cause, message('folders.choiceFailed')) }
+      }),
+      locations: retainedPageRead(connection, `${key}:locations`, async () => {
+        try { return await connection.fetchMountLocations() }
+        catch (cause) { throw pageLoadFailure(cause, message('folders.choiceFailed')) }
+      }),
+    }
   })
   createEffect(() => {
     const connection = props.connection
     const request = read()
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void page.load(request) }))
-    untrack(() => { void page.load(request) })
+    const load = () => { void page.load(request.settings); void paths.load(request.locations) }
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); load() }))
+    untrack(load)
   })
-  const writable = () => locations()?.activeMounts?.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError &&
-    settings()?.mounts.some((configured) => configured.id === mount.id && configured.mode === 'readwrite' && !configured.saveError)) ?? []
-  const selected = () => writable().find((mount) => mount.id === (props.value.mount || locations()?.importMount))
+  const writable = () => {
+    const known = settings()?.mounts.filter((mount) => mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError) ?? []
+    return locations() === undefined ? known : locations()?.activeMounts?.filter((mount) =>
+      mount.mode === 'readwrite' && mount.state === 'ready' && !mount.saveError && known.some((configured) => configured.id === mount.id)) ?? []
+  }
+  const selected = () => writable().find((mount) => mount.id === (props.value.mount || (locations() ?? settings())?.importMount))
   const unavailable = () => settings() !== undefined && locations() !== undefined && Boolean(props.value.mount) && selected() === undefined
   const folderError = () => {
     const folder = props.value.folder ?? ''
     return folder !== '' && (folder.includes('\\') || folder.split('/').some((part) => part === '' || part === '.' || part === '..'))
       ? message('uploadDestination.folderError') : undefined
   }
-  const available = () => !page.pending() && !page.error() && page.value() !== undefined
-  const retry = () => { void page.load(read()) }
+  const available = () => !page.pending() && !page.error() && settings() !== undefined && !paths.pending() && !paths.error() && locations() !== undefined
+  const retry = () => { void page.load(read().settings); void paths.load(read().locations) }
   createEffect(() => props.onAvailabilityChange?.(available()))
   onCleanup(() => props.onAvailabilityChange?.(false))
   const mountProblem = () => {
-    const failure = page.error()
+    const failure = page.error() ?? paths.error()
     if (!failure) return undefined
     const retryable = !(failure instanceof PageLoadError) || failure.retryable
     return <ProductInlineProblem message={failure.message}
-      retryDisabled={page.pending()} onRetry={retryable ? retry : undefined} />
+      retryDisabled={page.pending() || paths.pending()} onRetry={retryable ? retry : undefined} />
   }
   return <div class="upload-destination-load" data-picker={props.picker ? '' : undefined}>
   <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">
@@ -79,7 +86,7 @@ export function UploadDestination(props: {
               ariaLabel={message('uploadDestination.folder')} disabled={props.disabled === true}
               options={[
                 { id: '', value: '', label: message('uploadDestination.default') },
-                ...writable().map((mount) => ({ id: mount.id, value: mount.id, label: `${mount.id} - ${mount.path}` })),
+                ...writable().map((mount) => ({ id: mount.id, value: mount.id, label: mount.path ? `${mount.id} - ${mount.path}` : mount.id })),
                 ...(unavailable() ? [{ id: props.value.mount!, value: props.value.mount!, label: message('uploadDestination.missing', { mount: props.value.mount! }), disabled: true }] : []),
               ]}
               onSelect={(option) => props.onChange({ ...props.value, mount: option.value, folder: '' })} />
@@ -135,5 +142,6 @@ export function UploadDestination(props: {
       </Show>
     </span>, () => folderError() === undefined, available, () => available() && selected() !== undefined)}
   </>}</Show>
+  <Show when={!page.error() && paths.error()}>{mountProblem()}</Show>
   </div>
 }

@@ -2167,6 +2167,11 @@ function elaboratePass(
   }
 
   const emitOutput = (row: OutputSpec, path: string, scope: Scope, label?: string): void => {
+    if (row.typeFromFirst !== undefined) {
+      const { typeFromFirst, ...resolved } = row
+      const first = stateOf(typeFromFirst)?.members?.[0]
+      row = first === undefined ? resolved : { ...resolved, type: scopeType(row.type, `${typeFromFirst}.${first}`) }
+    }
     if (scope.kept !== undefined &&
       (emittedOutputs.has(path) || !connectivity.isOutputConnected(path))) return
     if (!claim(emittedOutputs, activeOutputs, path, scope)) {
@@ -2189,11 +2194,16 @@ function elaboratePass(
       }
     }
     const boxedLabel = label === undefined && scope.inMemberBox && scope.labelPrefix !== undefined
+    // A conditional estimate holds only where its condition is known true.
+    const { represents, ...unrepresented } = row
+    const { when, ...held } = represents ?? { input: '', rendition: '' }
+    const sound = represents !== undefined && (when === undefined || answer(when, scope, 'boolean') === true)
     push({
       kind: 'output',
       address: { port: path },
       spec: {
-        ...row,
+        ...unrepresented,
+        ...(sound ? { represents: held } : {}),
         id: path,
         displayName: label ?? (scope.labelPrefix !== undefined ? `${scope.labelPrefix} ${own}` : own),
         ...(scope.section !== undefined ? { section: scope.section } : {}),
@@ -2383,7 +2393,10 @@ function elaboratePass(
           return
         }
       }
-      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) return
+      if (inactive && !census && !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path)) {
+        if (row.kind === 'output' && code === 'boundary.outputUnbound') emitOutput(row, path, raw)
+        return
+      }
       problems.add(path)
       diagnostics.push(diag('warning', 'schema', code, message, {
         refs: [{ portId: path, direction: row.kind }],

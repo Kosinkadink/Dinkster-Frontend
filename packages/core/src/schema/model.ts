@@ -642,8 +642,8 @@ export interface InputSpec extends PortSpecBase {
   readonly acceptsStream?: true
   /** The execution consumes recorded media edits without materializing them first. */
   readonly acceptsEdits?: true
-  /** Consume a whole list of the declared type without element mapping or wrapping. */
-  readonly acceptsList?: true
+  /** Consume a whole list of the declared type, or the named atom, without mapping or wrapping. */
+  readonly acceptsList?: true | string
   /** The engine derives one value from this seed for each enclosing round. */
   readonly seed?: true
   /** Widget backing; when present the input has a value unless connected. */
@@ -717,14 +717,16 @@ export interface SourceFilenameSpec {
 export const effectiveAbsentPolicy = (spec: InputSpec): AbsentPolicy =>
   spec.onAbsent ?? (spec.optional ? 'omit' : 'skip')
 
-/** One selected asset that can estimate an output before execution. */
+/** A value the node holds that can estimate an output before execution. */
 export interface OutputRepresents {
-  /** Top-level asset-widget input carrying the selected asset. */
+  /** Top-level asset-widget input carrying the selected asset, or a state row holding a value drawn in the node. */
   readonly input: string
-  /** Client-side conversion from the selected asset to the output. */
+  /** Client-side conversion from the held value to the output. */
   readonly rendition: string
   /** Required choice selections for which the representation is sound. */
   readonly applies?: Readonly<Record<string, readonly string[]>>
+  /** The node states where the representation is sound; elaboration keeps it only where this is true. */
+  readonly when?: FormulaSpec
 }
 
 /** True when this frontend can render the declared output rendition. */
@@ -754,6 +756,8 @@ export interface OutputListCount {
 export interface OutputSpec extends PortSpecBase {
   readonly kind: 'output'
   readonly type: TypeExpr
+  /** Top-level independent value group whose first present member binds this variable. */
+  readonly typeFromFirst?: string
   /** Set by elaboration, never declared: its `visible` is false. Still part of the run. */
   readonly hidden?: true
   readonly isList?: boolean

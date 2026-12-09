@@ -19,7 +19,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  DINKSTER_REF: 6d87cfab4b0e45a410a2d27619830e151f0ccb09
+  DINKSTER_REF: 662c9ebc4c04bf30ff6ac83f3b9eaa824c74063c
 
 jobs:
   validation-plan:
@@ -167,15 +167,27 @@ jobs:
           NODE_OPTIONS: --max-semi-space-size=64
       - run: pnpm --filter @dinkster/app build
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
+      - name: Build UI gallery
+        run: pnpm --filter @dinkster/ui build
       - name: Validate canvas retained-frame equivalence
-        run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts
+        run: pnpm --filter @dinkster/ui exec playwright test --config=playwright.full.config.ts --trace=retain-on-failure
       # Host interface changes must not invalidate Chromium's loopback requests.
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.audit-assets.config.ts
+      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.audit-assets.config.ts --trace=retain-on-failure
         env:
           DINKSTER_E2E_PORT: "15376"
           DINKSTER_E2E_NATIVE_PORT: "15377"
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_USE_NATIVE: "1"
+      - name: Retain browser failure evidence
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-failure-ci
+          path: |
+            packages/e2e/test-results/
+            packages/ui/test-results/
+          retention-days: 7
+          if-no-files-found: ignore
 
   e2e-suite:
     needs: [validation-plan, native-generation]
@@ -236,7 +248,7 @@ jobs:
         if: matrix.project == 'native-startup'
       - run: pnpm --filter @dinkster/e2e exec playwright install chromium
       - uses: ./.github/actions/install-software-vulkan
-      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 ${{ matrix.shard }}
+      - run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.hosted.config.ts --project=${{ matrix.project }} --workers=1 --trace=retain-on-failure ${{ matrix.shard }}
         env:
           # Match the software Vulkan driver available on CPU-only runners.
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
@@ -249,7 +261,7 @@ jobs:
           DINKSTER_NATIVE_BACKEND: http://127.0.0.1:15412
       - name: Prove the ordinary third-party pack contract
         if: matrix.name == 'backend serial 1/2'
-        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts
+        run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.extension-contract.config.ts --trace=retain-on-failure --output=extension-test-results
         env:
           DINKSTER_E2E_DINKSTER_ROOT: ${{ github.workspace }}/.ci/Dinkster
           DINKSTER_E2E_PORT: "15420"
@@ -263,11 +275,13 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
       - name: Retain browser failure evidence
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@v4
         with:
           name: browser-failure-${{ strategy.job-index }}
-          path: packages/e2e/test-results/
+          path: |
+            packages/e2e/test-results/
+            packages/e2e/extension-test-results/
           retention-days: 7
           if-no-files-found: ignore
 

@@ -111,6 +111,7 @@ interface WireEntry {
   readonly represents?: unknown
   /** Typed primitive identity output declaration. */
   readonly knownValue?: unknown
+  readonly typeFromFirst?: unknown
   readonly mirror?: unknown
   readonly mediaFacts?: unknown
   /** Exact list count or its declared input/group source. */
@@ -147,14 +148,17 @@ function acceptsStreamOf(
 }
 
 function acceptsListOf(
-  entry: { readonly role?: unknown; readonly acceptsList?: unknown },
+  entry: { readonly role?: unknown; readonly acceptsList?: unknown; readonly type: TypeExpr },
   where: string,
 ): Pick<InputSpec, 'acceptsList'> {
   if (!Object.hasOwn(entry, 'acceptsList')) return {}
   if (entry.role !== 'input')
     throw new Error(`${where}.acceptsList is only valid on ordinary inputs`)
+  if (typeof entry.acceptsList === 'string' && entry.acceptsList.length > 0 && entry.acceptsList !== '*'
+    && !/[<>]/.test(entry.acceptsList) && entry.type.kind !== 'list')
+    return { acceptsList: entry.acceptsList }
   if (typeof entry.acceptsList !== 'boolean')
-    throw new Error(`${where}.acceptsList must be a boolean`)
+    throw new Error(`${where}.acceptsList must be a boolean or an atom type id`)
   return entry.acceptsList ? { acceptsList: true } : {}
 }
 
@@ -1420,6 +1424,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
 
   const represents = decodeOutputRepresents(entry.represents)
   const knownValue = decodeOutputKnownValue(entry.knownValue)
+  const typeFromFirst = entry.typeFromFirst === undefined ? undefined : wireRowId(entry.typeFromFirst, 'output.typeFromFirst')
   const mirror = entry.mirror === undefined ? undefined : wireFormula(entry.mirror, 'output.mirror')
   const mediaFacts = entry.mediaFacts === undefined ? undefined : Object.fromEntries(
     Object.entries(wireObject(entry.mediaFacts, 'output.mediaFacts')).map(([name, formula]) => {
@@ -1439,6 +1444,7 @@ function decodeOutput(nodeType: string, entry: WireEntry, diags: Diagnostic[], n
     ...(typeof entry.doc === 'string' && entry.doc !== '' ? { tooltip: entry.doc } : {}),
     ...(represents !== undefined ? { represents } : {}),
     ...(knownValue !== undefined ? { knownValue } : {}),
+    ...(typeFromFirst !== undefined ? { typeFromFirst } : {}),
     ...(mirror !== undefined ? { mirror } : {}),
     ...(mediaFacts !== undefined ? { mediaFacts } : {}),
     ...(listCount !== undefined ? { listCount } : {}),
@@ -1834,7 +1840,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
   const secret = wireBoolean(entry['secret'], `${where}.secret`, false)
   if (secret) {
     if (decoded.type.kind !== 'concrete' || decoded.type.name !== 'STRING' || pin || !sent || lazy
-      || entry['widget'] !== undefined || entry['acceptsList'] === true || automatic !== undefined
+      || entry['widget'] !== undefined || Boolean(entry['acceptsList']) || automatic !== undefined
       || onEdit.length > 0 || afterRun !== undefined) {
       throw new Error(`${where}: a secret requires an unwireable STRING name without a widget, formula, steps or lazy/list behavior`)
     }
@@ -1883,7 +1889,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(entry['automaticFallbackSafe'] === undefined ? {} : { automaticFallbackSafe: wireBoolean(entry['automaticFallbackSafe'], `${where}.automaticFallbackSafe`, false) }),
     ...acceptsStorageOf({ role: 'input', acceptsStorage: entry['acceptsStorage'] }, where),
     ...acceptsStreamOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsStream') ? { acceptsStream: entry['acceptsStream'] } : {}) }, where),
-    ...acceptsListOf({ role: 'input', ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
+    ...acceptsListOf({ role: 'input', type: decoded.type, ...(Object.hasOwn(entry, 'acceptsList') ? { acceptsList: entry['acceptsList'] } : {}) }, where),
     ...(wireBoolean(entry['acceptsEdits'], `${where}.acceptsEdits`, false) ? { acceptsEdits: true as const } : {}),
     ...mediaPolicyOf(entry, where),
   }
@@ -1891,7 +1897,7 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
 
 const OUTPUT_FIELDS = [
   'kind', 'id', 'type', 'optional', 'tooltip', 'label', 'preview', 'represents', 'knownValue', 'mirror', 'mediaFacts', 'listCount',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'typeFromFirst',
 ]
 
 function decodeBodyOutput(nodeType: string, entry: Record<string, unknown>, where: string, diags: Diagnostic[]): OutputSpec {
@@ -2399,6 +2405,16 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema):
     }
     for (const row of allRowsOf(baseSchema.body)) {
       if (row.kind === 'input' || row.kind === 'output') validateTupleDeclaration(row.type, row.kind === 'output')
+      if (row.kind === 'output' && row.typeFromFirst !== undefined) {
+        const group = scopeRowsOf(baseSchema.body).find((item) => item.kind === 'group' && item.id === row.typeFromFirst)
+        const source = group?.kind === 'group' ? group.value : undefined
+        if (!decodedOutputs.includes(row) || group?.kind !== 'group' || !group.independentTypes ||
+            typeof group.grows !== 'string' || source?.kind !== 'input' || source.type.kind !== 'variable' ||
+            row.type.kind !== 'variable' || row.type.templateId !== source.type.templateId ||
+            JSON.stringify(row.type.allowedTypes) !== JSON.stringify(source.type.allowedTypes)) {
+          throw new Error(`output '${row.id}' typeFromFirst needs a top-level independent input value group with the same type variable`)
+        }
+      }
       if (row.kind === 'output' && typeof row.listCount === 'object' && !('formula' in row.listCount) &&
           !decodedOutputs.includes(row)) {
         throw new Error('count sources require top-level input/output rows')
@@ -2582,7 +2598,7 @@ function decodeApplies(raw: unknown, subject: string): Readonly<Record<string, r
   return Object.fromEntries(applies)
 }
 
-const OUTPUT_REPRESENTS_FIELDS: ReadonlySet<string> = new Set(['input', 'rendition', 'applies'])
+const OUTPUT_REPRESENTS_FIELDS: ReadonlySet<string> = new Set(['input', 'rendition', 'applies', 'when'])
 
 function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
   if (raw === undefined) return undefined
@@ -2599,7 +2615,8 @@ function decodeOutputRepresents(raw: unknown): OutputRepresents | undefined {
     throw new Error('output.represents.rendition must be a non-empty string')
   }
   const applies = represents['applies'] === undefined ? undefined : decodeApplies(represents['applies'], 'output.represents.applies')
-  return { input, rendition, ...(applies === undefined ? {} : { applies }) }
+  const when = represents['when'] === undefined ? undefined : wireFormula(represents['when'], 'output.represents.when')
+  return { input, rendition, ...(applies === undefined ? {} : { applies }), ...(when === undefined ? {} : { when }) }
 }
 
 function decodeOutputListCount(raw: unknown): OutputSpec['listCount'] {

@@ -1005,9 +1005,10 @@ export const assetView: WidgetView<Json> = {
       return
     }
     const text = assetText(value, spec)
+    const missing = typeof value === 'string' && spec.selection !== true && spec.place !== true && !spec.kind?.startsWith('model/')
     const populated = ((spec.selection === true || spec.place === true) && typeof value === 'string') || isAssetRef(value)
       || (isAssetRefList(value) && value.length > 0)
-    compactRow(ctx, label, text, state, 'widget.edit', !populated)
+    compactRow(ctx, label, text, state, 'widget.edit', !populated && !missing, missing ? { warning: true } : {})
   },
   readout: (value, spec) => isAssetRefList(value) && value.length > 1
     ? positioned(t('widgetSummary.assets', { count: value.length }), value.map((asset) => asset.name))
@@ -1018,6 +1019,7 @@ export const assetView: WidgetView<Json> = {
 function assetText(value: Json, spec: WidgetSpec): string {
   return spec.place === true && typeof value === 'string' ? value.slice('mounts/'.length)
     : spec.selection === true && typeof value === 'string' ? value
+    : typeof value === 'string' && !spec.kind?.startsWith('model/') ? value.split(/[\\/]/).filter(Boolean).at(-1) ?? value
     : isAssetRef(value) ? value.name
     : isAssetRefList(value) && value.length > 0 ? value[0]!.name
     : ''

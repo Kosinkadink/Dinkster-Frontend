@@ -550,6 +550,8 @@ test.describe('project of a saved workflow', () => {
     }
     await page.goto(`/?dinksterProject=${project}`)
     await targetNativeBackend(page)
+    // Catalog readiness can precede project restoration, which suppresses shortcuts.
+    await expect(page.locator('.shell')).toHaveAttribute('aria-busy', 'false')
     await page.evaluate((name) => {
       const app = window.__dinksterTest!.app
       return app.renameTab(app.activeTab()!.id, name)

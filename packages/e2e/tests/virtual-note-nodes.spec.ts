@@ -68,6 +68,7 @@ test('notes render, persist, copy atomically, and never reach the backend', asyn
     )
     .toBe(true)
 
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId === window.__dinksterTest!.app.activeTab()!.store.doc.root)).toBe(true)
   await page.mouse.dblclick(700, 600)
   await page.getByTestId('palette-search').fill('Markdown Note')
   await expect(page.locator('[data-key="entry:dinkster.markdown_note"]')).toBeVisible()

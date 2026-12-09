@@ -16,6 +16,22 @@ async function prepare(page: Page): Promise<void> {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { records: [], cursor: null } })
   })
+  await page.route('/api/history?scope=local&limit=24', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
+  await page.route('/api/library?scope=local&mediaType=application%2Fx-dinkster-workflow%2Bjson&project=default&limit=200', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: { records: [], cursor: null } })
+  })
+  await page.route('/api/models/settings?project=default', (route) => {
+    expect(route.request().method()).toBe('GET')
+    return route.fulfill({ json: {
+      settings: { version: 1, downloadLocation: null, locations: [] },
+      locations: [], revision: 'audit-f7-proof', project: 'default', changesAllowed: true,
+      restartRequired: false, pendingRemovals: [],
+    } })
+  })
   await page.route('/api/models/downloads?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ json: { instance: 'audit-f7-proof', jobs: [] } })
@@ -42,6 +58,22 @@ async function prepare(page: Page): Promise<void> {
 const tabClose = (page: Page, tabId: string) =>
   page.locator(`.tab[data-tab-id="${tabId}"]`).getByTestId('tab-close')
 
+async function addNode(page: Page): Promise<void> {
+  await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
+    type: 'CloseProof', displayName: 'Close proof', category: 'test', source: 'v3',
+    isOutputNode: false, body: [],
+  }]))
+  const canvas = page.getByTestId('graph-canvas')
+  await canvas.dblclick({ position: { x: 180, y: 300 } })
+  await page.getByTestId('palette-search').fill('Close proof')
+  await page.getByTestId('palette-search').press('Enter')
+  await canvas.click({ position: { x: 180, y: 160 } })
+  await expect.poll(() => page.evaluate(() => {
+    const { doc } = window.__dinksterTest!.app.activeTab()!.store
+    return Object.values(doc.graphs[doc.root]!.nodes).filter((node) => node.type === 'CloseProof').length
+  })).toBe(1)
+}
+
 async function activeSnapshot(page: Page) {
   return page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -51,10 +83,7 @@ async function activeSnapshot(page: Page) {
 
 test('product close confirmation preserves every decision boundary and keyboard path', async ({ page }) => {
   await prepare(page)
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as any
-    app.markTabDirty(app.activeTab()!.id)
-  })
+  await addNode(page)
   const dirty = await activeSnapshot(page)
   const close = tabClose(page, dirty.id)
   const dialogName = `Close "${dirty.title}"?`
@@ -125,6 +154,7 @@ test('product close confirmation preserves every decision boundary and keyboard 
     const tab = window.__dinksterTest!.app.tabs.get().find((candidate) => candidate.id === tabId)
     return tab !== undefined && 'status' in tab.store
   }, confirmTarget.id)
+  await addNode(page)
   const confirmClose = tabClose(page, confirmTarget.id)
   await confirmClose.focus()
   await confirmClose.press('Enter')
@@ -147,7 +177,6 @@ test('product close confirmation preserves every decision boundary and keyboard 
     const tab = window.__dinksterTest!.app.tabs.get().find((candidate) => candidate.id === tabId)
     return tab !== undefined && 'status' in tab.store
   }, cleanId)
-  await page.evaluate((tabId) => (window.__dinksterTest!.app as any).markTabClean(tabId), cleanId)
   await tabClose(page, cleanId).click()
   await expect(page.locator(`.tab[data-tab-id="${cleanId}"]`)).toHaveCount(0)
   await expect(page.locator('dialog[data-modal="close-tab"]')).toHaveCount(0)
@@ -170,6 +199,7 @@ test('a pending close decision does not transfer to a same-id replacement docume
     const tab = window.__dinksterTest!.app.tabs.get().find((candidate) => candidate.id === tabId)
     return tab !== undefined && 'status' in tab.store
   }, first.id)
+  await addNode(page)
   const close = tabClose(page, first.id)
   await close.focus()
   await close.press('Enter')

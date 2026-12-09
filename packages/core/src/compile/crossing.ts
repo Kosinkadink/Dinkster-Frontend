@@ -217,6 +217,18 @@ export function projectConstructs(
   }
   for (const item of [...(boundaryItems(child.boundary, 'inputs') ?? []), ...(boundaryItems(child.boundary, 'outputs') ?? [])]) {
     if (schema === undefined || unavailable.has(item.id)) continue
+    if (boundaryItems(child.boundary, 'inputs').some((input) => input.id === item.id) &&
+        item.binds.kind === 'port' && !item.alsoBinds?.length) {
+      const binding = item.binds
+      const found = constructAt(child, { kind: 'construct', node: binding.node, port: binding.port }, resolveNode)
+      if (found?.row.kind === 'typeChoice' && found.row.variants !== undefined) {
+        const selected = instance.dynamic?.[item.id]?.selected
+        if (selected !== undefined) dynamicOf(found.target)[binding.port] = {
+          ...dynamicOf(found.target)[binding.port], selected,
+        }
+        own(found.target, binding.port, item.id)
+      }
+    }
     if (item.binds.kind === 'port' && item.promoted === true && Object.hasOwn(instance.values, item.id)) {
       // A field the subgraph node shows reaches its inner field before the
       // inner node's formulas read it, as a group count or a choice leader does.

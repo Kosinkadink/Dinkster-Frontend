@@ -26,6 +26,7 @@ import {
   PROBLEM_WARNING_BADGE,
   problemBadge,
   regionIterationBadge,
+  regionLimitBadge,
   subgraphBadge,
   subgraphOccurrenceCounts,
   UNAVAILABLE_BADGE,
@@ -44,10 +45,12 @@ import {
   asPortId,
   boundaryItems,
   buildGraphConnectivity,
+  companionSourceOf,
   combineListCountFacts,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
+  elabInputsOf,
   elabOutputsOf,
   elaborateInterface,
   formatReadOnlyValue,
@@ -57,16 +60,20 @@ import {
   parseListTypeId,
   parseDinksterRuntimePath,
   parseOccurrenceKey,
+  parseTypedLiteralWire,
   supportsFormulaMirror,
   supportsOutputRepresentation,
   documentIdentityOf,
   occurrencesForView,
   runtimeIdsFor,
   subgraphDefIdOf,
+  t,
   type CompanionSourceMap,
+  type CompanionTapValueResolver,
   type CompileArtifact,
   type Diagnostic,
   type GraphDef,
+  type ElaboratedEditor,
   type Json,
   type RegionOutputMetadata,
   type NodeProgress,
@@ -74,6 +81,7 @@ import {
   type OccurrenceListCountEstimate,
   type NodeDecoration,
   type NodeDecorationContribution,
+  type TypeDisplayNames,
   type ValueDiagnostic,
   type WidgetRegistry,
   type WorkflowDocument,
@@ -83,7 +91,8 @@ import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, ty
 import { pictureDescriptorFacts } from './video-frames.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
-import { projectExecutionNodeStates, projectRegionIterationLabels } from './execution-projection.js'
+import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
+import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
 import {
   mirrorImageEstimateIdentity,
   type MirrorImageEstimate,
@@ -94,10 +103,12 @@ import {
   deriveNodePreviewSurface,
   selectedPreviewAssetForRows,
   type PreviewLoader,
+  type NodePreviewStripItem,
   type PreviewSource,
   type SelectedPreviewAsset,
 } from './node-previews.js'
 import type { NodeProblemLine, NodeProblemMap } from './problem-display.js'
+import { anyKindPreviewInput, anyKindPreviewOutput, estimatedValuePreview, heldRegionsPreview, waitingValuePreview } from './value-preview.js'
 import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
@@ -659,6 +670,8 @@ export interface ExecutedImagePreview {
   readonly index: number
   readonly count: number
   readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
+  readonly strip?: readonly NodePreviewStripItem[]
+  readonly playable?: true
 }
 
 export interface SelectedInputPreview {
@@ -707,6 +720,95 @@ export function representedPreviewAssetForNode(
     if (selected?.mediaKind === 'image') return { ...selected, outputId: output.id }
   }
   return undefined
+}
+
+/**
+ * The file chosen on the node wired into `inputId`, when the output it is
+ * wired from stands for that file (Load Image, Load Video), so a node that
+ * draws what arrives can show it before a run.
+ */
+export function chosenUpstreamAsset(
+  def: GraphDef,
+  nodeId: string,
+  inputId: string,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+  tapValueOf?: CompanionTapValueResolver,
+): SelectedPreviewAsset | undefined {
+  const arriving = companionSourceOf(def, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, tapValueOf, resolveSchema)
+  if (arriving?.kind !== 'producer') return undefined
+  const producer = def.nodes[arriving.node]
+  const schema = producer === undefined ? undefined : resolveSchema(producer.type)
+  const represents = schema === undefined ? undefined : outputsOf(schema).find((output) => output.id === arriving.output)?.represents
+  if (producer === undefined || represents === undefined) return undefined
+  if (represents.applies !== undefined && !Object.entries(represents.applies).every(([comboId, values]) =>
+    values.includes(producer.dynamic?.[comboId]?.selected ?? ''))) return undefined
+  const chosen = companionSourceOf(def, { node: producer.id, tap: asPortId(represents.input) }, undefined, tapValueOf, resolveSchema)
+  if (chosen?.kind !== 'literal') return undefined
+  const value = parseTypedLiteralWire(chosen.value)?.value ?? chosen.value
+  return selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+}
+
+/**
+ * The regions drawn in the node wired into `inputId`, when the output it is
+ * wired from represents them (Create Bounding Boxes' boxes while nothing
+ * replaces them), with the frame the node's own regions editor draws them
+ * in: its typed size, or the size of its picture when that picture is a
+ * chosen file. Undefined when they are not known before a run.
+ */
+export function drawnUpstreamRegions(
+  def: GraphDef,
+  nodeId: string,
+  inputId: string,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+): Json | undefined {
+  const arriving = companionSourceOf(def, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, undefined, resolveSchema)
+  if (arriving?.kind !== 'producer') return undefined
+  const producer = def.nodes[arriving.node]
+  const schema = producer === undefined ? undefined : resolveSchema(producer.type)
+  if (producer === undefined || schema === undefined) return undefined
+  const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(def)(producer.id), { promoteGhosts: false, nodeId: producer.id })
+  const represents = elabOutputsOf(elaborated).find((output) => output.spec.id === arriving.output)?.spec.represents
+  const record = represents?.rendition === 'regions' ? producer.values[represents.input] : undefined
+  if (represents === undefined || record === null || typeof record !== 'object' || Array.isArray(record)) return undefined
+  const editor = elaborated.items.find((item): item is ElaboratedEditor => item.kind === 'editor' &&
+    Object.values(item.widget.writes ?? {}).includes(represents.input))
+  const reads = editor?.widget.reads
+  const inputs = elabInputsOf(elaborated).filter((input) => input.inactiveOption !== true)
+  const valueOf = (path: string | undefined): unknown => {
+    const input = path === undefined ? undefined : inputs.find((item) => item.spec.id === path)
+    return input === undefined ? undefined : producer.values[path!] ?? input.spec.widget?.default
+  }
+  const picture = reads?.['image']
+  if (picture !== undefined && inputs.some((input) => input.spec.id === picture)) {
+    // The editor writes the size of its picture with the boxes.
+    return chosenUpstreamAsset(def, producer.id, picture, resolveSchema, previewRendererFor) === undefined ? undefined : record
+  }
+  const width = valueOf(reads?.['frame_width']), height = valueOf(reads?.['frame_height'])
+  return typeof width === 'number' && typeof height === 'number' ? { ...record, image_size: [height, width] } : undefined
+}
+
+/**
+ * Preview's "background" picture before a run, when it is a chosen file
+ * that has loaded: its size, and a copy of it for regions to be drawn on.
+ */
+function regionsBackground(
+  def: GraphDef,
+  nodeId: string,
+  resolveSchema: (nodeType: string) => NodeSchema | undefined,
+  previewRendererFor: WidgetRegistry['previewRendererFor'],
+  loader: PreviewLoader,
+) {
+  const chosen = chosenUpstreamAsset(def, nodeId, 'background', resolveSchema, previewRendererFor)
+  const source = chosen?.mediaKind === 'image' ? loader.inputAssetSource?.(chosen.digest, chosen.mediaType, 'image') : undefined
+  const decoded = source === undefined ? undefined : loader.resolve(source)
+  const src = decoded?.src
+  if (src === undefined || decoded?.width === undefined || decoded.height === undefined) return undefined
+  return {
+    width: decoded.width, height: decoded.height,
+    picture: async (_index: number, signal: AbortSignal) => URL.createObjectURL(await (await fetch(src, { signal })).blob()),
+  }
 }
 
 const kindNoun = (typeId: string): string => {
@@ -872,8 +974,17 @@ export function deriveSceneOverlays(args: {
   readonly outputPreviewIndex?: (key: string) => number
   /** Native peek client for terminal runs; undefined = no peeking. */
   readonly values: DinksterValuesClient | undefined
+  readonly typeDisplayNames?: TypeDisplayNames | undefined
+  readonly iterationSelections?: Readonly<Record<string, number>>
+  readonly enteredRegionRuntimeId?: string
 }): SceneOverlayModel {
   const { scene, exec, graphId: gid, instancePath } = args
+  const regionExact = (runtimeId: string): boolean => {
+    if (args.frozen) return true
+    const source = runtimeId.replace(/\[\d+\]/g, '').replaceAll('/', '.')
+    return args.exactProducer?.(source) === true && Object.keys(exec?.artifact?.prompt ?? {})
+      .filter((id) => id.startsWith(`${source}.`)).every((id) => args.exactProducer?.(id) === true)
+  }
   const executionToSource = { ...exec?.artifact?.provenance.toSource }
   const executionDisplayIds = [
     ...Object.entries(exec?.nodes ?? {}).map(([runtimeId, progress]) => [runtimeId, progress.displayRuntimeNodeId] as const),
@@ -929,6 +1040,8 @@ export function deriveSceneOverlays(args: {
         scene,
         instancePath,
         toSource: exec.artifact?.provenance.toSource,
+        terminal: exec.status !== 'queued' && exec.status !== 'running',
+        selections: args.iterationSelections ?? {},
       })
     : {}
 
@@ -988,12 +1101,15 @@ export function deriveSceneOverlays(args: {
       const anchor = d.anchor?.occurrence
       if (anchor === undefined) continue
       const path = anchor.instancePath
-      if (path.length < instancePath.length) continue
-      if (!instancePath.every((segment, i) => path[i] === segment)) continue
-      const visible = path.length > instancePath.length ? path[instancePath.length]! : anchor.node
-      const list = runErrorsByNode.get(visible)
-      if (list === undefined) runErrorsByNode.set(visible, [d])
-      else list.push(d)
+      for (const node of scene.nodes) {
+        const viewedPath = node.source?.instancePath ?? instancePath
+        if (path.length < viewedPath.length || !viewedPath.every((segment, i) => path[i] === segment)) continue
+        const visible = path.length > viewedPath.length ? path[viewedPath.length]! : anchor.node
+        if ((node.source?.nodeId ?? node.id) !== visible) continue
+        const list = runErrorsByNode.get(node.id)
+        if (list === undefined) runErrorsByNode.set(node.id, [d])
+        else list.push(d)
+      }
     }
   }
 
@@ -1024,7 +1140,7 @@ export function deriveSceneOverlays(args: {
   const runtimeRows: Record<string, Record<string, ProblemKind>> = {}
   for (const node of scene.nodes) {
     if (lastRunNodes.has(node.id) || args.dismissedErrorNodes?.has(node.id)) continue
-    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === node.id)
+    const errors = (runErrorsByNode.get(node.id) ?? []).filter((diagnostic) => diagnostic.anchor?.occurrence?.node === (node.source?.nodeId ?? node.id))
     if (errors.length === 0) continue
     for (const line of runtimeProblemBoxLines(errors, [], 'error', problemBoxRows(node))) {
       if (line.row !== undefined) (runtimeRows[node.id] ??= {})[line.row] = 'error'
@@ -1247,7 +1363,19 @@ export function deriveSceneOverlays(args: {
     }
     else if (args.reviewReplacements === true && (args.replacementNodes?.has(n.id) || s !== undefined && isDeprecated(s))) list.push(DEPRECATED_BADGE)
     const iterationLabel = regionIterationLabels[n.id]
-    if (iterationLabel !== undefined) list.push(regionIterationBadge(iterationLabel))
+    if (iterationLabel !== undefined && exec !== undefined) {
+      const runtimeId = regionRuntimeIdForNode(n, {
+        regions: exec.regions, instancePath, toSource: exec.artifact?.provenance.toSource,
+      })
+      const region = runtimeId === undefined ? undefined : exec.regions[runtimeId]
+      const index = region === undefined ? undefined : selectedRegionIteration(region, args.iterationSelections?.[runtimeId!])
+      const terminal = exec.status !== 'queued' && exec.status !== 'running'
+      const exact = runtimeId !== undefined && regionExact(runtimeId)
+      const iteration = !terminal || runtimeId === undefined || index === undefined || region === undefined
+        ? undefined : { runtimeId, index, count: region.iterations ?? Math.max(index + 1, region.finishedIterations ?? 0) }
+      list.push(regionIterationBadge(iterationLabel, iteration, region?.iterationStates?.[index!] === 'failed', exact, region?.kind !== 'repeat' || n.frame !== undefined))
+      if (region?.stoppedAtLimit === true && region.finishedIterations !== undefined) list.push(regionLimitBadge(region.finishedIterations))
+    }
     if (list.length > 0) badges[n.id] = list
   }
 
@@ -1271,6 +1399,7 @@ export function deriveSceneOverlays(args: {
       previewOccurrences.set(key, view)
     }
     const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
+    if (args.iterationSelections !== undefined && exec.status !== 'queued' && exec.status !== 'running') return ids
     const rounds = ids.map((runtimeId) => {
       const path = parseDinksterRuntimePath(runtimeId)
       const roundIndex = path?.reduce((last, segment, index) => segment.iteration === undefined ? last : index, -1) ?? -1
@@ -1305,11 +1434,24 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   for (const n of scene.nodes) {
+    const iteration = exec === undefined || args.iterationSelections === undefined || exec.status === 'queued' || exec.status === 'running'
+      ? undefined : iterationForView(exec, n.source?.instancePath ?? instancePath ?? [], args.iterationSelections)
+    const runtimeIds = previewRuntimeIds(n, false)
+    if (iteration !== undefined && n.previewCapable === true &&
+        !runtimeIds.some((id) => exec?.nodes[id]?.state === 'done' || exec?.nodes[id]?.state === 'cached')) {
+      const state = iteration.region.iterationStates?.[iteration.index]
+      if (state === 'cancelled' || runtimeIds.length === 0 && state !== 'completed' && iteration.index >= (iteration.region.finishedIterations ?? 0)) {
+        previews[n.id] = { status: 'unavailable', reservePanel: true,
+          statusCaption: t(state === 'cancelled' ? 'repeatHistory.cancelledCaption' : 'repeatHistory.notRunCaption'),
+          statusMessage: state === 'cancelled'
+          ? cancelledIterationMessage(iteration.region) : t('repeatHistory.notRun') }
+        continue
+      }
+    }
     if (blockedByNode.has(n.id) && n.previewCapable === true) {
       previews[n.id] = { status: 'unavailable', statusMessage: 'blocked' }
       continue
     }
-    const runtimeIds = previewRuntimeIds(n, false)
     const previewRuntimeIdsOf = (nodeId: string): readonly string[] =>
       previewRuntimeIds(n, true, nodeId === n.id ? n.source?.nodeId ?? n.id : nodeId)
     const previewProducerValue = (outputId: string): Json | undefined => {
@@ -1322,8 +1464,11 @@ export function deriveSceneOverlays(args: {
       return display?.stale === true ? undefined : display?.value
     }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
+    const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
-      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor)
+      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
+        ? undefined
+        : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor))
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
@@ -1341,14 +1486,28 @@ export function deriveSceneOverlays(args: {
       values: args.values,
       selectedAsset: representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
       loader: args.loader,
+      ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
+    if (anyKindInput !== undefined && surface.preview === undefined) {
+      // Before a value arrives the node says what is missing, or shows what
+      // is already known from the workflow itself.
+      const regions = args.def === undefined || args.resolveSchema === undefined || !mirrorsOn || args.frozen ? undefined
+        : drawnUpstreamRegions(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor)
+      const known = regions !== undefined
+        ? heldRegionsPreview(regions, regionsBackground(args.def!, n.id, args.resolveSchema!, args.previewRendererFor, args.loader))
+        : estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
+      const wired = scene.links.some((link) => link.to.kind === 'port' && link.to.node === n.id && link.to.port === anyKindInput)
+      previews[n.id] = known ?? waitingValuePreview(wired)
+      continue
+    }
     // A refused output's caption row says why the preview is unavailable.
     if (surface.preview !== undefined) {
       previews[n.id] = surface.refusal === undefined || surface.preview.statusMessage !== undefined
         ? surface.preview
-        : { ...surface.preview, statusMessage: surface.refusal }
+        : { ...surface.preview, statusMessage: surface.refusal,
+          ...(surface.refusal === t('repeatHistory.notKept') ? { reservePanel: true, statusCaption: t('repeatHistory.notKeptCaption') } : {}) }
     }
     if (surface.source !== undefined) previewSources[n.id] = surface.source
     if (surface.executedOutput !== undefined) executedImages[n.id] = surface.executedOutput
@@ -1497,6 +1656,19 @@ export function deriveSceneOverlays(args: {
         }
       }
     }
+  }
+
+  const enteredId = args.enteredRegionRuntimeId
+  const enteredRegion = enteredId === undefined ? undefined : exec?.regions[enteredId]
+  const enteredIndex = enteredRegion === undefined ? undefined : selectedRegionIteration(enteredRegion, args.iterationSelections?.[enteredId!])
+  if (enteredId !== undefined && enteredRegion !== undefined && enteredIndex !== undefined) {
+    const count = enteredRegion.iterations ?? enteredRegion.finishedIterations ?? enteredIndex + 1
+    const exact = regionExact(enteredId)
+    const iteration = exec?.status === 'queued' || exec?.status === 'running' ? undefined
+      : { runtimeId: enteredId, index: enteredIndex, count }
+    badges['@boundary:inputs'] = [regionIterationBadge(`iteration ${enteredIndex + 1} of ${count}`,
+      iteration, enteredRegion.iterationStates?.[enteredIndex] === 'failed', exact),
+      ...(enteredRegion.stoppedAtLimit === true && enteredRegion.finishedIterations !== undefined ? [regionLimitBadge(enteredRegion.finishedIterations)] : [])]
   }
 
   return {

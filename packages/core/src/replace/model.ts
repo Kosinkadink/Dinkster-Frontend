@@ -29,6 +29,8 @@ export type ReplacementPredicate =
   | { readonly kind: 'always' }
   /** A link or net sink targets this source input. */
   | { readonly kind: 'inputConnected'; readonly input: string }
+  /** A link, net sink or exposed graph output consumes this source output. */
+  | { readonly kind: 'outputConnected'; readonly output: string }
   /** A stored value exists for this source input id. */
   | { readonly kind: 'valuePresent'; readonly input: string }
   /** Stored value deep-equals `value` (absent key never matches). */
@@ -131,6 +133,18 @@ export interface ReplacementLink {
 // Rule
 // ---------------------------------------------------------------------------
 
+/** Bounded fold of source prefix_1..prefix_N into a chain of target groups. */
+export interface IndexedInputChain {
+  readonly countInput: string
+  readonly minCount: number
+  readonly maxCount: number
+  readonly sourcePrefix: string
+  readonly targetFamily: string
+  readonly targetMember: string
+  readonly memberPrefix: string
+  readonly capacity: number
+}
+
 export interface ReplacementCase {
   /** Guard; omitted means 'always'. First matching case wins. */
   readonly when?: ReplacementPredicate
@@ -165,6 +179,7 @@ export interface ReplacementCase {
   readonly outputs?: Readonly<Record<string, string>>
   /** Top-level count-bound output families on the primary target node. */
   readonly outputFamilies?: Readonly<Record<string, OutputFamilyMapping>>
+  readonly indexedInputs?: IndexedInputChain
 }
 
 export interface ReplacementRule {
@@ -220,6 +235,8 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
     case 'inputConnected':
     case 'valuePresent':
       return typeof v.input === 'string' && v.input.length > 0
+    case 'outputConnected':
+      return typeof v.output === 'string' && v.output.length > 0
     case 'valueEquals':
       return typeof v.input === 'string' && v.input.length > 0 && 'value' in v
     case 'not':
@@ -405,10 +422,26 @@ const isReplacementNode = (v: unknown): v is ReplacementNode =>
 const isReplacementLink = (v: unknown): v is ReplacementLink =>
   isObj(v) && typeof v.from === 'string' && typeof v.to === 'string'
 
+const isIndexedInputChain = (v: unknown): v is IndexedInputChain =>
+  isObj(v) && hasExactKeys(v, [
+    'countInput', 'minCount', 'maxCount', 'sourcePrefix', 'targetFamily',
+    'targetMember', 'memberPrefix', 'capacity',
+  ]) && ['countInput', 'sourcePrefix', 'targetFamily', 'targetMember', 'memberPrefix'].every(
+    (key) => typeof v[key] === 'string' && STRUCTURAL_ID.test(v[key]),
+  ) && typeof v.minCount === 'number' && Number.isInteger(v.minCount) &&
+  typeof v.maxCount === 'number' && Number.isInteger(v.maxCount) &&
+  v.minCount >= 2 && v.maxCount >= v.minCount && v.maxCount <= 1000 &&
+  typeof v.capacity === 'number' && Number.isInteger(v.capacity) && v.capacity >= 2 && v.capacity <= 512
+
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'warning', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies'])
+  const allowed = new Set(['when', 'warning', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies', 'indexedInputs'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
+  if (v.indexedInputs !== undefined && (
+    !isIndexedInputChain(v.indexedInputs) ||
+    ['nodes', 'links', 'inputFamilies', 'outputFamilies', 'joins'].some((key) => v[key] !== undefined) ||
+    !isObj(v.outputs) || Object.keys(v.outputs).length !== 1 || !STRUCTURAL_ID.test(Object.keys(v.outputs)[0]!)
+  )) return false
   if (typeof v.to !== 'string' || v.to.length === 0) return false
   if (v.when !== undefined && !isPredicate(v.when)) return false
   if (v.warning !== undefined && typeof v.warning !== 'string') return false

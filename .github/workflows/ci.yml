@@ -22,7 +22,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  DINKSTER_REF: 6d87cfab4b0e45a410a2d27619830e151f0ccb09
+  DINKSTER_REF: 662c9ebc4c04bf30ff6ac83f3b9eaa824c74063c
 
 jobs:
   fast:
@@ -180,8 +180,6 @@ jobs:
           DINKSTER_UI_BUILT: "1"
       - name: Validate UI screenshots and interactions
         run: pnpm --filter @dinkster/ui test:browser --reporter=list
-        env:
-          DINKSTER_UI_BUILT: "1"
       - name: Validate production startup over plain HTTP
         run: pnpm --filter @dinkster/e2e exec playwright test --config=playwright.http.config.ts
       - name: Retain browser failure evidence

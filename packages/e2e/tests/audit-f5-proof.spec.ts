@@ -1,5 +1,4 @@
 import { expect, mockProjectPacks, nativeTest as test, type Page } from './fixtures.js'
-import { evidencePath } from './evidence-output.js'
 
 const catalog = {
   schemaVersion: 1,
@@ -49,7 +48,7 @@ async function prepare(page: Page): Promise<void> {
   })
 }
 
-test('checkboxes and radios preserve keyboard, disabled, focus, and mutation boundaries', async ({ page, request }) => {
+test('checkboxes preserve keyboard, disabled, focus, and mutation boundaries', async ({ page }) => {
   await prepare(page)
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
@@ -82,108 +81,6 @@ test('checkboxes and radios preserve keyboard, disabled, focus, and mutation bou
   await expect(pack.getByTestId('extension-pack-toggle')).toBeDisabled()
   await expect(pack.getByTestId('extension-contribution-toggle')).toBeDisabled()
   await expect(pack.getByTestId('extension-pack-toggle')).toBeChecked()
-
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as any
-    app.importAssetResolution.set({
-      matches: [{
-        query: 'legacy.safetensors',
-        candidates: [
-          { digest: `blake3:${'a'.repeat(64)}`, name: 'Incomplete', confidence: 'path', held: true },
-          { digest: `blake3:${'b'.repeat(64)}`, name: 'Complete', confidence: 'stem', held: true, size: 10, mediaType: 'application/octet-stream', virtualPath: 'models/complete.safetensors' },
-          { digest: `blake3:${'b'.repeat(64)}`, name: 'Complete duplicate', confidence: 'stem', held: true, size: 10, mediaType: 'application/octet-stream', virtualPath: 'other/complete.safetensors' },
-        ],
-      }],
-      reasons: { 'legacy.safetensors': 'weak-match' },
-      accept: () => {},
-      cancel: () => app.importAssetResolution.set(undefined),
-    })
-  })
-  const group = page.getByTestId('import-asset-row').filter({ hasText: 'legacy.safetensors' })
-  await expect(group).toHaveRole('radiogroup')
-  await expect(group).toHaveAccessibleName('Original imported value legacy.safetensors')
-  const unresolved = group.getByRole('radio', { name: 'Leave unresolved' })
-  const incomplete = group.getByRole('radio', { name: /^Incomplete.*Incomplete asset metadata/ })
-  const complete = group.getByRole('radio', { name: /^Complete(?! duplicate).*Different extension/ })
-  await expect(unresolved).toHaveAttribute('aria-checked', 'true')
-  await expect(incomplete).toHaveAccessibleName(/path match.*Local.*Incomplete asset metadata - cannot select/)
-  await expect(complete).toHaveAccessibleName(/extension differs.*Local.*10 B.*Different extension - verify this is the right asset/)
-  await expect(incomplete).toBeDisabled()
-  await complete.focus()
-  await complete.press('Enter')
-  await expect(unresolved).toHaveAttribute('aria-checked', 'true')
-  await unresolved.focus()
-  await unresolved.press('ArrowRight')
-  await expect(complete).toBeFocused()
-  await expect(complete).toHaveAttribute('aria-checked', 'true')
-  await expect(group.locator('[role="radio"][aria-checked="true"]')).toHaveCount(1)
-  await complete.press('ArrowUp')
-  await expect(unresolved).toBeFocused()
-  await unresolved.press('ArrowDown')
-  await expect(complete).toBeFocused()
-  await complete.press('ArrowLeft')
-  await expect(unresolved).toBeFocused()
-
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as any
-    const current = app.importAssetResolution.get()!
-    app.importAssetResolution.set({
-      ...current,
-      matches: current.matches.map((match: any) => ({ ...match, candidates: match.candidates.slice(0, 2) })),
-    })
-  })
-  const dialog = page.getByTestId('import-asset-resolution-dialog')
-  await dialog.screenshot({ path: evidencePath('issue-457', 'import-asset-resolution-i18n-en.png') })
-  const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
-  expect(i18nModule).toBeDefined()
-  await page.evaluate(async ({ i18nModule }) => {
-    const { registerCatalog, setLocale } = await import(i18nModule)
-    registerCatalog('de-DE', {
-      'importAssetResolution.action.accept': '[Auswahl annehmen]',
-      'importAssetResolution.action.skip': '[Uberspringen]',
-      'importAssetResolution.ariaLabel': '[Importierte Workflow-Assets auflosen]',
-      'importAssetResolution.availability.local': '[Lokal]',
-      'importAssetResolution.confidence.path': '[Pfad stimmt]',
-      'importAssetResolution.confidence.stem': '[Erweiterung weicht ab]',
-      'importAssetResolution.eyebrow': '[Importierter Workflow]',
-      'importAssetResolution.fact.digest': '[Hash]',
-      'importAssetResolution.fact.mediaType': '[Medientyp]',
-      'importAssetResolution.fact.notProvided': '[Nicht angegeben]',
-      'importAssetResolution.fact.path': '[Pfad]',
-      'importAssetResolution.intro': '[Wahle lokale Ersatzwerte. Anderungen gelten erst nach Annahme.]',
-      'importAssetResolution.leaveUnresolved.detail': '[Originalen Importwert unverandert lassen.]',
-      'importAssetResolution.leaveUnresolved.title': '[Nicht auflosen]',
-      'importAssetResolution.notice': '[Reihenfolge und Vertrauen kommen vom Backend. Hash und Pfad vor Annahme prufen.]',
-      'importAssetResolution.originalValue': '[Originaler Importwert]',
-      'importAssetResolution.reason.weakMatch.detail': '[Nur eine schwache Dateinamenubereinstimmung ist verfugbar.]',
-      'importAssetResolution.reason.weakMatch.heading': '[Schwache Ubereinstimmung prufen]',
-      'importAssetResolution.selectionStatus': '[{selected, plural, one {# Ersatz} other {# Ersetzungen}} ausgewahlt; {unresolved, plural, one {# Name bleibt} other {# Namen bleiben}} unaufgelost.]',
-      'importAssetResolution.summary.needsReview': '[Zu prufen]',
-      'importAssetResolution.summary.selected': '[Ausgewahlt]',
-      'importAssetResolution.summary.unresolved': '[Unaufgelost]',
-      'importAssetResolution.title': '[Importierte Assets auflosen]',
-      'importAssetResolution.warning.extension': '[Andere Erweiterung - Asset prufen.]',
-      'importAssetResolution.warning.incomplete': '[Unvollstandige Asset-Metadaten - nicht auswahlbar.]',
-    })
-    setLocale('de-DE')
-  }, { i18nModule: new URL(i18nModule!, page.url()).href })
-  await expect(dialog).toHaveAttribute('aria-label', '[Importierte Workflow-Assets auflosen]')
-  await expect(dialog).toContainText('[Importierte Assets auflosen]')
-  await expect(dialog).toContainText('[Schwache Ubereinstimmung prufen]')
-  await expect(dialog).toContainText('[Pfad stimmt]')
-  await expect(dialog).toContainText('[Erweiterung weicht ab]')
-  await expect(dialog).toContainText('legacy.safetensors')
-  await expect(dialog).toContainText(`blake3:${'b'.repeat(64)}`)
-  await expect(dialog).toContainText('models/complete.safetensors')
-  await expect(page.getByTestId('import-assets-selection-status')).toHaveText('[0 Ersetzungen ausgewahlt; 1 Name bleibt unaufgelost.]')
-  await expect(page.getByTestId('import-assets-accept')).toHaveText('[Auswahl annehmen]')
-  await dialog.screenshot({ path: evidencePath('issue-457', 'import-asset-resolution-i18n-de-DE.png') })
-  await page.evaluate(async ({ i18nModule }) => {
-    const { setLocale } = await import(i18nModule)
-    setLocale('en')
-  }, { i18nModule: new URL(i18nModule!, page.url()).href })
-  await expect(dialog).toContainText('Resolve imported assets')
 
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
 })

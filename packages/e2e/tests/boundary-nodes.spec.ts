@@ -353,16 +353,16 @@ test('Delete on a selected binding noodle lowers to boundary.unbind; undo restor
 
   // The last binding of an inputs item removes the item itself; the
   // document never saw a link.disconnect (there are no document links).
+  await expect.poll(() => boundaryInputs(page)).toEqual([])
   const after = await activeDoc(page)
   expect(await boundaryInputs(page)).toEqual([])
   expect(Object.keys(after.graphs['sub']!.links)).toHaveLength(0)
-  const sceneLinkIds = await page.evaluate(() =>
+  await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.renderer!.getScene().links.map((l) => l.id),
-  )
-  expect(sceneLinkIds).toEqual(['boundary:outputs:image'])
+  )).toEqual(['boundary:outputs:image'])
 
   await page.keyboard.press('Control+z')
-  expect(await boundaryInputs(page)).toEqual([
+  await expect.poll(() => boundaryInputs(page)).toEqual([
     { kind: 'input', id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
   ])
 })
@@ -388,6 +388,7 @@ test('Shift-drag from an inputs pseudo output re-sources its sinks to a real out
   await drag(page, from, to)
   await page.keyboard.up('Shift')
 
+  await expect.poll(() => boundaryInputs(page)).toEqual([])
   const after = await activeDoc(page)
   expect(await boundaryInputs(page)).toEqual([])
   const links = Object.values(after.graphs['sub']!.links)
@@ -399,10 +400,10 @@ test('Shift-drag from an inputs pseudo output re-sources its sinks to a real out
 
   // ONE undo restores the binding AND removes the link (atomic batch).
   await page.keyboard.press('Control+z')
-  const undone = await activeDoc(page)
-  expect(await boundaryInputs(page)).toEqual([
+  await expect.poll(() => boundaryInputs(page)).toEqual([
     { kind: 'input', id: 'source', binds: { kind: 'port', node: 'n1', port: 'in' } },
   ])
+  const undone = await activeDoc(page)
   expect(Object.keys(undone.graphs['sub']!.links)).toHaveLength(0)
 })
 

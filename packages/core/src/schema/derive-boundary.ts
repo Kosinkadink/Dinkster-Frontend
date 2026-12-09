@@ -243,9 +243,10 @@ function slotTypeOf(choice: TypeChoiceSpec, selected?: string | null): TypeExpr 
 /**
  * Resolve a binding's flattened port id against a schema's body
  * STRUCTURALLY: each segment names a row of the current scope, a group's
- * member key, or a row inside a choice or a type choice. Ids never hold a
- * dot, so a path has exactly one reading; a member key is checked against
- * the group's naming rule. The `kind` fit (port vs family) is checked by the
+ * member key, or a row inside a choice or a type choice. A top-level port's
+ * exact id takes precedence: derived boundary ports can hold dots from their
+ * original inner address. A member key is checked against the group's
+ * naming rule. The `kind` fit (port vs family) is checked by the
  * CALLER so kind mismatches get precise diagnostics. `values` lets a route
  * reach the rows of a described row.
  */
@@ -262,6 +263,12 @@ export function resolveBoundaryRoute(
     return { ok: false, code: 'boundary.tapRoute', message: `widget tap '${binding.tap}' is not a port or family route` }
   }
   const path = binding.port as string
+  const directPorts = scopeRowsOf(schema.body).filter((row): row is InputSpec | OutputSpec =>
+    (row.kind === 'input' || row.kind === 'output') && row.id === path)
+  const direct = expectedSide === undefined ? directPorts[0] : directPorts.find((row) => row.kind === expectedSide)
+  if (binding.kind !== 'construct' && direct !== undefined) {
+    return { ok: true, route: { side: direct.kind, topItem: direct, hops: [], terminal: { kind: 'port', slot: direct } } }
+  }
   const segs = path.split('.')
   let found: BoundaryRoute | undefined
   let problem: { code: string; message: string } | undefined
@@ -292,13 +299,13 @@ export function resolveBoundaryRoute(
         case 'output':
           if (last || row.unavailable?.construct === true) {
             const route: BoundaryRoute = { side: row.kind, topItem: top, hops, terminal: { kind: 'port', slot: { ...row, id: last ? full : path } } }
-            // An input and an output may share an id; keep looking for the expected side.
-            if (expectedSide !== undefined && row.kind !== expectedSide) {
+            // A port and a construct may share an id, as can both port sides.
+            if (binding.kind === 'construct' || expectedSide !== undefined && row.kind !== expectedSide) {
               found ??= route
               continue
             }
             found = route
-          }
+          } else continue
           break
         case 'group':
           if (last) {
@@ -351,6 +358,7 @@ export function resolveBoundaryRoute(
             found = binding.kind !== 'construct'
               ? { side: 'input', topItem: top, hops, terminal: { kind: 'port', slot: { kind: 'input', id: full, type: slotTypeOf(row, choices?.[full] ?? _dynamic?.[full]?.selected), optional: true, ...(typeof row.displayName === 'string' ? { displayName: row.displayName } : {}) } } }
               : { side: 'input', topItem: top, hops, terminal: { kind: 'construct', row, constructPath: full } }
+            if (expectedSide === 'output' && binding.kind === 'port') continue
             break
           }
           walk(row.rows, index + 1, `${full}.`, [...hops, { kind: 'slot', constructPath: full, spec: row }], top)
@@ -387,6 +395,12 @@ export function resolveBoundaryRoute(
     }
   }
   walk(schema.body, 0, '', [], undefined)
+  // A type choice can supply the requested input even when a same-id output exists.
+  // Retain an opposite-side dotted port only after structural lookup, for diagnostics.
+  const opposite = directPorts[0]
+  if (found === undefined && opposite !== undefined) {
+    found = { side: opposite.kind, topItem: opposite, hops: [], terminal: { kind: 'port', slot: opposite } }
+  }
   if (found !== undefined) {
     if (expectedSide !== undefined && found.side !== expectedSide && found.terminal.kind === 'port' && found.terminal.slot.kind === expectedSide) return { ok: true, route: { ...found, side: expectedSide } }
     return { ok: true, route: found }
@@ -759,10 +773,12 @@ export function deriveBoundarySchema(
   const def = { ...graph, boundary: mapBoundaryItems(graph.boundary, (_item, side, index) =>
     (side === 'inputs' ? inputs : outputs)[index]) }
 
-  // A choice forwarded whole is selected by each instance. Its stored
+  // An exposed choice is selected by each instance. Its stored
   // default is not a definition-wide constraint on the matching outputs.
   const forwardedSlots = new Set(inputs.flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])]
-    .flatMap((binding) => binding.kind === 'construct' ? [JSON.stringify([binding.node, binding.port])] : [])))
+    .flatMap((binding) => binding.kind === 'construct' ||
+      (region === undefined && binding.kind === 'port' && !item.alsoBinds?.length)
+      ? [JSON.stringify([binding.node, binding.port])] : [])))
   const forwardedSlot = (node: string, port: string): boolean => forwardedSlots.has(JSON.stringify([node, port]))
   const definitionTypes = () => solved ??= solveGraphTypes(def, resolve, {
     resolveNode, connectivityOf: connectivityOf ??= buildGraphConnectivity(graph), unboundSlot: forwardedSlot,
@@ -1201,6 +1217,23 @@ export function deriveBoundarySchema(
       continue
     }
     if (route.terminal.kind !== 'port') continue
+    const constructRoute = resolveBoundaryRoute(resolveNode(node)!, { kind: 'construct', node: item.binds.node, port: item.binds.port }, 'input', node.values, node.dynamic)
+    const slot = constructRoute.ok ? constructRowOf(constructRoute.route) : undefined
+    if (!item.alsoBinds?.length && slot?.kind === 'typeChoice' && slot.variants !== undefined && slot.variants.length > 1) {
+      const selected = node.dynamic?.[item.binds.port]?.selected ?? slot.default
+      const fresh = freshenRow(slot, item.binds.node, typeBindingsFor(node, route))
+      // A region's outside list can differ from the type its body receives.
+      // Its outputs use the body's selected type, not the lifted input type.
+      const { typeVariable, ...pin } = fresh
+      items.push({
+        ...pin, ...(region === undefined && typeVariable !== undefined ? { typeVariable } : {}), id: item.id, rows: [],
+        variants: fresh.variants!.map((variant) => ({ ...variant, rows: [] })),
+        ...(selected !== undefined ? { default: selected } : {}),
+        ...displayNameOf(item, route.terminal.slot as InputSpec, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
+        ...(item.tooltip !== undefined ? { tooltip: item.tooltip } : {}),
+      })
+      continue
+    }
     const inner = route.terminal.slot as InputSpec
     const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
     const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
@@ -1222,7 +1255,7 @@ export function deriveBoundarySchema(
     let satisfiable = inner.optional || (inner.secret !== true && inner.widget !== undefined)
     // The subgraph input takes a whole list only when every target does;
     // one single-value target would receive the list unmapped.
-    let acceptsList = inner.acceptsList === true
+    let acceptsList = inner.acceptsList
     let fanoutOk = true
     if (item.alsoBinds !== undefined) {
       const seenTargets = new Set<string>([targetKeyOf(item.binds)])
@@ -1260,7 +1293,7 @@ export function deriveBoundarySchema(
           fanoutOk = false
         }
         if (!(targetSlot.optional || (targetSlot.secret !== true && targetSlot.widget !== undefined))) satisfiable = false
-        if (targetSlot.acceptsList !== true) acceptsList = false
+        if (targetSlot.acceptsList !== acceptsList) acceptsList = undefined
       }
     }
     if (!fanoutOk) continue
@@ -1297,7 +1330,7 @@ export function deriveBoundarySchema(
       type: shared !== undefined && (shared.kind !== 'variable' || primaryType.kind === 'variable') ? shared : primaryType,
       // Ordinary widgets provide a fallback; secret names retain requiredness.
       optional: satisfiable,
-      ...(acceptsList ? { acceptsList: true as const } : {}),
+      ...(acceptsList ? { acceptsList } : {}),
       ...(promoted && inner.socketless === true ? { socketless: true as const } : {}),
       ...(inner.secret === true ? { secret: true as const } : {}),
       ...(promotedWidget !== undefined
@@ -1335,7 +1368,13 @@ export function deriveBoundarySchema(
         fail('boundary.missingInput', `boundary output '${item.id}' passes through a missing input '${item.binds.fromInput}'`)
         continue
       }
-      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type })
+      items.push({ kind: 'output', id: item.id, ...(item.displayName !== undefined ? { displayName: item.displayName } : {}), ...tooltipOf(item), type: input?.kind === 'input' ? input.type : item.binds.type,
+        ...(fromInput === undefined && item.binds.viaReroute === undefined &&
+          !(region?.kind === 'repeat' && region.outputRoles?.[item.id]?.kind === 'state') ? { unavailable: {
+          code: 'boundary.outputUnbound', inactive: true as const,
+          message: `[${def.id}] Output '${item.displayName ?? item.id}' has no inside wire supplying a value. Connect an inside wire or remove the output.`,
+        } } : {}),
+      })
       continue
     }
     if (item.alsoBinds !== undefined) {
@@ -1383,15 +1422,21 @@ export function deriveBoundarySchema(
     }
     if (route.terminal.kind !== 'port') continue
     const inner = route.terminal.slot as OutputSpec
-    const { section: _section, labelFormula: _labelFormula, knownValue, represents, ...inherited } = inner
+    const { section: _section, labelFormula: _labelFormula, knownValue, represents, typeFromFirst, ...inherited } = inner
     const knownInput = knownValue === undefined ? undefined : exposedPathOf(node.id, knownValue.input)
+    const firstGroup = typeFromFirst === undefined ? undefined : scopeRowsOf(resolveNode(node)!.body)
+      .find((row) => row.kind === 'group' && row.id === typeFromFirst)
+    const firstGroupPath = firstGroup?.kind !== 'group' ||
+      interiorMembersOf(firstGroup, node, firstGroup.id, graph).members.length > 0
+      ? undefined : exposedPathOf(node.id, firstGroup.id)
     const representedInput = represents === undefined ? undefined : exposedPathOf(node.id, represents.input)
     const applies = Object.entries(represents?.applies ?? {}).flatMap(([path, values]) => {
       const shown = exposedPathOf(node.id, path)
       return shown === undefined ? [] : [[shown, values] as const]
     })
     // Solve the definition before projecting into its parent, never its own elaboration.
-    const type = inner.type.kind === 'concrete' ? inner.type : definitionTypes().portTypeOf(node.id, 'output', item.binds.port, true) ??
+    const type = firstGroupPath !== undefined ? freshenType(inner.type, node.id, typeBindingsFor(node, route)) :
+      inner.type.kind === 'concrete' ? inner.type : definitionTypes().portTypeOf(node.id, 'output', item.binds.port, true) ??
       freshenType(inner.type, item.binds.node, typeBindingsFor(node, route))
     items.push({
       ...inherited,
@@ -1401,6 +1446,7 @@ export function deriveBoundarySchema(
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),
       type,
+      ...(firstGroupPath !== undefined ? { typeFromFirst: firstGroupPath } : {}),
       ...(knownValue !== undefined && knownInput !== undefined ? { knownValue: {
         ...knownValue, input: knownInput,
         ...(knownValue.limits !== undefined ? { limits: Object.fromEntries(Object.entries(knownValue.limits).flatMap(([limit, path]) => {
@@ -1472,6 +1518,12 @@ export function deriveBoundarySchema(
     )
     const projected: BodyRow[] = []
     for (const item of items) {
+      if (item.kind === 'typeChoice' && item.variants !== undefined && elements.has(item.id)) {
+        projected.push({ ...item, variants: item.variants.map((variant) => ({ ...variant,
+          type: { kind: 'list' as const, element: variant.type },
+        })) })
+        continue
+      }
       if (item.kind !== 'input' && item.kind !== 'output') {
         projected.push(item)
         continue

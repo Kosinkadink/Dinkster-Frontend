@@ -49,8 +49,11 @@ async function seedRun(page: Page, workflowName = 'Execution log proof'): Promis
         ],
       },
       {
-        type: 'dinkster.image.preview_image', displayName: 'Preview Image', category: 'e2e', source: 'e2e', isOutputNode: true,
-        body: [{ kind: 'input', id: 'images', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }],
+        type: 'dinkster.utilities.preview', displayName: 'Preview', category: 'e2e', source: 'e2e', isOutputNode: true,
+        body: [
+          { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'shown' }, optional: false },
+          { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'shown' } },
+        ],
       },
     ])
     const diagnostics = (await bridge.app.openDocument(
@@ -243,7 +246,7 @@ test('execution log panel shows live records and changes mounted chrome locale',
   await expect(rows.nth(1)).toHaveAttribute('data-source', 'diagnostic')
   const objectInfoRequestsBeforeLocaleChange = objectInfoRequests
   const localeModule = await (await request.get('/src/locale.ts')).text()
-  const i18nModule = localeModule.match(/from "([^"]*packages\/core\/src\/index\.ts)"/)?.[1]
+  const i18nModule = localeModule.match(/import \{[^}]*\bregisterCatalog\b[^}]*\} from "([^"]+)"/)?.[1]
   expect(i18nModule).toBeDefined()
   await page.evaluate(async ({ i18nModule }) => {
     const { registerCatalog, setLocale } = await import(i18nModule)

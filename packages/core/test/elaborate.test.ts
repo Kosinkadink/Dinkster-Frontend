@@ -2080,3 +2080,20 @@ describe('rows kept for a wire on their output', () => {
     expect(inGoneMember(spare, 'weights.weight0')).toBe(false)
   })
 })
+
+describe('a conditional output estimate', () => {
+  it('keeps what the output represents only while its condition is known true', () => {
+    const boxes = schemaOf([
+      socketInput('incoming', 'REGION', { optional: true }),
+      { kind: 'input', id: 'keep', type: { kind: 'concrete', name: 'BOOLEAN' }, optional: false,
+        widget: { widgetType: 'BOOLEAN', options: {}, default: false } },
+      output('regions', 'REGION', { represents: { input: 'drawn', rendition: 'regions',
+        when: { formula: 'not linked(incoming) or keep' } } }),
+    ])
+    const held = (values: Record<string, boolean>, ...wired: string[]) =>
+      elabOutputsOf(elaborateInterface(boxes, { values }, connectedInputs(...wired)))[0]!.spec.represents
+    expect(held({})).toEqual({ input: 'drawn', rendition: 'regions' })
+    expect(held({ keep: false }, 'incoming')).toBeUndefined()
+    expect(held({ keep: true }, 'incoming')).toEqual({ input: 'drawn', rendition: 'regions' })
+  })
+})

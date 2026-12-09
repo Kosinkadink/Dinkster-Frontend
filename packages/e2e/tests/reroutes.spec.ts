@@ -22,6 +22,12 @@ async function pinPoint(
   portId: string,
   direction: 'in' | 'out',
 ): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(
+    ({ nodeId, portId, direction }) => window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => node.id === nodeId)?.layout.pins
+      .some((pin) => pin.portId === portId && pin.direction === direction),
+    { nodeId, portId, direction },
+  )
   return page.evaluate(
     ({ nodeId, portId, direction }) => {
       const r = window.__dinksterTest!.renderer!
@@ -80,7 +86,7 @@ const rootGraph = async (page: Page) => (await activeDoc(page)).graphs['g0']!
 const menuItem = (page: Page, id: string) => page.locator(`[data-item-id="${id}"]`)
 
 /**
- * EmptyImage -> r0 -> PreviewImage, plus a second free PreviewImage. Types
+ * Empty Image -> r0 -> Preview, plus a second free Preview. Types
  * resolve against the real backend's native catalog, so the traced reroute type
  * is a concrete IMAGE.
  */
@@ -100,22 +106,22 @@ async function openRerouteWorkflow(page: Page): Promise<void> {
             nodes: {
               n0: {
                 id: 'n0',
-                type: 'EmptyImage',
+                type: 'dinkster.image.empty_image',
                 values: { width: 64, height: 64, batch_size: 1, color: 0 },
               },
-              n1: { id: 'n1', type: 'PreviewImage', values: {} },
-              n2: { id: 'n2', type: 'PreviewImage', values: {} },
+              n1: { id: 'n1', type: 'dinkster.utilities.preview', values: {} },
+              n2: { id: 'n2', type: 'dinkster.utilities.preview', values: {} },
               // Free second producer: the ghost input-socket tests connect
               // it into r0 (replacing the n0 driver).
               n3: {
                 id: 'n3',
-                type: 'EmptyImage',
+                type: 'dinkster.image.empty_image',
                 values: { width: 64, height: 64, batch_size: 1, color: 0 },
               },
             },
             links: {
               l1: { id: 'l1', from: { node: 'n0', port: 'IMAGE' }, to: { reroute: 'r0' } },
-              l2: { id: 'l2', from: { reroute: 'r0' }, to: { node: 'n1', port: 'images' } },
+              l2: { id: 'l2', from: { reroute: 'r0' }, to: { node: 'n1', port: 'input' } },
             },
             nets: {},
             reroutes: { r0: { id: 'r0' } },
@@ -164,6 +170,7 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
   await menu.getByRole('button', { name: 'Add reroute' }).click()
   await expect(menu).not.toBeVisible()
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).reroutes).length).toBe(1)
   const g = await rootGraph(page)
   const rerouteIds = Object.keys(g.reroutes)
   expect(rerouteIds).toHaveLength(1)
@@ -174,7 +181,7 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
     expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { reroute: rid } }),
   )
   expect(links).toContainEqual(
-    expect.objectContaining({ from: { reroute: rid }, to: { node: 'n1', port: 'images' } }),
+    expect.objectContaining({ from: { reroute: rid }, to: { node: 'n1', port: 'input' } }),
   )
   // Geometry landed where the user pointed, in the view (not the topology).
   const doc = await activeDoc(page)
@@ -188,7 +195,7 @@ test('clicking a link midpoint inserts ONE reroute there; undo restores the dire
   const undone = await rootGraph(page)
   expect(Object.keys(undone.reroutes)).toHaveLength(0)
   expect(Object.values(undone.links)).toEqual([
-    expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'images' } }),
+    expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'input' } }),
   ])
 })
 
@@ -221,6 +228,9 @@ test('dragging a reroute dot commits ONE reroute.move; undo/redo round-trips', a
   const dot = await reroutePoint(page, 'r0')
   await drag(page, dot, { x: dot.x + 80, y: dot.y - 40 })
 
+  await expect
+    .poll(async () => (await activeDoc(page)).view.graphs['g0']!.reroutes!['r0']!.position)
+    .toEqual({ x: 480, y: 120 })
   const moved = await activeDoc(page)
   expect(moved.view.graphs['g0']!.reroutes!['r0']!.position).toEqual({ x: 480, y: 120 })
 
@@ -237,18 +247,19 @@ test('Alt+drag from a reroute fans out a second consumer from the junction', asy
   await openRerouteWorkflow(page)
 
   const dot = await reroutePoint(page, 'r0')
-  const target = await pinPoint(page, 'n2', 'images', 'in')
+  const target = await pinPoint(page, 'n2', 'input', 'in')
   await page.keyboard.down('Alt')
   await drag(page, dot, target)
   await page.keyboard.up('Alt')
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).links).length).toBe(3)
   const g = await rootGraph(page)
   // Existing segments intact + one new fan-out from the SAME junction.
   expect(Object.keys(g.reroutes)).toEqual(['r0'])
   const links = Object.values(g.links)
   expect(links).toHaveLength(3)
   expect(links).toContainEqual(
-    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n2', port: 'images' } }),
+    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n2', port: 'input' } }),
   )
 
   await page.keyboard.press('Control+z')
@@ -258,14 +269,15 @@ test('Alt+drag from a reroute fans out a second consumer from the junction', asy
 test('dragging a free input pin onto a reroute dot uses the junction as source', async ({ page }) => {
   await openRerouteWorkflow(page)
 
-  const from = await pinPoint(page, 'n2', 'images', 'in')
+  const from = await pinPoint(page, 'n2', 'input', 'in')
   const dot = await reroutePoint(page, 'r0')
   await drag(page, from, dot)
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).links).length).toBe(3)
   const links = Object.values((await rootGraph(page)).links)
   expect(links).toHaveLength(3)
   expect(links).toContainEqual(
-    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n2', port: 'images' } }),
+    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n2', port: 'input' } }),
   )
 })
 
@@ -295,18 +307,19 @@ test('hovering a reroute reveals ghost sockets; moving away hides them', async (
 test('dragging the ghost output socket fans out a new consumer - no Alt needed', async ({ page }) => {
   await openRerouteWorkflow(page)
   const dot = await reroutePoint(page, 'r0')
-  const target = await pinPoint(page, 'n2', 'images', 'in')
+  const target = await pinPoint(page, 'n2', 'input', 'in')
 
   // Hover first (the socket only exists while revealed), then grab it.
   await page.mouse.move(dot.x, dot.y)
   await drag(page, { x: dot.x + SOCKET_OFFSET, y: dot.y }, target)
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).links).length).toBe(3)
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toEqual(['r0'])
   const links = Object.values(g.links)
   expect(links).toHaveLength(3)
   expect(links).toContainEqual(
-    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n2', port: 'images' } }),
+    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n2', port: 'input' } }),
   )
 
   await page.keyboard.press('Control+z')
@@ -321,6 +334,9 @@ test('dragging the ghost input socket to a producer replaces the junction driver
   await page.mouse.move(dot.x, dot.y)
   await drag(page, { x: dot.x - SOCKET_OFFSET, y: dot.y }, producer)
 
+  await expect.poll(async () => Object.values((await rootGraph(page)).links)).toContainEqual(
+    expect.objectContaining({ from: { node: 'n3', port: 'IMAGE' }, to: { reroute: 'r0' } }),
+  )
   // link.connect INTO the junction replaced the old driver (core removeDriver
   // semantics): n3 now feeds r0, the n0 link is gone, the consumer is intact.
   const g = await rootGraph(page)
@@ -330,7 +346,7 @@ test('dragging the ghost input socket to a producer replaces the junction driver
     expect.objectContaining({ from: { node: 'n3', port: 'IMAGE' }, to: { reroute: 'r0' } }),
   )
   expect(links).toContainEqual(
-    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n1', port: 'images' } }),
+    expect.objectContaining({ from: { reroute: 'r0' }, to: { node: 'n1', port: 'input' } }),
   )
 
   // ONE undo restores the original driver atomically.
@@ -376,6 +392,7 @@ test('Delete removes a selected reroute and cascades its links; undo restores bo
   await page.mouse.click(...xy(await reroutePoint(page, 'r0')))
   await page.keyboard.press('Delete')
 
+  await expect.poll(async () => Object.keys((await rootGraph(page)).reroutes).length).toBe(0)
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toHaveLength(0)
   expect(Object.keys(g.links)).toHaveLength(0)
@@ -396,7 +413,7 @@ test('context-menu Dissolve reconnects the path as a direct link', async ({ page
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toHaveLength(0)
   expect(Object.values(g.links)).toEqual([
-    expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'images' } }),
+    expect.objectContaining({ from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'input' } }),
   ])
   // The junction's view geometry went with it.
   const doc = await activeDoc(page)

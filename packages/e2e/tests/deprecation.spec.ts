@@ -60,7 +60,7 @@ test('review-mode native deprecation badges show guidance without an executable 
 })
 
 // Only the successor is served: historical nodes must migrate from stored data.
-async function migrationCatalog(page: Page): Promise<void> {
+async function migrationCatalog(page: Page, warning?: string): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'migration-fixture', schemaWire: 2 },
     nodes: { Current: {
@@ -69,7 +69,7 @@ async function migrationCatalog(page: Page): Promise<void> {
         { kind: 'input', id: 'format', type: { kind: 'concrete', types: ['COMBO'] },
           widget: { type: 'COMBO', options: ['mp4_h264', 'webm_av1'] }, default: 'mp4_h264' },
       ],
-      replacements: [{ from: 'Previous', cases: [{ to: 'Current', inputs: {
+      replacements: [{ from: 'Previous', cases: [{ to: 'Current', warning, inputs: {
         amount: { kind: 'copy', input: 'oldAmount' }, format: { kind: 'copy', input: 'format' },
       } }] }],
     } },
@@ -103,9 +103,11 @@ async function openMigration(page: Page, lineage: string): Promise<void> {
 const noticeTitle = (page: Page) => page.getByTestId('fixes-notice').locator('.dinkster-fixes-title')
 
 test('open-time lossy upgrades show one notice on the canvas that navigates and undoes together', async ({ page }, testInfo) => {
-  await migrationCatalog(page)
+  await page.setViewportSize({ width: 2100, height: 1200 })
+  const warning = 'Mask copies are not kept. Shifted edges no longer wrap around. Movement no longer increases for each frame. Rotation no longer crops to the original canvas. Offsets are no longer limited by the mask size. Shifted mask values may be rounded.'
+  await migrationCatalog(page, warning)
   await openMigration(page, 'automatic-migration')
-  expect(await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
     return { nodes: graph.nodes, links: graph.links }
   })).toEqual({ nodes: {
@@ -132,6 +134,12 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
   await expect(notice).toContainText('Replaced an older node.')
   await expect(rows.first()).toContainText('Its wire from discarded was removed.')
   await expect(rows.last()).toContainText('Its wire into unmapped was removed.')
+  await expect(rows.first()).toContainText(warning)
+  await expect.poll(() => notice.locator('.dinkster-fixes-review').evaluate((element) => {
+    const changes = element.querySelector('.dinkster-fixes-review-changes')!
+    return element.getBoundingClientRect().width <= 360 &&
+      changes.getBoundingClientRect().height > 32 && changes.scrollWidth <= changes.clientWidth
+  })).toBe(true)
   await expect(notice).not.toContainText('replace:')
   await expect(notice).not.toContainText('mapping')
   await expect(notice.getByRole('button', { name: 'Open Automatic fixes settings', exact: true })).toBeVisible()
@@ -154,7 +162,7 @@ test('open-time lossy upgrades show one notice on the canvas that navigates and 
     const line = document.querySelector('[data-testid=fixes-notice] .dinkster-fixes-line')!.getBoundingClientRect()
     const review = document.querySelector('.dinkster-fixes-review')!.getBoundingClientRect()
     return Math.abs(line.left - content.left - 12) < 1 && Math.abs(content.bottom - line.bottom - 12) < 1 &&
-      review.left >= content.left && review.right <= content.right
+      review.left >= content.left && review.right <= content.right && review.width <= 360
   })).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('fixes-notice-narrow.png') })
   await page.setViewportSize({ width: 900, height: 900 })

@@ -195,7 +195,7 @@ describe('Assets dock body', () => {
       expect(row('song.wav').getAttribute('draggable')).toBe('true')
       const transfer = new Map<string, string>()
       const event = new Event('dragstart', { bubbles: true, cancelable: true })
-      Object.defineProperty(event, 'dataTransfer', { value: { setData: (type: string, value: string) => transfer.set(type, value) } })
+      Object.defineProperty(event, 'dataTransfer', { value: { clearData: () => transfer.clear(), setData: (type: string, value: string) => transfer.set(type, value) } })
       row('song.wav').dispatchEvent(event)
       expect(readAssetDrag(transfer.get(ASSET_DRAG_TYPE)!)).toEqual({ project: 'default', baseUrl: 'http://engine.test', asset: assets[0] })
     } finally { dispose() }
@@ -445,10 +445,8 @@ describe('Assets dock body', () => {
     try {
       await vi.waitFor(() => expect(folderRow(root, 'nested')).toBeDefined())
       expect(place(root)).toBe('Inputs')
-      // Five folders are more than four: four rows, then one that opens the fifth.
-      expect(folderRows(root).map((row) => row.textContent)).toEqual(['nested1', 'b1', 'c1', 'd1'])
-      root.querySelector<HTMLButtonElement>('[data-testid="asset-folders-more"]')!.click()
-      await vi.waitFor(() => expect(folderRows(root)).toHaveLength(5))
+      expect(folderRows(root).map((row) => row.textContent)).toEqual(['nested1', 'b1', 'c1', 'd1', 'e1'])
+      expect(root.querySelector('.dinkster-resize-handle')).toBeNull()
       expect(requests.at(-1)).toMatchObject({ mount: 'input', path: '', recursive: true, folders: true })
       folderRow(root, 'nested')!.click()
       await vi.waitFor(() => expect(requests.at(-1)).toMatchObject({ mount: 'input', path: 'nested', recursive: true }))
@@ -593,10 +591,15 @@ describe('Models in the Assets panel', () => {
     const names = () => [...root.querySelectorAll('.asset-models .dinkster-model-name')].map((node) => node.textContent)
     try {
       await vi.waitFor(() => expect(root.querySelector('[data-kind="models"]')).not.toBeNull())
+      const strip = root.querySelector('.asset-kinds')!
+      expect(strip.compareDocumentPosition(root.querySelector('.asset-control-row')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(root.querySelector('[data-kind="all"]')?.textContent).toBe('')
       root.querySelector<HTMLButtonElement>('[data-kind="models"]')!.click()
       await vi.waitFor(() => expect(names()).toEqual(['base.safetensors', 'detail.safetensors', 'grain.safetensors']))
       expect(root.querySelector<HTMLInputElement>('[data-testid="asset-models-search"]')?.placeholder).toBe('Search models')
       expect(place(root)).toBe('All models')
+      expect(root.querySelector('.asset-kinds')!.compareDocumentPosition(root.querySelector('.asset-control-row')!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      expect(root.querySelector('[data-kind="models"]')?.textContent).toBe('')
       expect(root.querySelector('.asset-view-switch')).toBeNull()
       expect(folderRows(root).map((row) => row.textContent)).toEqual(['Checkpoints1', 'LoRAs2'])
       expect([...root.querySelectorAll('.asset-models .dinkster-row-copy .dinkster-metadata')].map((node) => node.textContent))
@@ -696,6 +699,31 @@ describe('Shared asset selection', () => {
 describe('Options of the shared card, row and control bar', () => {
   const picture = (name: string, kind: string, size: number) => assetEntryOf({ id: name, name, kind, size, digest: `blake3:${'b'.repeat(64)}`,
     virtualPath: `mounts/output/${name}`, rawRef: { digest: `blake3:${'b'.repeat(64)}`, virtualPath: `mounts/output/${name}` }, source: { id: 'mount:output', label: 'output' } })
+
+  it('waits before showing a thumbnail placeholder and shows a seen picture immediately on return', async () => {
+    vi.useFakeTimers()
+    let finish!: (response: Response) => void
+    vi.stubGlobal('fetch', () => new Promise<Response>((resolve) => { finish = resolve }))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:thumbnail-return')
+    const entry = picture('return.png', 'media/image', 10)
+    const root = document.createElement('div'); document.body.append(root)
+    const mount = () => render(() => <AssetCard entry={entry} assetUrl={() => '/thumbnail-return'} />, root)
+    let dispose = mount()
+    try {
+      expect(root.querySelector('.asset-picture svg')).toBeNull()
+      await vi.advanceTimersByTimeAsync(199)
+      expect(root.querySelector('.asset-picture svg')).toBeNull()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(root.querySelector('.asset-picture svg')).not.toBeNull()
+      finish(new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/png' } }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.querySelector<HTMLImageElement>('.asset-picture img')?.getAttribute('src')).toBe('blob:thumbnail-return')
+      dispose()
+      dispose = mount()
+      expect(root.querySelector<HTMLImageElement>('.asset-picture img')?.getAttribute('src')).toBe('blob:thumbnail-return')
+      expect(root.querySelector('.asset-picture svg')).toBeNull()
+    } finally { dispose() }
+  })
 
   it('draws a caller-given picture and facts on a row, and the file\'s own without them', () => {
     const root = document.createElement('div'); document.body.append(root)

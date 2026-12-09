@@ -174,6 +174,8 @@ export interface ImportLitegraphResult {
   /** Present only when there are no error-level diagnostics. */
   readonly document?: WorkflowDocument
   readonly diagnostics: readonly Diagnostic[]
+  /** Created replacements, for the host to place using rendered bodies and wires. */
+  readonly helperGroups?: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[]
 }
 
 /** Import-only interfaces never join the installed schema registry. */
@@ -181,6 +183,8 @@ export interface ComfyTranslation {
   readonly source?: string
   readonly pack?: string
   readonly version?: string
+  /** The host records native upgrades after opening the decoded source document. */
+  readonly deferReplacement?: boolean
   readonly rule: ReplacementRule | ImportRule
   readonly schema: NodeSchema
   readonly interfaces?: readonly NodeSchema[]
@@ -830,6 +834,7 @@ function* importLitegraphSteps(
   yield
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
+  const helperGroups: { graphId: string; nodeId: string; nodes: string[] }[] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
@@ -913,19 +918,20 @@ function* importLitegraphSteps(
         }))
         continue
       }
-      // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
-      if (sources.includes(node.type)) {
-        diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`, {
-          refs: [{ graphId, nodeId }], data: { nodeName: node.title ?? record.schema.displayName },
-        }))
-        continue
-      }
       const sourceSchema = record.rule.sourceBody === undefined ? undefined : resolveForImport(node.type)
       if (sourceSchema !== undefined) {
         // Missing historical widgets use their source defaults, not the replacement's defaults.
         const tx = createTransactionBuilder(document)
         tx.set(['graphs', graphId, 'nodes', nodeId, 'values'], { ...defaultValuesOf(sourceSchema), ...node.values } as JsonObject)
         document = tx.result().doc
+      }
+      if (record.deferReplacement === true) continue
+      // Helpers inherit ancestry too: fresh helper IDs must not evade cycle detection.
+      if (sources.includes(node.type)) {
+        diagnostics.push(imp('warning', 'import.translation.cycle', `translation cycle at '${node.type}' in ${graphId}/${nodeId}; node kept for review`, {
+          refs: [{ graphId, nodeId }], data: { nodeName: node.title ?? record.schema.displayName },
+        }))
+        continue
       }
       const rule = freshImportHelpers({ ...record.rule, from: node.type }, document.graphs[graphId]!, node.id)
       const planned = planReplacement(document, graphId, node.id, rule, resolveForImport, available)
@@ -960,6 +966,7 @@ function* importLitegraphSteps(
       document = tx.result().doc
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
+      if (planned.plan.createdNodes?.length) helperGroups.push({ graphId, nodeId, nodes: planned.plan.createdNodes.map((helper) => helper.nodeId) })
       for (const helper of planned.plan.createdNodes ?? []) {
         pending.push({ nodeId: helper.nodeId, sources: ancestry, sourceClass: helper.type })
       }
@@ -994,7 +1001,7 @@ function* importLitegraphSteps(
   const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
   diagnostics.push(...invariants)
   if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
-  return { diagnostics, document: retained.value as unknown as WorkflowDocument }
+  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups }
 }
 
 /**
@@ -1072,8 +1079,11 @@ function historicalSourcesOf(
           value: { ...group.value, id: name }, keys: { ...group.keys, prefix: name } })
       }
     }
-    if (rule.migration === undefined && groups.size === 0 &&
-      !rule.cases.some((branch) => Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members'))) continue
+    if (rule.migration === undefined && groups.size === 0 && !rule.cases.some((branch) =>
+      Object.values(branch.inputFamilies ?? {}).some((mapping) => mapping.kind === 'members') ||
+      Object.entries(branch.inputs ?? {}).some(([id, mapping]) =>
+        (mapping.kind === 'copy' || mapping.kind === 'value') && mapping.input !== id) ||
+      Object.entries(branch.outputs ?? {}).some(([id, source]) => source !== id))) continue
     rules.set(source, rule)
     copiedInputs.set(source, fields)
     copiedGroups.set(source, [...groups.values()])
@@ -1103,9 +1113,11 @@ function historicalSourcesOf(
       const stored = node['widgets_values_named'] ?? node['widgets_values']
       const holdsValues = Array.isArray(stored) ? stored.length > 0 : object(stored) && Object.keys(stored).length > 0
       // An unknown historical input may be a widget, shifting every later
-      // position. Named values do not have that ambiguity.
-      const unknownPositions = Array.isArray(stored) && rule.migration?.historicalInputs.some((id) =>
-        !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)) === true
+      // position. Mapping order does not declare historical widget order.
+      // Named values do not have either ambiguity.
+      const unknownPositions = Array.isArray(stored) && (rule.migration === undefined
+        ? [...(copiedInputs.get(rule.from)?.values() ?? [])].filter((input) => input.widget !== undefined).length > 1
+        : rule.migration.historicalInputs.some((id) => !copiedInputs.get(rule.from)?.has(id) && !marked.has(id)))
       if (holdsValues && (unknownPositions ||
         marks === 0 && ![...(copiedInputs.get(rule.from)?.values() ?? [])].some((input) => input.widget !== undefined)))
         unmarked.set(`${graphId}:n${String(node['id'])}`, stored!)
@@ -2097,7 +2109,6 @@ function importLitegraphGraph(
       if (saveVideo !== undefined) decodeSaveVideoWidgets(saveVideo, raw, state, nodeLabel, diags)
       else decodePositionalWidgets(positionalRowsOf(schema), raw, state, '', nodeLabel, diags)
       if (state.index < raw.length) {
-        diags.push(imp('warning', 'import.widgets.excess', `node ${n.id} ('${n.type}'): ${raw.length - state.index} positional widget value(s) beyond the current schema; kept raw for review`))
         ext['importer.excessWidgetValues'] = raw.slice(state.index) as Json
       }
     } else if (widgetValues !== undefined) {
@@ -2117,7 +2128,6 @@ function importLitegraphGraph(
         if (!known.has(k)) unknown[k] = v as Json
       }
       if (Object.keys(unknown).length > 0) {
-        diags.push(imp('warning', 'import.widgets.unknownKeys', `node ${n.id} ('${n.type}'): widget values for unknown inputs ${Object.keys(unknown).join(', ')}; kept raw for review`))
         ext['importer.unknownWidgetValues'] = unknown
       }
     }

@@ -22,6 +22,7 @@
 import { diag, type Diagnostic } from '../diagnostics.js'
 import { canonicalJson, fnv1a64 } from '../compile/hash.js'
 import { isComboValue } from '../schema/combo-options.js'
+import type { NodeSchema } from '../schema/model.js'
 import { isNodeBoundaryBinding, type ControllerMode, type GraphDef, type Json, type JsonObject, type WorkflowDocument } from '../format/document.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, isWidgetTapRef, samePortRef, type PortRef } from '../ids.js'
 import { graphAllocator } from './alloc.js'
@@ -306,9 +307,17 @@ const nodeReplace: CommandDefinition = {
         if (context.schemaResolverFor === undefined)
           return [err('replace.schemaAuthorityUnavailable', 'node.replace: trusted schema authority is unavailable for a dynamic replacement target')]
         const resolve = context.schemaResolverFor(doc)
+        const schemaHashes = new Map<NodeSchema, string>()
         for (const guard of targetSchemaGuards) {
           const schema = resolve(guard.type)
-          if (schema === undefined || fnv1a64(canonicalJson(schema)) !== guard.schemaHash)
+          if (schema === undefined)
+            return [err('replace.stale', `node.replace: target schema for '${guard.nodeId}' changed since planning`)]
+          let hash = schemaHashes.get(schema)
+          if (hash === undefined) {
+            hash = fnv1a64(canonicalJson(schema))
+            schemaHashes.set(schema, hash)
+          }
+          if (hash !== guard.schemaHash)
             return [err('replace.stale', `node.replace: target schema for '${guard.nodeId}' changed since planning`)]
         }
       }

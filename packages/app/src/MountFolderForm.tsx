@@ -128,7 +128,7 @@ export function MountFolderForm(props: {
       }>
       <Show when={folderChooser.available()} fallback={
         <form class="desktop-mount-form desktop-mount-form-typed" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
-          <label for="desktop-mount-path">{message('importAssetResolution.fact.path')}</label>
+          <label for="desktop-mount-path">{message('desktopManagement.folders.path')}</label>
           <ProductTextInput id="desktop-mount-path" value={mountPath()} onInput={(event) => enterPath(event.currentTarget.value)} required />
           <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
           <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />

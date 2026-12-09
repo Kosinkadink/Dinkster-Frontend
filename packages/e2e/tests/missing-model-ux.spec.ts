@@ -71,9 +71,7 @@ test('unresolved imported model is actionable, cancel-safe, mappable, undoable, 
   }, REQUESTED)
 
   const importDialog = page.getByTestId('import-asset-resolution-dialog')
-  await expect(importDialog).toBeVisible()
-  await page.getByTestId('import-assets-cancel').click()
-  await expect(importDialog).not.toBeVisible()
+  await expect(importDialog).toHaveCount(0)
 
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app

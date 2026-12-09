@@ -215,11 +215,11 @@ test('marquee-selected node and reroute move together and undo atomically', asyn
     await window.__dinksterTest!.app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'heterogeneous-move', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'root', nodes: {
-        n0: { id: 'n0', type: 'EmptyImage', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
-        n1: { id: 'n1', type: 'PreviewImage', values: {} },
+        n0: { id: 'n0', type: 'dinkster.image.empty_image', values: { width: 64, height: 64, batch_size: 1, color: 0 } },
+        n1: { id: 'n1', type: 'dinkster.utilities.preview', values: {} },
       }, links: {
         l0: { id: 'l0', from: { node: 'n0', port: 'IMAGE' }, to: { reroute: 'r0' } },
-        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'images' } },
+        l1: { id: 'l1', from: { reroute: 'r0' }, to: { node: 'n1', port: 'input' } },
       }, nets: {}, reroutes: { r0: { id: 'r0' } }, nextOrdinal: 5 } },
       view: { graphs: { g0: {
         nodes: { n0: { position: { x: 200, y: 200 } }, n1: { position: { x: 800, y: 200 } } },
@@ -271,7 +271,7 @@ test('dragging a node commits ONE node.move; undo/redo round-trips', async ({ pa
 })
 
 test('dragging a connected input pin into space disconnects; undo restores', async ({ page }) => {
-  const pin = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'images' })
+  const pin = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'input' })
   await drag(page, pin, { x: pin.x + 150, y: pin.y + 150 })
 
   const after = await activeDoc(page)
@@ -284,7 +284,7 @@ test('dragging a connected input pin into space disconnects; undo restores', asy
 
 test('dragging output pin -> compatible input creates a link (replacing the old driver)', async ({ page }) => {
   const from = await pointOn(page, 'n0', { kind: 'pin', direction: 'out', portId: 'IMAGE' })
-  const to = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'images' })
+  const to = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'input' })
   await drag(page, from, to)
 
   const doc = await activeDoc(page)
@@ -292,7 +292,7 @@ test('dragging output pin -> compatible input creates a link (replacing the old 
   // Old driver (l2) displaced by the new link in the same gesture; still one driver.
   expect(links).toHaveLength(1)
   expect(links[0]!.from).toEqual({ node: 'n0', port: 'IMAGE' })
-  expect(links[0]!.to).toEqual({ node: 'n1', port: 'images' })
+  expect(links[0]!.to).toEqual({ node: 'n1', port: 'input' })
 })
 
 test('delete removes the selection and cascades its links; undo restores both', async ({ page }) => {

@@ -347,12 +347,12 @@ test('exact ids and custom names round-trip through document persistence', async
   const itemName = (id: string) => item(id).locator('.boundary-tree-label')
   const firstMask = 'workflow.input.masks_m4'
 
-  await expect(itemName(firstMask)).toHaveText('masks_m4')
-  await expect(itemName('workflow.input.masks_m7')).toHaveText('masks_m7')
-  await expect(itemName('image_3')).toHaveText('image_3')
-  await expect(itemName('MASK')).toHaveText('MASK')
+  await expect(itemName(firstMask)).toHaveText('masks m4')
+  await expect(itemName('workflow.input.masks_m7')).toHaveText('masks m7')
+  await expect(itemName('image_3')).toHaveText('image 3')
+  await expect(itemName('MASK')).toHaveText('mask')
   await item(firstMask).click()
-  await expect(panel.getByTestId('boundary-name-input')).toHaveAttribute('placeholder', 'masks_m4')
+  await expect(panel.getByTestId('boundary-name-input')).toHaveAttribute('placeholder', 'masks m4')
 
   await capture(page, 'before-boundary-generated-names-wide')
 
@@ -379,7 +379,7 @@ test('exact ids and custom names round-trip through document persistence', async
 
   await blurControls(page)
   await page.keyboard.press('Control+z')
-  await expect(itemName(firstMask)).toHaveText('masks_m4')
+  await expect(itemName(firstMask)).toHaveText('masks m4')
   await page.keyboard.press('Control+Shift+z')
   await expect(itemName(firstMask)).toHaveText('Subject mask')
 
@@ -402,7 +402,7 @@ test('exact ids and custom names round-trip through document persistence', async
   const persistedInput = panel.getByTestId('boundary-name-input')
   await persistedInput.fill('')
   await persistedInput.press('Enter')
-  await expect(itemName(firstMask)).toHaveText('masks_m4')
+  await expect(itemName(firstMask)).toHaveText('masks m4')
 })
 
 test('empty and frozen states preserve inspection semantics', async ({ page }) => {

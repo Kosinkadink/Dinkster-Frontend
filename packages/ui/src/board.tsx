@@ -1629,7 +1629,7 @@ export function ProductBoard(props: ProductBoardProps) {
           }}</Show>
         </g>
       </svg>
-      <Show when={Object.keys(document().items).length === 0}>
+      <Show when={Object.keys(document().items).length === 0 && !props.pendingRuns?.length}>
         <ProductCanvasHint testId="board-empty-hint"
           hint={props.start?.hint ?? 'Drop pictures, video or sound here'}
           or={props.start?.or ?? 'or'}

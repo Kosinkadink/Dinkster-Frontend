@@ -414,20 +414,23 @@ function planFlattenState(
   const constructItems = new Set([...(boundaryItems(body.boundary, 'inputs') ?? []), ...(boundaryItems(body.boundary, 'outputs') ?? [])]
     .filter((item) => item.binds.kind === 'construct').map((item) => item.id))
   const underConstruct = (key: string): boolean => constructItems.has(key.split('.', 1)[0]!)
+  const projected = projectConstructs(body, occurrence, (node) => resolveSchema(node.type))
+  const exposedKinds = new Set([...projected.owners.values()].flatMap((owners) => [...owners.values()])
+    .filter((id) => inputItems.get(id)?.binds.kind === 'port' &&
+      scopeRowsOf(occurrenceSchema.schema?.body ?? []).some((row) => row.kind === 'typeChoice' && row.id === id)))
   if (occurrenceSchema.schema !== undefined) {
     const walked = walkFlattenStoredState(occurrence, occurrenceSchema.schema, occurrencePorts, boundaryPlan)
     if (!walked.ok) {
       fail(walked.code, walked.message)
     } else {
       for (const path of walked.inventory.dynamicPaths) {
-        if (underConstruct(path)) continue
+        if (underConstruct(path) || exposedKinds.has(path)) continue
         fail('subgraph.flatten.stateUnresolved', `occurrence dynamic state '${path}' has no eligible flattened owner`)
       }
     }
   } else fail('subgraph.lifecycle.boundaryUnresolved', 'body boundary cannot be derived into one occurrence schema')
 
-  if (constructItems.size > 0) {
-    const projected = projectConstructs(body, occurrence, (node) => resolveSchema(node.type))
+  if (constructItems.size > 0 || exposedKinds.size > 0) {
     for (const [id, dynamic] of projected.dynamic) {
       const target = nodes.get(id as string)
       if (target !== undefined) target.dynamic = structuredClone({ ...dynamic })
@@ -995,7 +998,6 @@ export type CutKind = 'outside' | 'internal' | 'in-cut' | 'out-cut' | 'unreprese
 
 export type ExtractRefusalCode =
   | 'subgraph.extract.structuralCutUnsupported'
-  | 'subgraph.extract.specializedSlotUnsupported'
   | 'subgraph.lifecycle.boundaryUnresolved'
   | 'subgraph.lifecycle.multiDriver'
   | 'boundary.constructOwned'
@@ -1084,8 +1086,6 @@ export interface ExtractionCutAudit {
 }
 
 export interface ExtractionCutOptions {
-  /** Schema-resolved direct DynamicSlot root addresses. Descendants are omitted. */
-  readonly specializedSlotRoots?: readonly PortRef[]
   /** Schema-resolved static widget inputs that can truthfully back output taps. */
   readonly widgetTapSources?: readonly WidgetTapRef[]
 }
@@ -1099,16 +1099,10 @@ function endpointKey(endpoint: LinkEndpoint): string {
 function refusalForLink(
   link: { readonly id: string; readonly from: LinkEndpoint; readonly to: LinkEndpoint },
   kind: 'in-cut' | 'out-cut',
-  specializedSlots: ReadonlySet<string>,
   widgetTapSources?: ReadonlySet<string>,
 ): CutRefusal | undefined {
   const inner = kind === 'in-cut' ? link.to : link.from
-  if (isPortEndpoint(inner)) {
-    if (specializedSlots.has(portRefKey(inner))) {
-      return { code: 'subgraph.extract.specializedSlotUnsupported', source: 'link', id: link.id, endpoint: inner }
-    }
-    return undefined
-  }
+  if (isPortEndpoint(inner)) return undefined
   if (kind === 'out-cut' && isWidgetTapRef(inner)) {
     return widgetTapSources === undefined || widgetTapSources.has(endpointKey(inner))
       ? undefined
@@ -1136,7 +1130,6 @@ export function auditExtractionCuts(
 ): ExtractionCutAudit {
   const selection = canonicalizeLifecycleSelection(selectionInput)
   const selected = selectedSets(selection)
-  const specializedSlots = new Set((options.specializedSlotRoots ?? []).map(portRefKey))
   const widgetTapSources = options.widgetTapSources === undefined
     ? undefined
     : new Set(options.widgetTapSources.map(endpointKey))
@@ -1150,7 +1143,7 @@ export function auditExtractionCuts(
     const toInside = endpointSelected(link.to, selected)
     let kind: CutKind = fromInside === toInside ? (fromInside ? 'internal' : 'outside') : (toInside ? 'in-cut' : 'out-cut')
     const refusal = kind === 'in-cut' || kind === 'out-cut'
-      ? refusalForLink(link, kind, specializedSlots, widgetTapSources)
+      ? refusalForLink(link, kind, widgetTapSources)
       : undefined
     if (refusal !== undefined) {
       kind = 'unrepresentable'
@@ -1200,11 +1193,7 @@ export function auditExtractionCuts(
       ? (outsideSinks.length === 0 ? 'internal' : 'out-cut')
       : (insideSinks.length === 0 ? 'outside' : 'in-cut')
     let refusal: CutRefusal | undefined
-    const crossingPorts = kind === 'in-cut' ? insideSinks : kind === 'out-cut' ? [net.source] : []
-    const specialized = crossingPorts.find((port) => specializedSlots.has(portRefKey(port)))
-    if (specialized !== undefined) {
-      refusal = { code: 'subgraph.extract.specializedSlotUnsupported', source: 'net', id: net.id, endpoint: specialized }
-    } else if (sourceInside && insideSinks.length > 0 && outsideSinks.length > 0 && net.ext !== undefined && Object.keys(net.ext).length > 0) {
+    if (sourceInside && insideSinks.length > 0 && outsideSinks.length > 0 && net.ext !== undefined && Object.keys(net.ext).length > 0) {
       refusal = { code: 'subgraph.lifecycle.boundaryUnresolved', source: 'net', id: net.id, endpoint: net.source }
     }
     if (refusal !== undefined) {
@@ -1267,14 +1256,7 @@ export function auditExtractionCuts(
         continue
       }
       let refusal: CutRefusal | undefined
-      const specialized = movedBindings
-        .filter((binding): binding is Extract<BoundaryBinding, { kind: 'port' }> => binding.kind === 'port')
-        .map(bindingAsPort)
-        .find((port) => specializedSlots.has(portRefKey(port)))
-      if (specialized !== undefined) {
-        refusal = { code: 'subgraph.extract.specializedSlotUnsupported', source: 'boundary', id: item.id, endpoint: specialized }
-        refusals.push(refusal)
-      } else if (item.ext !== undefined && Object.keys(item.ext).length > 0) {
+      if (item.ext !== undefined && Object.keys(item.ext).length > 0) {
         refusal = { code: 'subgraph.lifecycle.boundaryUnresolved', source: 'boundary', id: item.id }
         refusals.push(refusal)
       }
@@ -1432,7 +1414,7 @@ export function planBoundaryNames(candidates: readonly BoundaryNameCandidate[]):
   const planned = new Map<number, PlannedBoundaryName>()
   for (const { candidate, index } of ordered) {
     const fallback = candidate.side === 'input' ? 'input' : 'output'
-    const base = candidate.base.length > 0 ? candidate.base : fallback
+    const base = candidate.base.length > 0 ? candidate.base.replaceAll('.', '_') : fallback
     let id = base
     let suffix = 2
     while (used.has(id)) id = `${base}_${suffix++}`

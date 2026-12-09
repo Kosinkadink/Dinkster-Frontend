@@ -929,7 +929,9 @@ function unbindParams(doc: WorkflowDocument, params: JsonObject, context: Comman
   const resolve = schemaResolverForCommand(doc, context)
   if (resolve === undefined) return params
   const schema = deriveBoundarySchema(def, documentResolver(doc, resolve), undefined, (node) => documentNodeResolver(doc, resolve)(def.id, node)).schema
-  const port = schema && (params.side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((port) => port.id === params.itemId)
+  const port = schema && ((params.side === 'inputs' ? inputsOf(schema) : outputsOf(schema)).find((port) => port.id === params.itemId)
+    ?? (params.side === 'inputs' ? elabInputsOf(elaborateInterface(schema, { values: {} }))
+      .find((input) => input.address.port === params.itemId)?.spec : undefined))
   return port === undefined ? params : { ...params, retainType: ('isList' in port && port.isList === true ? { kind: 'list', element: port.type } : port.type) as unknown as Json,
     ...(port.displayName === undefined ? {} : { retainName: port.displayName }),
   }
@@ -991,6 +993,13 @@ const boundaryUnbind: CommandDefinition = {
           if (view?.boundaryPinHeights === undefined) tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights'], {})
           if (view?.boundaryPinHeights?.[side] === undefined) tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side], {})
           tx.set(['view', 'graphs', params.graphId, 'boundaryPinHeights', side, params.itemId], params.pinHeight)
+        }
+      }
+      for (const graph of Object.values(tx.current.graphs)) for (const node of Object.values(graph.nodes)) {
+        if (node.type !== `#${def.id}`) continue
+        for (const key of Object.keys(node.dynamic ?? {})) {
+          if (key === found.item.id || found.item.binds.kind === 'construct' && key.startsWith(`${found.item.id}.`))
+            tx.remove(['graphs', graph.id, 'nodes', node.id, 'dynamic', key])
         }
       }
       return []

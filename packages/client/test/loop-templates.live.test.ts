@@ -164,7 +164,7 @@ function assertExpectedOutput(
     Record<string, Record<string, unknown>>
   >;
   if (templateId === "loop-while-until") {
-    expect(outputs["output"]?.["STRING"]?.["value"]).toBe("4");
+    expect(outputs["output"]?.["output"]?.["value"]).toBe(4);
     return;
   }
   expect(outputs["output"]?.["image_a"]?.["typeId"]).toBe("IMAGE");

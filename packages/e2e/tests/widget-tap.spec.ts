@@ -12,7 +12,7 @@ test('widget tap drag creates a tap-sourced link and undo removes it', async ({ 
   await page.goto('/')
   await waitForWorkspaceReady(page)
 
-  const points = await page.evaluate(async () => {
+  await page.evaluate(async () => {
     const bridge = window.__dinksterTest!
     bridge.app.registerSchemas([
       {
@@ -39,8 +39,15 @@ test('widget tap drag creates a tap-sourced link and undo removes it', async ({ 
     }, 'Widget Tap'))
     if (failures.length) throw new Error(`openDocument failed: ${JSON.stringify(failures)}`)
 
+    bridge.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await page.waitForFunction(() => {
+    const nodes = window.__dinksterTest!.renderer!.getScene().nodes
+    return nodes.some((node) => node.id === 'source') && nodes.some((node) => node.id === 'sink')
+  })
+  const points = await page.evaluate(() => {
+    const bridge = window.__dinksterTest!
     const renderer = bridge.renderer!
-    renderer.setViewport({ x: 0, y: 0, scale: 1 })
     const source = renderer.getScene().nodes.find((node) => node.id === 'source')!
     const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')!
     const tap = source.layout.pins.find((pin) =>
@@ -59,6 +66,8 @@ test('widget tap drag creates a tap-sourced link and undo removes it', async ({ 
   await page.mouse.move(points.hover.x, points.hover.y)
   await drag(page, points.tap, points.input)
 
+  await expect.poll(() => page.evaluate(() =>
+    Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links).length)).toBe(1)
   const links = await page.evaluate(() =>
     Object.values(window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.links))
   expect(links).toHaveLength(1)

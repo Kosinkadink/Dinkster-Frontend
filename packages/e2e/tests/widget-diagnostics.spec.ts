@@ -270,6 +270,7 @@ test('a stored value of the wrong JSON shape reports badValue instead of crashin
 
 test('unknown stored COMBO option reports and clears when a listed option is picked', async ({ page }) => {
   await openFixture(page, { choice: 'omega' })
+  await openRailPanel(page, 'Problems')
   await expect(problems(page)).toContainText("choice 'omega' is not in the option list")
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
@@ -281,11 +282,14 @@ test('invalid stored mount reports the grammar violation and clears through the 
   await page.route('**/api/mounts*', (route) => void route.fulfill({ json: { mounts: [
     { id: 'comfy-output', path: '/srv/out', mode: 'readwrite', source: 'derived', state: 'ready' },
   ] } }))
+  await page.reload()
+  await waitForWorkspaceReady(page)
   await openFixture(page, { mount: '/etc/passwd' })
+  await openRailPanel(page, 'Problems')
   await expect(problems(page)).toContainText('mount Mount must be a mount id')
   await openEditor(page, 'widgets', 'mount')
   await page.getByRole('option', { name: 'comfy-output', exact: true }).click()
-  await expect(problemEntries(page, 'mount:')).toHaveCount(0)
+  await expect(problemEntries(page, 'mount Mount must be a mount id')).toHaveCount(0)
 })
 
 test('explicit null ASSET and MOUNT are stored values that validate clean', async ({ page }) => {
@@ -306,12 +310,21 @@ test('a link-driven input does not report its dormant stored literal', async ({ 
 
 test('diagnostics replace per scene rebuild: unrelated edits never duplicate an entry', async ({ page }) => {
   await openFixture(page, { count: 999 })
+  await openRailPanel(page, 'Problems')
   await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
   // Editing a DIFFERENT widget rebuilds the scene; the standing diagnostic
   // must stay a single entry, not accumulate one copy per rebuild.
   await openEditor(page, 'widgets', 'choice')
   const search = page.locator('[data-editor-surface="in-row-list"] input')
   await search.fill('gamma'); await search.press('ArrowDown'); await search.press('Enter')
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'widgets')!
+    return {
+      stored: window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.widgets!.values.choice,
+      rendered: (node as unknown as { node: { values: Record<string, unknown> } }).node.values.choice,
+    }
+  })).toEqual({ stored: 'gamma', rendered: 'gamma' })
+  await expect(page.locator('[data-editor-surface="in-row-list"]')).toHaveCount(0)
   await expect(problemEntries(page, 'count Stored value 999 is outside the allowed values.')).toHaveCount(1)
 })
 

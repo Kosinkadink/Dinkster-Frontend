@@ -129,6 +129,7 @@ export function nodeHeaderTooltipImmediate(
 /** Resolve painted-canvas targets. Kept pure so provider content is unit-testable. */
 export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOptions, context: CanvasTooltipContext = {}): TooltipContent | undefined {
   const t = target as any
+  if (t.kind === 'preview-caption' && t.message !== undefined) return { lines: [t.message] }
   if (t.kind === 'badge' && t.tooltip) return {
     ...(t.tooltip.title === undefined ? {} : { title: t.tooltip.title }),
     lines: [t.tooltip.summary],
@@ -269,6 +270,10 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)
       ? values[row.valueKey]
       : effectiveWidgetDefault(row.spec)
+    if (!t.connected && row.viewId === 'core.asset' && row.spec.selection !== true && row.spec.place !== true &&
+      row.spec.kind?.split('/', 1)[0] !== 'model' && typeof value === 'string') {
+      return { lines: [translate('canvas.hover.widget.missingFile', { name: value.split(/[\\/]/).filter(Boolean).at(-1) ?? value })] }
+    }
     const schema = context.resolveSchema?.(t.hit.node.node.type)
     const input = portSpecOf(schema, t.hit.node.node, 'input', row.inputId)
     const saveTarget = row.viewId === 'core.saveTarget'

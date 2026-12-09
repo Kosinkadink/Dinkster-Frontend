@@ -22,7 +22,6 @@ import {
   type ResolvedGeometryItem,
   type WorkflowDocument,
   type GroupMembership,
-  scopeRowsOf,
   coreCommandRegistry,
   createTransactionBuilder,
   executeCommand,
@@ -146,9 +145,10 @@ export interface LifecycleSelectionSnapshot extends LifecycleSelectionInput {
   readonly groupMembership?: GroupMembership
 }
 
-/** Selection Repeat and diagnostic repairs preserve the same frame origin and room. */
+/** Selection Repeat and diagnostic repairs preserve the selected nodes' frame origin. */
 export function repeatExtractInvocation(document: WorkflowDocument, graphId: string, invocation: CommandInvocation,
-  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string): {
+  inputs: readonly PortRef[], resolve: SchemaResolver, sceneOf: (document: WorkflowDocument) => Scene, actor?: string,
+  moveNeighbours = false): {
   readonly invocation?: CommandInvocation
   readonly diagnostics: readonly import('@dinkster/core').Diagnostic[]
 } {
@@ -184,12 +184,12 @@ export function repeatExtractInvocation(document: WorkflowDocument, graphId: str
   const position = tx.current.view.graphs[graphId]!.nodes[nodeId]!.position!
   const origin = { x: frame.frame!.offsetX - position.x, y: frame.frame!.offsetY - position.y }
   planned = { ...planned, params: { ...planned.params as JsonObject, repeatFrameOrigin: origin } }
-  const room = repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
-    (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2)
+  const room = moveNeighbours ? repeatRoomInvocation(tx.current, projected, { ...frame, x: frame.x - origin.x, y: frame.y - origin.y },
+    (planned.params as JsonObject).resolvedGeometry as unknown as readonly ResolvedGeometryItem[], defaultTokens.padX * 2) : undefined
   return { diagnostics, invocation: room === undefined ? planned : { command: 'batch', params: { invocations: [planned, room] as unknown as Json[] } } }
 }
 
-/** Clear a newly created Repeat frame without moving its body or breaking a side's arrangement. */
+/** Clear a Repeat frame without moving its body or breaking a side's arrangement. */
 export function repeatRoomInvocation(
   document: WorkflowDocument,
   scene: Scene,
@@ -285,14 +285,6 @@ export function extractInvocation(
   const graph = doc.graphs[graphId]
   if (graph === undefined) return undefined
   const resolve = documentResolver(doc, resolveSchema)
-  const specializedSlotRoots = Object.values(graph.nodes).flatMap((node) => {
-    const schema = resolve(node.type)
-    return schema === undefined
-      ? []
-      : scopeRowsOf(schema.body)
-          .filter((row) => row.kind === 'typeChoice')
-          .map((row) => ({ node: node.id, port: row.id }))
-  })
   const connectivity = buildGraphConnectivity(graph)
   const widgetTapSources = Object.values(graph.nodes).flatMap((node) => {
     const schema = resolve(node.type)
@@ -317,7 +309,6 @@ export function extractInvocation(
       instancePath: [...instancePath],
       selection: expanded.selection,
       selectionFingerprint,
-      specializedSlotRoots,
       widgetTapSources,
       groupMemberships: expanded.groups,
       ...(groupMembership !== undefined ? { groupMembership } : {}),

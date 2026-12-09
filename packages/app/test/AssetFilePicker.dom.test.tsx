@@ -7,6 +7,54 @@ import { AssetFilePicker } from '../src/editors/AssetWidgetEditor.js'
 import { ImagePlacePicker } from '../src/editors/ImagePlacePicker.js'
 import type { DinksterConnection } from '@dinkster/client'
 
+it('keeps the requested file in the empty preview and stages an exact-name choice before confirming', async () => {
+  setLocale('en')
+  const exact = { digest: `blake3:${'d'.repeat(64)}`, name: 'requested.png', mediaType: 'image/png', size: 123,
+    virtualPath: 'mounts/inputs/requested.png', kind: 'media/image' }
+  const other = { ...exact, digest: `blake3:${'e'.repeat(64)}`, name: 'newer.png', virtualPath: 'mounts/inputs/newer.png' }
+  const backend = {
+    id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
+    connection: {
+      status: createSignal('connected'), principalGeneration: createSignal(0),
+      listMounts: async () => [{ id: 'inputs', kind: 'media/image', state: 'ready' }],
+      listMountEntries: async () => ({ entries: [other, exact] }),
+      guessAssets: async () => [{ query: 'old/requested.png', candidates: [{ ...exact, held: true, confidence: 'name', mountId: 'inputs' }] }],
+      fetchAssetBlob: async () => new Blob(['image']), assetUrl: () => 'blob:image',
+      onMountsChanged: () => () => {},
+      fetchMountSettings: async () => ({ mounts: [] }), fetchMountLocations: async () => ({ activeMounts: [] }),
+    },
+  } as unknown as Backend
+  const root = document.createElement('div')
+  document.body.append(root)
+  const committed: unknown[] = []
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:image')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  const dispose = render(() => <AssetFilePicker state={{
+    spec: { widgetType: 'ASSET', kind: 'media/image', options: { accept: ['image/*'] } }, initial: 'old/requested.png',
+  }} backend={() => backend} current={() => true} unchanged={() => true} close={() => {}}
+    commitValue={async (value) => { committed.push(value); return true }} setDismissBlocked={() => {}} setRequestClose={() => {}} />, root)
+  try {
+    const rows = () => [...root.querySelectorAll<HTMLElement>('[data-entry]')]
+    await vi.waitFor(() => expect(rows()).toHaveLength(2))
+    expect(rows()[0]!.textContent).toContain('requested.png')
+    expect(root.querySelector('[data-testid="asset-selection-summary"]')!.textContent)
+      .toContain('This node asked for requested.png, which could not be found.')
+    expect(root.textContent).not.toContain('Choose a local replacement')
+    expect(root.querySelector('[data-testid="asset-apply"]')).toBeNull()
+    rows()[0]!.click()
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-picked-file"]')).not.toBeNull())
+    expect(root.textContent).not.toContain('which could not be found')
+    expect(committed).toEqual([])
+    root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
+    await vi.waitFor(() => expect(committed).toEqual([{ digest: exact.digest, name: exact.name, size: exact.size,
+      mediaType: exact.mediaType, virtualPath: exact.virtualPath }]))
+  } finally {
+    dispose()
+    root.remove()
+    vi.restoreAllMocks()
+  }
+})
+
 it('previews selected sounds without autoplay and stops on selection changes and close', async () => {
   setLocale('en')
   const first = { digest: `blake3:${'a'.repeat(64)}`, name: 'take_03.wav', mediaType: 'audio/wav', size: 100, virtualPath: '/mount/sounds/take_03.wav' }
@@ -16,7 +64,7 @@ it('previews selected sounds without autoplay and stops on selection changes and
     connection: {
       status: createSignal('connected'),
       principalGeneration: createSignal(0),
-      listMounts: async () => [{ id: 'sounds', kind: 'media/audio', state: 'ready' }],
+      listMounts: async () => [{ id: 'sounds', state: 'ready', entryCount: 0, kinds: ['media/audio'] }],
       listMountEntries: async () => ({ entries: [first, second] }),
       fetchAssetBlob: async () => new Blob(['sound']),
       assetUrl: () => 'blob:sound',

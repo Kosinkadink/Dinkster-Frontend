@@ -267,7 +267,7 @@ test('search states, grouped overflow, and long results stay reachable and conta
   await capture(page, '04-after-no-matches-1600x950')
 
   await input.fill('% wait')
-  await expect(page.locator('[data-group="visual.loading"] .dinkster-search-note')).toHaveText('Searching streaming provider')
+  await expect(page.locator('[data-group="searching"]').getByRole('status')).toHaveText('Searching streaming provider')
   await expect(page.locator('[data-group="visual.sync"] [role="option"]')).toBeVisible()
   await capture(page, '05-after-streaming-loading-1600x950')
 
@@ -308,6 +308,16 @@ test('manifest-gated extension providers are kinds of their own, show no preview
   await expect.poll(() => page.evaluate(() =>
     window.__dinksterTest!.app.backends.get()[0]?.schemaState.get().status,
   )).toBe('ready')
+  // Catalog readiness precedes the seed's background migration; compare search edits only after it finishes.
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()?.store.doc
+    return [
+      doc?.lineage,
+      doc?.graphs.g0?.nodes.n0?.type,
+      doc?.graphs.g0?.nodes.n1?.type,
+      doc?.graphs.g0?.links.l2?.to,
+    ]
+  })).toEqual(['lineage-seed-basic', 'dinkster.image.empty_image', 'dinkster.utilities.preview', { node: 'n1', port: 'input' }])
   expect(await page.evaluate(() => window.__dinksterTest!.app.extensions.register({
     id: 'demo', displayName: 'Demo search pack', contributions: [
       { id: 'demo.search.workflows', category: 'searchProvider' },

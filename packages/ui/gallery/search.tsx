@@ -79,15 +79,6 @@ const ICONS: Record<Kind, LucideIcon> = {
   tabs: AppWindow,
 }
 
-const NOUNS: Record<Kind, string> = {
-  nodes: 'nodes',
-  blueprints: 'blueprints',
-  commands: 'commands',
-  settings: 'settings',
-  workflows: 'workflows',
-  tabs: 'tabs',
-}
-
 const type = (name: string): TypeExpr => typeExprFromTypeId(name)
 export const node = (
   title: string,
@@ -291,15 +282,20 @@ function CtrlKExample(props: {
       const items = found(of)
       if (items.length === 0) return []
       const label = KINDS.find((entry) => entry.id === of)!.label
-      const short = kind() === 'all' && !opened().has(of) && items.length > 3
       return [{
         key: of,
         label,
         count: items.length,
-        rows: [
-          ...(short ? items.slice(0, 3) : items).map(row),
-          ...(short ? [{ key: `more:${of}`, kind: 'more' as const, title: `${items.length - 3} more ${NOUNS[of]}` }] : []),
-        ],
+        rows: items.map(row),
+        ...(kind() === 'all' ? { section: {
+          expanded: opened().has(of), label: opened().has(of) ? 'Show fewer' : 'Show all',
+          onToggle: () => setOpened((previous) => {
+            const next = new Set(previous)
+            if (next.has(of)) next.delete(of)
+            else next.add(of)
+            return next
+          }),
+        } } : {}),
       }]
     })
   }
@@ -316,12 +312,6 @@ function CtrlKExample(props: {
   }
   const currentItem = () => byKey.get(currentKey() ?? '')
   const activate = (key: string) => {
-    if (key.startsWith('more:')) {
-      const of = key.slice(5) as Kind
-      setOpened(new Set([...opened(), of]))
-      setCurrent(found(of)[3]?.key)
-      return
-    }
     const item = byKey.get(key)
     if (item === undefined) return
     if (item.toggle !== undefined) {

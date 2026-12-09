@@ -376,6 +376,11 @@ describe('isReplacementRule', () => {
 
   it('rejects malformed predicates, transforms, and mappings', () => {
     expect(isReplacementRule({ from: 'A', cases: [{ when: { kind: 'nope' }, to: 'B' }] })).toBe(false)
+    for (const output of ['', null, 7, undefined]) {
+      expect(isReplacementRule({ from: 'A', cases: [
+        { when: { kind: 'outputConnected', output }, to: 'B' }, { to: 'B' },
+      ] })).toBe(false)
+    }
     expect(
       isReplacementRule({
         from: 'A',
@@ -453,6 +458,47 @@ describe('isReplacementRule', () => {
 // ---------------------------------------------------------------------------
 
 describe('planReplacement guards', () => {
+  it.each(['none', 'other-output', 'other-node', 'link', 'net', 'empty-net', 'boundary'] as const)(
+    'shows an output-loss warning only for a live named output: %s',
+    (connection) => {
+      const rule: ReplacementRule = {
+        from: 'OldNode',
+        cases: [
+          {
+            when: { kind: 'all', of: [{ kind: 'not', of: { kind: 'not', of: { kind: 'outputConnected', output: 'out_image' } } }] },
+            to: 'NewNode',
+            outputs: { image: 'out_image' },
+            warning: 'The connected output changes.',
+          },
+          { to: 'NewNode', outputs: { image: 'out_image' } },
+        ],
+      }
+      const d = doc({ g0: graph({
+        id: 'g0',
+        nodes: { old: node('old', 'OldNode', { out_image: 4 }), src: node('src', 'P'), dst: node('dst', 'C') },
+        ...(['link', 'other-output', 'other-node'].includes(connection) ? {
+          links: { l1: link('l1', port(connection === 'other-node' ? 'src' : 'old', connection === 'other-output' ? 'other' : 'out_image'), port('dst', 'image')) },
+        } : {}),
+        ...(['net', 'empty-net'].includes(connection) ? {
+          nets: { n1: net('n1', port('old', 'out_image'), connection === 'net' ? [port('dst', 'image')] : []) },
+        } : {}),
+        ...(connection === 'boundary' ? {
+          boundary: boundaryOf([], [{ id: 'out', binds: { kind: 'port', ...port('old', 'out_image') } }]),
+        } : {}),
+      }) })
+      const registry = createReplacementRegistry()
+      expect(registry.register('pack', rule)).toEqual([])
+      const scanned = scanReplacements(d, registry, resolve)
+      expect(scanned).toHaveLength(1)
+      const result = planReplacement(d, 'g0', 'old', scanned[0]!.rule!, resolve)
+      expect(result.plan).toBeDefined()
+      const connected = ['link', 'net', 'boundary'].includes(connection)
+      expect(result.diagnostics.filter((diagnostic) => diagnostic.code === 'replace.case.warning').map((diagnostic) => diagnostic.message))
+        .toEqual(connected ? ['The connected output changes.'] : [])
+      expect(result.plan?.caseIndex).toBe(connected ? 0 : 1)
+    },
+  )
+
   const guardedRule: ReplacementRule = {
     from: 'OldNode',
     cases: [

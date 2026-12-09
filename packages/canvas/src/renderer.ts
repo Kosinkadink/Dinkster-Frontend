@@ -9,6 +9,7 @@
 import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
+  boundaryBadgeNode,
   LAST_RUN_BADGE,
   layoutNodeBadges,
   MUTED_BADGE,
@@ -1117,6 +1118,7 @@ export class CanvasRenderer {
       for (const node of this.scene.nodes) {
         const before = oldNodes.get(node.id)
         if (before === undefined) this.placements.set(node.id, { started: now, fromWire: this.placementWires.has(node.id) })
+        else if (before.node.type !== node.node.type) this.folds.delete(node.id)
         else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
           const active = this.folds.get(node.id)
           const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial)
@@ -1884,7 +1886,8 @@ export class CanvasRenderer {
     const ctx = this.canvas.getContext('2d')!
     const paint = { ...canvasPaintTokens.badge.tab, ...this.tokens.badgeTab }
     const width = entry.overflow ? entry.width : Math.max(0, entry.width - paint.padding * 2 -
-      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap))
+      (badge.icon === undefined ? 0 : paint.iconSize + paint.iconGap) -
+      (badge.iterationArrows !== undefined && !entry.compact ? 2 * (paint.iconSize + paint.iconGap) : 0))
     ctx.save()
     ctx.font = `${canvasPaintTokens.type.semiboldWeight} ${paint.fontSize}px ${this.tokens.fontFamily}`
     const text = fitText(ctx, badge.glyph, width)
@@ -2030,7 +2033,11 @@ export class CanvasRenderer {
     if (ctx == null) return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, canonical.length))
     ctx.save()
     ctx.font = `italic ${tokens.fontSize}px ${tokens.fontFamily}`
-    const count = canonical.reduce((total, line) => total + wrapText(ctx, line, maxWidth).length, 0)
+    let count = 0
+    for (const line of canonical) {
+      count += wrapText(ctx, line, maxWidth, canvasPaintTokens.node.textOutputMaxRows - count).length
+      if (count >= canvasPaintTokens.node.textOutputMaxRows) break
+    }
     ctx.restore()
     return Math.max(1, Math.min(canvasPaintTokens.node.textOutputMaxRows, count))
   }
@@ -3374,10 +3381,10 @@ export class CanvasRenderer {
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: dynBin.nodes, links: dynBin.links }, 'dynamic', dynamicIds)
         } else {
           // Preserve exact scene z-order and alpha composition where moving items share a tile with static content.
-          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes])
-          const linkSet = new Set([...staticBin.links, ...dynBin.links])
-          const mergedNodes = this.scene.nodes.filter((n) => nodeSet.has(n))
-          const mergedLinks = this.scene.links.filter((l) => linkSet.has(l))
+          const nodeSet = new Set([...staticBin.nodes, ...dynBin.nodes].map((node) => node.id))
+          const linkSet = new Set([...staticBin.links, ...dynBin.links].map((link) => link.id))
+          const mergedNodes = this.scene.nodes.filter((node) => nodeSet.has(node.id))
+          const mergedLinks = this.scene.links.filter((link) => linkSet.has(link.id))
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
           this.drawGraph(target, tileView, scale, { ...this.scene, nodes: mergedNodes, links: mergedLinks }, 'tile-merged')
         }
@@ -3860,7 +3867,7 @@ export class CanvasRenderer {
           ctx.stroke()
         }
         if (pin.ghost) {
-          const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
+          const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
           const sockets = pin.innerX === undefined ? [x] : [x, node.x + o.dx + pin.innerX]
           ctx.strokeStyle = pinColorOf(t, pin.type)
           ctx.lineWidth = screenAwareStroke(canvasPaintTokens.pin.ghostStroke, scale, canvasPaintTokens.pin.ghostMinScreenStroke)
@@ -3870,7 +3877,7 @@ export class CanvasRenderer {
           }
         } else {
           paintTypedPin(ctx, t, pin.type, x, y, scale,
-            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, pin.acceptsList)
+            pin.repeatControl !== undefined ? false : count ? !connected : true, pin.direction, t.pinRadius, Boolean(pin.acceptsList))
           if (pin.innerX !== undefined) {
             const innerX = node.x + o.dx + pin.innerX
             paintTypedPin(ctx, t, pin.innerType ?? pin.type, innerX, y, scale, true,
@@ -3958,6 +3965,11 @@ export class CanvasRenderer {
         continue
       }
       this.drawBoundaryNode(ctx, bnode, detailLevel, o.dx, o.dy)
+      const face = boundaryBadgeNode(bnode)
+      ctx.save()
+      ctx.translate(o.dx, o.dy)
+      this.drawBadgeTabs(ctx, face, this.getNodeBadgeLayout(face))
+      ctx.restore()
     }
 
     if (layer === 'all') {
@@ -4698,6 +4710,21 @@ export class CanvasRenderer {
         ctx.fillText(this.getBadgeText(entry), x + width / 2, textY)
       } else {
         let textX = x + paint.padding
+        if (badge.iterationArrows === true && !entry.compact) {
+          ctx.save()
+          if (badge.interactive === false || badge.iteration?.index === 0) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          ctx.translate(textX + paint.iconSize, y + (height - paint.iconSize) / 2)
+          ctx.scale(-1, 1)
+          paintToolboxIcon(ctx, 'chevron-right', 0, 0, paint.iconSize, words)
+          ctx.restore()
+          textX += paint.iconSize + paint.iconGap
+          ctx.save()
+          if (badge.interactive === false || badge.iteration !== undefined && badge.iteration.index >= badge.iteration.count - 1) ctx.globalAlpha = canvasPaintTokens.node.modeOpacity
+          paintToolboxIcon(ctx, 'chevron-right', x + width - paint.padding - paint.iconSize,
+            y + (height - paint.iconSize) / 2, paint.iconSize, words)
+          ctx.restore()
+        }
+        if (badge.iterationArrows === 'hidden' && !entry.compact) textX += paint.iconSize + paint.iconGap
         if (badge.icon !== undefined) {
           paintToolboxIcon(ctx, badge.icon, textX, y + (height - paint.iconSize) / 2, paint.iconSize, words)
           textX += paint.iconSize + paint.iconGap
@@ -4885,8 +4912,10 @@ export class CanvasRenderer {
     // Out-of-scope nodes dim during a partial-execution preview.
     const mode = node.node.mode ?? 'active'
     let alpha = mode === 'muted' || mode === 'bypassed' ? canvasPaintTokens.node.modeOpacity : 1
-    alpha *= this.nodePresentationForPaint(node.id).opacity
-    if ((this.scopeHighlight && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id)) alpha *= SCOPE_DIM
+    const presentationOpacity = this.nodePresentationForPaint(node.id).opacity
+    alpha *= presentationOpacity
+    const scopeDimmed = (this.scopeHighlight !== undefined && !this.scopeHighlight.nodes.has(node.id)) || this.inactiveNodes?.has(node.id) === true
+    if (scopeDimmed) alpha *= SCOPE_DIM
     ctx.globalAlpha = alpha
 
     // Body/header colors are pre-mixed into one opaque color so mode alpha is
@@ -4895,6 +4924,13 @@ export class CanvasRenderer {
     const repeatFrame = node.frame !== undefined && node.regionKind === 'repeat'
     ctx.beginPath()
     ctx.roundRect(node.x, node.y, l.width, l.height, t.cornerRadius)
+    if (scopeDimmed) {
+      // Dim against a solid canvas ground, not the wires behind the node.
+      ctx.globalAlpha = presentationOpacity
+      ctx.fillStyle = t.colors.canvasBackground
+      ctx.fill()
+      ctx.globalAlpha = alpha
+    }
     ctx.fillStyle = unrecognized || node.frame === undefined
       ? this.nodeBodyFill(sceneNode)
       : repeatFrame
@@ -5628,8 +5664,10 @@ export class CanvasRenderer {
           ctx.textBaseline = 'middle'
           const alpha = ctx.globalAlpha
           ctx.globalAlpha = alpha * canvasPaintTokens.preview.placeholderOpacity
-          ctx.fillText(fitText(ctx, statusLabel, Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)),
-            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
+          const width = Math.max(0, mediaRect.width - canvasPaintTokens.preview.labelPadding)
+          const lines = preview.statusCaption === undefined ? [fitText(ctx, statusLabel, width)] : wrapText(ctx, statusLabel, width)
+          lines.forEach((line, index) => ctx.fillText(line,
+            mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2 + (index - (lines.length - 1) / 2) * t.rowHeight))
           ctx.globalAlpha = alpha
         }
         // A ready video or audio player is DOM the host mounts over the media area.
@@ -5655,10 +5693,11 @@ export class CanvasRenderer {
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: 'Preview',
-          detail: panel !== undefined && this.previewHeadingControls[node.id] === true
+          detail: preview.statusCaption !== undefined ? preview.statusCaption
+            : panel !== undefined && this.previewHeadingControls[node.id] === true
             ? ''
             : panel !== undefined || folded
-            ? [stateLabel, countLabel, dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
+            ? [stateLabel, countLabel, preview.caption ?? dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
             : statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : t.colors.valueMark,
           detailFont: smallFont,
@@ -5676,10 +5715,27 @@ export class CanvasRenderer {
       const { caption, media: body } = splitPreviewRect(rect, t.previewCaptionHeight)
       const padding = canvasPaintTokens.preview.outputPadding
       const maxWidth = Math.max(0, body.width - padding * 2)
+      const folded = l.textOutput.folded === true
+      const lineHeight = t.rowHeight - padding
+      const visibleLines = Math.max(1, Math.floor((body.height - padding * 2) / lineHeight))
       ctx.save()
       ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
       const sourceLines = outputText.text.replace(/\r\n?/g, '\n').split('\n')
-      const wrappedLines = sourceLines.map((line) => wrapText(ctx, line, maxWidth))
+      const wrappedLines: string[][] = []
+      let remainingRows = folded ? 1 : visibleLines + 1
+      if (contentDetail) {
+        for (const line of sourceLines) {
+          if (folded && line.trim().length === 0) continue
+          let wrapped = wrapText(ctx, line, maxWidth, remainingRows)
+          while (folded && wrapped.length === remainingRows && !wrapped.some((row) => row.trim().length > 0)) {
+            remainingRows *= 2
+            wrapped = wrapText(ctx, line, maxWidth, remainingRows)
+          }
+          wrappedLines.push(wrapped)
+          remainingRows -= wrapped.length
+          if (folded || remainingRows <= 0) break
+        }
+      }
       const lines = wrappedLines.flat()
       ctx.restore()
       const color = outputText.stale === true
@@ -5687,7 +5743,6 @@ export class CanvasRenderer {
         : outputText.error === true
           ? t.colors.error
           : t.colors.companionValue
-      const folded = l.textOutput.folded === true
       if (!folded) {
         ctx.save()
         ctx.fillStyle = t.colors.widgetBackground
@@ -5700,8 +5755,6 @@ export class CanvasRenderer {
         ctx.clip()
         if (contentDetail) {
           // Lines keep one rhythm, so a taller region only shows more of them.
-          const lineHeight = t.rowHeight - padding
-          const visibleLines = Math.max(1, Math.floor((body.height - padding * 2) / lineHeight))
           ctx.font = `italic ${t.fontSize}px ${t.fontFamily}`
           ctx.textAlign = 'left'
           ctx.textBaseline = 'middle'
@@ -5835,7 +5888,7 @@ export class CanvasRenderer {
           ? pins[0]!.type
           : { kind: 'wildcard' } as const
         // Keeps the one-value-or-list shape the open node draws when every pin it stands for has it.
-        const acceptsList = pins.every((pin) => pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined)
+        const acceptsList = pins.every((pin) => pin.direction === 'in' && Boolean(pin.acceptsList) && pin.dynamicSlot === undefined)
         const point = edgePinPoint(t, direction, direction === 'in' ? node.x : node.x + l.width, node.y + l.headerHeight / 2)
         paintTypedPin(
           ctx,
@@ -5873,7 +5926,7 @@ export class CanvasRenderer {
       const radius = hovered || associated ? pinRadius + PIN_HOVER_GROWTH : pinRadius
       // A field's output pin shares its input's annotations but sends one value.
       // A type choice draws the displayed variant, not the set of choices.
-      const acceptsList = pin.direction === 'in' && pin.acceptsList === true && pin.dynamicSlot === undefined
+      const acceptsList = pin.direction === 'in' && Boolean(pin.acceptsList) && pin.dynamicSlot === undefined
       const shape = pinShapeOf(pin.type, pin.direction, acceptsList)
       const ringRadius = statusRingRadius(shape, pinRadius, radius)
       if (pin.widgetTap === true &&
@@ -6760,14 +6813,14 @@ export class CanvasRenderer {
       const { x: px, y: py } = edgePinPoint(t, pin.direction, pin.direction === 'in' ? x : x + l.width, y + pin.y)
       if (this.overlay.dropTargets?.has(boundaryTargetKey(bnode.side, pin.portId))) {
         ctx.beginPath()
-        ctx.arc(px, py, statusRingRadius(pinShapeOf(pin.type, pin.direction, pin.acceptsList === true), pinRadius, pinRadius), 0, Math.PI * 2)
+        ctx.arc(px, py, statusRingRadius(pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList)), pinRadius, pinRadius), 0, Math.PI * 2)
         ctx.strokeStyle = t.colors.dropTarget
         ctx.lineWidth = screenAwareStroke(STATUS_RING_STROKE_WIDTH, scale, STATUS_RING_STROKE_WIDTH)
         ctx.stroke()
       }
       const pinColor = pinColorOf(t, pin.type)
       if (pin.ghost) {
-        const shape = pinShapeOf(pin.type, pin.direction, pin.acceptsList === true)
+        const shape = pinShapeOf(pin.type, pin.direction, Boolean(pin.acceptsList))
         pinOutlinePath(ctx, shape, px, py, pinShapeRadius(shape, pinRadius))
         ctx.globalAlpha = GHOST_ALPHA
         ctx.strokeStyle = pinColor
@@ -6775,7 +6828,7 @@ export class CanvasRenderer {
         ctx.stroke()
         ctx.globalAlpha = 1
       } else {
-        paintTypedPin(ctx, t, pin.type, px, py, scale, pin.maybeAbsent === true, pin.direction, pinRadius, pin.acceptsList === true)
+        paintTypedPin(ctx, t, pin.type, px, py, scale, pin.maybeAbsent === true, pin.direction, pinRadius, Boolean(pin.acceptsList))
       }
     }
   }
