@@ -99,7 +99,8 @@ export function importedHelperGeometry(document: WorkflowDocument,
 
 /** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
-  invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): CommandInvocation[] {
+  invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
+  moveNeighbours = false): CommandInvocation[] {
   const room: CommandInvocation[] = []
   const requested = new Set<string>()
   const visit = (edit: CommandInvocation): void => {
@@ -140,7 +141,9 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   }
   for (const graphId of graphOrder) {
     const previousScene = sceneOf(before, graphId)
-    const frames = sceneOf(working, graphId).nodes.filter((node) => node.frame !== undefined && node.source === undefined)
+    // New extracted boundaries may clear carried frames without moving outside nodes.
+    const frames = !moveNeighbours && before.graphs[graphId] !== undefined ? []
+      : sceneOf(working, graphId).nodes.filter((node) => node.frame !== undefined && node.source === undefined)
     for (const candidate of frames) {
       const id = candidate.id
       const old = previousScene.nodes.find((node) => node.id === id)
@@ -218,7 +221,7 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
         distances[side] = distance
         displaced.push({ node, side })
       }
-      // As with Repeat, each side keeps its arrangement rather than packing individual nodes.
+      // Each side keeps its arrangement rather than packing individual nodes.
       const position = (entry: typeof displaced[number]) => {
         const { x, y } = placed(entry)
         return { x, y: y + entry.node.headerOffset }

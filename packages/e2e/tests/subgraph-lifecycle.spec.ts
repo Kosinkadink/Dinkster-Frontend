@@ -111,7 +111,7 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
   }
 })
 
-nativeTest('the Open in place toolbox makes room without consuming Undo', async ({ page }) => {
+nativeTest('the Open in place toolbox makes room with spacing enabled without consuming Undo', async ({ page }) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'opening-fixture', schemaWire: 2 }, nodes: {},
@@ -120,6 +120,7 @@ nativeTest('the Open in place toolbox makes room without consuming Undo', async 
   await ready(page)
   expect(await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
+    app.settings.set('canvas.moveNodesAsideForSubgraphs', true)
     app.registerSchemas([{ type: 'Value', displayName: 'Value', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'output', id: 'int', type: { kind: 'concrete', name: 'INT' } }] }])
     return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'toolbox-opening-room', root: 'root',
