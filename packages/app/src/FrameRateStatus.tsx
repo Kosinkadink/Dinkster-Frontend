@@ -4,7 +4,7 @@ import { useAppMessage } from './locale.js'
 /** Page cadence and peak canvas callback work in each one-second sample. */
 export function FrameRateStatus(props: { frameWork?: () => Readonly<{ started: number; ended: number }> | undefined } = {}) {
   const message = useAppMessage()
-  const [sample, setSample] = createSignal<{ fps: number; slowest: number; work?: number }>()
+  const [sample, setSample] = createSignal<{ fps: number; slowest: number; work: number | undefined }>()
   onMount(() => {
     let frame: number | undefined
     let previous: number | undefined
