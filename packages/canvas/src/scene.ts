@@ -1717,6 +1717,27 @@ export function buildScene(input: BuildSceneInput): Scene {
     ...(outputListCountEstimateReadOf === undefined ? {} : { outputListCountEstimateReadOf }),
   }
   const solvedTypes = solveGraphTypes(effectiveGraph, input.resolve, solveOptions)
+  // A retained output has no live path through the node. Its outside wire
+  // can still supply a display colour without entering the type solve.
+  const outputConsumerTypes = new Map<string, Set<string>>()
+  const rememberConsumer = (from: LinkEndpoint, to: PortRef): void => {
+    const type = solvedTypes.portTypeOf(to.node, 'input', to.port)
+    const name = type === undefined ? undefined : canonicalTypeIdOf(type)
+    if (name === undefined) return
+    for (const trace of traceEndpointAll(rerouteGraph, from, rerouteIndex)) {
+      if (trace.kind !== 'output') continue
+      const key = portRefKey(trace.ref)
+      let names = outputConsumerTypes.get(key)
+      if (names === undefined) outputConsumerTypes.set(key, (names = new Set()))
+      names.add(name)
+    }
+  }
+  for (const link of Object.values(rerouteGraph.links)) {
+    if (isPortEndpoint(link.to)) rememberConsumer(link.from, link.to)
+  }
+  for (const net of Object.values(rerouteGraph.nets)) {
+    for (const sink of net.sinks) rememberConsumer(net.source, sink)
+  }
   parentConstraints.forEach((constraint, index) => {
     const type = solvedTypes.projectedInputTypeOf(index)
     if (type !== undefined) parentInputTypes.set(constraint.identity, type)
@@ -1991,6 +2012,12 @@ export function buildScene(input: BuildSceneInput): Scene {
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
             ) ?? pin.type
+            if (pin.direction === 'out' && pin.widgetTap !== true && pin.kept !== undefined &&
+                matchVariableOf(pin.type) !== undefined) {
+              const names = [...(outputConsumerTypes.get(portRefKey({ node: node.id, port: asPortId(pin.portId) })) ?? [])]
+              if (names.length === 1) type = typeExprFromTypeId(names[0]!)
+              else if (names.length > 1) type = { kind: 'union', names }
+            }
             if (node.region?.kind === 'repeat' && pin.direction === 'out' && pin.widgetTap !== true && sourcePath !== undefined) {
               const body = definitionId === undefined ? undefined : input.document.graphs[definitionId]
               const item = boundaryItems(body?.boundary, 'outputs').find((item) => item.id === pin.portId)
@@ -3543,7 +3570,7 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
         minHeight: minHeight + stripHeight + headerExtra, rows: [], boxes: [], lines: [],
         pins: node.layout.pins.filter((pin) => pin.widgetTap !== true && !(pin.direction === 'in' && wireless.has(pin.portId))).map((pin) => ({ ...pin,
-          ...(region === undefined && pin.direction === 'out' ? {
+          ...(region === undefined && pin.direction === 'out' && pin.kept === undefined ? {
             type: bodyOutputs?.find((output) => output.portId === pin.portId)?.type ?? pin.type,
           } : {}),
           ...(wallWidth === 0 ? {} : {

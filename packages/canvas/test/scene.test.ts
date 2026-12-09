@@ -289,6 +289,69 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   expect(build().diagnostics.some((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toBe(false)
 })
 
+it('resets a live wall input after its retained output loses the inside path', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
+  const schema = (type: string, body: NodeSchema['body']): NodeSchema => ({
+    type, displayName: type, category: 'test', source: 'v3', isOutputNode: false, body,
+  })
+  const schemas = [
+    schema('Source', [{ kind: 'output', id: 'image', type: image }]),
+    schema('Receiver', [{ kind: 'input', id: 'image', type: image, optional: false }]),
+    schema('Pass', [{ kind: 'input', id: 'value', type: variable, optional: false }, { kind: 'output', id: 'value', type: variable }]),
+  ]
+  const base = (type: string) => schemas.find((schema) => schema.type === type)
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'retained-output-reset', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+      source: { id: 'source', type: 'Source', values: {} },
+      receiver: { id: 'receiver', type: 'Receiver', values: {} },
+      box: { id: 'box', type: '#body', values: {} },
+    }, links: {
+      feed: { id: 'feed', from: { node: 'source', port: 'image' }, to: { node: 'box', port: 'input' } },
+      result: { id: 'result', from: { node: 'box', port: 'output' }, to: { node: 'receiver', port: 'image' } },
+    } },
+    body: { id: 'body', name: 'Pass through', keepUnusedPins: true, nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+      nodes: { pass: { id: 'pass', type: 'Pass', values: {} } },
+      boundary: { body: [
+        { kind: 'input', id: 'input', binds: { kind: 'port', node: 'pass', port: 'value' } },
+        { kind: 'output', id: 'output', binds: { kind: 'port', node: 'pass', port: 'value' } },
+      ] },
+    },
+  }, view: { graphs: {} } }).document!
+  const store = new DocumentStore(document, coreCommandRegistry())
+  const build = (entered = false) => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
+    resolve: documentResolver(store.doc, base), tokens: defaultTokens, measure, widgetMeasure,
+    ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } } : {}),
+  })
+  const wallType = (port = 'input') => build().nodes.find((node) => node.id === 'box')!.layout.pins.find((pin) => pin.portId === port)!.type
+  const inputType = () => wallType()
+  expect(inputType()).toEqual(image)
+  expect(store.dispatch({ command: 'boundary.unbind', params: { graphId: 'body', side: 'outputs', itemId: 'output',
+    node: 'pass', port: 'value', keepItem: true, retainType: { kind: 'variable', templateId: 'pass:T' } } }).ok).toBe(true)
+  expect(inputType()).toEqual(image)
+  expect(store.dispatch({ command: 'link.disconnect', params: { graphId: 'root', linkId: 'feed' } }).ok).toBe(true)
+  expect(inputType()).toMatchObject({ kind: 'variable' })
+  expect(build(true).nodes.find((node) => node.id === 'pass')!.layout.pins.filter((pin) => pin.portId === 'value')
+    .map((pin) => pin.type.kind)).toEqual(['variable', 'variable'])
+  expect(wallType('output')).toEqual(image)
+  expect(build().links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true, drivesValue: false, fromType: image })
+  expect(build().diagnostics.filter((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toHaveLength(1)
+  expect(store.dispatch({ command: 'view.setSubgraphFrame', params: { graphId: 'root', nodeId: 'box', open: true } }).ok).toBe(true)
+  expect(inputType()).toMatchObject({ kind: 'variable' })
+  expect(wallType('output')).toEqual(image)
+  expect(build().links.find((link) => link.id === 'result')).toMatchObject({ dimmed: true, fromType: image })
+  expect(store.undo()).toBe(true)
+  expect(inputType()).toEqual(image)
+  expect(store.redo()).toBe(true)
+  expect(inputType()).toMatchObject({ kind: 'variable' })
+  // A live export still carries the exterior receiver's constraint inward.
+  expect(store.dispatch({ command: 'boundary.setBinding', params: { graphId: 'body', side: 'outputs', itemId: 'output',
+    node: 'pass', port: 'value' } }).ok).toBe(true)
+  expect(inputType()).toEqual(image)
+  expect(build(true).nodes.find((node) => node.id === 'pass')!.layout.pins.filter((pin) => pin.portId === 'value')
+    .map((pin) => pin.type)).toEqual([image, image])
+})
+
 it('colours projected wall wires from their solved producer without specializing Any', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
