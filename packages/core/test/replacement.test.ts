@@ -1639,9 +1639,9 @@ describe('1-to-N replacement planning and apply', () => {
     ).toBe(true)
   })
 
-  it('moves a shared subgraph input to a resize helper without changing its other consumers', () => {
+  it.each(['resize_type.match', 'image'])('moves shared input %s to a resize helper without changing its other consumers', (sourcePort) => {
     // Reduced from the MiniMax child containing ResizeImageMaskNode154.
-    const source = schemaOf('ResizeImageMaskNode', [input('input'), {
+    const source = schemaOf('ResizeImageMaskNode', [input('input'), sourcePort === 'image' ? input('image') : {
       kind: 'choice', id: 'resize_type', required: true, shared: [],
       options: [{ key: 'match size', rows: [input('match')] }],
     }, output('resized')])
@@ -1652,19 +1652,19 @@ describe('1-to-N replacement planning and apply', () => {
     const rule: ReplacementRule = { from: source.type, cases: [{ to: resize.type,
       nodes: { dimensions: { type: dimensions.type } },
       inputs: { input: { kind: 'copy', input: 'input' },
-        'dimensions:image': { kind: 'copy', input: 'resize_type.match' } },
+        'dimensions:image': { kind: 'copy', input: sourcePort } },
       links: [{ from: 'dimensions:width', to: 'width' }, { from: 'dimensions:height', to: 'height' }],
       outputs: { output: 'resized' },
     }] }
     const before = doc({ g0: graph({ id: 'g0', nextOrdinal: 400, nodes: {
       n147: node('n147', 'Other'), n150: node('n150', 'Other'), n153: node('n153', 'Other'),
-      n154: node('n154', source.type, {}, { dynamic: { resize_type: { selected: 'match size' } } }),
+      n154: node('n154', source.type, {}, sourcePort === 'image' ? {} : { dynamic: { resize_type: { selected: 'match size' } } }),
     }, links: {
       l305: link('l305', port('n153', 'IMAGE'), port('n154', 'input')),
       l307: link('l307', port('n154', 'resized'), port('n150', 'background')),
     }, boundary: boundaryOf([{ id: 'image', binds: { kind: 'port', ...port('n147', 'image') },
       alsoBinds: [{ kind: 'port', ...port('n150', 'foreground') },
-        { kind: 'port', ...port('n154', 'resize_type.match') }],
+        { kind: 'port', ...port('n154', sourcePort) }],
     }], [{ id: 'images', binds: { kind: 'port', ...port('n150', 'image') } }]) }) })
     const planned = planReplacement(before, 'g0', 'n154', rule, resolver, available)
     expect(planned.diagnostics).toEqual([])
@@ -1705,7 +1705,7 @@ describe('1-to-N replacement planning and apply', () => {
 
     // A boundary value cannot be promoted to a socket-only helper input.
     const promoted = { ...before, graphs: { g0: { ...before.graphs.g0!, boundary: boundaryOf([
-      { id: 'image', promoted: true, binds: { kind: 'port', ...port('n154', 'resize_type.match') } },
+      { id: 'image', promoted: true, binds: { kind: 'port', ...port('n154', sourcePort) } },
     ], []) } } }
     const refused = planReplacement(promoted, 'g0', 'n154', rule, resolver, available)
     expect(refused.plan).toBeUndefined()
