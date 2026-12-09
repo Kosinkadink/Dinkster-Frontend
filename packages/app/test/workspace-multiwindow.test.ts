@@ -760,7 +760,7 @@ describe('AppState multi-window workspace', () => {
     const started = new Promise<void>((resolve) => { began = resolve })
     const snapshot = WorkflowViewWorker.prototype.snapshot
     let hold = true
-    vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: WorkflowViewWorker, ...args) {
+    vi.spyOn(WorkflowViewWorker.prototype, 'snapshot').mockImplementation(function (this: typeof WorkflowViewWorker.prototype, ...args) {
       const result = snapshot.apply(this, args)
       if (!hold || !('extraRules' in args[1])) return result
       hold = false
