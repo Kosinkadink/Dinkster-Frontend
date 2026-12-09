@@ -1275,6 +1275,8 @@
   "assets.storage.open": "打开存储",
   "assets.selection.empty.detail": "点击列表中的资产以查看其详情。",
   "assets.selection.empty.title": "未选择任何项",
+  "assets.selection.missingFile": "此节点需要 {name}，但未能找到该文件。",
+  "assets.missingFile.hint": "未能找到 {name}。点击选择文件。",
   "assets.selection.title": "选择",
   "assets.source.all": "所有资源",
   "assets.source.ariaLabel": "资产来源",
