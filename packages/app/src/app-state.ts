@@ -4219,6 +4219,7 @@ export class AppState {
       })
     } catch (error) {
       this.workspaceAuthorityEnabled = false
+      this.resumePendingEdits()
       this.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag(
         'error', 'command', 'workspace.tabs.failed',
         failureMessage(error, 'Shared tab workspace unavailable.'),
@@ -4537,6 +4538,7 @@ export class AppState {
         !('status' in tab.store))
       .map((tab) => this.startWorkspaceTabPromotion(tab))
     await Promise.all(pending)
+    this.resumePendingEdits()
   }
 
   private startWorkspaceTabPromotion(tab: Tab): Promise<void> {
@@ -7934,6 +7936,8 @@ export class AppState {
     for (const entry of this.pendingEditRecovery) {
       const tab = this.tabs.get().find((tab) => tab.id === entry.tabId)
       if (tab !== undefined && this.registryForTab(tab) === undefined) continue
+      // Keep the journal until every replayed edit can use the shared session.
+      if (tab !== undefined && this.workspaceAuthorityEnabled && !('status' in tab.store)) continue
       this.pendingEditRecovery = this.pendingEditRecovery.filter((candidate) => candidate !== entry)
       if (tab === undefined) {
         this.showTransientStatus('An unfinished edit could not be restored because its workflow is no longer open.')
