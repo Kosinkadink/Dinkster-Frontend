@@ -2149,6 +2149,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const lenses = useSignal(props.app.lenses)
   const backendsTick = useSignal(props.app.backendsTick)
   const tabTargets = useSignal(props.app.tabTargets)
+  const pendingImports = useSignal(props.app.pendingImports)
   const settingsTick = useSignal(props.app.settings.changed)
   const problemFixesChanged = useSignal(props.app.problemFixes.changed)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
@@ -2319,8 +2320,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     tabTargets()
     const tab = activeTab()
     // Frozen views use their recorded catalog; a refused request keeps the saved table.
-    return tab !== undefined && !isReadOnlyTab(tab) && registry() === undefined &&
-      !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status)
+    return tab !== undefined && !isReadOnlyTab(tab) && (
+      [...pendingImports()].some((store) => props.app.liveTabContinuing(store) === tab) ||
+      registry() === undefined && !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status))
   })
   const widgetRegistry = createMemo(() => {
     registry()

@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import type { CanvasRenderer } from '../../canvas/src/renderer.js'
 import { boundaryItems, type Boundary } from '@dinkster/core'
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
@@ -43,6 +44,55 @@ async function expectSchemasReady(page: Page): Promise<void> {
   expect(schemaCount).toBeGreaterThan(0)
   await waitForWorkspaceReady(page, schemaCount)
 }
+
+nativeTest('does not paint migrating legacy nodes as missing but keeps unavailable nodes marked', async ({ page }) => {
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'import-replacement-test', schemaWire: 2 }, packs: {},
+    nodes: { CurrentImage: { displayName: 'Empty image', body: [
+      { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+    ], replacements: [{ from: 'EmptyImage', cases: [{ to: 'CurrentImage', outputs: { image: 'image' } }] }] } },
+  } }))
+  await page.goto('/')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.has('CurrentImage') ?? false)).toBe(true)
+  const paintedMissing = await page.evaluate(async () => {
+    const { app } = window.__dinksterTest!
+    const renderer = window.__dinksterTest!.renderer as unknown as CanvasRenderer
+    const missing = new Set<string>()
+    const setScene = renderer!.setScene.bind(renderer)
+    renderer!.setScene = (scene, ...rest) => {
+      for (const node of scene.nodes) if (node.unrecognized || node.missingSchema) missing.add(node.id)
+      return setScene(scene, ...rest)
+    }
+    try {
+      await app.openDocument({ nodes: [
+        ...Array.from({ length: 51 }, (_, i) => ({ id: i + 1, type: 'EmptyImage', pos: [i * 300, 100],
+          outputs: [{ name: 'image', type: 'IMAGE' }] })),
+        { id: 52, type: 'UnavailableImage', pos: [0, 500] },
+      ], links: [] }, 'Imported images')
+      await new Promise<void>((resolve, reject) => {
+        const deadline = performance.now() + 15_000
+        const check = () => {
+          if (renderer!.getScene().nodes.some((node) => node.node.type === 'CurrentImage')) resolve()
+          else if (performance.now() >= deadline) reject(new Error('Imported images did not draw'))
+          else requestAnimationFrame(check)
+        }
+        requestAnimationFrame(check)
+      })
+      return [...missing]
+    } finally { renderer!.setScene = setScene }
+  })
+  expect(paintedMissing).toEqual(['n52'])
+  const document = await page.evaluate(() => window.__dinksterTest!.app.exportDocument(window.__dinksterTest!.app.activeTab()!.id))
+  await page.evaluate(async (document) => { await window.__dinksterTest!.app.openDocument(document, 'Reopened images') }, document)
+  await expect.poll(() => page.evaluate(() => {
+    const { app } = window.__dinksterTest!
+    const renderer = window.__dinksterTest!.renderer as unknown as CanvasRenderer
+    return { recognized: renderer!.getScene().nodes.filter((node) => node.node.type === 'CurrentImage' && !node.unrecognized).length,
+      missing: renderer!.getScene().nodes.filter((node) => node.missingSchema).map((node) => node.id),
+      problems: app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').map((problem) => problem.data?.['nodeType']) }
+  })).toEqual({ recognized: 51, missing: ['n52'], problems: ['UnavailableImage'] })
+})
 
 nativeTest('retains unattached typed boundary slots without phantom destinations', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 1400 })

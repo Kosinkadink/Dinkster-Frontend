@@ -6996,6 +6996,8 @@ export class AppState {
     })
   }
 
+  readonly pendingImports = createSignal<ReadonlySet<DocumentSession>>(new Set())
+
   /** Tabs awaiting diagnostics from their target backend's first registry. */
   private readonly schemaDiagnosticsPending = new Set<string>()
 
@@ -9299,6 +9301,7 @@ export class AppState {
       this.releaseFrozenPin(tab.id) // a displaced frozen view drops its pin
       // Session-keyed caches (sourceDocCache etc.) die with the replaced Tab.
       if (target !== undefined) this.tabTargets.update((targets) => new Map(targets).set(tab.id, target.id))
+      if (legacy) this.pendingImports.update((pending) => new Set([...pending, tab.store]))
       batch(() => {
         if (replaceFrozen) {
           const ids = this.pages.tabs().map((candidate) => candidate.id)
@@ -9317,13 +9320,17 @@ export class AppState {
           : [...tabs, tab])
         this.activeTabId.set(tab.id)
       })
-      if (legacy) await new Promise<void>((resolve) => setTimeout(resolve, 0))
-      if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
-      this.schemaDiagnosticsPending.add(tab.id)
-      this.legacyBooleanPending.add(tab.id)
-      await this.drainLegacyBooleans()
-      const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
-      if (legacy) await diagnostics
+      try {
+        if (legacy) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
+        this.schemaDiagnosticsPending.add(tab.id)
+        this.legacyBooleanPending.add(tab.id)
+        await this.drainLegacyBooleans()
+        const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
+        if (legacy) await diagnostics
+      } finally {
+        if (legacy) this.pendingImports.update((pending) => new Set([...pending].filter((store) => store !== tab.store)))
+      }
       const current = this.liveTabContinuing(tab.store)
       if (this.disposed || current === undefined) return tab
       if (legacy && importBackend?.protocol === 'dinkster') void this.resolveImportedAssets(current, importBackend, digestHints)
