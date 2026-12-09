@@ -254,6 +254,11 @@ describe('authored workflows on a native backend', () => {
         type: { kind: 'concrete', name: index === 0 ? 'MASK' : 'INT' } })),
     }
     app.registerSchemas([tall, {
+      ...tall, type: 'ImportedWarning', body: [
+        { kind: 'input', id: 'value', optional: true, type: { kind: 'concrete', name: 'INT' },
+          widget: { widgetType: 'INT', options: {} } },
+      ],
+    }, {
       ...tall, type: 'Intermediate', body: [], replacements: [{ from: 'ChainedRecipe', cases: [{
         to: 'Intermediate', nodes: { tall: { type: 'Intermediate' } },
       }] }],
@@ -264,21 +269,26 @@ describe('authored workflows on a native backend', () => {
         to: 'Final', nodes: { next: { type: 'TallHelper' } },
       }] }],
     }, {
-      ...tall, type: 'RecipeTarget', body: [], replacements: [{ from: 'OldRecipe', cases: [{
+      ...tall, type: 'RecipeTarget', body: [
+        { kind: 'input', id: 'mask', optional: true, type: { kind: 'concrete', name: 'MASK' } },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } },
+      ], replacements: [{ from: 'OldRecipe', cases: [{
         to: 'RecipeTarget', nodes: { tall: { type: 'TallHelper' }, next: { type: 'PreviewImage' } },
+        links: [{ from: 'tall:out0', to: 'mask' }, { from: 'image', to: 'next:images' }],
       }] }],
     }])
     expect(await app.openDocument({ nodes: [
       { id: 1, type: chained ? 'ChainedRecipe' : 'OldRecipe', pos: [70, 125] },
       { id: 2, type: 'EmptyImage', pos: [20, 800] },
-      { id: 3, type: 'TallHelper', pos: [obstacles ? 500 : 1500, 125] },
+      { id: 3, type: 'TallHelper', pos: [obstacles ? -300 : 1500, 125] },
       { id: 4, type: 'TallHelper', pos: [obstacles ? 350 : 1500, 800] },
+      { id: 5, type: 'ImportedWarning', pos: [obstacles ? -300 : 1500, 700], widgets_values: [] },
     ], links: [] }, 'Tall helpers')).toEqual([])
     const document = app.activeTab()!.store.doc
     const positions = document.view.graphs.g0!.nodes
     expect(positions.n1!.position).toEqual({ x: 70, y: 125 })
     expect(positions.n2!.position).toEqual({ x: 20, y: 800 })
-    expect(positions.n3!.position).toEqual({ x: obstacles ? 500 : 1500, y: 125 })
+    expect(positions.n3!.position).toEqual({ x: obstacles ? -300 : 1500, y: 125 })
     expect(positions.n4!.position).toEqual({ x: obstacles ? 350 : 1500, y: 800 })
     const imported = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(app.activeTab()!)!.resolve,
       tokens: defaultTokens, measure: (text) => text.length * 6,
@@ -289,12 +299,23 @@ describe('authored workflows on a native backend', () => {
     const first = scene.nodes.find((node) => node.id === 'n1:tall')!
     const next = scene.nodes.find((node) => node.id === 'n1:next')!
     if (!chained) expect(first.layout.height).toBeGreaterThan(400)
-    expect(first.x).toBe(390)
-    expect(next.x).toBe(first.x)
-    expect(next.y - first.y - first.layout.height).toBeGreaterThanOrEqual(30)
+    const primary = scene.nodes.find((node) => node.id === 'n1')!
+    if (chained) {
+      expect(first.x).toBeGreaterThanOrEqual(primary.x + primary.layout.width + 30)
+      expect(next.x).toBe(first.x)
+      expect(next.y - first.y - first.layout.height).toBeGreaterThanOrEqual(30)
+    } else {
+      expect(first.x + first.layout.width).toBeLessThanOrEqual(primary.x - 30)
+      expect(next.x).toBeGreaterThanOrEqual(primary.x + primary.layout.width + 30)
+      if (obstacles) {
+        const neighbor = scene.nodes.find((node) => node.id === 'n5')!
+        expect(first.y - neighbor.y - neighbor.layout.height).toBeGreaterThanOrEqual(50)
+      }
+    }
     if (!obstacles) {
       expect(first.y).toBe(125)
-      expect(next.y - first.y - first.layout.height).toBe(30)
+      if (chained) expect(next.y - first.y - first.layout.height).toBe(30)
+      else expect(next.y).toBe(125)
     }
     for (const helper of [first, next]) for (const other of scene.nodes) {
       if (helper.id === other.id) continue

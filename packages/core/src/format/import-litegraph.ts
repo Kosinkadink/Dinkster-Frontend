@@ -174,8 +174,8 @@ export interface ImportLitegraphResult {
   /** Present only when there are no error-level diagnostics. */
   readonly document?: WorkflowDocument
   readonly diagnostics: readonly Diagnostic[]
-  /** Created replacement columns, for the host to space using rendered heights. */
-  readonly helperGroups?: readonly { readonly graphId: string; readonly nodes: readonly string[] }[]
+  /** Created replacements, for the host to place using rendered bodies and wires. */
+  readonly helperGroups?: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[]
 }
 
 /** Import-only interfaces never join the installed schema registry. */
@@ -834,7 +834,7 @@ function* importLitegraphSteps(
   yield
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
-  const helperGroups: { graphId: string; nodes: string[] }[] = []
+  const helperGroups: { graphId: string; nodeId: string; nodes: string[] }[] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
@@ -966,7 +966,7 @@ function* importLitegraphSteps(
       document = tx.result().doc
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
-      if (planned.plan.createdNodes?.length) helperGroups.push({ graphId, nodes: planned.plan.createdNodes.map((helper) => helper.nodeId) })
+      if (planned.plan.createdNodes?.length) helperGroups.push({ graphId, nodeId, nodes: planned.plan.createdNodes.map((helper) => helper.nodeId) })
       for (const helper of planned.plan.createdNodes ?? []) {
         pending.push({ nodeId: helper.nodeId, sources: ancestry, sourceClass: helper.type })
       }
