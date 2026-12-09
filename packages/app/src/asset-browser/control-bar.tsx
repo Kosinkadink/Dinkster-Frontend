@@ -6,7 +6,7 @@
 
 import { createEffect, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductMenu, ProductSegmented, type ProductMenuItem } from '@dinkster/ui'
+import { ProductMenu, ProductResizeHandle, ProductScrollbar, ProductSegmented, type ProductMenuItem } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -192,8 +192,7 @@ export function AssetPlaceMenu(props: {
   </div>
 }
 
-/** Rows shown before the row that opens the rest. */
-const ROWS_SHOWN = 4
+const FOLDER_ROW_HEIGHT = 26
 
 export interface AssetFolderRow {
   readonly id: string
@@ -205,38 +204,92 @@ export interface AssetFolderRow {
 
 /**
  * The rows above the files: the folders of the open place, or the model
- * types. The first four, then one row ("128 more folders") that opens the
- * rest in place. `scope` closes them again when it changes.
+ * types. Long lists scroll independently, keeping the files below in view.
  */
 export function AssetFolderRows(props: {
   readonly rows: readonly AssetFolderRow[]
   readonly icon: LucideIcon
   readonly label: string
-  /** The words of the row that opens the rest, given how many it holds. */
-  readonly more: (count: number) => string
+  readonly heightKey?: string
   readonly scope: string
   readonly onOpen: (id: string) => void
 }) {
-  const [expanded, setExpanded] = createSignal(false)
-  createEffect(() => { props.scope; setExpanded(false) })
-  const shown = () => expanded() || props.rows.length <= ROWS_SHOWN ? props.rows : props.rows.slice(0, ROWS_SHOWN)
+  const message = useAppMessage()
+  const key = () => `dinkster.folderHeight:${props.heightKey ?? 'assets'}`
+  const storedHeight = () => {
+    try {
+      const value = Number(safeLocalStorage()?.getItem(key()))
+      return Number.isFinite(value) && value >= 52 ? value : 143
+    } catch { return 143 }
+  }
+  let viewport: HTMLDivElement | undefined
+  let before: HTMLDivElement | undefined
+  let after: HTMLDivElement | undefined
+  const [top, setTop] = createSignal(0)
+  const [height, setHeight] = createSignal(storedHeight())
+  const long = () => props.rows.length > 5
+  const start = () => long() ? Math.max(0, Math.floor(top() / FOLDER_ROW_HEIGHT) - 2) : 0
+  const end = () => long() ? Math.min(props.rows.length, Math.ceil((top() + height()) / FOLDER_ROW_HEIGHT) + 2) : props.rows.length
+  createEffect(() => {
+    const bounded = long()
+    if (viewport) viewport.style.height = bounded ? `${storedHeight()}px` : ''
+  })
+  createEffect(() => {
+    const count = props.rows.length
+    if (before) before.style.height = `${start() * FOLDER_ROW_HEIGHT}px`
+    if (after) after.style.height = `${(count - end()) * FOLDER_ROW_HEIGHT}px`
+  })
+  createEffect(() => {
+    props.scope
+    setTop(0)
+    if (viewport) viewport.scrollTop = 0
+  })
+  createEffect(() => {
+    props.rows.length
+    let observer: ResizeObserver | undefined
+    let active = true
+    queueMicrotask(() => {
+      if (!active || !viewport?.isConnected) return
+      observer = new ResizeObserver(() => {
+        if (!viewport) return
+        setHeight(viewport.clientHeight)
+        if (viewport.style.height) {
+          try { safeLocalStorage()?.setItem(key(), String(viewport.clientHeight)) } catch { /* Session height still applies. */ }
+        }
+      })
+      observer.observe(viewport)
+    })
+    onCleanup(() => { active = false; observer?.disconnect() })
+  })
+  const move = (event: KeyboardEvent, index: number) => {
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? props.rows.length - 1
+      : event.key === 'ArrowDown' ? Math.min(props.rows.length - 1, index + 1) : event.key === 'ArrowUp' ? Math.max(0, index - 1) : undefined
+    if (next === undefined || !viewport) return
+    event.preventDefault()
+    const y = next * FOLDER_ROW_HEIGHT
+    if (y < viewport.scrollTop) viewport.scrollTop = y
+    else if (y + FOLDER_ROW_HEIGHT > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = y + FOLDER_ROW_HEIGHT - viewport.clientHeight
+    setTop(viewport.scrollTop)
+    queueMicrotask(() => viewport?.querySelector<HTMLButtonElement>(`[data-folder-index="${next}"]`)?.focus())
+  }
   return <Show when={props.rows.length > 0}>
-    <div class="asset-folders" role="list" aria-label={props.label}>
-      <For each={shown()}>{(row) => <div role="listitem">
-        <ProductButton class="asset-folder-row" variant="ghost" size="compact" data-testid="asset-folder" data-tooltip-label={row.tooltip} onClick={() => props.onOpen(row.id)}>
+    <div class="asset-folder-section">
+      <div class="asset-folder-heading"><span>{props.label}</span><span>{props.rows.length}</span></div>
+      <div ref={viewport} class="asset-folders" role="list" aria-label={props.label} data-scrolling={long() ? '' : undefined}
+        onScroll={(event) => setTop(event.currentTarget.scrollTop)}>
+      <div ref={before} class="asset-folder-spacer" aria-hidden="true" />
+      <For each={props.rows.slice(start(), end())}>{(row, index) => <div role="listitem">
+        <ProductButton class="asset-folder-row" variant="ghost" size="compact" data-testid="asset-folder" data-folder-index={start() + index()}
+          data-tooltip-label={row.tooltip} onKeyDown={(event) => move(event, start() + index())} onClick={() => props.onOpen(row.id)}>
           <Icon icon={props.icon} />
           <span class="asset-folder-name">{row.label}</span>
           <Show when={row.count !== undefined}><span class="asset-folder-count">{row.count}</span></Show>
         </ProductButton>
       </div>}</For>
-      <Show when={shown().length < props.rows.length}>
-        <div role="listitem">
-          <ProductButton class="asset-folder-row asset-folder-more" variant="ghost" size="compact" data-testid="asset-folders-more" onClick={() => setExpanded(true)}>
-            <Icon icon={ChevronRight} />
-            <span class="asset-folder-name">{props.more(props.rows.length - shown().length)}</span>
-          </ProductButton>
-        </div>
-      </Show>
+      <div ref={after} class="asset-folder-spacer" aria-hidden="true" />
+      </div>
+      <ProductScrollbar target={() => viewport} />
+      <ProductResizeHandle target={() => viewport!} axis="vertical" label={message('common.resize', { label: props.label })} disabled={!long()} />
     </div>
   </Show>
 }

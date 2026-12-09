@@ -2704,6 +2704,10 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-search-notice { grid-area: 1 / 1; padding: var(--dinkster-space-12); }
 .dinkster-search-list { display: grid; grid-area: 2 / 1; align-content: start; gap: var(--dinkster-space-4); min-height: 0; overflow: auto; padding: var(--dinkster-space-8); }
 .dinkster-search-group { display: grid; gap: 2px; }
+.dinkster-search-section-rows { display: grid; gap: 2px; min-height: 0; }
+.dinkster-search-section-rows[data-bounded] { max-height: calc(var(--dinkster-navigation-row-height) * 4.5 + 8px); overflow: auto; overscroll-behavior: contain; }
+.dinkster-search-group-heading > span:first-child { margin-inline-end: auto; }
+.dinkster-search-group-heading [data-search-show-all] { min-height: 0; padding-block: 0; font-size: inherit; }
 .dinkster-search-group-heading { display: flex; justify-content: space-between; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8) var(--dinkster-space-12) var(--dinkster-space-4); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 /* A search row is the shared list row on one line; the current row takes the raised fill without the mark, and the pointer alone does not fill a row the keyboard is not on. */
 .dinkster-search-row { display: flex; align-items: center; gap: var(--dinkster-space-12); min-height: var(--dinkster-navigation-row-height); padding-block: var(--dinkster-space-4); cursor: pointer; user-select: none; }

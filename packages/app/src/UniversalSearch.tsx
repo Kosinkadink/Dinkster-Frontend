@@ -26,8 +26,6 @@ import { SchemaPreview } from './SchemaPreview.js'
 import { useSignal } from './solid-adapter.js'
 import { useAppMessage } from './locale.js'
 
-/** How many results of each kind the All tab shows after typing before "N more". */
-const SHOWN = 3
 const RECENT_SHOWN = 5
 
 const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -41,10 +39,8 @@ const KIND_ICONS: Readonly<Record<string, LucideIcon>> = {
 
 type RowRef =
   | { readonly kind: 'result'; readonly group: SearchGroup; readonly item: SearchResult }
-  | { readonly kind: 'more'; readonly group: SearchGroup }
 
 const keyOf = (group: SearchGroup, item: SearchResult, place = 'result'): string => `${place}\u0000${group.id}\u0000${item.id}`
-const moreKey = (group: SearchGroup): string => `more\u0000${group.id}`
 
 export { productShortcutKeys as shortcutKeys } from '@dinkster/ui'
 
@@ -140,16 +136,12 @@ export function UniversalSearch(props: { app: AppState }) {
     return { groups: groups().filter((group) => chosen === 'all' || group.id === chosen).flatMap<{ readonly group: SearchGroup; readonly id: string; readonly label: string; readonly rows: readonly (RowRef & { readonly key: string })[]; readonly note?: JSX.Element }>((group) => {
       if (group.status === 'pending' || group.status === 'loading') return []
       if (group.results.length === 0 && group.status !== 'error') return []
-      const short = chosen === 'all' && !expanded().has(group.id) && group.results.length > SHOWN
       return [{
         group,
         id: group.id,
         label: group.label,
         ...(group.status === 'error' ? { note: message('search.unavailable', { kind: group.label }) } : {}),
-        rows: [
-          ...(short ? group.results.slice(0, SHOWN) : group.results).map((item) => ({ kind: 'result' as const, group, item, key: keyOf(group, item) })),
-          ...(short ? [{ kind: 'more' as const, group, key: moreKey(group) }] : []),
-        ],
+        rows: group.results.map((item) => ({ kind: 'result' as const, group, item, key: keyOf(group, item) })),
       }]
     }) }
   })
@@ -172,9 +164,6 @@ export function UniversalSearch(props: { app: AppState }) {
     return action === 'node.armPlacement' || action === 'node.previewInstall' || action === 'blueprint.armPlacement'
   }
   const row = (ref: RowRef & { readonly key: string }): ProductSearchRow => {
-    if (ref.kind === 'more') {
-      return { key: ref.key, kind: 'more', title: message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) }
-    }
     const { group, item } = ref
     const icon = KIND_ICONS[group.id]
     const action = hostAction(item)
@@ -204,6 +193,16 @@ export function UniversalSearch(props: { app: AppState }) {
       ...(group.label === '' ? {} : { label: group.label }),
       ...(group.group !== undefined && typed() && group.group.status === 'ready' ? { count: group.group.results.length } : {}),
       rows: group.rows.map(row),
+      ...(typed() && kind() === 'all' ? { section: {
+        expanded: expanded().has(group.id),
+        label: message(expanded().has(group.id) ? 'search.showFewer' : 'search.showAll'),
+        onToggle: () => setExpanded((previous) => {
+          const next = new Set(previous)
+          if (next.has(group.id)) next.delete(group.id)
+          else next.add(group.id)
+          return next
+        }),
+      } } : {}),
       ...(group.note === undefined ? {} : { note: group.note }),
     }))
     const loading = groups().filter((group) => group.status === 'loading' && (kind() === 'all' || group.id === kind()))
@@ -260,12 +259,6 @@ export function UniversalSearch(props: { app: AppState }) {
     if (activating()) return
     const ref = refs().get(key)
     if (ref === undefined) return
-    if (ref.kind === 'more') {
-      setExpanded(new Set([...expanded(), ref.group.id]))
-      const next = ref.group.results[SHOWN]
-      if (next !== undefined) setCurrent(keyOf(ref.group, next))
-      return
-    }
     const setting = switchSetting(hostAction(ref.item))
     if (setting !== undefined) {
       props.app.settings.set(setting, !props.app.settings.get<boolean>(setting))
@@ -310,8 +303,7 @@ export function UniversalSearch(props: { app: AppState }) {
       ? message('search.searching', { kind: searching()!.label.toLocaleLowerCase() })
       : failed ? message('search.unavailable', { kind: failed.label })
         : typed() ? message('search.empty.detail', { query: query() }) : message('search.empty.nothing')
-    const title = ref.kind === 'more' ? message('search.more', { count: ref.group.results.length - SHOWN, kind: ref.group.label.toLocaleLowerCase() }) : ref.item.title
-    return `${count} results. ${title}.`
+    return `${count} results. ${ref.item.title}.`
   }
   return (
     <dialog

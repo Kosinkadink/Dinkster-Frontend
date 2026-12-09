@@ -848,6 +848,7 @@
 .asset-control-row .asset-view-switch { margin-left: auto; }
 
 .asset-kinds { display: flex; min-width: 0; align-items: center; gap: var(--dinkster-space-4); margin-bottom: var(--dinkster-space-8); }
+.asset-kinds .asset-kind { flex: none; width: var(--dinkster-control-compact-height); padding-inline: 0; }
 .asset-kinds .asset-kind[aria-checked='true'] { background: var(--dinkster-surface-selected); color: var(--dinkster-text-primary); }
 .asset-kinds .asset-kind[aria-checked='false'] { color: var(--dinkster-text-secondary); }
 
@@ -855,11 +856,15 @@
 .asset-notice > .dinkster-icon { flex: none; color: var(--dinkster-text-muted); }
 .asset-notice-text { flex: 1; min-width: 0; }
 
-.asset-folders { display: flex; flex-direction: column; margin-bottom: var(--dinkster-space-8); }
-.asset-folders .asset-folder-row { display: flex; width: 100%; min-height: 26px; align-items: center; justify-content: flex-start; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-4); font-weight: var(--dinkster-weight-regular); }
+.asset-folder-section { position: relative; flex: none; min-height: 0; margin-bottom: var(--dinkster-space-12); }
+.asset-folder-heading { display: flex; justify-content: space-between; padding: var(--dinkster-space-4); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
+.asset-folders { display: flex; flex-direction: column; overflow: auto; }
+.asset-folders[data-scrolling] { min-height: 52px; max-height: 40vh; }
+.asset-folders > [role='listitem'] { flex: none; }
+.asset-folder-spacer { flex: none; }
+.asset-folders .asset-folder-row { display: flex; width: 100%; height: 26px; min-height: 26px; align-items: center; justify-content: flex-start; gap: var(--dinkster-space-8); padding-inline: var(--dinkster-space-4); font-weight: var(--dinkster-weight-regular); }
 .asset-folder-row > .dinkster-icon { flex: none; color: var(--dinkster-text-muted); }
 .asset-folder-name { flex: 1; min-width: 0; overflow: hidden; color: var(--dinkster-text-primary); text-align: start; text-overflow: ellipsis; white-space: nowrap; }
-.asset-folder-more .asset-folder-name { color: var(--dinkster-text-secondary); }
 .asset-folder-count { flex: none; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 
 /* Models in the Assets panel: rows of text spaced like the file rows, no lines between them. */

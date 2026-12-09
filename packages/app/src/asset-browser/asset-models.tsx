@@ -181,7 +181,7 @@ export function AssetModels(props: {
     </div>
     <Show when={type() === ''}>
       <AssetFolderRows rows={types()} icon={ASSET_FAMILY_ICONS.model} label={message('assets.models.types')}
-        more={(count) => message('assets.models.moreTypes', { count })} scope={JSON.stringify([folder(), query()])} onOpen={setType} />
+        scope={JSON.stringify([folder(), query()])} onOpen={setType} />
     </Show>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
     <div class="collection-content asset-model-rows" id={resultsId}>
