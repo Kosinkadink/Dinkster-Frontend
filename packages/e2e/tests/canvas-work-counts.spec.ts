@@ -103,7 +103,13 @@ test('select, context menu and drag release do not compile availability before t
   // Accepted worker scenes replace objects even when their painted content is unchanged.
   for (const scale of [0.5, 1]) {
     const differences = await page.evaluate((scale) => {
-      const renderer = window.__dinksterTest!.renderer!
+      const current = window.__dinksterTest!.renderer!
+      const renderer = current as typeof current & {
+        renderNow(): void
+        invalidate(): void
+        setScene(scene: ReturnType<typeof current.getScene>): void
+        setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
+      }
       renderer.setViewport({ x: 0, y: 0, scale })
       renderer.renderNow()
       const canvas = document.querySelector<HTMLCanvasElement>('canvas.graph-canvas')!
