@@ -14,7 +14,7 @@ import { registerAutomaticFixSettings } from '../src/automatic-fixes.js'
 
 const isolatedSettings = (): SettingsRegistry => new SettingsRegistry({ getItem: () => null, setItem: () => {} })
 
-it.each(['runtime', 'principals'])('waits for %s before publishing either engine settings region', async (late) => {
+it.each(['runtime', 'principals'])('publishes independent engine settings while %s waits', async (late) => {
   let release!: () => void
   let held = new Promise<void>((resolve) => { release = resolve })
   let maximum = 3
@@ -34,11 +34,11 @@ it.each(['runtime', 'principals'])('waits for %s before publishing either engine
   try {
     root.querySelector<HTMLAnchorElement>('a[href="#engine"]')!.click()
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
-    expect(root.textContent).not.toContain('Maximum running jobs')
-    expect(root.textContent).not.toContain('Agent permissions')
+    expect(root.textContent?.includes('Maximum running jobs')).toBe(late === 'principals')
+    expect(root.textContent?.includes('Agent permissions')).toBe(late === 'runtime')
     release()
     await vi.waitFor(() => expect(root.querySelector('[aria-label="Maximum running jobs"]')).not.toBeNull())
-    expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions')
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="agent-permissions"]')?.textContent).toContain('Agent permissions'))
     expect(root.querySelector<HTMLInputElement>('[aria-label="Maximum running jobs"]')?.value).toBe('3')
     expect(fetchFn.mock.calls.map(([url]) => String(url)).sort()).toEqual(['/api/principals', '/api/settings'])
     root.querySelector<HTMLAnchorElement>('a[href="#general"]')!.click()
@@ -336,7 +336,7 @@ describe('SettingsDialog search', () => {
     unmount()
   })
 
-  it('waits for both storage answers and keeps the loaded answer through refresh failure and retry', async () => {
+  it('publishes storage accounting before preferences and keeps both answers through refresh failure and retry', async () => {
     const preferences = readingPreferences()
     const enabled = { ...await preferences.fetchModelSettings(), settings: {
       version: 1 as const, locations: [], downloadLocation: null, readFoldersWhileRunning: true,
@@ -359,23 +359,32 @@ describe('SettingsDialog search', () => {
     const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === name)!
     const reading = () => root.querySelector<HTMLButtonElement>('#library-storage-reading')
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
+      await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes'))
       expect(reading()).toBeNull()
-      expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
       finishSettings(enabled)
       await vi.waitFor(() => expect(reading()?.getAttribute('aria-checked')).toBe('true'))
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
       let finishReopen!: (value: LibraryStorage) => void
-      settingsRead = Promise.resolve(enabled)
+      let failReopen!: (cause: Error) => void
+      settingsRead = new Promise((resolve, reject) => { finishSettings = resolve; failReopen = reject })
       storageRead = new Promise((resolve) => { finishReopen = resolve })
       setVisible(false)
       setVisible(true)
       expect(reading()?.getAttribute('aria-checked')).toBe('true')
+      expect(reading()?.disabled).toBe(true)
       expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('37 bytes')
       expect(root.textContent).not.toContain('Loading storage sizes')
       const restored = reading()
       finishReopen(status)
+      failReopen(new RequestFailure('GET', '/api/models/settings', 503))
+      await vi.waitFor(() => expect(root.textContent).toContain('Could not load'))
+      expect(reading()).toBe(restored)
+      expect(reading()?.disabled).toBe(true)
+      settingsRead = new Promise((resolve) => { finishSettings = resolve })
+      button('Try again').click()
+      finishSettings(enabled)
       await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
+      await vi.waitFor(() => expect(reading()?.disabled).toBe(false))
       expect(reading()).toBe(restored)
       const mounted = reading()
       storageRead = Promise.reject(new RequestFailure('GET', '/api/library/storage', 503, 'Accounting unavailable'))
@@ -395,7 +404,7 @@ describe('SettingsDialog search', () => {
       settingsRead = Promise.resolve({ ...enabled, settings: { ...enabled.settings, readFoldersWhileRunning: false } })
       preferences.principalGeneration.set(1)
       await vi.waitFor(() => expect(root.textContent).toContain('Loading storage sizes'))
-      expect(reading()).toBeNull()
+      expect(reading()?.getAttribute('aria-checked')).toBe('false')
       expect(root.querySelector('#library-storage-temporaryBytes')).toBeNull()
       finishStorage({ ...status, temporaryBytes: 149 })
       await vi.waitFor(() => expect(root.querySelector('#library-storage-temporaryBytes')?.textContent).toBe('149 bytes'))
