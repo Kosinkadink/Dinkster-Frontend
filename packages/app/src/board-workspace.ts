@@ -7,7 +7,7 @@ import { invalidatePageReads } from '@dinkster/ui'
 import type { CollabTransport } from './collab.js'
 import { PresenceChannel } from './collab-presence.js'
 import { assetUploadPolicy, isCompatible } from './asset-browser/helpers.js'
-import { importAssetFile } from './asset-browser/import-file.js'
+import { importAssetFile, type AssetFileImportProgress } from './asset-browser/import-file.js'
 import { buildParamRows, parameterValueCommand, parameterValueEditable, type ParamRow } from './app-view-rows.js'
 import { assetGuessCandidateToRef } from './dialog-requests.js'
 import { widgetInputValueCommand } from './widget-editor-command.js'
@@ -856,6 +856,7 @@ export class BoardWorkspace {
   /** Upload the whole batch before placing it as one undoable Board edit. */
   async importMedia(id: string, files: readonly BoardMediaFile[], point: { readonly x: number; readonly y: number },
     destination: AssetUploadDestination = {}, signal?: AbortSignal,
+    onProgress?: (index: number, progress: AssetFileImportProgress) => void,
   ): Promise<readonly string[]> {
     signal?.throwIfAborted()
     const entry = this.mediaEntry(id)
@@ -877,7 +878,7 @@ export class BoardWorkspace {
     this.importing.set(abort, id)
     const assets: BoardAsset[] = []
     try {
-      for (const { file, kind, metadata } of batch) {
+      for (const [index, { file, kind, metadata }] of batch.entries()) {
         this.assertMediaCurrent(entry, currentSignal, connection)
         const mediaKind = kind === 'picture' ? 'media/image' : kind === 'video' ? 'media/video' : 'media/audio'
         const result = await importAssetFile(file, {
@@ -885,6 +886,7 @@ export class BoardWorkspace {
           warnBeforeUnload: kind === 'picture',
           kind: mediaKind, accept: [kind === 'picture' ? 'image/*' : kind === 'video' ? 'video/*' : 'audio/*'],
           policy: assetUploadPolicy(mediaKind, this.options.uploadLimits(entry.baseUrl)),
+          ...(onProgress === undefined ? {} : { onProgress: (progress: AssetFileImportProgress) => onProgress(index, progress) }),
           current: () => !currentSignal.aborted && !this.disposed && this.entries.get().includes(entry) &&
             this.options.mediaConnection(entry.baseUrl) === connection,
         })

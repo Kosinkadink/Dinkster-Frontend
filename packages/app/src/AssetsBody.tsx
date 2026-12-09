@@ -22,7 +22,7 @@ import { ProductEmptyState } from './ProductSurfaces.js'
 import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
-import { ASSET_DRAG_TYPE, draggableMediaAsset, type AssetDrag } from './asset-browser/drag.js'
+import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Search from 'lucide-solid/icons/search'
 
@@ -194,7 +194,7 @@ export function AssetsBody(props: {
     }}</For>
   </>
 
-  return <div class="assets-panel" data-testid="assets-overlay">
+  return <div class="assets-panel" data-testid="assets-overlay" onDragEnd={endAssetDrag}>
     <Show when={kindId() !== 'models'} fallback={<AssetModels connection={props.connection} kinds={<KindRow />} onOpenStorage={props.onOpenStorage}
       onAddModelFolder={props.onAddModelFolder} downloadJobs={props.modelDownloads} onDownload={props.onModelDownload} focus={props.modelsFocus} />}>
       <CollectionPanel sources={sources()} pageSize={60} pagination="scroll" virtualize recursive={recursive()} sort={assetSort()}
@@ -205,8 +205,7 @@ export function AssetsBody(props: {
             const asset = draggableMediaAsset(entry)
             if (!asset || !event.dataTransfer || owner !== (props.baseUrl ?? '') || activeProjectId() !== project) { event.preventDefault(); return }
             const data: AssetDrag = { project, baseUrl: owner, asset }
-            event.dataTransfer.setData(ASSET_DRAG_TYPE, JSON.stringify(data))
-            event.dataTransfer.effectAllowed = 'copy'
+            startAssetDrag(event.dataTransfer, data)
           },
         }}
         refreshTick={refreshTick} modeKey={`${VIEW_KEY}:${kind().id}`} defaultMode={kind().view} searchPriority="primary"

@@ -1,7 +1,6 @@
 import { BOARD_MAX_NAME, boardMediaKindOf, isAssetRefValue, jsonSameValue, t, type BoardCardSource, type BoardMediaItem, type CollectionEntry, type CollectionSource, type ExecutionRef, type Json } from '@dinkster/core'
 import { BlueprintIcon, ProductBoard, ProductBoardResultBar, ProductErrorBanner, type ProductBoardProps, ProductScrollbar } from '@dinkster/ui'
 import Images from 'lucide-solid/icons/images'
-import X from 'lucide-solid/icons/x'
 import Workflow from 'lucide-solid/icons/workflow'
 import { createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack, type Accessor } from 'solid-js'
 import { LIBRARY_SCOPE, type AppState, type Backend } from './app-state.js'
@@ -18,9 +17,7 @@ import { failureMessage, failureReason } from './request-failure.js'
 import { DUPLICATE_BOARD_NAME } from './document-names.js'
 import { RequestFailure } from '@dinkster/client'
 import { ProductActionFooter } from './ProductForm.js'
-import { UploadDestination } from './UploadDestination.js'
 import { activeProjectId } from './projects.js'
-import { readUploadDestination, saveUploadDestination, type UploadDestinationChoice } from './upload-destination.js'
 import { CollectionPanel } from './CollectionPanel.js'
 import { boardBlueprintsSource, boardContinuationSources, workflowsSource } from './collections.js'
 import { BoardCard, boardCardStatusLabel } from './BoardCard.js'
@@ -248,8 +245,6 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
   }>()
   const [placingMedia, setPlacingMedia] = createSignal(false)
   const [mediaError, setMediaError] = createSignal<string>()
-  let importAbort: AbortController | undefined
-  const [busy, setBusy] = createSignal(false)
   const [picking, setPicking] = createSignal<{
     entry: BoardEntry; backend: Extract<Backend, { protocol: 'dinkster' }>; project: string
     kind: 'workflow' | 'blueprint'
@@ -332,63 +327,59 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         setError(failureMessage(reason, 'The Blueprint could not be opened.'))
     }
   }
-  const [destination, setDestination] = createSignal<UploadDestinationChoice>({ remember: false })
-  const [destinationAvailable, setDestinationAvailable] = createSignal(false)
-  const [importing, setImporting] = createSignal<{
+  const [imports, setImports] = createSignal<readonly {
     files: readonly File[]; point: { x: number; y: number }; entry: BoardEntry; backend: Backend; project: string
-  }>()
-  const cancelImport = () => {
-    importAbort?.abort()
-    importAbort = undefined
-    setImporting(undefined)
-    setBusy(false)
+    abort: AbortController; progress: readonly (number | undefined)[]
+  }[]>([])
+  const cancelImports = () => {
+    for (const request of imports()) request.abort.abort()
+    setImports([])
   }
   createEffect(() => {
     const entry = props.entry
-    const request = importing()
-    if (request && (request.entry !== entry || !backends().some((backend) =>
-      backend.id === request.backend.id && backend.connection === request.backend.connection))) cancelImport()
+    const owners = backends()
+    for (const request of imports()) {
+      if (request.entry !== entry || !owners.includes(request.backend)) request.abort.abort()
+    }
   })
-  const stageImport = (files: readonly File[], point: { x: number; y: number }) => {
+  const stageImport = async (files: readonly File[], point: { x: number; y: number }) => {
     if (!files.length) return
-    ++drop
-    cancelImport()
     const backend = props.app.backends.get().find((candidate) => candidate.baseUrl === props.entry.baseUrl)
     if (!backend) { setError('This Board\'s backend is unavailable'); return }
     const unsupported = files.find((file) => !boardMediaKindOf(file.type))
-    if (unsupported) { setError(`Unsupported Board media: ${unsupported.name}`); return }
-    const project = activeProjectId()
-    setDestination(readUploadDestination(String(backend.id), project))
-    setImporting({ files: [...files], point: { ...point }, entry: props.entry, backend, project })
-  }
-  const confirmImport = async () => {
-    const request = importing()
-    if (!request || busy()) return
+    if (unsupported) {
+      props.app.showTransientStatus(t('fileDrop.notAdded', { name: unsupported.name }), { tone: 'error', detail: t('fileDrop.noLoader'), detailBelow: true })
+      return
+    }
     const abort = new AbortController()
-    importAbort = abort
-    const choice = { ...destination() }
+    const request = { files: [...files], point: { ...point }, entry: props.entry, backend, project: activeProjectId(), abort,
+      progress: files.map(() => undefined as number | undefined) }
+    setImports((items) => [...items, request])
     const current = () => live && !abort.signal.aborted && props.entry === request.entry &&
       activeProjectId() === request.project && props.app.backends.get().some((backend) =>
         backend.id === request.backend.id && backend.connection === request.backend.connection)
-    setBusy(true)
     try {
-      const files = []
+      const inspected = []
       for (const file of request.files) {
         abort.signal.throwIfAborted()
-        files.push(await inspectBoardMedia(file, abort.signal))
+        inspected.push(await inspectBoardMedia(file, abort.signal))
         if (!current()) return
       }
-      await props.app.boards.importMedia(request.entry.id, files, request.point, {
-        ...(choice.mount ? { mount: choice.mount } : {}), ...(choice.folder ? { folder: choice.folder } : {}),
-      }, abort.signal)
+      await props.app.boards.importMedia(request.entry.id, inspected, request.point, {}, abort.signal, (index, value) => {
+        if (!current()) return
+        const progress = value.phase === 'copying' && value.total !== null && value.total > 0 ? value.received / value.total : undefined
+        setImports((items) => items.map((item) => item.abort !== abort ? item : {
+          ...item, progress: item.progress.map((before, at) => at === index ? progress : before),
+        }))
+      })
       if (!current()) return
-      try { saveUploadDestination(String(request.backend.id), request.project, choice) } catch { /* Storage failure does not undo an import. */ }
       clearError()
-      setImporting(undefined)
     } catch (reason) {
-      if (current()) { setError(reason instanceof RequestFailure ? failureMessage(reason, 'Files could not be imported.') : reason instanceof Error ? reason.message : String(reason)); setImporting(undefined) }
+      if (current()) props.app.showTransientStatus(t('fileDrop.notAdded', { name: request.files.map((file) => file.name).join(', ') }), {
+        tone: 'error', detail: failureMessage(reason), detailBelow: true,
+      })
     } finally {
-      if (importAbort === abort) { importAbort = undefined; setBusy(false) }
+      setImports((items) => items.filter((item) => item.abort !== abort))
     }
   }
   let corner: HTMLDivElement | undefined
@@ -401,7 +392,7 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
   onCleanup(() => {
     live = false
     cancelPicker()
-    cancelImport()
+    cancelImports()
     window.removeEventListener('pointerdown', dismiss)
     window.removeEventListener('keydown', dismiss)
   })
@@ -414,7 +405,13 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
     onViewportChange={(viewport) => props.app.boards.setViewport(props.entry.id, viewport)}
     start={{ hint: t('board.start.message'), or: t('templatesEntry.or'), workflow: t('board.start.addWorkflow') }}
     wheelNavigationMode={wheelNavigationMode()}
-    pendingRuns={pendingRuns()}
+    pendingRuns={[...pendingRuns(), ...imports().flatMap((request) => request.files.map((file, index) => ({
+      job: `import-${imports().indexOf(request)}-${index}`, card: '', running: true,
+      label: t('fileDrop.addingFile', { name: file.name }),
+      ...(request.progress[index] === undefined ? {} : { progress: request.progress[index] }),
+      places: [{ x: request.point.x + (index % 4) * 344, y: request.point.y + Math.floor(index / 4) * 199,
+        width: file.type.startsWith('audio/') ? 320 : 280, height: file.type.startsWith('audio/') ? 80 : 175 }],
+    })))]}
     sectionRun={(id) => {
       const run = sectionRuns().get(props.app.boardCardKey(props.entry, id))
       const start = (all = false) => {
@@ -460,7 +457,10 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
       setMediaPicker({ entry: props.entry, backend, project: activeProjectId(), point: { ...point } })
     }}
     onDropMedia={(event, point) => {
-      if (event.dataTransfer?.files.length) { stageImport([...event.dataTransfer.files], point); return }
+      if (!event.dataTransfer?.types.includes(ASSET_DRAG_TYPE) && event.dataTransfer?.files.length) {
+        void stageImport([...event.dataTransfer.files], point)
+        return
+      }
       const cardText = event.dataTransfer?.getData(LIBRARY_CARD_DRAG_TYPE)
       if (cardText) {
         const backend = boardBackend()
@@ -566,21 +566,6 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         pick={{ confirm: true, pickable: (entry) => entry.owner === request.backend.id,
           onPick: (entry) => void pickCard(entry) }} onEscape={cancelPicker} />
       </div>
-    </ModalSurface>}</Show>
-    <Show when={importing()} keyed>{(request) => <ModalSurface
-      title={t('board.import.title')} modalId="canvas-import" testId="board-import-dialog" focusArrives
-      onRequestClose={cancelImport} closeLabel={t('canvasImport.cancel')}>
-      <div class="canvas-import-choice">
-        <p>{t('canvasImport.description', { name: request.files.map((file) => file.name).join(', ') })}</p>
-        <UploadDestination connection={request.backend.connection} machine={request.backend.label} multipleMachines={backends().length > 1}
-          value={destination()} disabled={busy()} onChange={setDestination} onAvailabilityChange={setDestinationAvailable} />
-        <ProductActionFooter>
-          <ProductButton icon={X} type="button" onClick={cancelImport}>{t('canvasImport.cancel')}</ProductButton>
-          <ProductButton icon={Images} labels={[t('board.import.busy'), t('board.import.confirm')]} type="button" variant="primary" data-testid="board-import-confirm" ref={focusOnArrival} disabled={!destinationAvailable() || busy()} loading={busy()}
-            onClick={() => void confirmImport()}>{t(busy() ? 'board.import.busy' : 'board.import.confirm')}</ProductButton>
-        </ProductActionFooter>
-      </div>
-      <ProductScrollbar />
     </ModalSurface>}</Show>
   </div>
 }
