@@ -222,58 +222,58 @@ export function AssetFolderRows(props: {
       return Number.isFinite(value) && value >= 52 ? value : 143
     } catch { return 143 }
   }
-  let viewport: HTMLDivElement | undefined
-  let before: HTMLDivElement | undefined
-  let after: HTMLDivElement | undefined
-  const [top, setTop] = createSignal(0)
-  const [height, setHeight] = createSignal(storedHeight())
-  const long = () => props.rows.length > 5
-  const start = () => long() ? Math.max(0, Math.floor(top() / FOLDER_ROW_HEIGHT) - 2) : 0
-  const end = () => long() ? Math.min(props.rows.length, Math.ceil((top() + height()) / FOLDER_ROW_HEIGHT) + 2) : props.rows.length
-  createEffect(() => {
-    const bounded = long()
-    if (viewport) viewport.style.height = bounded ? `${storedHeight()}px` : ''
-  })
-  createEffect(() => {
-    const count = props.rows.length
-    if (before) before.style.height = `${start() * FOLDER_ROW_HEIGHT}px`
-    if (after) after.style.height = `${(count - end()) * FOLDER_ROW_HEIGHT}px`
-  })
-  createEffect(() => {
-    props.scope
-    setTop(0)
-    if (viewport) viewport.scrollTop = 0
-  })
-  createEffect(() => {
-    props.rows.length
-    let observer: ResizeObserver | undefined
-    let active = true
-    queueMicrotask(() => {
-      if (!active || !viewport?.isConnected) return
-      observer = new ResizeObserver(() => {
-        if (!viewport) return
-        setHeight(viewport.clientHeight)
-        if (viewport.style.height) {
-          try { safeLocalStorage()?.setItem(key(), String(viewport.clientHeight)) } catch { /* Session height still applies. */ }
-        }
-      })
-      observer.observe(viewport)
+  return <Show when={props.rows.length > 0}>{() => {
+    let viewport: HTMLDivElement | undefined
+    let before: HTMLDivElement | undefined
+    let after: HTMLDivElement | undefined
+    const [top, setTop] = createSignal(0)
+    const [height, setHeight] = createSignal(storedHeight())
+    const long = () => props.rows.length > 5
+    const start = () => long() ? Math.max(0, Math.floor(top() / FOLDER_ROW_HEIGHT) - 2) : 0
+    const end = () => long() ? Math.min(props.rows.length, Math.ceil((top() + height()) / FOLDER_ROW_HEIGHT) + 2) : props.rows.length
+    createEffect(() => {
+      const bounded = long()
+      if (viewport) viewport.style.height = bounded ? `${storedHeight()}px` : ''
     })
-    onCleanup(() => { active = false; observer?.disconnect() })
-  })
-  const move = (event: KeyboardEvent, index: number) => {
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? props.rows.length - 1
-      : event.key === 'ArrowDown' ? Math.min(props.rows.length - 1, index + 1) : event.key === 'ArrowUp' ? Math.max(0, index - 1) : undefined
-    if (next === undefined || !viewport) return
-    event.preventDefault()
-    const y = next * FOLDER_ROW_HEIGHT
-    if (y < viewport.scrollTop) viewport.scrollTop = y
-    else if (y + FOLDER_ROW_HEIGHT > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = y + FOLDER_ROW_HEIGHT - viewport.clientHeight
-    setTop(viewport.scrollTop)
-    queueMicrotask(() => viewport?.querySelector<HTMLButtonElement>(`[data-folder-index="${next}"]`)?.focus())
-  }
-  return <Show when={props.rows.length > 0}>
-    <div class="asset-folder-section">
+    createEffect(() => {
+      const count = props.rows.length
+      if (before) before.style.height = `${start() * FOLDER_ROW_HEIGHT}px`
+      if (after) after.style.height = `${(count - end()) * FOLDER_ROW_HEIGHT}px`
+    })
+    createEffect(() => {
+      props.scope
+      setTop(0)
+      if (viewport) viewport.scrollTop = 0
+    })
+    createEffect(() => {
+      props.rows.length
+      let observer: ResizeObserver | undefined
+      let active = true
+      queueMicrotask(() => {
+        if (!active || !viewport?.isConnected) return
+        observer = new ResizeObserver(() => {
+          if (!viewport) return
+          setHeight(viewport.clientHeight)
+          if (viewport.style.height) {
+            try { safeLocalStorage()?.setItem(key(), String(viewport.clientHeight)) } catch { /* Session height still applies. */ }
+          }
+        })
+        observer.observe(viewport)
+      })
+      onCleanup(() => { active = false; observer?.disconnect() })
+    })
+    const move = (event: KeyboardEvent, index: number) => {
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? props.rows.length - 1
+        : event.key === 'ArrowDown' ? Math.min(props.rows.length - 1, index + 1) : event.key === 'ArrowUp' ? Math.max(0, index - 1) : undefined
+      if (next === undefined || !viewport) return
+      event.preventDefault()
+      const y = next * FOLDER_ROW_HEIGHT
+      if (y < viewport.scrollTop) viewport.scrollTop = y
+      else if (y + FOLDER_ROW_HEIGHT > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = y + FOLDER_ROW_HEIGHT - viewport.clientHeight
+      setTop(viewport.scrollTop)
+      queueMicrotask(() => viewport?.querySelector<HTMLButtonElement>(`[data-folder-index="${next}"]`)?.focus())
+    }
+    return <div class="asset-folder-section">
       <div class="asset-folder-heading"><span>{props.label}</span><span>{props.rows.length}</span></div>
       <div ref={viewport} class="asset-folders" role="list" aria-label={props.label} data-scrolling={long() ? '' : undefined}
         onScroll={(event) => setTop(event.currentTarget.scrollTop)}>
@@ -291,5 +291,5 @@ export function AssetFolderRows(props: {
       <ProductScrollbar target={() => viewport} />
       <ProductResizeHandle target={() => viewport!} axis="vertical" label={message('common.resize', { label: props.label })} disabled={!long()} />
     </div>
-  </Show>
+  }}</Show>
 }
