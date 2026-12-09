@@ -169,7 +169,7 @@ jobs:
     if: needs.validation-plan.outputs.run-heavy == 'true'
     name: e2e (${{ matrix.name }})
     runs-on: ${{ fromJSON(vars.CI_RUNNERS).linux }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.validation-plan.outputs.e2e-matrix) }}
