@@ -18,10 +18,12 @@ let cachedWidgetMeasureKey: string | undefined
 const WIDGET_MEASURE_METHODS = new Set(['widgetMeasure', 'representations', 'unavailable'])
 const snapshots = new WorkflowWorkerReceiver()
 let scenes = new WorkflowSceneSender()
+let previousReads: { readonly lineage: string; readonly reads: readonly ViewRead[] } | undefined
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
     if (data.releaseLineage !== undefined) {
       for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+      if (previousReads?.lineage === data.releaseLineage) previousReads = undefined
       scenes = new WorkflowSceneSender()
       self.postMessage({ id: 0, reset: true })
       return
@@ -37,6 +39,12 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
         cachedWidgetMeasureKey = input.widgetMeasureKey
       }
       pending.set(data.id, { input, answers: new Map(), facts: new Map() })
+      // Refresh dependencies before deriving. Keeping the questions, not their
+      // answers, avoids a speculative scene built with missing host facts.
+      if (previousReads?.lineage === input.document.lineage && previousReads.reads.length > 0) {
+        self.postMessage({ id: data.id, reads: previousReads.reads })
+        return
+      }
     }
     const task = pending.get(data.id)
     if (task === undefined) return
@@ -54,21 +62,25 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       }
     }
     const missing = new Map<string, ViewRead>()
+    const requested = new Map<string, ViewRead>()
     const result = workflowScenes(task.input, (query) => {
       if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
       if (task.input.widgetMeasureKey !== undefined && WIDGET_MEASURE_METHODS.has(query.method) && widgetMeasureAnswers.has(query.key)) {
         return widgetMeasureAnswers.get(query.key)
       }
+      requested.set(query.key, query)
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
     }, task.facts)
     const transferable = missing.size > 0 ? result : result.map((entry) => ({ ...entry, scene: withReplacementInputTypes(entry.scene) }))
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {
+      previousReads = { lineage: task.input.document.lineage, reads: [...requested.values()] }
       pending.delete(data.id)
       self.postMessage({ id: data.id, result: scenes.send(transferable) })
     }
   } catch (error) {
+    previousReads = undefined
     scenes = new WorkflowSceneSender()
     pending.delete(data.id)
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
