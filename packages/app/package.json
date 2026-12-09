@@ -19,6 +19,7 @@
     "@dinkster/ui": "workspace:*",
     "@dinkster/widgets": "workspace:*",
     "@noble/hashes": "^2.3.0",
+    "@renovatebot/pep440": "6.0.1",
     "@sparkjsdev/spark": "^2.1.0",
     "lucide-solid": "^1.25.0",
     "solid-js": "^1.9.4",

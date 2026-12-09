@@ -7,6 +7,7 @@
 
 import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
+import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { answerListCountValueEdits } from './list-count-offers.js'
 import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
@@ -7094,13 +7095,13 @@ export class AppState {
         })
       const finish = async (): Promise<void> => {
         const current = this.liveTabContinuing(store)
-        if (current === undefined) return
+        if (this.disposed || current === undefined) return
         this.reportUnresolvedTypes(current)
         if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
           const currentStore = current.store
           const document = currentStore.doc
           const scanned = await this.scanTabProblemsInBackground(current, document)
-          if (this.tabs.get().includes(current) && current.store === currentStore && currentStore.doc === document)
+          if (!this.disposed && this.tabs.get().includes(current) && current.store === currentStore && currentStore.doc === document)
             await this.applyProblemFixes(current, scanned.fixes.filter((fix): fix is StoredNumberFix => fix.kind === 'number'), true)
         }
       }
@@ -7114,7 +7115,9 @@ export class AppState {
       this.pendingSchemaProcessing.set(tab.id, completion)
       completions.push(completion)
     }
-    return Promise.all(completions).then(() => undefined)
+    return Promise.all(completions).then(() => undefined).catch((error: unknown) => {
+      if (!this.disposed) throw error
+    })
   }
 
   /**
@@ -9526,8 +9529,12 @@ export class AppState {
       }
       const installed = new Map(needs.installed.map(({ pack, version }) => [pack, version]))
       const enabled = new Set([...needs.extra, ...needs.packs.map(({ pack }) => pack)])
-      const changes = [...required.values()].filter(({ pack, version }) =>
-        !installed.has(pack) || version !== null && installed.get(pack) !== version)
+      const changes = [...required.values()].filter(({ pack, version }) => {
+        const current = installed.get(pack)
+        if (current === undefined) return true
+        if (version === null || current === version) return false
+        return current === null || !validVersion(current) || !validVersion(version) || !gte(current, version)
+      })
       const changing = new Set(changes.map(({ pack }) => pack))
       const enable = [...new Set([...required.values()].map(({ pack }) => pack))]
         .filter((pack) => !enabled.has(pack) && !changing.has(pack)).sort()

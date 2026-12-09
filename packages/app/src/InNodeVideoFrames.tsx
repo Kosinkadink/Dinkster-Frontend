@@ -63,7 +63,25 @@ export async function openVideoFramesPicture(app: AppState, tab: Tab, at: {
       if (signal.aborted) aborted()
       else start()
     }), undefined, signal)
-    await wait('loadeddata', () => { video.src = backend.connection.assetUrl(chosen.asset.digest) })
+    try {
+      await wait('loadeddata', () => { video.src = backend.connection.assetUrl(chosen.asset.digest) })
+    } catch (error) {
+      if (signal.aborted) throw error
+      video.removeAttribute('src'); video.load()
+      return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
+        const response = await requestWithDeadline((signal) => fetch(
+          `${backend.connection.assetUrl(chosen.asset.digest)}/video?frame=${media.frames![index]!}`, { signal },
+        ), undefined, signal)
+        if (!response.ok) throw new Error('The video frame could not be read')
+        const image = await createImageBitmap(await response.blob())
+        try {
+          if (signal.aborted) return undefined
+          const scaleX = image.width / facts.width!, scaleY = image.height / facts.height!
+          return await createImageBitmap(image, Math.round(media.box.x * scaleX), Math.round(media.box.y * scaleY),
+            Math.max(1, Math.round(media.box.width * scaleX)), Math.max(1, Math.round(media.box.height * scaleY)))
+        } finally { image.close() }
+      } }
+    }
     return { count: media.frames.length, width: media.width, height: media.height, frame: async (index) => {
       if (signal.aborted) return undefined
       // Seek inside the frame, not on a rounded container timestamp boundary.
