@@ -3979,8 +3979,11 @@ export class AppState {
         if (entry) {
           this.pages.open(`board:${entry.id}`, undefined, false)
           const interrupted = (board.snapshot as Partial<BoardRecovery>).interruptedImports
-          if (Array.isArray(interrupted) && interrupted.every((name) => typeof name === 'string'))
+          if (Array.isArray(interrupted) && interrupted.every((name) => typeof name === 'string')) {
             this.showTransientStatus(`These files were not added to ${entry.title} because the page reloaded before the import finished: ${interrupted.join(', ')}. Import them again.`, {}, 'interrupted-board-imports')
+            this.boardRecovery.set(board.id, { id: board.id, revision: board.revision + 1,
+              snapshot: this.boards.recovery().find((snapshot) => snapshot.document.lineage === board.id) })
+          }
         }
       }
     }
@@ -7911,6 +7914,7 @@ export class AppState {
   private pendingEditRecovery: readonly PendingEditRecovery[] = []
 
   private persistPendingEdits(): void {
+    if (this.disposed) return
     const pending = [...this.pendingEditRecovery]
     for (const tab of this.tabs.get()) for (const invocation of this.pendingEditsFor(tab)) {
       const { stack, path } = this.pendingEditAuthority.get(invocation)!.view
@@ -7923,6 +7927,7 @@ export class AppState {
   }
 
   private resumePendingEdits(): void {
+    if (this.disposed) return
     for (const entry of this.pendingEditRecovery) {
       const tab = this.tabs.get().find((tab) => tab.id === entry.tabId)
       if (tab !== undefined && this.registryForTab(tab) === undefined) continue
