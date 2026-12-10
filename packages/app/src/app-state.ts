@@ -3665,15 +3665,15 @@ export class AppState {
       }
     }, () => {
       const tab = activeTabNow()
-      return tab !== undefined && ((this.pendingEdits.get().get(tab.store)?.length ?? 0) > 0 || tab.store.canUndo)
+      return tab !== undefined && ((this.inputJournal.get().get(tab.store)?.length ?? 0) > 0 || tab.store.canUndo)
     })
     register('edit.redo', 'command.edit.redo', 'Ctrl+Shift+Z', () => {
       const tab = activeTabNow()
-      if (tab && !this.redoPendingEdit(tab) && !this.pendingEdits.get().has(tab.store)) tab.store.redo()
+      if (tab && !this.redoPendingEdit(tab) && !this.inputJournal.get().has(tab.store)) tab.store.redo()
     }, () => {
       const tab = activeTabNow()
       return tab !== undefined && (this.pendingRedo(tab) !== undefined ||
-        (!this.pendingEdits.get().has(tab.store) && tab.store.canRedo))
+        (!this.inputJournal.get().has(tab.store) && tab.store.canRedo))
     }, ['Ctrl+Y'])
     register('node.bypass', 'command.node.bypass', 'Ctrl+B', () => this.canvasBridge.get()?.setSelectedMode('bypassed'), () => this.canvasBridge.get() !== undefined)
     register('node.mute', 'command.node.mute', 'Ctrl+M', () => this.canvasBridge.get()?.setSelectedMode('muted'), () => this.canvasBridge.get() !== undefined)
@@ -7983,7 +7983,7 @@ export class AppState {
   private persistPendingEdits(): void {
     if (this.disposed) return
     const pending = [...this.pendingEditRecovery]
-    for (const tab of this.tabs.get()) for (const invocation of this.pendingEditsFor(tab)) {
+    for (const tab of this.tabs.get()) for (const invocation of this.journaledInputsFor(tab)) {
       const { stack, path } = this.pendingEditAuthority.get(invocation)!.view
       pending.push({ tabId: tab.id, invocation, stack, path })
     }
@@ -8021,10 +8021,10 @@ export class AppState {
     readonly view: SubmittedEditView
   }>()
   private readonly undonePendingEdits = new WeakMap<DocumentSession, readonly (CommandInvocation | 'accepted')[]>()
-  readonly pendingEdits = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
+  private readonly inputJournal = createSignal<ReadonlyMap<DocumentSession, readonly CommandInvocation[]>>(new Map())
 
-  pendingEditsFor(tab: Tab): readonly CommandInvocation[] {
-    return (this.pendingEdits.get().get(tab.store) ?? []).filter((invocation) => {
+  private journaledInputsFor(tab: Tab): readonly CommandInvocation[] {
+    return (this.inputJournal.get().get(tab.store) ?? []).filter((invocation) => {
       const authority = this.pendingEditAuthority.get(invocation)!
       return !authority.cancelled && authority.current()
     })
@@ -8040,7 +8040,7 @@ export class AppState {
       } else if (invocation.command === 'node.setValue' && params['graphId'] === graphId &&
         params['nodeId'] === nodeId && params['inputId'] === inputId) value = params['value']
     }
-    for (const invocation of this.pendingEditsFor(tab)) visit(invocation)
+    for (const invocation of this.journaledInputsFor(tab)) visit(invocation)
     return value
   }
 
@@ -8052,13 +8052,13 @@ export class AppState {
   }
 
   private undoPendingEdit(tab: Tab): boolean {
-    const pending = this.pendingEdits.get().get(tab.store)
+    const pending = this.inputJournal.get().get(tab.store)
     const invocation = pending?.at(-1)
     if (invocation === undefined) return false
     const authority = this.pendingEditAuthority.get(invocation)!
     authority.cancelled = true
     if (authority.current()) this.undonePendingEdits.set(tab.store, [...this.undonePendingEdits.get(tab.store) ?? [], invocation])
-    this.pendingEdits.update((edits) => {
+    this.inputJournal.update((edits) => {
       const next = new Map(edits)
       if (pending!.length > 1) next.set(tab.store, pending!.slice(0, -1))
       else next.delete(tab.store)
@@ -8073,7 +8073,7 @@ export class AppState {
       this.undonePendingEdits.delete(tab.store)
       return undefined
     }
-    if (invocation !== undefined && this.pendingEdits.get().get(tab.store)?.some((edit) => {
+    if (invocation !== undefined && this.inputJournal.get().get(tab.store)?.some((edit) => {
       const authority = this.pendingEditAuthority.get(edit)!
       return invocation === 'accepted' || authority.order > this.pendingEditAuthority.get(invocation)!.order
     })) return undefined
@@ -8133,7 +8133,7 @@ export class AppState {
     let reject!: (error: unknown) => void
     const accepted = new Promise<CommandOutcome>((resolve, refuse) => { accept = resolve; reject = refuse })
     let complete: (() => Promise<CommandOutcome>) | undefined
-    const removePending = (): void => this.pendingEdits.update((pending) => {
+    const removePending = (): void => this.inputJournal.update((pending) => {
       const next = new Map(pending)
       const remaining = (pending.get(store) ?? []).filter((edit) => edit !== invocation)
       if (remaining.length > 0) next.set(store, remaining)
@@ -8240,7 +8240,7 @@ export class AppState {
       if (this.backgroundEdits.get(store) === completion) this.backgroundEdits.delete(store)
     })
     this.backgroundEdits.set(store, completion)
-    this.pendingEdits.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
+    this.inputJournal.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
     void result.then(accept, reject)
     return accepted
   }

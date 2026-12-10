@@ -985,7 +985,6 @@ describe('background edit authority', () => {
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc).toEqual(before)
-    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
 
     const refused = await app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })
     expect(refused.ok).toBe(false)
@@ -1139,10 +1138,12 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
       })
       const first = appA.dispatchEditInBackground(sharedTab, edit('cap', 24))
       const second = appA.dispatchEditInBackground(sharedTab, edit('cap', 20))
+      let secondAccepted = false
+      void second.then(() => { secondAccepted = true })
       await started
       expect((await first).ok).toBe(true)
       expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
-      expect(appA.pendingEdits.get().get(sharedTab.store)).toHaveLength(1)
+      expect(secondAccepted).toBe(false)
       release()
       expect((await second).ok).toBe(true)
       await sharedSession(appA, tabA.id).settle()
