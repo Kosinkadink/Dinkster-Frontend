@@ -7189,10 +7189,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             storedValueProblems(values, id, row, value).some((d) => d.severity !== 'info')
         }
       }
-      const schemas = new Map(shown?.schemas)
+      const schemas = new Map<string, NodeSchema>()
       for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
-        const virtual = props.app.virtualNodeSchema(node.type)
-        if (virtual !== undefined) schemas.set(node.type, virtual)
+        if (schemas.has(node.type)) continue
+        const schema = props.app.virtualNodeSchema(node.type) ?? shown?.schemas.get(node.type)
+        if (schema !== undefined) schemas.set(node.type, schema)
       }
       const built = valuesUpdated ?? repositioned ?? (() => {
         props.app.extensionRevision.get()
