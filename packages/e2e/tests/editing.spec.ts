@@ -385,6 +385,9 @@ async function resizePoint(
   nodeId: string,
   handle: 'nw' | 'se' = 'se',
 ): Promise<{ x: number; y: number; nodeX: number; nodeY: number; width: number; height: number; minWidth: number; minHeight: number }> {
+  await page.waitForFunction((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+  nodeId, { timeout: 5000 })
   return page.evaluate(({ nodeId, handle }) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
