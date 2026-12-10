@@ -925,11 +925,12 @@ test('number names commit and close their editor, and values reopen for typing',
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 80, scale: 1 })
   })
   for (const [key, edited, retyped] of [['count', 37, 41], ['amount', 4.25, 6.75], ['x', 11, 19], ['y', 3.75, 8.25]] as const) {
-    const point = await page.evaluate((key) => {
+    const pointHandle = await page.waitForFunction((key) => {
       const renderer = window.__dinksterTest!.renderer!
-      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
-      const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)! as
-        { inset: number; width?: number; y: number; height: number }
+      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')
+      const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key) as
+        { inset: number; width?: number; y: number; height: number } | undefined
+      if (node === undefined || row === undefined) return undefined
       const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
       const viewport = renderer.getViewport()
       return {
@@ -937,6 +938,7 @@ test('number names commit and close their editor, and values reopen for typing',
         y: canvas.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
       }
     }, key)
+    const point = (await pointHandle.jsonValue())!
     await page.mouse.click(point.x, point.y)
     await expect(field(page)).toBeFocused()
     await page.keyboard.press('Control+a')
@@ -981,11 +983,12 @@ test('opening cells on a shared line never joins a side part across another cell
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 80, scale: 1 })
   })
   for (const [id, place, stored] of [['y', 'below-node', 12], ['z', 'right', 24], ['x', 'left', 8]] as const) {
-    const point = await page.evaluate((id) => {
+    const pointHandle = await page.waitForFunction((id) => {
       const renderer = window.__dinksterTest!.renderer!
-      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
-      const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === id)! as
-        { inset: number; width?: number; y: number; height: number }
+      const node = renderer.getScene().nodes.find((item) => item.id === 'n1')
+      const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === id) as
+        { inset: number; width?: number; y: number; height: number } | undefined
+      if (node === undefined || row === undefined) return undefined
       const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
       const viewport = renderer.getViewport()
       return {
@@ -993,6 +996,7 @@ test('opening cells on a shared line never joins a side part across another cell
         y: canvas.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
       }
     }, id)
+    const point = (await pointHandle.jsonValue())!
     await page.mouse.click(point.x, point.y)
     await expect(page.getByTestId('canvas-row-field')).toHaveAttribute('data-place', place)
     await expect(field(page)).toHaveValue(String(stored))
