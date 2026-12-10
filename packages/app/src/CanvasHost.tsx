@@ -7246,6 +7246,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           displayedRequest = { sources, signature: String(++workflowSceneGeneration), input: {
             document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames, typeAcceptance: shown?.resolve.typeAcceptance?.(),
             locale: currentLocale, seedControllerEnabled, schemasPending: reg === undefined, live: lookupBackend !== undefined,
+            recordedInputFacts: inputFactsExecution?.artifact !== undefined,
             catalogPending: waitingForCatalog,
             widgetMeasureKey,
             ...(tab.execution === undefined ? {} : { listCountChoices: props.app.executionForTab(tab)?.artifact?.listCountChoices ?? {} }),
@@ -7429,7 +7430,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         old.scene.graphId !== graphId || JSON.stringify(old.path) !== JSON.stringify(path)) : [])]
       workflowSceneOwner = tab.id
       const nonCurrentSources = [tab.id, doc.root, doc.graphs, graphId, JSON.stringify(path), shown, currentLocale,
-        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows, waitingForCatalog]
+        seedControllerEnabled, reg === undefined, lookupBackend, lookupGeneration, keptRows, waitingForCatalog, inputFactsExecution]
       const nonCurrentViews = new Map(Object.entries(doc.view.graphs).filter(([id]) => id !== graphId))
       const sameNonCurrent = workflowSceneNonCurrent !== undefined &&
         nonCurrentSources.every((source, index) => source === workflowSceneNonCurrent!.sources[index]) &&
@@ -7450,6 +7451,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const input = { document: doc, schemas, typeDisplayNames: shown?.typeDisplayNames,
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
           schemasPending: reg === undefined, catalogPending: waitingForCatalog,
+          recordedInputFacts: inputFactsExecution?.artifact !== undefined,
           current: { scene: built, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)

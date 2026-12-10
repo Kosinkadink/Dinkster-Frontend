@@ -24,6 +24,7 @@ export interface WorkflowScenesInput {
   readonly onlyCurrent?: boolean
   readonly importMirrorPreviews?: boolean
   readonly live: boolean
+  readonly recordedInputFacts?: boolean
   readonly widgetMeasureKey?: string
   readonly listCountChoices?: BuildSceneInput['listCountChoices']
   readonly listCountFallback?: BuildSceneInput['listCountFallback']
@@ -74,7 +75,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
               const graph = input.document.graphs[graphId]
               if (!factCache.has(key)) factCache.set(key, graph && videoInputFacts(graph, base, fileFacts, nodeId, field))
               const chosen = factCache.get(key)
-              inputFacts.set(key, chosen && !chosen.pending?.length ? chosen
+              inputFacts.set(key, !input.recordedInputFacts || chosen && !chosen.pending?.length ? chosen
                 : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>)
             }
             return inputFacts.get(key)

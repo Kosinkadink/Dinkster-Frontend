@@ -47,7 +47,7 @@ describe('media before a run', () => {
       })
     expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([24, 16, 5, 24])
     expect(read().diagnostics).toEqual([])
-    const sceneValues = (openFrame = false) => {
+    const sceneValues = (openFrame = false, recordedInputFacts = false) => {
       const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-facts',
         root: 'g0', graphs: { g0: { ...graph, nodes: { ...graph.nodes,
           ...(openFrame ? { frame: { id: 'frame', type: '#body', values: {} } } : {}),
@@ -61,7 +61,8 @@ describe('media before a run', () => {
       expect(loaded.diagnostics).toEqual([])
       const scene = workflowScenes({ document: loaded.document!, schemas, typeDisplayNames: undefined, typeAcceptance: undefined,
         locale: 'en', seedControllerEnabled: false, schemasPending: false, live: true,
-        onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } })[0]!.scene
+        recordedInputFacts, onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } },
+      query => query.method === 'input' ? { width: 91, height: 17, frames: 6, fps: 30 } : undefined)[0]!.scene
       return elabInputsOf(scene.nodes.find(node => openFrame
         ? node.source?.graphId === 'body' && node.source.nodeId === 'read' : node.id === 'read')!.elaborated!)
         .filter(row => row.automatic).map(row => row.automatic?.value)
@@ -110,6 +111,8 @@ describe('media before a run', () => {
     ] })
     expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, null, 24])
     expect(read().diagnostics).toEqual([])
+    expect(sceneValues()).toEqual([null, null, null, 24])
+    expect(sceneValues(false, true)).toEqual([91, 17, 6, 30])
   })
 
   it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
