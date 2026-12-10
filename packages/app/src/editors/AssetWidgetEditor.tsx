@@ -722,14 +722,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     return assetEntryOf(item ?? {
       id: ref.digest, name: ref.name, mediaType: ref.mediaType, size: ref.size, digest: ref.digest, virtualPath: ref.virtualPath,
       ...(kind === undefined ? {} : { kind }),
-      source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: mount },
+      source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: placeLabel(mount) },
     }, assetUrl)
   }
   /** Where a picked file is, in words: "Imports" or "Inputs / faces". */
   const pickedPlace = (ref: AssetRef): string | undefined => {
     const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
     if (parts === null) return undefined
-    return [assetPlaceLabel(parts[1]!, message), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
+    return [placeLabel(parts[1]!), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
   }
   /** Where a picked model is, using the readable model folder name once known (never the raw mount ID). */
   const pickedModelPlace = (ref: AssetRef): string | undefined => {
@@ -1104,7 +1104,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 </Show>
                 <Show when={discovery.probeFailures().length > 0}>
                   <ProductInlineProblem
-                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
+                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => placeLabel(f.mountId)).join(', ') })}
                     onRetry={() => discovery.retryProbes()}
                     retryDisabled={discovery.probing()} />
                 </Show>

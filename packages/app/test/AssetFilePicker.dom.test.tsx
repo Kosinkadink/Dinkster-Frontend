@@ -16,7 +16,7 @@ it('keeps the requested file in the empty preview and stages an exact-name choic
     id: 'test', protocol: 'dinkster', baseUrl: 'http://localhost',
     connection: {
       status: createSignal('connected'), principalGeneration: createSignal(0),
-      listMounts: async () => [{ id: 'inputs', kind: 'media/image', state: 'ready' }],
+      listMounts: async () => [{ id: 'inputs', name: 'Film input', kind: 'media/image', state: 'ready' }],
       listMountEntries: async () => ({ entries: [other, exact] }),
       guessAssets: async () => [{ query: 'old/requested.png', candidates: [{ ...exact, held: true, confidence: 'name', mountId: 'inputs' }] }],
       fetchAssetBlob: async () => new Blob(['image']), assetUrl: () => 'blob:image',
@@ -43,6 +43,7 @@ it('keeps the requested file in the empty preview and stages an exact-name choic
     expect(root.querySelector('[data-testid="asset-apply"]')).toBeNull()
     rows()[0]!.click()
     await vi.waitFor(() => expect(root.querySelector('[data-testid="asset-picked-file"]')).not.toBeNull())
+    expect(root.querySelector('[data-testid="asset-picked-file"]')!.textContent).toContain('Film input')
     expect(root.textContent).not.toContain('which could not be found')
     expect(committed).toEqual([])
     root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
