@@ -77,13 +77,33 @@ export function companionSourceOf(
   resolveSchema?: (nodeType: string) => NodeSchema | undefined,
   occurrence?: CompanionOccurrence,
 ): CompanionSource | undefined {
+  return companionResolver(def, index, resolveTapValue, resolveSchema, occurrence)(from)
+}
+
+function companionResolver(
+  def: GraphDef,
+  index?: RerouteIndex,
+  resolveTapValue?: CompanionTapValueResolver,
+  resolveSchema?: (nodeType: string) => NodeSchema | undefined,
+  occurrence?: CompanionOccurrence,
+): (from: LinkEndpoint) => CompanionSource | undefined {
   if (occurrence !== undefined && resolveSchema !== undefined) {
     const resolveNode = documentNodeResolver(occurrence.document, resolveSchema)
+    const graphs = new WeakMap<GraphDef, Map<string, ReturnType<typeof companionOccurrenceGraph> & { readonly index: RerouteIndex }>>()
     const resolve = (graph: GraphDef, path: readonly string[], endpoint: LinkEndpoint, visited: ReadonlySet<string>): CompanionSource | undefined => {
       const key = JSON.stringify([graph.id, path, endpoint])
       if (visited.has(key)) return undefined
       const next = new Set([...visited, key])
-      const { def: effective, topology } = companionOccurrenceGraph(graph, resolveSchema, { document: occurrence.document, instancePath: path })
+      const pathKey = JSON.stringify(path)
+      let occurrences = graphs.get(graph)
+      if (occurrences === undefined) graphs.set(graph, occurrences = new Map())
+      let prepared = occurrences.get(pathKey)
+      if (prepared === undefined) {
+        const effective = companionOccurrenceGraph(graph, resolveSchema, { document: occurrence.document, instancePath: path })
+        prepared = { ...effective, index: buildRerouteIndex(effective.def) }
+        occurrences.set(pathKey, prepared)
+      }
+      const { def: effective, topology, index: idx } = prepared
       const target = isWidgetTapRef(endpoint) ? { node: endpoint.node, port: endpoint.tap } : endpoint
       const projected = isWidgetTapRef(endpoint) || isRerouteRef(endpoint)
         ? topology?.projectedParentLinks.find((link) => link.to.graphId === graph.id &&
@@ -93,7 +113,6 @@ export function companionSourceOf(
         const parent = occurrence.document.graphs[projected.from.graphId]
         return parent === undefined ? undefined : resolve(parent, projected.from.instancePath, projected.from.endpoint, next)
       }
-      const idx = buildRerouteIndex(effective)
       if (isRerouteRef(endpoint)) {
         const driver = idx.driverOf.get(endpoint.reroute)
         return driver === undefined ? undefined : resolve(graph, path, driver.from, next)
@@ -138,7 +157,7 @@ export function companionSourceOf(
         ? { kind: 'producer', node: endpoint.node, output: endpoint.port, graphId: graph.id, instancePath: path }
         : resolve(graph, path, { node: endpoint.node, tap: asPortId(knownInput) }, next)
     }
-    return resolve(def, occurrence.instancePath, from, new Set())
+    return (from) => resolve(def, occurrence.instancePath, from, new Set())
   }
   const idx = index ?? buildRerouteIndex(def)
   const resolve = (endpoint: LinkEndpoint, visited: Set<string>): CompanionSource | undefined => {
@@ -163,7 +182,7 @@ export function companionSourceOf(
     visited.add(key)
     return resolve({ node: trace.ref.node, tap: asPortId(knownInput) }, visited)
   }
-  return resolve(from, new Set())
+  return (from) => resolve(from, new Set())
 }
 
 /** Ephemeral values and topology for companion tracing in one concrete occurrence. */
@@ -198,6 +217,7 @@ export function companionSourcesOf(
   resolveSchema?: (nodeType: string) => NodeSchema | undefined,
   occurrence?: CompanionOccurrence,
 ): CompanionSourceMap {
+  const resolveFrom = companionResolver(def, index, resolveTapValue, resolveSchema, occurrence)
   if (occurrence !== undefined && resolveSchema !== undefined) {
     const { def: effective, topology } = companionOccurrenceGraph(def, resolveSchema, occurrence)
     const targets = [...Object.values(effective.links).flatMap((link) => isPortEndpoint(link.to) ? [link.to] : []),
@@ -206,7 +226,7 @@ export function companionSourcesOf(
         JSON.stringify(link.to.instancePath) === JSON.stringify(occurrence.instancePath) && isPortEndpoint(link.to.endpoint) ? [link.to.endpoint] : []) ?? [])]
     const out = new Map<string, Map<string, CompanionSource>>()
     for (const target of targets) {
-      const source = companionSourceOf(def, { node: target.node, tap: target.port }, undefined, resolveTapValue, resolveSchema, occurrence)
+      const source = resolveFrom({ node: target.node, tap: target.port })
       if (source === undefined) continue
       let ports = out.get(target.node)
       if (ports === undefined) out.set(target.node, (ports = new Map()))
@@ -214,7 +234,6 @@ export function companionSourcesOf(
     }
     return out
   }
-  const idx = index ?? buildRerouteIndex(def)
   const out = new Map<string, Map<string, CompanionSource>>()
   const put = (nodeId: string, portId: string, source: CompanionSource): void => {
     let ports = out.get(nodeId)
@@ -225,13 +244,13 @@ export function companionSourcesOf(
     const to = link.to
     if (!isPortEndpoint(to)) continue
     if (def.nodes[to.node] === undefined) continue
-    const source = companionSourceOf(def, link.from, idx, resolveTapValue, resolveSchema)
+    const source = resolveFrom(link.from)
     if (source !== undefined) put(to.node, to.port, source)
   }
   // Nets drive inputs exactly like links; their source may itself expose a
   // schema-declared primitive identity value.
   for (const net of Object.values(def.nets ?? {})) {
-    const source = companionSourceOf(def, net.source, idx, resolveTapValue, resolveSchema)
+    const source = resolveFrom(net.source)
     if (source === undefined) continue
     for (const sink of net.sinks) {
       if (def.nodes[sink.node] === undefined) continue
