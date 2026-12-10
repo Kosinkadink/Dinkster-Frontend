@@ -4,10 +4,10 @@ The schema uses the present-only `hasDocs: true` marker for documented nodes.
 The marker lets the canvas expose Help synchronously without putting
 documentation descriptors in the node catalog.
 
-Help is available from a documented node's context menu, palette preview, and
-the F1 command when exactly one documented node is selected. The full page
-opens in the Help panel; the node schema description remains the short search
-and palette summary.
+The Help panel follows the selected node without a shortcut. With no single
+documented node selected, it asks for a selection. Help is also available from
+a documented node's context menu, palette preview, and the F1 command. The
+node schema description remains the short search and palette summary.
 
 The panel queries `/api/docs` by pack and node type, selects an exact locale,
 language match, or the descriptor's default locale, and fetches the immutable

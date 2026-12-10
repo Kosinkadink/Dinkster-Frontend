@@ -9,7 +9,7 @@ if (proofDir !== undefined) mkdirSync(proofDir, { recursive: true })
 const pageDigest = `sha256:${'1'.repeat(64)}`
 const imageDigest = `sha256:${'2'.repeat(64)}`
 const videoDigest = `sha256:${'3'.repeat(64)}`
-const videoFixture = readFileSync(new URL('../fixtures/media-overlay/with_metadata.mp4', import.meta.url))
+const videoFixture = readFileSync(new URL('../fixtures/media-overlay/visible-2s.webm', import.meta.url))
 
 async function addNodeAndOpenContextMenu(page: Page, type: string): Promise<void> {
   await page.evaluate(async (nodeType) => {
@@ -77,7 +77,7 @@ test('documented node context Help renders its immutable Markdown page', async (
           digest: pageDigest,
           assets: {
             'assets/equation.svg': { digest: imageDigest, mediaType: 'image/svg+xml' },
-            'assets/demo.mp4': { digest: videoDigest, mediaType: 'video/mp4' },
+            'assets/demo.webm': { digest: videoDigest, mediaType: 'video/webm' },
           },
         },
       },
@@ -85,14 +85,14 @@ test('documented node context Help renders its immutable Markdown page', async (
   } }))
   await page.route(`**/api/packs/demo-pack/docs/pages/${encodeURIComponent(pageDigest)}`, (route) => route.fulfill({
     contentType: 'text/markdown',
-    body: '# Usage\n\nAdd the two integer inputs.\n\n![Addition diagram](assets/equation.svg)\n\n```dinkster-media\nasset = "assets/demo.mp4"\nposter = "assets/equation.svg"\ncaption = "Adding two values"\n```',
+    body: '# Usage\n\nAdd the two integer inputs.\n\n![Addition diagram](assets/equation.svg)\n\n```dinkster-media\nasset = "assets/demo.webm"\nposter = "assets/equation.svg"\ncaption = "Adding two values"\n```',
   }))
   await page.route(`**/api/packs/demo-pack/docs/assets/${encodeURIComponent(imageDigest)}`, (route) => route.fulfill({
     contentType: 'image/svg+xml',
     body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 90"><rect width="320" height="90" rx="12" fill="#202938"/><text x="160" y="55" text-anchor="middle" fill="#f4f7fb" font-size="28">a + b = sum</text></svg>',
   }))
   await page.route(`**/api/packs/demo-pack/docs/assets/${encodeURIComponent(videoDigest)}`, (route) => route.fulfill({
-    contentType: 'video/mp4', body: videoFixture,
+    contentType: 'video/webm', body: videoFixture,
   }))
 
   await page.goto('/')
@@ -116,7 +116,9 @@ test('documented node context Help renders its immutable Markdown page', async (
   await expect(panel.locator('article')).toHaveAttribute('lang', 'en')
   await expect(panel.locator('.dinkster-markdown')).toContainText('Add the two integer inputs.')
   await expect(panel.getByRole('img', { name: 'Addition diagram' })).toBeVisible()
-  await expect(panel.locator('video')).toHaveAttribute('controls', '')
+  await panel.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect(panel.getByRole('button', { name: 'Pause video', exact: true })).toBeVisible()
+  await panel.getByRole('button', { name: 'Pause video', exact: true }).click()
   await expect(panel.locator('video')).toHaveAttribute('src', /^blob:/)
   await expect.poll(() => panel.locator('video').evaluate((video) => (video as HTMLVideoElement).readyState)).toBeGreaterThan(0)
   await expect.poll(async () => (await panel.locator('video').boundingBox())?.height ?? 0).toBeGreaterThan(150)
@@ -127,6 +129,30 @@ test('documented node context Help renders its immutable Markdown page', async (
     await panel.locator('video').hover()
     await panel.screenshot({ path: join(proofDir, 'node-help-panel.png'), animations: 'disabled' })
   }
+
+  const canvas = page.getByTestId('graph-canvas')
+  const bounds = (await canvas.boundingBox())!
+  await page.mouse.click(bounds.x + 40, bounds.y + bounds.height - 40)
+  if (proofDir !== undefined) {
+    await panel.screenshot({ path: join(proofDir, 'node-help-deselected.png'), animations: 'disabled' })
+  }
+  await expect(panel).toContainText('Select a node to see its help.')
+  await expect(panel.locator('article')).toHaveCount(0)
+  if (proofDir !== undefined) {
+    await panel.screenshot({ path: join(proofDir, 'node-help-idle.png'), animations: 'disabled' })
+  }
+
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes[0]!
+    const viewport = renderer.getViewport()
+    const bounds = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: bounds.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: bounds.top + (node.y + node.layout.headerHeight / 2) * viewport.scale + viewport.y }
+  })
+  await page.mouse.click(point.x, point.y)
+  await expect(panel.getByRole('heading', { name: 'Add Values' })).toBeVisible()
+  await expect(panel.locator('.dinkster-markdown')).toContainText('Add the two integer inputs.')
 })
 
 test('live wire-42 backend serves descriptor metadata separately from the Markdown body', async ({ page }) => {
