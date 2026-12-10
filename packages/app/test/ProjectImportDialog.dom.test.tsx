@@ -18,6 +18,7 @@ it('browses other projects and keeps a refused row retryable until its copy comp
   let attempt = 0
   let failRead = true
   let failProjects = true
+  let projectsUnavailable = false
   let held: Promise<void> | undefined
   let releaseRecords!: () => void
   const firstRecords = new Promise<void>((resolve) => { releaseRecords = resolve })
@@ -26,6 +27,7 @@ it('browses other projects and keeps a refused row retryable until its copy comp
     principalGeneration,
     listProjects: async (cursor) => {
       await held
+      if (projectsUnavailable) throw new Error('Project discovery unavailable')
       if (failProjects) { failProjects = false; throw new Error('Read refused') }
       return cursor === undefined
         ? { items: [project('Current', '2026-11-30'), project('Older', '2026-11-20')], cursor: 'next' }
@@ -68,6 +70,7 @@ it('browses other projects and keeps a refused row retryable until its copy comp
     finish()
     await vi.waitFor(() => expect(root.querySelector('.dinkster-row')?.textContent).toContain('Added'))
     expect(root.querySelector('.dinkster-row')?.querySelector('button')).toBeNull()
+    projectsUnavailable = true
     const input = root.querySelector<HTMLInputElement>('input')!
     input.value = 'Not found'
     input.dispatchEvent(new Event('input', { bubbles: true }))
@@ -90,6 +93,7 @@ it('browses other projects and keeps a refused row retryable until its copy comp
     held = undefined
     await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
     expect([...root.querySelectorAll('.dinkster-row')].find((row) => row.textContent?.includes('Second tools'))).toBe(second)
+    projectsUnavailable = false
     dispose()
     held = new Promise<void>((resolve) => { release = resolve })
     dispose = mount()
