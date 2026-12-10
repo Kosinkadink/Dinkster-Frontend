@@ -1966,9 +1966,20 @@ function elaboratePass(
     return { writes: resolve(widget.writes), reads: resolve(widget.reads) }
   }
 
-  /** Exported contexts materialize group maps for callers that copy them; evaluation reads groups on demand. */
-  const contextOf = (scope: Scope, eagerGroups = true): FormulaContext => {
+  const formulaScopeOf = (scope: Scope) => {
     const names = framesNamesOf(scope.formulaFrames.map((frame) => frame.rows), scopeNames)
+    return {
+      names: names.names, inputs: names.inputs, assets: names.assets, typeChoices: names.typeChoices,
+      tables, derived, inMember: scope.formulaFrames.some((frame) => frame.index !== undefined),
+    } satisfies FormulaScope
+  }
+
+  /** Exported contexts materialize group maps; evaluation prepares only the formula's named rows. */
+  const contextOf = (scope: Scope, eagerGroups = true, required?: {
+    readonly scope: ReturnType<typeof formulaScopeOf>; readonly names: ReadonlySet<string>
+  }): FormulaContext => {
+    const names = required?.scope ?? formulaScopeOf(scope)
+    const needed = (name: string): boolean => required === undefined || required.names.has(name)
     const { where, unknown, fixed } = namesAt(scope)
     const defaults = new Map<string, unknown>()
     const groups = new Map<string, GroupSpec>()
@@ -1989,7 +2000,7 @@ function elaboratePass(
     const sizes = new LazyValues<number>()
     const keys = new LazyValues<readonly string[]>()
     const fixedValues = new LazyValues<{ readonly value: unknown; readonly linked?: true }>()
-    for (const name of names.inputs) facts.setLazy(`linked_list(${name})`, () => {
+    for (const name of names.inputs) if (needed(name)) facts.setLazy(`linked_list(${name})`, () => {
       const path = where.get(name)
       if (unknown.has(name)) return false
       const reference = fixed.get(name)
@@ -2003,15 +2014,15 @@ function elaboratePass(
       const cardinality = options.incomingCardinality?.(path)
       return cardinality === undefined || cardinality === 'unknown' ? undefined : cardinality === 'list'
     })
-    for (const name of names.typeChoices) facts.setLazy(`selected_variant(${name})`, () => {
+    for (const name of names.typeChoices) if (needed(name)) facts.setLazy(`selected_variant(${name})`, () => {
       const path = where.get(name)
       return path === undefined || fixed.has(name) ? undefined : selectedVariant(path, scope)
     })
-    for (const [name, reference] of fixed) fixedValues.setLazy(name, () => {
+    for (const [name, reference] of fixed) if (needed(name)) fixedValues.setLazy(name, () => {
       const constant = readFixedValue(reference)
       return constant === undefined ? undefined : { value: constant.value, ...(constant.linked === true ? { linked: true as const } : {}) }
     })
-    for (const name of names.inputs) facts.setLazy(`list_count(${name})`, () => {
+    for (const name of names.inputs) if (needed(name)) facts.setLazy(`list_count(${name})`, () => {
       const path = where.get(name)
       if (path === undefined || unknown.has(name) || fixed.has(name)) return undefined
       const count = options.listCountOf?.(path)
@@ -2028,11 +2039,11 @@ function elaboratePass(
       return value
     }
     const fileFactDigests = new LazyValues<string>()
-    for (const name of new Set([...names.assets, ...names.inputs])) fileFactDigests.setLazy(name, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) fileFactDigests.setLazy(name, () => {
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
       const reference = fixed.get(name)
@@ -2056,6 +2067,7 @@ function elaboratePass(
       return kind === 'model' ? '3d' : kind ?? 'file'
     })
     for (const [name, kind] of names.names) {
+      if (!needed(name)) continue
       const path = where.get(name)!
       const reference = fixed.get(name)
       if (reference !== undefined) {
@@ -2121,15 +2133,7 @@ function elaboratePass(
       }
     }
     return {
-      scope: {
-        names: names.names,
-        inputs: names.inputs,
-        assets: names.assets,
-        typeChoices: names.typeChoices,
-        tables,
-        derived,
-        inMember: member !== undefined,
-      },
+      scope: names,
       values: {
         values,
         linked: wired,
@@ -2149,9 +2153,11 @@ function elaboratePass(
   }
 
   const evaluate = (text: string, scope: Scope, onRead?: (path: string) => void): ReturnType<Formula['evaluate']> => {
-    const context = contextOf(scope, false)
     try {
-      return Formula.parse(text, context.scope).evaluate(onRead === undefined ? context.values : {
+      const formulaScope = formulaScopeOf(scope)
+      const formula = Formula.parse(text, formulaScope)
+      const context = contextOf(scope, false, { scope: formulaScope, names: formula.uses().names })
+      return formula.evaluate(onRead === undefined ? context.values : {
         ...context.values,
         onRead: (name, fact) => {
           const path = context.paths.get(name)
