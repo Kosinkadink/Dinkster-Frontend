@@ -1,8 +1,14 @@
+import type { ActionViewHost } from '@dinkster/core'
 import { workflowCommand, type WorkflowCommandInput, type WorkflowCommandResult } from './workflow-command.js'
+import { scanWorkflowProblems, type WorkflowProblemInput, type WorkflowProblems } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerSender } from './workflow-worker-snapshot.js'
 
-/** Each edit keeps its own evaluation; only the session may accept its result. */
+type ProblemInput = WorkflowProblemInput & { readonly locale: string }
+export type WorkflowEvaluationInput = WorkflowCommandInput | ProblemInput
+type WorkflowEvaluationResult = WorkflowCommandResult | WorkflowProblems
+
+/** Problems and edits share evaluated interfaces; only the session accepts an edit. */
 export class WorkflowCommandWorker {
   private worker: Worker | undefined
   private sender = new WorkflowWorkerSender()
@@ -11,7 +17,7 @@ export class WorkflowCommandWorker {
   private readonly timers = new Map<number, ReturnType<typeof setTimeout>>()
   private readonly pending = new Map<number, {
     readonly read: (query: ViewRead) => unknown
-    readonly resolve: (result: WorkflowCommandResult) => void
+    readonly resolve: (result: WorkflowEvaluationResult) => void
     readonly reject: (error: Error) => void
     readonly retry: () => void
     retried: boolean
@@ -19,12 +25,23 @@ export class WorkflowCommandWorker {
 
   evaluate(input: () => WorkflowCommandInput, read: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
     if (typeof Worker === 'undefined') return Promise.resolve().then(() => workflowCommand(input(), read))
+    return this.request(input, read) as Promise<WorkflowCommandResult>
+  }
+
+  scan(input: ProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>): Promise<WorkflowProblems> {
+    if (typeof Worker === 'undefined') return Promise.resolve().then(() => scanWorkflowProblems(input, reads))
+    return this.request(() => input, (query) => query.method === 'file'
+      ? reads.fileFacts?.(...query.args as Parameters<NonNullable<ActionViewHost['fileFacts']>>)
+      : reads.lookupAnswers?.(...query.args as Parameters<NonNullable<ActionViewHost['lookupAnswers']>>)) as Promise<WorkflowProblems>
+  }
+
+  private request(input: () => WorkflowEvaluationInput, read: (query: ViewRead) => unknown): Promise<WorkflowEvaluationResult> {
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
       const send = (): void => {
         this.timers.delete(id)
         if (!this.pending.has(id)) return
-        let captured: WorkflowCommandInput
+        let captured: WorkflowEvaluationInput
         try {
           captured = input()
         } catch (error) {
@@ -36,7 +53,7 @@ export class WorkflowCommandWorker {
           if (this.worker === undefined) {
             const worker = new Worker(new URL('./workflow-command-worker-entry.ts', import.meta.url), { type: 'module' })
             this.worker = worker
-            worker.onmessage = ({ data }: MessageEvent<{ id: number; reads?: readonly ViewRead[]; result?: WorkflowCommandResult; error?: string }>) => {
+            worker.onmessage = ({ data }: MessageEvent<{ id: number; reads?: readonly ViewRead[]; result?: WorkflowEvaluationResult; error?: string }>) => {
               if (this.worker !== worker) return
               const pending = this.pending.get(data.id)
               if (pending === undefined) return

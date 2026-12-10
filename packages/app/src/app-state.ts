@@ -257,7 +257,6 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
-import { WorkflowProblemWorker } from './workflow-problem-worker.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
@@ -4135,7 +4134,6 @@ export class AppState {
     this.selectedExtensionWorld = undefined
     this.workspaceAuthorityDesired = false
     this.workflowPersistenceCodec.dispose()
-    this.workflowProblemWorker.dispose()
     this.workflowCommandWorker.dispose()
     this.workflowDependenciesWorker.dispose()
     this.disableWorkspaceAuthority(false)
@@ -5126,7 +5124,6 @@ export class AppState {
       const lineage = watcher.tab.store.doc.lineage
       if (![...live.values()].some((tab) => tab.store.doc.lineage === lineage)) {
         this.workflowCommandWorker.release(lineage)
-        this.workflowProblemWorker.release(lineage)
       }
       for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
@@ -6341,7 +6338,6 @@ export class AppState {
   }
 
   readonly problemFixes = new ProblemFixes(this)
-  private readonly workflowProblemWorker = new WorkflowProblemWorker()
   private readonly keptNumberFixes = new WeakMap<DocumentSession, Map<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>>()
 
   async scanTabProblemsInBackground(tab: Tab, document = tab.store.doc,
@@ -6356,7 +6352,7 @@ export class AppState {
       const schema = resolve(type)
       return schema === undefined ? [] : [[type, schema] as const]
     }))
-    const result = await this.workflowProblemWorker.scan({ document, schemas, numbersOnly: options.numbersOnly ?? false,
+    const result = await this.workflowCommandWorker.scan({ document, schemas, locale: activeLocale.get().tag, numbersOnly: options.numbersOnly ?? false,
       typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.() }, {
       lookupAnswers: isReadOnlyTab(tab) ? undefined : options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
       fileFacts: isReadOnlyTab(tab) ? undefined : options.fileFacts ?? backend.fileFacts.snapshot(),
