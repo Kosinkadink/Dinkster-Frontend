@@ -253,9 +253,16 @@ describe('problemDisplay', () => {
         connection: asConnectionId('local'), schemaHash: 'test', graphFeatures: ['absentInput'] })
       const skipped = (run.ok ? run.artifact.diagnostics : run.diagnostics).find((entry) =>
         entry.code === 'compile.input.skipped' && entry.anchor?.occurrence?.node === 'sink')!
-      const message = `Receives nothing because output 'Next value' on '${title ?? 'Container'}' no longer has a source, so this node is skipped in the run.`
+      const message = "Receives nothing because output 'Next value' on 'Container' no longer has a source, so this node is skipped in the run."
       expect(skipped?.message).toBe(message)
       expect(problemDisplay(skipped, missing, { resolve })).toBe(message)
+      const recorded = JSON.stringify(run)
+      expect(uniqueProblemDiagnostics([skipped], missing)).toEqual([skipped])
+      const restored = structuredClone(missing)
+      Object.assign(restored.graphs.inner!, { nodes: doc.graphs.inner!.nodes })
+      expect(uniqueProblemDiagnostics([skipped], restored)).toEqual([])
+      expect(uniqueProblemDiagnostics([skipped], missing)).toEqual([skipped])
+      expect(JSON.stringify(run)).toBe(recorded)
     }
     Object.assign(missing.graphs.g0!.nodes.instance!, { title: undefined })
     const shared = groupNodeProblems(warnings, missing, 'g0', [])
