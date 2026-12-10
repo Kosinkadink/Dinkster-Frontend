@@ -29,6 +29,8 @@ export type ReplacementPredicate =
   | { readonly kind: 'always' }
   /** A link or net sink targets this source input. */
   | { readonly kind: 'inputConnected'; readonly input: string }
+  /** A known saved incoming source-output type is outside `types`; unknown never matches. */
+  | { readonly kind: 'inputTypeNotIn'; readonly input: string; readonly types: readonly string[] }
   /** A link, net sink or exposed graph output consumes this source output. */
   | { readonly kind: 'outputConnected'; readonly output: string }
   /** A stored value exists for this source input id. */
@@ -222,6 +224,11 @@ export type RuleLayer = 'schema' | 'pack' | 'core'
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 
+export const SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY = 'importer.sourceOutputType'
+
+export const isConcreteTypeId = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && !/[*,\s]/u.test(value)
+
 const hasExactKeys = (v: Record<string, unknown>, keys: readonly string[]): boolean => {
   const expected = new Set(keys)
   return Object.keys(v).length === expected.size && Object.keys(v).every((key) => expected.has(key))
@@ -235,6 +242,9 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
     case 'inputConnected':
     case 'valuePresent':
       return typeof v.input === 'string' && v.input.length > 0
+    case 'inputTypeNotIn':
+      return typeof v.input === 'string' && v.input.length > 0 &&
+        Array.isArray(v.types) && v.types.length > 0 && v.types.every(isConcreteTypeId)
     case 'outputConnected':
       return typeof v.output === 'string' && v.output.length > 0
     case 'valueEquals':

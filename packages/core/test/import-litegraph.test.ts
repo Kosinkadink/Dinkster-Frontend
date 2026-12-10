@@ -34,6 +34,56 @@ const readJson = (rel: string): unknown => JSON.parse(readFileSync(join(root, re
 
 const resolve = (type: string) => schemas.get(type)
 
+it.each([
+  ['IMAGE', false], ['MASK', false], ['LATENT', true], [undefined, false],
+  ['*', false], ['IMAGE,LATENT', false], [42, false], [['IMAGE', 'LATENT'], false],
+] as const)('selects import notices from saved source output type %j, not installed types', (savedType, warns) => {
+  const image = { kind: 'concrete', types: ['IMAGE'] }
+  const producer = parseDinksterSchema('native.producer', { body: [{ kind: 'output', id: 'batch', type: image }],
+    replacements: [{ from: 'SavedProducer', cases: [{ to: 'native.producer', outputs: { batch: 'second' } }] }],
+  }).schema!
+  const parsed = parseDinksterSchema('native.batch', { body: [{ kind: 'input', id: 'batch', type: image }],
+    replacements: [{ from: 'SavedBatch', migration: { historicalInputs: ['batch'] }, cases: [
+      { to: 'native.batch', when: { kind: 'all', of: [
+        { kind: 'inputTypeNotIn', input: 'batch', types: ['IMAGE', 'MASK'] },
+      ] }, warning: 'Only image and mask batches are supported.', inputs: { batch: { kind: 'copy', input: 'batch' } } },
+      { to: 'native.batch', inputs: { batch: { kind: 'copy', input: 'batch' } } },
+    ] }],
+  })
+  expect(parsed.diagnostics).toEqual([])
+  const target = parsed.schema!
+  const catalog = new Map([producer, target].map((schema) => [schema.type, schema]))
+  const translations = [...catalog.values()].flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ schema, rule })))
+  // Set/Get import already rejects non-string serialized types before replacement.
+  const topologies = typeof savedType === 'string' || savedType === undefined ? ['link', 'reroute', 'net', 'unwired'] : ['link']
+  for (const topology of topologies) {
+    const wired = topology !== 'unwired'
+    const nodes: JsonObject[] = [
+      { id: 1, type: 'SavedProducer', outputs: [{ name: 'first', type: 'MASK', links: [] },
+        { name: 'second', ...(savedType === undefined ? {} : { type: savedType as Json }), links: wired ? [1] : [] }] },
+      { id: 4, type: 'SavedBatch', inputs: [{ name: 'batch', type: '*', link: wired ? 2 : null }] },
+    ]
+    let links: Json[] = []
+    if (topology === 'link') {
+      links = [[2, 1, 1, 4, 0, '*']]
+    } else if (topology === 'reroute') {
+      nodes.push({ id: 2, type: 'Reroute', inputs: [{ name: '', link: 1 }], outputs: [{ name: '', type: '*', links: [2] }] })
+      links = [[1, 1, 1, 2, 0, '*'], [2, 2, 0, 4, 0, '*']]
+    } else if (topology === 'net') {
+      nodes.push(
+        { id: 2, type: 'SetNode', widgets_values: ['batch'], inputs: [{ name: 'value', link: 1 }], outputs: [{ name: 'value', type: '*', links: [] }] },
+        { id: 3, type: 'GetNode', widgets_values: ['batch'], inputs: [], outputs: [{ name: 'value', type: '*', links: [2] }] },
+      )
+      links = [[1, 1, 1, 2, 0, '*'], [2, 3, 0, 4, 0, '*']]
+    }
+    const imported = importLitegraph({ nodes, links }, (type) => catalog.get(type), undefined, translations)
+    expect(errorsOf(imported.diagnostics), topology).toEqual([])
+    expect(imported.document!.graphs.g0!.nodes.n4!.type, topology).toBe(target.type)
+    expect(imported.diagnostics.filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message), topology)
+      .toEqual(warns && wired ? ['Only image and mask batches are supported.'] : [])
+  }
+})
+
 it('preserves official SaveVideo widgets and wires through declared import and reopen', () => {
   const catalog = readJson('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
   const available = new Map(parseDinksterNodes(catalog).schemas)
@@ -74,6 +124,7 @@ it('preserves official SaveVideo widgets and wires through declared import and r
     expect(Object.values(document.graphs.g0!.links)).toContainEqual({ id: 'l340',
       from: { node: 'n220', port: '085fccaf-8412-45c4-9608-27c5ce7e51b5' },
       to: { node: 'n69', port: 'video' },
+      ext: { 'importer.sourceOutputType': 'VIDEO' },
     })
     expect(document.graphs.g0!.links).toEqual(baseline.graphs.g0!.links)
     for (const [graphId, graph] of Object.entries(document.graphs)) for (const [id, other] of Object.entries(graph.nodes)) {

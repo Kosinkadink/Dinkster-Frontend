@@ -60,7 +60,9 @@ import {
   type TypeExpr,
 } from '../schema/model.js'
 import {
+  isConcreteTypeId,
   isSameTypeMigration,
+  SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY,
   type InputFamilyMapping,
   type MappingSource,
   type ReplacementCase,
@@ -251,6 +253,7 @@ interface SourceState {
   readonly linksIn: ReadonlyMap<string, readonly string[]>
   /** Source input path -> nets with a memberless sink on it. */
   readonly netsIn: ReadonlyMap<string, readonly string[]>
+  readonly incomingTypes: ReadonlyMap<string, readonly (string | undefined)[]>
   /** Source output id -> link ids whose `from` leaves it (static ports only). */
   readonly linksOut: ReadonlyMap<string, readonly string[]>
   /** Source tap id -> link ids whose `from` leaves it (static, memberless producers only). */
@@ -294,18 +297,23 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   const tapLinksOut = new Map<string, string[]>()
   const invalidTapLinks: string[] = []
   const netsIn = new Map<string, string[]>()
+  const incomingTypes = new Map<string, (string | undefined)[]>()
   const netsOut = new Map<string, string[]>()
   const memberLinksOut = new Map<string, string[]>()
   const memberNetsOut = new Map<string, string[]>()
   const memberLinks: string[] = []
   const memberNets: string[] = []
-  const push = (m: Map<string, string[]>, key: string, id: string): void => {
+  const push = <T>(m: Map<string, T[]>, key: string, id: T): void => {
     const list = m.get(key)
     if (list) list.push(id)
     else m.set(key, [id])
   }
   for (const link of Object.values(def.links)) {
-    if (isPortEndpoint(link.to) && link.to.node === node.id) push(linksIn, link.to.port, link.id)
+    if (isPortEndpoint(link.to) && link.to.node === node.id) {
+      push(linksIn, link.to.port, link.id)
+      const type = link.ext?.[SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY]
+      push(incomingTypes, link.to.port, isConcreteTypeId(type) ? type : undefined)
+    }
     if (isPortEndpoint(link.from) && link.from.node === node.id) {
       connectedOutputs.add(link.from.port)
       const flat = flatMemberOutput(link.from.port)
@@ -332,6 +340,8 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
     for (const sink of net.sinks) {
       if (sink.node !== node.id) continue
       push(netsIn, sink.port, net.id)
+      const type = net.ext?.[SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY]
+      push(incomingTypes, sink.port, isConcreteTypeId(type) ? type : undefined)
     }
   }
   return {
@@ -340,6 +350,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
     connectedOutputs,
     linksIn,
     netsIn,
+    incomingTypes,
     linksOut,
     tapLinksOut,
     invalidTapLinks,
@@ -365,6 +376,11 @@ export const evaluatePredicate = (p: ReplacementPredicate, s: SourceState): bool
       return true
     case 'inputConnected':
       return isConnected(s, p.input)
+    case 'inputTypeNotIn': {
+      const types = s.incomingTypes.get(p.input)
+      return !s.boundaryInputs.has(p.input) && types?.length === 1 &&
+        types[0] !== undefined && !p.types.includes(types[0])
+    }
     case 'outputConnected':
       return s.connectedOutputs.has(p.output)
     case 'valuePresent':
@@ -393,6 +409,7 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
     case 'valuePresent':
     case 'always':
     case 'inputConnected':
+    case 'inputTypeNotIn':
     case 'outputConnected':
       return []
   }
