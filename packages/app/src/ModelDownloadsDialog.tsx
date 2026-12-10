@@ -59,7 +59,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     }
     const read = retainedPageRead(connection, JSON.stringify(['model-download-settings', principal]),
       () => connection.fetchModelSettings!())
-    onCleanup(connection.onMountsChanged?.(() => { invalidatePageReads(connection); void settingsPage.load(read, { loading: false }) }) ?? (() => {}))
+    onCleanup(connection.onMountsChanged?.(() => { invalidatePageReads(connection, true); void settingsPage.load(read, { loading: false }) }) ?? (() => {}))
     untrack(() => { void settingsPage.load(read, { loading: false }) })
   })
   const [unchecked, setUnchecked] = createSignal<ReadonlySet<string>>(new Set())

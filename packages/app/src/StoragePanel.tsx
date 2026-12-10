@@ -212,7 +212,7 @@ export function StorageFolders(props: {
     setFromModels(false)
     setLeaving(undefined)
     setDeleting(undefined)
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); void load() }))
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
