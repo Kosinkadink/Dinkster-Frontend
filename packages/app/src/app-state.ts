@@ -7049,7 +7049,7 @@ export class AppState {
             const row = elaborated === undefined ? undefined : (side === 'input' || tap ? elabInputsOf(elaborated) : elabOutputsOf(elaborated))
               .find((row) => row.address.port === port)
             details.add(t(side === 'input' ? 'fixesNotice.change.wireIntoRemoved' : 'fixesNotice.change.wireFromRemoved', {
-              row: row?.spec.displayName ?? port,
+              row: side === 'input' ? (row?.spec.displayName ?? port).replaceAll('_', ' ') : row?.spec.displayName ?? port,
             }))
           }
           for (const plan of item.plans) {

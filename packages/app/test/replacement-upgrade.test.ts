@@ -30,7 +30,7 @@ const document = () => ({
       first: { id: 'first', type: 'Previous', values: { oldAmount: 11 } },
       second: { id: 'second', type: 'Previous', values: { oldAmount: 29 } },
     },
-    links: { lost: { id: 'lost', from: { node: 'first', port: 'discarded' }, to: { node: 'second', port: 'unmapped' } } },
+    links: { lost: { id: 'lost', from: { node: 'first', port: 'discarded' }, to: { node: 'second', port: 'font_color' } } },
   } },
   view: { graphs: { g0: { nodes: {
     first: { position: { x: 100, y: 100 } }, second: { position: { x: 450, y: 150 } },
@@ -254,7 +254,7 @@ describe('native open-time replacement', () => {
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
     expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
-      'Its wire from discarded was removed.', 'Its wire into unmapped was removed.',
+      'Its wire from discarded was removed.', 'Its wire into font color was removed.',
     ])
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('was removed')
     expect(tab.store.undo()).toBe(true)
