@@ -1,5 +1,5 @@
 import {
-  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, isSaveTarget, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type StoredSaveTargetFix, type WorkflowDocument,
@@ -28,10 +28,20 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   })
   const resolve = documentResolver(document, base)
   const resolveNode = documentNodeResolver(document, base)
+  const occurrences = new Map<string, ReturnType<typeof occurrenceDynamicView>>()
   const host: ActionViewHost = {
     ...reads,
     schemaResolverFor: () => resolve,
     schemaOf: (_, graph, node, path) => resolveNode(graph, node, path?.map(asNodeId)),
+    occurrenceViewFor: (_, path) => {
+      const key = JSON.stringify(path)
+      let occurrence = occurrences.get(key)
+      if (occurrence === undefined) {
+        occurrence = occurrenceDynamicView(document, resolve, path, document.root, resolveNode)
+        occurrences.set(key, occurrence)
+      }
+      return occurrence
+    },
   }
   function *visit(graphId: string, instancePath: readonly string[], ancestors: ReadonlySet<string>): Generator<StepPlace> {
     if (ancestors.has(graphId)) return
@@ -47,16 +57,13 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   }
   const fixes = new Map<string, StoredProblemFix>()
   const saveTargets = new Map<string, StoredSaveTargetFix>()
-  const companions = new Map<string, CompanionSourceMap>()
+  let companions: Map<string, CompanionSourceMap> | undefined
   const occurrenceCauses = new Set<string>()
   const checkSaveTargets = !numbersOnly && Object.values(document.graphs).some(graph =>
     Object.values(graph.nodes).some(node => Object.values(node.values).some(isSaveTarget)))
   for (const place of places()) {
     const schema = schemas.get(document.graphs[place.graphId]!.nodes[place.nodeId]!.type)
     const checkRules = !numbersOnly && (schema === undefined || (schema.validate?.length ?? 0) > 0)
-    const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
-    if (!numbersOnly && !companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
-      undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
     for (const fix of [...storedNumberFixes(document, place, host), ...(checkRules ? storedRuleFixes(document, place, host) : [])]) {
       const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
       if (place.instancePath?.length) occurrenceCauses.add(cause)
@@ -69,5 +76,18 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       if (!saveTargets.has(key)) saveTargets.set(key, fix)
     }
   }
-  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()], companions }
+  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()],
+    // Edit checks need fixes, not the linked values displayed by the Problems view.
+    // Reading or transferring the complete result still includes those values.
+    get companions() {
+      if (companions !== undefined) return companions
+      companions = new Map()
+      if (!numbersOnly) for (const place of places()) {
+        const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
+        if (!companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
+          undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
+      }
+      return companions
+    },
+  }
 }

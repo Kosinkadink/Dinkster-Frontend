@@ -257,13 +257,13 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
-import { WorkflowProblemWorker } from './workflow-problem-worker.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
+import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
@@ -4134,7 +4134,6 @@ export class AppState {
     this.selectedExtensionWorld = undefined
     this.workspaceAuthorityDesired = false
     this.workflowPersistenceCodec.dispose()
-    this.workflowProblemWorker.dispose()
     this.workflowCommandWorker.dispose()
     this.workflowDependenciesWorker.dispose()
     this.disableWorkspaceAuthority(false)
@@ -4984,14 +4983,11 @@ export class AppState {
       }
       return previous.completion
     }
-    let lookupAnswers: ElaborateOptions['lookupAnswers']
     const snapshot = this.workflowDependenciesWorker.snapshot(tab.id, { document,
       schemas: registry?.schemas ?? this.emptyDependencySchemas,
       typeDisplayNames: registry?.resolve.typeDisplayNames, typeAcceptance: registry?.resolve.typeAcceptance?.(),
-    }, JSON.stringify([backend.id, generation]), ({ args }) => {
-      lookupAnswers ??= lookupAnswersOf({ entry: backend.lookups.snapshot() })
-      return lookupAnswers(...args as Parameters<NonNullable<ElaborateOptions['lookupAnswers']>>)
-    })
+      lookupEntries: backend.lookups.snapshotEntries(),
+    }, JSON.stringify([backend.id, generation]))
     if (snapshot.pending || snapshot.result === undefined) {
       return snapshot.completion.then(() => this.workflowAssetChecks.get(tab.store)?.completion)
     }
@@ -5122,6 +5118,10 @@ export class AppState {
       this.workflowDependenciesWorker.release(id)
       this.comparisonCompileWorker.release(id)
       this.scopeClosureWorker.release(id)
+      const lineage = watcher.tab.store.doc.lineage
+      if (![...live.values()].some((tab) => tab.store.doc.lineage === lineage)) {
+        this.workflowCommandWorker.release(lineage)
+      }
       for (const key of this.selectionScopePreviews.get(watcher.tab)?.keys ?? []) this.selectionScopesWorker.release(key)
       this.workflowAssetChecks.get(watcher.tab.store)?.controller.abort()
       this.workflowAssetChecks.delete(watcher.tab.store)
@@ -6335,7 +6335,6 @@ export class AppState {
   }
 
   readonly problemFixes = new ProblemFixes(this)
-  private readonly workflowProblemWorker = new WorkflowProblemWorker()
   private readonly keptNumberFixes = new WeakMap<DocumentSession, Map<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>>()
 
   async scanTabProblemsInBackground(tab: Tab, document = tab.store.doc,
@@ -6350,7 +6349,7 @@ export class AppState {
       const schema = resolve(type)
       return schema === undefined ? [] : [[type, schema] as const]
     }))
-    const result = await this.workflowProblemWorker.scan({ document, schemas, numbersOnly: options.numbersOnly ?? false,
+    const result = await this.workflowCommandWorker.scan({ document, schemas, locale: activeLocale.get().tag, numbersOnly: options.numbersOnly ?? false,
       typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.() }, {
       lookupAnswers: isReadOnlyTab(tab) ? undefined : options.lookupAnswers ?? lookupAnswersOf({ entry: backend.lookups.snapshot() }),
       fileFacts: isReadOnlyTab(tab) ? undefined : options.fileFacts ?? backend.fileFacts.snapshot(),
@@ -10890,7 +10889,7 @@ export class AppState {
 
   private readonly importGeometryWorker = new WorkflowViewWorker<WorkflowScenesInput, WorkflowScenes>(
     () => new Worker(new URL('./workflow-scenes-worker-entry.ts', import.meta.url), { type: 'module' }),
-    workflowScenes, () => {},
+    workflowScenes, () => {}, { receiveResult: receiveWorkflowScenes },
   )
   private nextImportGeometry = 0
 

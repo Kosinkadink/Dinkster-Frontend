@@ -900,7 +900,7 @@ describe('late async results and dead owners', () => {
       onmessage = null
       onerror = null
       constructor(readonly url: URL) {}
-      postMessage() { if (this.url.pathname.endsWith('workflow-problem-worker-entry.ts')) started = true }
+      postMessage() { if (this.url.pathname.endsWith('workflow-command-worker-entry.ts')) started = true }
       terminate() {}
     }
     app.settings.set('execution.reviewUpgrades', true)

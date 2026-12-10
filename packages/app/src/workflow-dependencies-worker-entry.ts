@@ -1,31 +1,15 @@
 import { workflowDependencies, type WorkflowDependenciesInput } from './workflow-asset-locations.js'
-import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 
-const pending = new Map<number, { readonly input: WorkflowDependenciesInput; readonly answers: Map<string, unknown> }>()
 const snapshots = new WorkflowWorkerReceiver()
-self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowDependenciesInput>>>) => {
+self.onmessage = ({ data }: MessageEvent<{ id: number; cancel?: boolean } & WorkflowWorkerSnapshot<WorkflowDependenciesInput>>) => {
   try {
-    if (data.cancel) {
-      pending.delete(data.id)
-      return
-    }
-    if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowDependenciesInput>), answers: new Map() })
-    const task = pending.get(data.id)
-    if (task === undefined) return
-    for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)
-    const missing = new Map<string, ViewRead>()
-    const result = workflowDependencies(task.input, (query) => {
-      if (!task.answers.has(query.key)) missing.set(query.key, query)
-      return task.answers.get(query.key)
-    })
-    if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
-    else {
-      pending.delete(data.id)
-      self.postMessage({ id: data.id, result })
-    }
+    if (data.releaseLineage !== undefined) { snapshots.release(data.releaseLineage); return }
+    if (data.cancel) return
+    const input = snapshots.receive(data)
+    snapshots.activate(input)
+    self.postMessage({ id: data.id, result: workflowDependencies(input) })
   } catch (error) {
-    pending.delete(data.id)
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }
 }
