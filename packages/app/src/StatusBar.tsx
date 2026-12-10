@@ -262,7 +262,7 @@ export function StatusBar(props: {
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">
           <Show when={props.context()}>{(context) => <span data-testid="status-workflow-context">{context()}</span>}</Show>
-          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus /></Show>
+          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus frameWork={() => props.app.canvasBridge.get()?.frameWork?.()} /></Show>
         </span>
         <Show when={props.backend()} keyed>{(backend) => <MemoryItem backend={backend} connected={() => connection() === 'connected'} open={() => props.openPanel('memory')} />}</Show>
       </div>

@@ -94,7 +94,7 @@ for (const workload of workloads) {
         }
         results.push(row)
         console.log(
-          `${config.label} ${config.mode}${config.uncapped ? ' uncapped' : ` ${config.hz}Hz`} ${workload}/${camera}/${name}: fps ${row.fps} frame p50 ${row.frameMs.p50} p95 ${row.frameMs.p95} max ${row.frameMs.max} | render p50 ${row.renderMs.p50 ?? '-'} p95 ${row.renderMs.p95 ?? '-'} | in->renderEnd p50 ${row.inputToRenderEndMs.p50 ?? '-'} p95 ${row.inputToRenderEndMs.p95 ?? '-'} | events/s ${row.inputEventsPerSec}`,
+          `${config.label} ${config.mode}${config.uncapped ? ' uncapped' : ` ${config.hz}Hz`} ${workload}/${camera}/${name}: fps ${row.fps} frame p50 ${row.frameMs.p50} p95 ${row.frameMs.p95} max ${row.frameMs.max} | work p50 ${row.workMs.p50 ?? '-'} p95 ${row.workMs.p95 ?? '-'} max ${row.workMs.max ?? '-'} | render p50 ${row.renderMs.p50 ?? '-'} p95 ${row.renderMs.p95 ?? '-'} | in->renderEnd p50 ${row.inputToRenderEndMs.p50 ?? '-'} p95 ${row.inputToRenderEndMs.p95 ?? '-'} | events/s ${row.inputEventsPerSec}`,
         )
       }
 
