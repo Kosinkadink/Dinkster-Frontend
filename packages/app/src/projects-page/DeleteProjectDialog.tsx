@@ -29,7 +29,7 @@ export function DeleteProjectDialog(props: {
     folders: selected().length,
     files: selected().reduce((total, folder) => total + folder.files!, 0),
     bytes: formatByteSize(selected().reduce((total, folder) => total + folder.bytes!, 0)),
-    name: selected().length ? placeLabel(message, selected()[0]!.id) : '',
+    name: selected().length ? placeLabel(message, selected()[0]!) : '',
   })
   const summary = () => message(selected().length === 1 ? 'projects.delete.folderSummary.one' : 'projects.delete.folderSummary.many', totals())
   const remove = async () => {
@@ -94,7 +94,7 @@ export function DeleteProjectDialog(props: {
             return <ProductNotice>{message(others.length ? 'projects.delete.keptShared'
               : !folder.createdByProject ? 'projects.delete.keptAdded'
               : !folder.writable ? 'projects.delete.keptReadOnly' : 'projects.delete.keptUnavailable', {
-                folder: placeLabel(message, folder.id), projects: others.map((owner) => `"${owner.name}"`).join(', '),
+                folder: placeLabel(message, folder), projects: others.map((owner) => `"${owner.name}"`).join(', '),
               })}</ProductNotice>
           }}</For>
         </>}>

@@ -777,8 +777,6 @@
   "saveTargetWidget.loading": "Loading mounts",
   "saveTargetWidget.none": "No mount ready",
   "saveTargetWidget.couldNotLoad": "Could not load",
-  "saveTargetWidget.projectDefault": "Project default",
-  "saveTargetWidget.projectDefaultIs": "Project default ({mount})",
   "saveTargetWidget.notHere": "{id} (not on this machine)",
   "saveTargetWidget.notHereSaving": "{id} is not on this machine. Saving to {mount}.",
   "saveTargetWidget.useProjectDefault": "Use project default",
