@@ -2,7 +2,7 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
@@ -46,6 +46,47 @@ describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('reconverts a missing imported type without resetting edits or renaming native nodes', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, packs: {
+      previews: { version: '2', displayName: 'Previews' },
+    }, nodes: {
+      Preview: { pack: 'previews', body: [
+        { kind: 'input', id: 'input', type: { kind: 'concrete', types: ['INT'] } },
+      ], replacements: [{ from: 'ComfyPreview', cases: [{ to: 'Preview', inputs: { input: { kind: 'copy', input: 'amount' } } }] }] },
+      Source: { body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
+    } }))
+    const source = document()
+    const imported = { 'importer.comfyTranslation': { sourceClass: 'ComfyPreview', pack: 'previews' } }
+    const saved = { ...source, graphs: { g0: { ...source.graphs.g0,
+      nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        first: { id: 'first', type: 'RetiredPreview', title: 'My preview', values: { amount: 29 }, ext: imported },
+        second: { id: 'second', type: 'RetiredPreview', values: { amount: 71 } },
+        unavailable: { id: 'unavailable', type: 'MissingPreview', values: {}, ext: {
+          'importer.comfyTranslation': { sourceClass: 'UnknownPreview', pack: 'previews' },
+        } },
+      },
+      links: { edited: { id: 'edited', from: { node: 'source', port: 'value' }, to: { node: 'first', port: 'amount' } } },
+    } } }
+    expect(await app.openDocument(saved, 'Saved import')).toEqual([])
+    const tab = app.activeTab()!
+    await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
+    const graph = tab.store.doc.graphs.g0!
+    expect(graph.nodes.first).toMatchObject({ type: 'Preview', title: 'My preview', values: { input: 29 } })
+    expect(graph.links.edited!.to).toEqual({ node: 'first', port: 'input' })
+    expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
+    expect(graph.nodes.second).toEqual(saved.graphs.g0.nodes.second)
+    const registry = backend.registry.get()!
+    expect(resolveImportedNodePacks(tab.store.doc, registry.resolve, registry.packs)
+      .filter((node) => node.status === 'installable')).toEqual([])
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+    expect(tab.store.doc.graphs.g0!.links.edited!.to).toEqual({ node: 'first', port: 'amount' })
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Preview')
+  })
 
   it.each([false, true])('imports dependent pass-through replacements together and restores their original wires with one undo, shared=%s', async (shared) => {
     const backend = app.backends.get()[0]!

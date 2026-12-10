@@ -26,7 +26,7 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import type { Diagnostic } from '../diagnostics.js'
-import type { Json, WorkflowDocument } from '../format/document.js'
+import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
 import type { NodeSchema } from '../schema/model.js'
 import { isSameTypeMigration, type ReplacementRule } from './model.js'
 import { planReplacement, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
@@ -125,6 +125,7 @@ function planChain(
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
   schemas: readonly NodeSchema[],
+  initialRules: readonly ReplacementRule[] = registry.rulesFor(sourceType),
 ): ReplacementScanItem {
   const hops: ReplacementChainHop[] = []
   const diagnostics: Diagnostic[] = []
@@ -135,7 +136,8 @@ function planChain(
   let currentType = sourceType
   let status: ReplacementChainStatus = 'terminal'
   for (;;) {
-    const rules = registry.rulesFor(currentType).filter((rule) => !appliedSameTypeMigrations.has(rule))
+    const rules = (hops.length === 0 ? initialRules : registry.rulesFor(currentType))
+      .filter((rule) => !appliedSameTypeMigrations.has(rule))
     if (rules.length === 0) break
     if (hops.length >= REPLACEMENT_CHAIN_LIMIT) {
       status = 'depth'
@@ -254,13 +256,25 @@ export function scanReplacements(
 ): readonly ReplacementScanItem[] {
   const available = [...schemas]
   const items: ReplacementScanItem[] = []
-  const sourceTypes = registry.sourceTypes()
   for (const [graphId, def] of Object.entries(document.graphs)) {
     for (const node of Object.values(def.nodes)) {
-      if (node.type.startsWith('#') || !sourceTypes.has(node.type)) continue
+      if (node.type.startsWith('#')) continue
+      let rules = registry.rulesFor(node.type)
+      const metadata = node.ext?.['importer.comfyTranslation']
+      const translation = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata as JsonObject : undefined
+      if (rules.length === 0 && resolve(node.type, 'target')?.type !== node.type && typeof translation?.['sourceClass'] === 'string') {
+        // Only an imported node can recover through its recorded ComfyUI class.
+        // Keep its current fields and connections rather than reopen the original file.
+        rules = registry.rulesFor(translation['sourceClass']).filter((rule) =>
+          rule.fromVersion === undefined || node.ext?.['importer.comfyNodeType'] === rule.from &&
+            node.ext?.['importer.comfyNodeVersion'] === rule.fromVersion)
+          .map(({ fromVersion: _, ...rule }) => ({ ...rule, from: node.type }))
+      }
+      if (rules.length === 0) continue
       // Undecoded positional widgets cannot safely become replacement defaults.
       if (node.ext?.['importer.unmarkedWidgets'] === true) continue
-      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available)
+      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available, rules)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }
   }

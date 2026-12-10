@@ -2103,7 +2103,8 @@ export function App(props: {
     backendsTick()
     const tab = activeTab()
     if (tab === undefined || isReadOnlyTab(tab) || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
-    return resolveImportedNodePacks(tab.store.doc, app.registryForTab(tab)?.resolve ?? (() => undefined))
+    const registry = app.registryForTab(tab)
+    return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
