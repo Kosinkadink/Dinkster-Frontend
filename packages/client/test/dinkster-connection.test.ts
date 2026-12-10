@@ -5004,15 +5004,33 @@ describe('memory telemetry transport', () => {
 
   it('uses the detail query only on request and emits pushed memory_status outside normalized execution events', async () => {
     const urls: string[] = []
+    let held = false
+    let heldSignal: AbortSignal | null | undefined
     let socket!: WebSocketLike
     const connection = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'client',
-      fetchFn: async (url) => { urls.push(String(url)); return jsonResponse(200, { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null }) },
+      fetchFn: async (url, init) => {
+        urls.push(String(url))
+        if (held) { heldSignal = init?.signal; return new Promise<Response>(() => {}) }
+        return jsonResponse(200, { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null })
+      },
       webSocketFactory: () => (socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send: () => {}, close: () => {} }),
     })
     await connection.fetchMemoryStatus()
     await connection.fetchMemoryStatus(true)
     expect(urls).toEqual(['http://test/memory/status', 'http://test/memory/status?details=1'])
+    vi.useFakeTimers()
+    try {
+      held = true
+      const pending = Array.from({ length: 20 }, () => connection.fetchMemoryStatus().catch((error: unknown) => error))
+      expect(urls).toHaveLength(3)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(heldSignal?.aborted).toBe(true)
+      for (const result of await Promise.all(pending)) expect(result).toMatchObject({ name: 'TimeoutError' })
+      held = false
+      await expect(connection.fetchMemoryStatus()).resolves.toMatchObject({ queue: { queued: 0 } })
+      expect(urls).toHaveLength(4)
+    } finally { vi.useRealTimers() }
     const memory = vi.fn(); const events = vi.fn()
     connection.onMemoryStatus(memory); connection.onEvent(events)
     connection.connect(); socket.onopen?.({})

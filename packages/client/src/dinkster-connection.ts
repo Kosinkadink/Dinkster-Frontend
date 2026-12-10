@@ -2328,6 +2328,7 @@ export class DinksterConnection {
   private principalRevision: string | undefined
   private principalRequests = new AbortController()
   private accountRequestGeneration = 0
+  private readonly memoryReads = new Map<boolean, { principal: AbortSignal; promise: Promise<MemoryStatus> }>()
   private readonly mountErrors = createSignal<string | undefined>(undefined)
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors
   private mountRequestGeneration = 0
@@ -2999,11 +3000,21 @@ export class DinksterConnection {
 
   /** Read memory telemetry. Item-level consumer details are opt-in. */
   async fetchMemoryStatus(details = false): Promise<MemoryStatus> {
-    const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`)
-    if (!res.ok) throw await requestFailure(res)
-    const status = decodeMemoryStatus(await res.json())
-    if (status === undefined) throw new Error('GET /memory/status: malformed response')
-    return status
+    const principal = this.principalRequests.signal
+    const pending = this.memoryReads.get(details)
+    if (pending?.principal === principal) return pending.promise
+    const promise = requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`, { signal })
+      if (!res.ok) throw await requestFailure(res)
+      const status = decodeMemoryStatus(await res.json())
+      if (status === undefined) throw new Error('GET /memory/status: malformed response')
+      return status
+    }, undefined, principal)
+    this.memoryReads.set(details, { principal, promise })
+    try { return await promise }
+    finally {
+      if (this.memoryReads.get(details)?.promise === promise) this.memoryReads.delete(details)
+    }
   }
 
   async resetMemoryPeak(device: string): Promise<void> {
