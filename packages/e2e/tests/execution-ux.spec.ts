@@ -344,6 +344,8 @@ test('queue-up-to-here toolbox hover previews and click submits the partial clos
     })
 
   await identityViewport(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n1'))).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n1']))
   await expect.poll(highlight).toBeNull()
 
@@ -374,6 +376,8 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
     })
 
   await identityViewport(page)
+  await expect.poll(() => page.evaluate(() =>
+    ['n0', 'n1'].every((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id)))).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n0', 'n1']))
   const betweenButton = await toolboxButtonPoint(page, 'core.queueBetween')
   await page.mouse.move(betweenButton.x, betweenButton.y)
