@@ -246,7 +246,12 @@ export async function installProbe(page) {
         { capture: true, passive: true },
       )
     }
+  })
+  await page.evaluate(() => {
+    const P = window.__probe
     const r = window.__dinksterTest?.renderer
+    if (!r || P.renderer === r) return
+    P.renderer = r
     if (r) {
       const loop = r.loop
       r.loop = function () {
