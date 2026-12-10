@@ -129,7 +129,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   return diagnostics.filter((diagnostic) => {
     if (isObsoleteLayoutDiagnostic(diagnostic)) return false
     // Run snapshots retain missing-node warnings after Undo restores the node.
-    const source = diagnostic.code === 'boundary.danglingNode' ? diagnostic.data?.['boundarySource'] : undefined
+    const source = diagnostic.code === 'boundary.danglingNode' || diagnostic.code === 'compile.input.skipped'
+      ? diagnostic.data?.['boundarySource'] : undefined
     if (document !== undefined && source !== null && typeof source === 'object' && !Array.isArray(source) &&
       'graphId' in source && typeof source.graphId === 'string' && 'nodeId' in source && typeof source.nodeId === 'string' &&
       document.graphs[source.graphId]?.nodes[source.nodeId] !== undefined) return false
