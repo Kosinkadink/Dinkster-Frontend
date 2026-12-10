@@ -1,5 +1,5 @@
 import {
-  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, isSaveTarget, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  asNodeId, companionSourcesOf, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type StoredSaveTargetFix, type WorkflowDocument,
@@ -28,10 +28,20 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   })
   const resolve = documentResolver(document, base)
   const resolveNode = documentNodeResolver(document, base)
+  const occurrences = new Map<string, ReturnType<typeof occurrenceDynamicView>>()
   const host: ActionViewHost = {
     ...reads,
     schemaResolverFor: () => resolve,
     schemaOf: (_, graph, node, path) => resolveNode(graph, node, path?.map(asNodeId)),
+    occurrenceViewFor: (_, path) => {
+      const key = JSON.stringify(path)
+      let occurrence = occurrences.get(key)
+      if (occurrence === undefined) {
+        occurrence = occurrenceDynamicView(document, resolve, path, document.root, resolveNode)
+        occurrences.set(key, occurrence)
+      }
+      return occurrence
+    },
   }
   function *visit(graphId: string, instancePath: readonly string[], ancestors: ReadonlySet<string>): Generator<StepPlace> {
     if (ancestors.has(graphId)) return

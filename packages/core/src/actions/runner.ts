@@ -384,7 +384,9 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 // ---------------------------------------------------------------------------
 // Looking at a node
 
-export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'>
+export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'> & {
+  readonly occurrenceViewFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof occurrenceDynamicView>
+}
 
 interface View {
   readonly doc: WorkflowDocument
@@ -413,7 +415,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     body = child === undefined ? undefined : doc.graphs[child]
   }
   if (path.length > 0 && body?.id !== target.graphId) return undefined
-  const occurrence = path.length > 0 ? occurrenceDynamicView(doc, resolve, path, doc.root,
+  const occurrence = path.length > 0 ? host.occurrenceViewFor?.(doc, path) ?? occurrenceDynamicView(doc, resolve, path, doc.root,
     (graph, node, instancePath) => host.schemaOf(doc, graph, node, instancePath)) : undefined
   const node = stored && {
     ...stored,
