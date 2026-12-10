@@ -265,7 +265,7 @@ export function scanReplacements(
         ? metadata as JsonObject : undefined
       const inputs = node.ext?.['importer.inputs']
       const sourceClass = translation?.['sourceClass'] ??
-        (inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs) ? inputs['type'] : undefined)
+        (inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs) ? (inputs as JsonObject)['type'] : undefined)
       if (rules.length === 0 && resolve(node.type, 'target')?.type !== node.type && typeof sourceClass === 'string') {
         // Only an imported node can recover through its recorded ComfyUI class.
         // Keep its current fields and connections rather than reopen the original file.
