@@ -609,7 +609,7 @@ it('edits a node choice and follows its branch on cards and in App View without 
   } finally { dispose(); app.dispose() }
 })
 
-it('edits ordered duplicate choices on cards and App View without changing the saved source', async () => {
+it('saves each multi-choice tick on cards and App View without changing the saved source', async () => {
   const schema: NodeSchema = { type: 'Materials', displayName: 'Materials', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'materials', optional: false, type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
       widget: { widgetType: 'MULTI_COMBO', options: { options: ['Wood', 'Glass', 'Metal'], chip: true } } }],
@@ -637,22 +637,24 @@ it('edits ordered duplicate choices on cards and App View without changing the s
   }, root)
   const open = async () => {
     root.querySelector<HTMLButtonElement>('[data-testid="exposed-multi-choice"]')!.click()
-    await vi.waitFor(() => expect(document.querySelector('[data-testid="multi-combo-dropdown"]')).not.toBeNull())
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).not.toBeNull())
   }
-  const choose = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-option"]')]
-    .find((element) => element.textContent === name)!.click()
-  const action = (name: string) => document.querySelector<HTMLButtonElement>(`[data-testid="multi-combo-${name}"]`)!.click()
+  const choose = async (name: string) => {
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+      .find((element) => element.textContent?.trim() === name)!
+    option.click()
+    await vi.waitFor(() => expect(root.querySelector('[aria-busy="true"]')).toBeNull())
+    expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.getAttribute('aria-expanded')).toBe('true')
+  }
   try {
     await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Wood, Glass, Wood'))
     await open()
-    choose('Metal')
-    action('cancel')
-    expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toBeUndefined()
-    await open()
-    document.querySelectorAll<HTMLButtonElement>('[data-testid="multi-combo-value"]')[2]!.click()
-    choose('Glass')
-    action('apply')
-    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(['Wood', 'Glass', 'Glass']))
+    await choose('Metal')
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(['Wood', 'Glass', 'Wood', 'Metal']))
+    await choose('Wood')
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(['Glass', 'Metal']))
+    await choose('Wood')
+    await vi.waitFor(() => expect((board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]).toEqual(['Glass', 'Metal', 'Wood']))
     expect(JSON.stringify(source)).toBe(before)
     const card = board.session.doc.items[id] as BoardCardItem
     const snapshot = applyCardInputs(source as unknown as WorkflowDocument, card.values, () => schema)
@@ -660,16 +662,18 @@ it('edits ordered duplicate choices on cards and App View without changing the s
     await app.openDocument(snapshot, 'Materials')
     dispose = render(() => <AppView app={app} />, root)
     await open()
-    choose('Metal')
-    action('apply')
-    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Wood', 'Glass', 'Glass', 'Metal']))
+    await choose('Metal')
+    await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Glass', 'Wood']))
+    app.activeTab()!.store.undo()
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Glass, Metal, Wood'))
+    expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Wood')
     await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'materials', value: ['Metal', 'Wood'] } })
     await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Metal, Wood'))
     app.activeTab()!.store.undo()
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Wood, Glass, Glass, Metal'))
-    await open()
-    action('clear')
-    action('apply')
+    await vi.waitFor(() => expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.textContent).toContain('Glass, Metal, Wood'))
+    await choose('Glass')
+    await choose('Metal')
+    await choose('Wood')
     await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual([]))
   } finally { dispose(); app.dispose() }
 })
