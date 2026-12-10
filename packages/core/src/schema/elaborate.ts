@@ -1990,8 +1990,8 @@ function elaboratePass(
     } satisfies FormulaScope
   }
 
-  /** Exported contexts materialize group maps; evaluation prepares only the formula's named rows. */
-  const contextOf = (scope: Scope, eagerGroups = true, required?: {
+  /** Actions copy group maps; other consumers resolve inherited groups only when a formula reads them. */
+  const contextOf = (scope: Scope, eagerGroups = false, required?: {
     readonly scope: ReturnType<typeof formulaScopeOf>; readonly names: ReadonlySet<string>
   }): FormulaContext => {
     const names = required?.scope ?? formulaScopeOf(scope)
@@ -2604,7 +2604,7 @@ function elaboratePass(
 
   const rows = (list: readonly OptionRow[], scope: Scope): void => {
     if (options.formulaContexts !== undefined && !options.formulaContexts.has(scope.prefix)) {
-      options.formulaContexts.set(scope.prefix, contextOf(scope))
+      options.formulaContexts.set(scope.prefix, contextOf(scope, true))
     }
     for (const raw of list) {
       if (halted) return
@@ -3930,6 +3930,7 @@ function elaboratePass(
     const field = items.find((other): other is ElaboratedInput => other.kind === 'input' && other.address.port === outcome.waitingFor)
     return { ...outcome, waitingFor: field?.spec.displayName ?? field?.spec.id ?? outcome.waitingFor }
   }
+  const automaticContexts = new Map<Scope, FormulaContext>()
   for (const [index, item] of items.entries()) {
     const fixed = item.kind === 'input' ? fixedSites.get(item.address.port) : undefined
     if (fixed !== undefined && item.kind === 'input') {
@@ -3948,7 +3949,10 @@ function elaboratePass(
     if (found === undefined || item.kind !== 'input' || notFoundUpstream(item.spec, found)) continue
     const outcome = labelled(found)
     const dependencies = [...(formulaLookups.get(item.address.port) ?? [])].filter((site) => site.call !== outcome.call)
-    items[index] = { ...item, automatic: outcome, automaticContext: contextOf(sites.get(item.address.port)!.scope),
+    const scope = sites.get(item.address.port)!.scope
+    let context = automaticContexts.get(scope)
+    if (context === undefined) automaticContexts.set(scope, context = contextOf(scope))
+    items[index] = { ...item, automatic: outcome, automaticContext: context,
       ...(dependencies.length ? { lookupDependencies: [...(item.lookupDependencies ?? []), ...dependencies] } : {}),
     }
     useLookups(dependencies)
