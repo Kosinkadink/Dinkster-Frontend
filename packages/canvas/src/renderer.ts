@@ -1091,7 +1091,81 @@ export class CanvasRenderer {
     this.requestRender()
   }
 
+  private readonly releasedGestures = new Set<symbol>()
+  private sceneAfterGestures: { scene: Scene; animate: boolean } | undefined
+
+  /** Keep the released geometry available to both paint and the next pointer. */
+  retainGesturePresentation(): () => void {
+    const overlay = this.overlay
+    if (overlay.dragOffsets === undefined && overlay.resizePreview === undefined &&
+        overlay.groupDragOffset === undefined && overlay.groupResizeGhost === undefined) return () => {}
+    const token = Symbol()
+    this.releasedGestures.add(token)
+    this.sceneAfterGestures ??= { scene: this.baseScene, animate: false }
+    const move = <T extends { x: number; y: number }>(item: T, id: string): T => {
+      const offset = overlay.dragOffsets?.get(id)
+      return offset === undefined ? item : { ...item, x: item.x + offset.dx, y: item.y + offset.dy }
+    }
+    const paintedNodes = this.scene.nodes.map((node) => this.nodeForPaint(node))
+    const deltas = new Map(paintedNodes.map((node, index) => [node.id, {
+      dx: node.x - this.scene.nodes[index]!.x, dy: node.y - this.scene.nodes[index]!.y,
+    }]))
+    const rebaseSource = <T extends { readonly source?: { readonly frameId: string; readonly offsetX: number; readonly offsetY: number } }>(item: T): T => {
+      const delta = item.source === undefined ? undefined : deltas.get(item.source.frameId)
+      if (delta === undefined || delta.dx === 0 && delta.dy === 0) return item
+      return { ...item, source: { ...item.source!, offsetX: item.source!.offsetX + delta.dx, offsetY: item.source!.offsetY + delta.dy } }
+    }
+    const scene: Scene = { ...this.scene,
+      nodes: paintedNodes.map((node) => {
+        const rebased = rebaseSource(node)
+        const delta = deltas.get(node.id)!
+        return node.frame === undefined || delta.dx === 0 && delta.dy === 0 ? rebased
+          : { ...rebased, frame: { ...node.frame, offsetX: node.frame.offsetX + delta.dx, offsetY: node.frame.offsetY + delta.dy } }
+      }),
+      links: this.scene.links.map((link) => {
+        const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+        const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
+        return rebaseSource({ ...link, x1: from.x, y1: from.y, x2: to.x, y2: to.y })
+      }),
+      reroutes: this.scene.reroutes.map((item) => rebaseSource(move(item, item.id))),
+      netStubs: this.scene.netStubs.map((item) => {
+        const pin = overlay.dragOffsets?.get(item.nodeId) ?? ZERO_OFFSET
+        const body = overlay.netViewSelection?.has(item.id) ? overlay.dragOffsets?.get(item.id) ?? ZERO_OFFSET
+          : item.authoredAbsolute === true ? ZERO_OFFSET : pin
+        return { ...item, x: item.x + body.dx, y: item.y + body.dy, pinX: item.pinX + pin.dx, pinY: item.pinY + pin.dy }
+      }),
+      boundaryNodes: this.scene.boundaryNodes.map((item) => move(item, boundarySceneId(item.side))),
+      groups: this.scene.groups.map((item) => {
+        const moved = rebaseSource(move(item, item.id))
+        const drag = overlay.groupDragOffset
+        const resize = overlay.groupResizeGhost
+        return resize?.groupId === item.id ? { ...moved, x: resize.x, y: resize.y, width: resize.width, height: resize.height }
+          : drag?.groupId === item.id ? { ...moved, x: moved.x + drag.dx, y: moved.y + drag.dy } : moved
+      }),
+    }
+    const { dragOffsets: _drag, resizePreview: _resize, groupDragOffset: _groupDrag,
+      groupResizeGhost: _groupResize, ...rest } = overlay
+    this.overlay = rest
+    this.baseScene = scene
+    this.replacePaintScene(scene)
+    this.refreshSceneGeometry()
+    return () => {
+      if (!this.releasedGestures.delete(token) || this.releasedGestures.size > 0) return
+      const next = this.sceneAfterGestures
+      this.sceneAfterGestures = undefined
+      if (next !== undefined) this.setScene(next.scene, next.animate)
+    }
+  }
+
   setScene(scene: Scene, animate = false): void {
+    if (this.releasedGestures.size > 0) {
+      if (scene.graphId === this.scene.graphId) {
+        this.sceneAfterGestures = { scene, animate }
+        return
+      }
+      this.releasedGestures.clear()
+      this.sceneAfterGestures = undefined
+    }
     const previous = this.scene
     const withoutCounts = (value: Scene): Scene => ({ ...value,
       nodes: value.nodes.map(node => ({ ...node, layout: { ...node.layout,
@@ -2809,6 +2883,8 @@ export class CanvasRenderer {
 
   dispose(): void {
     this.cancelViewportAnimation()
+    this.releasedGestures.clear()
+    this.sceneAfterGestures = undefined
     clearTimeout(this.detailSettleTimer)
     clearTimeout(this.scaleSettleTimer)
     this.scaleSettleTimer = undefined

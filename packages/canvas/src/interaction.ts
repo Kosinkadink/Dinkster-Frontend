@@ -1454,7 +1454,7 @@ export interface WireDropPin {
 }
 
 export interface InteractionHost {
-  /** Submit a document command; the host owns its final result and diagnostics. */
+  /** Resolve after the accepted picture is installed, or the command is refused. */
   dispatch(invocation: CommandInvocation, pin?: WireDropPin): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
   /** A lookup note's Try again: ask for its call again. Nothing is stored. */
   retryLookup?(node: SceneNode, call: LookupCallSpec): void
@@ -5049,7 +5049,7 @@ export class InteractionController {
     requireLegalLinkTarget = false,
     reason: PointerTraceReason = 'pointerup',
   ): void {
-    this.clearPendingDragMove()
+    this.flushPendingDragMove()
     const g = this.gesture
     const gestureGraphId = this.gestureGraphId
     this.gesture = { kind: 'idle' }

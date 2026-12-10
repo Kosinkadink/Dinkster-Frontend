@@ -774,6 +774,47 @@ function fixtureScene(kind: 'withMismatch' | 'clean' = 'withMismatch'): Scene {
   })
 }
 
+it('keeps released gestures painted and hittable until their accepted scene arrives', () => {
+  const { ctx } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  try {
+    const initial = fixtureScene('clean')
+    const node = initial.nodes.find((item) => item.id === 'c2')!
+    const sceneAt = (dx: number, dy: number): Scene => ({ ...initial,
+      nodes: initial.nodes.map((item) => item.id === node.id ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+    })
+    const check = (dx: number, dy: number) => {
+      renderer.renderNow()
+      const current = renderer.getScene()
+      const painted = renderer.nodeForPaint(current.nodes.find((item) => item.id === node.id)!)
+      expect([painted.x, painted.y]).toEqual([node.x + dx, node.y + dy])
+      expect(hoveredNodeAt(current, node.x + dx + 50, node.y + dy + 12)?.id).toBe(node.id)
+    }
+    renderer.setScene(initial)
+    renderer.setOverlay({ dragOffsets: new Map([[node.id, { dx: 350, dy: 0 }]]) })
+    const first = renderer.retainGesturePresentation()
+    renderer.setOverlay({})
+    check(350, 0)
+    renderer.setOverlay({ dragOffsets: new Map([[node.id, { dx: 220, dy: -27 }]]) })
+    const second = renderer.retainGesturePresentation()
+    renderer.setOverlay({})
+    renderer.setScene(sceneAt(350, 0))
+    first()
+    check(570, -27)
+    renderer.setScene(sceneAt(570, -27))
+    second()
+    check(570, -27)
+    renderer.setOverlay({ dragOffsets: new Map([[node.id, { dx: -80, dy: 35 }]]) })
+    const refused = renderer.retainGesturePresentation()
+    renderer.setOverlay({})
+    check(490, 8)
+    refused()
+    check(570, -27)
+  } finally {
+    renderer.dispose()
+  }
+})
+
 it('morphs a fold with its wire attached while committed hit geometry changes immediately', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
