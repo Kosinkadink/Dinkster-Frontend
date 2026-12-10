@@ -64,6 +64,9 @@ describe('native open-time replacement', () => {
         source: { id: 'source', type: 'Source', values: {} },
         first: { id: 'first', type: 'RetiredPreview', title: 'My preview', values: { amount: 29 }, ext: imported },
         second: { id: 'second', type: 'RetiredPreview', values: { amount: 71 } },
+        recorded: { id: 'recorded', type: 'RetiredPreview', values: { amount: 41 }, ext: {
+          'importer.inputs': { type: 'ComfyPreview', labels: { amount: 'amount' } },
+        } },
         unavailable: { id: 'unavailable', type: 'MissingPreview', values: {}, ext: {
           'importer.comfyTranslation': { sourceClass: 'UnknownPreview', pack: 'previews' },
         } },
@@ -78,6 +81,7 @@ describe('native open-time replacement', () => {
     expect(graph.links.edited!.to).toEqual({ node: 'first', port: 'input' })
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
     expect(graph.nodes.second).toEqual(saved.graphs.g0.nodes.second)
+    expect(graph.nodes.recorded).toMatchObject({ type: 'Preview', values: { input: 41 } })
     const registry = backend.registry.get()!
     expect(resolveImportedNodePacks(tab.store.doc, registry.resolve, registry.packs)
       .filter((node) => node.status === 'installable')).toEqual([])

@@ -263,10 +263,13 @@ export function scanReplacements(
       const metadata = node.ext?.['importer.comfyTranslation']
       const translation = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
         ? metadata as JsonObject : undefined
-      if (rules.length === 0 && resolve(node.type, 'target')?.type !== node.type && typeof translation?.['sourceClass'] === 'string') {
+      const inputs = node.ext?.['importer.inputs']
+      const sourceClass = translation?.['sourceClass'] ??
+        (inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs) ? inputs['type'] : undefined)
+      if (rules.length === 0 && resolve(node.type, 'target')?.type !== node.type && typeof sourceClass === 'string') {
         // Only an imported node can recover through its recorded ComfyUI class.
         // Keep its current fields and connections rather than reopen the original file.
-        rules = registry.rulesFor(translation['sourceClass']).filter((rule) =>
+        rules = registry.rulesFor(sourceClass).filter((rule) =>
           rule.fromVersion === undefined || node.ext?.['importer.comfyNodeType'] === rule.from &&
             node.ext?.['importer.comfyNodeVersion'] === rule.fromVersion)
           .map(({ fromVersion: _, ...rule }) => ({ ...rule, from: node.type }))
