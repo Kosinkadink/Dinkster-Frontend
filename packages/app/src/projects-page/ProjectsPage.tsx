@@ -81,6 +81,7 @@ import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../
 import { useSignal } from '../solid-adapter.js'
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
 import { readProjectInstallation } from '../shell-route.js'
+import { engineProjectsRead } from '../engine-reads.js'
 import '@dinkster/ui/styles.css'
 import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
@@ -240,16 +241,7 @@ export function processSource(connection: DinksterConnection = processConnection
         },
       }
     },
-    async listProjects() {
-      const projects: LibraryProject[] = []
-      let cursor: string | undefined
-      do {
-        const page = await connection.listProjects(cursor)
-        projects.push(...page.items)
-        cursor = page.cursor ?? undefined
-      } while (cursor !== undefined)
-      return projects
-    },
+    listProjects: () => engineProjectsRead(connection)(),
     registerProject: (id, name, creation) => connection.registerProject(id, name, creation),
     renameProject: (project, name) => connection.renameProject(project.id, name, project.revision),
     projectRemoval: (project) => connection.projectRemoval(project.id),
