@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -32,13 +32,13 @@ import {
   boundaryFieldNode,
   boundarySceneId,
   GROUP_HEADER_HEIGHT,
+  moveFrameOrigin,
   previewFoldedOf,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
   REROUTE_SOCKET_RADIUS,
   sceneEndId,
   structuralEqual,
-  withPendingSceneEdits,
   type Scene,
   type SceneBoundaryNode,
   type SceneGroup,
@@ -989,7 +989,6 @@ function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown
 
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private pendingEdits: readonly CommandInvocation[] = []
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private connectedInputPins: ReadonlySet<string> = new Set()
   /**
@@ -1120,7 +1119,7 @@ export class CanvasRenderer {
         const rebased = rebaseSource(node)
         const delta = deltas.get(node.id)!
         return node.frame === undefined || delta.dx === 0 && delta.dy === 0 ? rebased
-          : { ...rebased, frame: { ...node.frame, offsetX: node.frame.offsetX + delta.dx, offsetY: node.frame.offsetY + delta.dy } }
+          : { ...rebased, frame: moveFrameOrigin(node.frame, delta.dx, delta.dy) }
       }),
       links: this.scene.links.map((link) => {
         const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
@@ -1176,7 +1175,7 @@ export class CanvasRenderer {
     const countsOnly = !structuralEqual(this.baseScene, scene) &&
       structuralEqual(withoutCounts(this.baseScene), withoutCounts(scene))
     this.baseScene = scene
-    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(scene, this.pendingEdits)))
+    this.replacePaintScene(this.sceneWithBodyRegions(scene))
     // Captured pin geometry remains valid when only value-count metadata changes.
     if (countsOnly) return
     if (!animate || this.reducedMotion) {
@@ -1451,14 +1450,6 @@ export class CanvasRenderer {
 
   getScene(): Scene {
     return this.scene
-  }
-
-  /** Pending input changes paint and hit testing, never accepted scene ownership or gesture lifetime. */
-  setPendingEdits(edits: readonly CommandInvocation[]): void {
-    if (edits === this.pendingEdits || (edits.length === 0 && this.pendingEdits.length === 0)) return
-    this.pendingEdits = edits
-    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, edits)))
-    this.refreshSceneGeometry()
   }
 
   private measureCtx: CanvasRenderingContext2D | null | undefined
@@ -2382,7 +2373,7 @@ export class CanvasRenderer {
     this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
+        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2407,7 +2398,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
+        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
