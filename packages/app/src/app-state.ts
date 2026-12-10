@@ -6337,6 +6337,16 @@ export class AppState {
     return isReadOnlyTab(tab) ? undefined : this.backendForTab(tab).keptRegistry.get()
   }
 
+  /** Saved schemas can draw a workflow, but cannot settle a new engine-dependent derivation. */
+  workflowCatalogPending(tab: Tab): boolean {
+    if (isReadOnlyTab(tab)) return false
+    const backend = this.backendForTab(tab)
+    const status = backend.schemaState.get().status
+    const supervisor = backend.supervisor.get()
+    return backend.registry.get() === undefined || status === 'loading' || status === 'waiting' ||
+      supervisor?.state === 'starting' || supervisor?.progress !== undefined || backend.composition.get() !== undefined
+  }
+
   /** Why what the engine answers is off for this tab: no engine is open, or its real node table has not arrived. */
   engineOffReason(tab: Tab, message: (key: string) => string): string | undefined {
     const backend = this.backendForTab(tab)
@@ -11790,7 +11800,7 @@ export class AppState {
   /** Paint edits first; comparison-only diagnostics and previews wait for a pause. */
   previewComparisonCompile(tab: Tab): CompileResult | undefined {
     const registry = this.registryForTab(tab)
-    if (!registry || this.disposed) return undefined
+    if (!registry || this.disposed || this.workflowCatalogPending(tab)) return undefined
     const extensions = this.extensionRevision.get()
     const backend = this.backendForTab(tab)
     const connection = backend.id
@@ -11854,7 +11864,7 @@ export class AppState {
 
   compileTabCached(tab: Tab): CompileResult | undefined {
     const registry = this.registryForTab(tab)
-    if (!registry) return undefined
+    if (!registry || this.workflowCatalogPending(tab)) return undefined
     const extensions = this.extensionRevision.get()
     const cached = this.comparisonCompiles.get(tab)
     const connection = this.backendForTab(tab).id
@@ -11984,6 +11994,7 @@ export class AppState {
     }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) }, { executionOnly: true })
 
   private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
+    if (this.workflowCatalogPending(tab)) return undefined
     const input = this.compileInputForTab(tab, { kind: 'full' })
     const registry = this.registryForTab(tab)
     if (!input || !registry) return undefined
