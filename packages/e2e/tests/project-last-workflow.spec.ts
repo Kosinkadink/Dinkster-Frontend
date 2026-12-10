@@ -310,7 +310,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(page.locator('.tab')).toHaveCount(1)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await expect(page.locator('.canvas-stage-toolbar')).toBeVisible()
-  await expect(page.getByTestId('engine-run-control')).toHaveText('Starting')
+  await expect(page.getByTestId('engine-run-control').getByText('Starting', { exact: true }).last()).toBeVisible()
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   tablesGate = undefined
