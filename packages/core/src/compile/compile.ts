@@ -1048,6 +1048,7 @@ function compileImpl(
     if (!ins?.length && !outs?.size) return base
     const inKeys = new Set((ins ?? []).map(({ address }) => portAddressKey(address.port)))
     return {
+      isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
       isInputConnected: (p) => inKeys.has(portAddressKey(p)) || base.isInputConnected(p),
       isOutputConnected: (p) => outs?.has(p) === true || base.isOutputConnected(p),
       inputPorts: () => [

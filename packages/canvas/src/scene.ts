@@ -1692,6 +1692,7 @@ export function buildScene(input: BuildSceneInput): Scene {
   const connectivityOf = (nodeId: import('@dinkster/core').NodeId) => {
     const base = baseConnectivityOf(nodeId)
     return {
+      isWidgetTapConnected: (port: string) => base.isWidgetTapConnected?.(port) ?? false,
       isInputBound: (port: string) => base.isInputBound?.(port) ?? false,
       isInputConnected: (port: string) =>
         projectedInputs.get(nodeId)?.has(port) || base.isInputConnected(port),

@@ -95,6 +95,8 @@ import { isCanonicalUnsafeInteger, numericStepConstraints, OFFSET_UNKNOWN } from
 export interface Connectivity {
   isInputConnected(port: string): boolean
   isOutputConnected(port: string): boolean
+  /** A wire from this input's value, distinct from a same-named output. */
+  isWidgetTapConnected?(port: string): boolean
   /** A definition input binding occupies a growing member even before a use is wired. */
   isInputBound?(port: string): boolean
   /** Enumerable document input ports with a link or net endpoint. */
@@ -167,6 +169,7 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
       isInputBound: (port) => bound?.has(port) ?? false,
       isOutputConnected: (port) =>
         outs?.has(producerKey('port', port)) === true || outs?.has(producerKey('tap', port)) === true,
+      isWidgetTapConnected: (port) => outs?.has(producerKey('tap', port)) === true,
       inputPorts: () => [...(inputPorts.get(node) ?? [])],
       outputPorts: () => [...(outs ?? [])].map((key) => (JSON.parse(key) as [string, string])[1]),
     }
@@ -564,10 +567,17 @@ export function lookedAnswerValue(widget: Pick<WidgetSpec, 'widgetType' | 'optio
 /** A lookup call a drawn node waits on, and whether an answer fits where it is used. */
 export interface LookupSite {
   readonly call: LookupCallSpec
-  readonly accepts: (answer: unknown) => boolean
+  readonly accepts: 'any' | 'text' | {
+    readonly widget: Pick<WidgetSpec, 'widgetType' | 'options'>
+    readonly field: LookedWidgetField
+  }
 }
 
-const acceptsAutomaticAnswer = (): boolean => true
+/** Check a lookup's transferable answer constraint where the answer is received. */
+export function lookupAnswerFits(site: LookupSite, answer: unknown): boolean {
+  return site.accepts === 'any' || (site.accepts === 'text' ? typeof answer === 'string'
+    : lookedAnswerValue(site.accepts.widget, site.accepts.field, answer) !== undefined)
+}
 
 /**
  * The calls the lookup fields, automatic fields and notes of an elaborated
@@ -580,23 +590,23 @@ export function lookupSitesOf(items: readonly ElaboratedItem[], openField?: stri
   const sites: LookupSite[] = []
   for (const item of items) {
     if (item.kind === 'note' && item.lookup !== undefined && 'call' in item.lookup && item.lookup.call !== undefined) {
-      sites.push({ call: item.lookup.call, accepts: (answer) => typeof answer === 'string' })
+      sites.push({ call: item.lookup.call, accepts: 'text' })
     }
     if (item.kind !== 'input') continue
     // An automatic field takes any answer: one that is not a value of the
     // field gives its default with the warning, as the run does.
-    if (item.automatic?.call !== undefined) sites.push({ call: item.automatic.call, accepts: acceptsAutomaticAnswer })
+    if (item.automatic?.call !== undefined) sites.push({ call: item.automatic.call, accepts: 'any' })
     if (item.looked === undefined) continue
     const widget = item.spec.widget
     if (widget === undefined) continue
     for (const [field, state] of Object.entries(item.looked) as [LookedWidgetField, LookedState][]) {
       if (!('call' in state) || state.call === undefined) continue
-      sites.push({ call: state.call, accepts: (answer) => lookedAnswerValue(widget, field, answer) !== undefined })
+      sites.push({ call: state.call, accepts: { widget: { widgetType: widget.widgetType, options: widget.options }, field } })
     }
   }
   const open = openField === undefined ? undefined
     : items.find((item): item is ElaboratedInput => item.kind === 'input' && valueKeyOf(item) === openField)
-  if (open?.automaticIfEmptied?.call !== undefined) sites.push({ call: open.automaticIfEmptied.call, accepts: acceptsAutomaticAnswer })
+  if (open?.automaticIfEmptied?.call !== undefined) sites.push({ call: open.automaticIfEmptied.call, accepts: 'any' })
   sites.push(...(open?.automaticIfEmptiedLookups ?? []))
   return sites
 }
@@ -1755,7 +1765,7 @@ function elaboratePass(
           : typeof value === 'bigint' ? Number(value) : value as Json)
       }
       call = { lookup: automatic.lookup, args, ...lookupOrigin(scope) }
-      readingLookups?.add({ call, accepts: acceptsAutomaticAnswer })
+      readingLookups?.add({ call, accepts: 'any' })
       const held = options.lookupAnswers?.(call.lookup, call.args)
       // The last answer stands while a newer one loads, after a refresh
       // failed or while the budget is spent. With none, the field waits on
@@ -1925,6 +1935,7 @@ function elaboratePass(
         ...(projection.dynamic.get(source.node.id) !== undefined ? { dynamic: projection.dynamic.get(source.node.id)! } : {}),
       },
       connectivity: {
+        isWidgetTapConnected: (port: string) => inner.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port: string) => inner.isInputConnected(port) || connected(port, 'inputs'),
         isOutputConnected: (port: string) => inner.isOutputConnected(port) || connected(port, 'outputs'),
       },
@@ -2447,7 +2458,7 @@ function elaboratePass(
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
-      (!view || emittedInputs.has(path) || !connectivity.isInputConnected(path) && !connectivity.isOutputConnected(path))) return
+      (!view || emittedInputs.has(path) || (!connectivity.isInputConnected(path) && !connectivity.isWidgetTapConnected?.(path)))) return
     if (!claim(emittedInputs, activeInputs, path, scope)) {
       exhaust('elab.projectedNamespaceCollision', `projected input namespace collision at '${path}'`)
       return

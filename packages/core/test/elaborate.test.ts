@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
-import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { UNKNOWN } from '../src/mirror/formula.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
 import { resolveWidgetRepresentation } from '../src/schema/model.js'
@@ -1215,7 +1215,7 @@ describe('automatic values', () => {
     // The node on screen asks for the call; an answer of any kind arrives,
     // so one that is not a value of the field warns as the run does.
     expect(sites.map((site) => site.call)).toEqual([{ lookup: 'video.rate_of', args: [50] }])
-    expect(sites[0]!.accepts('not a rate')).toBe(true)
+    expect(lookupAnswerFits(sites[0]!, 'not a rate')).toBe(true)
     // A typed value asks, for what emptying the field would give, only while its field is open.
     const typed = automaticOf(() => undefined, { rate: 50, fps: 30 })
     expect(typed.sites).toEqual([])
@@ -1978,7 +1978,7 @@ describe('boxes around rows', () => {
   })
 })
 
-describe('rows kept for a wire on their output', () => {
+describe('rows retained by wires', () => {
   const taps = (...ports: string[]): Connectivity => ({
     isInputConnected: () => false,
     isOutputConnected: (port) => ports.includes(port),
@@ -2007,11 +2007,11 @@ describe('rows kept for a wire on their output', () => {
       .toEqual(['Outside the current count. Its wire gives nothing.', 'Outside the current count. Its wire gives nothing.'])
   })
 
-  it('keeps a wired row of an option not chosen after the chosen rows, and only that row', () => {
+  it('retains inactive ports only for wires in their own direction', () => {
     const schema = schemaOf([{
       kind: 'choice', id: 'mode', displayName: 'Mode', required: true, shared: [],
       options: [
-        { key: 'fast', label: 'Fast', rows: [intInput('steps')] },
+        { key: 'fast', label: 'Fast', rows: [intInput('steps'), output('passes', 'INT')] },
         { key: 'fine', label: 'Fine', rows: [intInput('detail'), intInput('passes')] },
       ],
     }])
@@ -2019,14 +2019,41 @@ describe('rows kept for a wire on their output', () => {
     expect(shown(schema, node, taps('mode.passes'))).toEqual([
       ['mode', undefined, false],
       ['mode.steps', undefined, true],
+    ])
+    expect(shown(schema, node, connectedInputs('mode.passes'))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
       ['mode.passes', 'Not used while Mode is Fast. Its wire gives nothing.', false],
     ])
+    const graph = {
+      id: 'root', nodes: { source: { id: 'source', type: schema.type, ...node } },
+      links: { wire: { id: 'wire', from: { node: 'source', tap: 'mode.passes' }, to: { reroute: 'end' } } },
+      nets: {}, reroutes: { end: { id: 'end' } }, nextOrdinal: 1,
+    } as unknown as GraphDef
+    expect(shown(schema, node, buildGraphConnectivity(graph)(asNodeId('source')))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
+      ['mode.passes', 'Not used while Mode is Fast. Its wire gives nothing.', false],
+    ])
+    const outputGraph = { ...graph, links: {
+      wire: { id: 'wire', from: { node: 'source', port: 'mode.passes' }, to: { reroute: 'end' } },
+    } } as unknown as GraphDef
+    expect(shown(schema, node, buildGraphConnectivity(outputGraph)(asNodeId('source')))).toEqual([
+      ['mode', undefined, false],
+      ['mode.steps', undefined, true],
+    ])
+    const fine = { ...node, dynamic: { mode: { selected: 'fine' } } }
+    expect(elabOutputsOf(elaborateInterface(schema, fine, taps('mode.passes')))
+      .map(item => [item.spec.id, item.kept])).toEqual([
+      ['mode.passes', 'Not used while Mode is Fine. Its wire gives nothing.'],
+    ])
+    expect(elabOutputsOf(elaborateInterface(schema, fine, connectedInputs('mode.passes')))).toEqual([])
     // Chosen again, it is an ordinary row; with no wire, it is not drawn.
     expect(shown(schema, { ...node, dynamic: { mode: { selected: 'fine' } } }, taps('mode.passes')).map(([id, kept]) => [id, kept]))
       .toEqual([['mode', undefined], ['mode.detail', undefined], ['mode.passes', undefined]])
     expect(shown(schema, node, taps()).map(([id]) => id)).toEqual(['mode', 'mode.steps'])
     // The run's view has no kept rows.
-    expect(elabInputsOf(elaborateInterface(schema, node as never, taps('mode.passes'), { promoteGhosts: false }))
+    expect(elabInputsOf(elaborateInterface(schema, node as never, connectedInputs('mode.passes'), { promoteGhosts: false }))
       .some((input) => input.kept !== undefined)).toBe(false)
   })
 
@@ -2042,7 +2069,6 @@ describe('rows kept for a wire on their output', () => {
     expect(shown(schema, node, { ...taps('model.scale'), isInputConnected: (port) => port === 'model' })).toEqual([
       ['model', undefined, true],
       ['model.width', undefined, true],
-      ['model.scale', 'Not used while Model is image. Its wire gives nothing.', false],
     ])
     expect(shown(schema, node, { ...taps(), isInputConnected: (port) => port === 'model' || port === 'model.scale' })).toEqual([
       ['model', undefined, true],
@@ -2052,7 +2078,6 @@ describe('rows kept for a wire on their output', () => {
     expect(shown(schema, node, taps('model.width', 'model.scale'))).toEqual([
       ['model', undefined, true],
       ['model.width', undefined, true],
-      ['model.scale', 'Not used while Model has no wire. Its wire gives nothing.', false],
     ])
   })
 

@@ -584,6 +584,7 @@ function buildEffectiveOccurrenceTopology(
       const outputs = projectedOutputs.get(nodeId)
       if (!inputs && !outputs) return base
       return {
+        isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port) => inputs?.has(portAddressKey(port)) || base.isInputConnected(port),
         isOutputConnected: (port) => outputs?.has(portAddressKey(port)) || base.isOutputConnected(port),
         inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputPorts.get(nodeId) ?? [])])],
