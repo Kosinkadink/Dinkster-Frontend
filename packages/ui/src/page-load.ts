@@ -11,6 +11,7 @@ export interface PageReadKey {
 export type PageRead<T> = (() => Promise<T>) & {
   readonly retained?: PageReadKey
   readonly cacheable?: (value: T) => boolean
+  readonly complete?: (value: T) => boolean
 }
 
 const retained = new WeakMap<
@@ -116,29 +117,36 @@ export function sharedPageRead<T>(
   owner: object,
   key: string,
   read: () => Promise<T>,
+  complete?: (value: T) => boolean,
 ): PageRead<T> & { readonly retained: PageReadKey } {
-  return retainedPageRead(owner, key, () => {
-    let values = retained.get(owner)
-    if (!values) retained.set(owner, (values = new Map()))
-    let entry = values.get(key)
-    if (!entry) values.set(key, (entry = { request: {} }))
-    entry.retainOnFailure = true
-    if (entry.pending) return entry.pending as Promise<T>
-    const current = entry
-    const pending = read()
-    void pending.then(
-      (value) => {
-        if (retained.get(owner)?.get(key) === current)
-          current.answer = { value: keepEqual(current.answer?.value, value) }
-        if (current.pending === pending) delete current.pending
-      },
-      () => {
-        if (current.pending === pending) delete current.pending
-      },
-    )
-    current.pending = pending
-    return pending
-  })
+  return Object.assign(
+    retainedPageRead(owner, key, () => {
+      let values = retained.get(owner)
+      if (!values) retained.set(owner, (values = new Map()))
+      let entry = values.get(key)
+      if (!entry) values.set(key, (entry = { request: {} }))
+      entry.retainOnFailure = true
+      if (entry.pending) return entry.pending as Promise<T>
+      const current = entry
+      const pending = read()
+      void pending.then(
+        (value) => {
+          if (
+            retained.get(owner)?.get(key) === current &&
+            complete?.(value) !== false
+          )
+            current.answer = { value: keepEqual(current.answer?.value, value) }
+          if (current.pending === pending) delete current.pending
+        },
+        () => {
+          if (current.pending === pending) delete current.pending
+        },
+      )
+      current.pending = pending
+      return pending
+    }),
+    complete === undefined ? {} : { complete },
+  )
 }
 
 /** Writes discard prior observations, including any reads still in flight. */
@@ -246,6 +254,8 @@ export function createPageLoad<T>(initial?: T) {
       failure = error instanceof Error ? error : new Error(String(error))
     }
     if (current !== generation) return
+    // An incomplete observation is not a replacement for the same-scope answer.
+    if (next && read.complete?.(next.value) === false) return
     clearTimeout(loadingTimer)
     if (shownAt !== undefined) {
       const remaining = LOADING_MINIMUM_MS - (performance.now() - shownAt)

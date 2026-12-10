@@ -470,7 +470,7 @@ describe('Assets dock body', () => {
     } finally { dispose() }
   })
 
-  it('keeps scanning entries readable and resumes discovery after a transient failure', async () => {
+  it('waits for complete folder discovery and resumes after a transient failure', async () => {
     vi.useFakeTimers()
     const listMounts = vi.fn()
       .mockResolvedValueOnce([{ id: 'input', mode: 'read', state: 'scanning', entryCount: 4,
@@ -483,13 +483,15 @@ describe('Assets dock body', () => {
     const root = document.createElement('div'); document.body.append(root)
     const dispose = render(() => <AssetsBody connection={connection} backendId="native" />, root)
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
-      expect(root.textContent).toContain('Inputs: Scanning 4 of 10 files')
+      await vi.waitFor(() => expect(root.textContent).toContain('Loading assets'))
+      expect(root.textContent).not.toContain('indexed.bin')
+      expect(root.textContent).not.toContain('Inputs: Scanning 4 of 10 files')
       await vi.advanceTimersByTimeAsync(1000)
-      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not refresh folders')
+      expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets')
       expect(root.textContent).not.toContain('temporary mount listing failure')
-      expect(root.textContent).toContain('indexed.bin')
+      expect(root.textContent).not.toContain('indexed.bin')
       await vi.advanceTimersByTimeAsync(1000)
+      await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
       expect(root.textContent).not.toContain('Scanning 4 of 10 files')
       expect(root.querySelector('[data-testid="assets-error"]')).toBeNull()
     } finally { dispose() }
