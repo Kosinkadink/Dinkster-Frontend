@@ -24,6 +24,8 @@ function record(ctx: CanvasRenderingContext2D, draw: (target: CanvasRenderingCon
       }
     },
     set(target, key, value: unknown) {
+      // CanvasPattern transforms can change after recording, unlike scalar paint state.
+      if (typeof CanvasPattern !== 'undefined' && value instanceof CanvasPattern) commands = undefined
       append({ setter: key, value })
       return Reflect.set(target, key, value, target)
     },
