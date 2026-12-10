@@ -5906,7 +5906,7 @@ export class AppState {
           this.projectNeedsChecks.get(nativeBackend)?.abort()
           this.clearProjectNeedsFailure(nativeBackend)
         }
-        fileFacts.reset(status === 'connected')
+        fileFacts.reset(status === 'connected', true)
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
         if (status === 'connected') {
@@ -5932,6 +5932,7 @@ export class AppState {
         this.releaseModelDownloads(nativeBackend)
         this.schemaRequests.delete(nativeBackend)
         handleStatusChange('disconnected')
+        fileFacts.reset(false)
         for (const held of [registry, base.keptRegistry]) {
           const previous = held.get()
           if (previous === undefined) continue
@@ -5959,7 +5960,7 @@ export class AppState {
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       const invalidateFiles = (additionsOnly = false): void => {
         if (additionsOnly) fileFacts.retryUnknown()
-        else fileFacts.reset()
+        else fileFacts.reset(undefined, true)
         if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
@@ -11579,12 +11580,12 @@ export class AppState {
   }
 
   /** Held media facts; reading never starts a request or decodes a picture. */
-  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string, display = false): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     const graph = tab.store.doc.graphs[graphId]
-    const resolve = this.registryForTab(tab)?.resolve
+    const resolve = (this.registryForTab(tab) ?? (display ? this.keptRegistryForTab(tab) : undefined))?.resolve
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
-    const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
+    const chosen = videoInputFacts(graph, resolve, display ? backend.fileFacts.displayRead : backend.fileFacts.read, nodeId, path)
     return this.recordedInputFactsForTab(tab, graphId, nodeId, path, chosen)
   }
 

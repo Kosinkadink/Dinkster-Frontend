@@ -7131,7 +7131,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       lookupTick()
       const lookupGeneration = lookupBackend?.lookupGeneration.get() ?? 0
       const lookupAnswers = lookups === undefined ? undefined : lookupAnswersOf(lookups)
-      const fileFacts = lookupBackend?.fileFacts.read
+      const fileFacts = lookupBackend?.fileFacts.displayRead
       const currentExtensionRevision = props.app.extensionRevision.get()
       const previousBuild = sceneBuildContext
       const keptRows = keptNumberRows()
@@ -7213,7 +7213,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
           ...(countEstimates === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) =>
             countEstimates[occurrenceKey({ instancePath, node })]?.[port] }),
-          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId, true) }),
           graphId,
           resolve,
           schemasPending: reg === undefined,
@@ -7859,7 +7859,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (held('skip_missing') === true || (incoming?.has('skip_missing') && held('skip_missing') === undefined)) return []
         const count = held('pick.count') ?? (incoming?.has('pick.count') ? undefined : 1)
-        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch')?.frames
+        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch', true)?.frames
         if (typeof count !== 'number' || size === undefined || count <= size) return []
         const text = message('assets.batch.tooManyItems', { count, size })
         return [diag('error', 'validation', 'image.batch.count', `${layout.title}: ${text}`, {
@@ -11048,8 +11048,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
           const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node, undefined, {
-            fileFacts: props.app.backendForTab(at.tab).fileFacts.read,
-            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
+            fileFacts: props.app.backendForTab(at.tab).fileFacts.displayRead,
+            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path, true),
           })) : []
           const edit = videoFramesEdit({
             params: at.current.field.spec.options,

@@ -1,8 +1,13 @@
 import { createSignal, type ElaborateOptions, type FileFactName } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
+import { invalidatePageReads, retainedPageValue, sharedPageRead } from '@dinkster/ui'
 import { failureMessage } from './request-failure.js'
 
 type NumericFacts = NonNullable<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
+interface FactsAnswer {
+  readonly facts: NumericFacts
+  readonly reason?: string
+}
 interface Entry {
   readonly controller: AbortController
   readonly completion: Promise<void>
@@ -20,8 +25,11 @@ export class FileFacts {
   constructor(private readonly fetchMetadata: (digest: string, signal: AbortSignal) => Promise<unknown>) {}
 
   /** Elaboration only reads; the host schedules requests separately. */
-  readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
-    this.active ? this.entries.get(digest)?.facts : undefined
+  readonly read: NonNullable<ElaborateOptions['fileFacts']> = (digest) => (this.active ? this.entries.get(digest)?.facts : undefined)
+
+  /** Display may keep immutable content facts; execution uses read and snapshot. */
+  readonly displayRead: NonNullable<ElaborateOptions['fileFacts']> = (digest) =>
+    this.read(digest) ?? retainedPageValue<FactsAnswer>({ retained: { owner: this, key: digest } })?.facts
 
   snapshot(): NonNullable<ElaborateOptions['fileFacts']> {
     const facts = new Map(this.active ? [...this.entries].map(([digest, entry]) => [digest, entry.facts]) : [])
@@ -52,44 +60,57 @@ export class FileFacts {
     if (previous !== undefined) return previous.completion
     const controller = new AbortController()
     // Publish the entry before the transport can complete or another consumer asks.
-    const entry: Entry = { controller, reading: true, completion: Promise.resolve().then(async () => {
-      try {
-        const payload = await requestWithDeadline((signal) => this.fetchMetadata(digest, signal), undefined, controller.signal)
-        if (this.entries.get(digest) !== entry || controller.signal.aborted) return
-        if (payload === undefined) throw new Error('The engine could not read this file.')
-        if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) throw new Error('The engine returned invalid file facts.')
-        const envelope = payload as Record<string, unknown>
-        const metadata = envelope['metadata']
-        if (envelope['digest'] !== digest || typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) {
-          throw new Error('The engine returned invalid file facts.')
-        }
-        const source = metadata as Record<string, unknown>
-        const raw = source['facts']
-        const facts: Partial<Record<FileFactName, number>> = {}
-        if (raw !== undefined) {
-          if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The engine returned invalid file facts.')
-          for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime', 'unevenFrames'] as const) {
-            const value = (raw as Record<string, unknown>)[key]
-            if (value === undefined) continue
-            if (typeof value !== 'number' || !Number.isFinite(value) || (value < 0 && key !== 'startTime') ||
-                ((key === 'width' || key === 'height' || key === 'frames' || key === 'unevenFrames') && !Number.isSafeInteger(value))) {
+    const entry: Entry = {
+      controller,
+      reading: true,
+      completion: Promise.resolve().then(async () => {
+        try {
+          const answer = await sharedPageRead(this, digest, async (): Promise<FactsAnswer> => {
+            const payload = await requestWithDeadline((signal) => this.fetchMetadata(digest, signal), undefined, controller.signal)
+            controller.signal.throwIfAborted()
+            if (payload === undefined) throw new Error('The engine could not read this file.')
+            if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) throw new Error('The engine returned invalid file facts.')
+            const envelope = payload as Record<string, unknown>
+            const metadata = envelope['metadata']
+            if (envelope['digest'] !== digest || typeof metadata !== 'object' || metadata === null || Array.isArray(metadata)) {
               throw new Error('The engine returned invalid file facts.')
             }
-            facts[key] = value
-          }
+            const source = metadata as Record<string, unknown>
+            const raw = source['facts']
+            const facts: Partial<Record<FileFactName, number>> = {}
+            if (raw !== undefined) {
+              if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new Error('The engine returned invalid file facts.')
+              for (const key of ['width', 'height', 'frames', 'fps', 'duration', 'tickRate', 'startTime', 'unevenFrames'] as const) {
+                const value = (raw as Record<string, unknown>)[key]
+                if (value === undefined) continue
+                if (
+                  typeof value !== 'number' ||
+                  !Number.isFinite(value) ||
+                  (value < 0 && key !== 'startTime') ||
+                  ((key === 'width' || key === 'height' || key === 'frames' || key === 'unevenFrames') && !Number.isSafeInteger(value))
+                ) {
+                  throw new Error('The engine returned invalid file facts.')
+                }
+                facts[key] = value
+              }
+            }
+            if (source['factsError'] !== undefined && typeof source['factsError'] !== 'string')
+              throw new Error('The engine returned invalid file facts.')
+            return { facts: Object.freeze(facts), ...(typeof source['factsError'] === 'string' ? { reason: source['factsError'] } : {}) }
+          })()
+          if (this.entries.get(digest) !== entry || controller.signal.aborted) return
+          entry.facts = answer.facts
+          if (answer.reason !== undefined) entry.reason = answer.reason
+        } catch (error) {
+          if (controller.signal.aborted || this.entries.get(digest) !== entry) return
+          entry.reason = failureMessage(error, error instanceof Error ? error.message : 'The engine could not read this file.')
         }
-        if (source['factsError'] !== undefined && typeof source['factsError'] !== 'string') throw new Error('The engine returned invalid file facts.')
-        entry.facts = Object.freeze(facts)
-        if (typeof source['factsError'] === 'string') entry.reason = source['factsError']
-      } catch (error) {
-        if (controller.signal.aborted || this.entries.get(digest) !== entry) return
-        entry.reason = failureMessage(error, error instanceof Error ? error.message : 'The engine could not read this file.')
-      }
-      if (this.entries.get(digest) === entry) {
-        entry.reading = false
-        this.generation.update((value) => value + 1)
-      }
-    }) }
+        if (this.entries.get(digest) === entry) {
+          entry.reading = false
+          this.generation.update((value) => value + 1)
+        }
+      }),
+    }
     this.entries.set(digest, entry)
     this.generation.update((value) => value + 1)
     return entry.completion
@@ -104,15 +125,19 @@ export class FileFacts {
       this.entries.delete(digest)
       changed = true
     }
-    if (changed) this.generation.update((value) => value + 1)
+    if (changed) {
+      invalidatePageReads(this, true)
+      this.generation.update((value) => value + 1)
+    }
     return changed
   }
 
-  /** Reconnects and authority changes retire even warm answers. */
-  reset(active = this.active): void {
+  /** Retire execution authority; reconnects may preserve completed display facts. */
+  reset(active = this.active, retainDisplay = false): void {
     this.active = active
     for (const entry of this.entries.values()) entry.controller.abort()
     this.entries.clear()
+    invalidatePageReads(this, retainDisplay)
     this.generation.update((value) => value + 1)
   }
 }

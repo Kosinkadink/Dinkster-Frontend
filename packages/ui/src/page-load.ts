@@ -105,7 +105,9 @@ export function retainedPageRead<T>(
 }
 
 /** Inspect a complete observation without starting its revalidation. */
-export function retainedPageValue<T>(read: PageRead<T>): T | undefined {
+export function retainedPageValue<T>(
+  read: PageRead<T> | { readonly retained: PageReadKey },
+): T | undefined {
   const key = read.retained
   return key === undefined
     ? undefined
