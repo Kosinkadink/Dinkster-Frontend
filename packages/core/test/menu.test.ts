@@ -16,7 +16,7 @@ import { coreMenuContributions } from '../src/menus/core-items.js'
 import { coreCommandRegistry } from '../src/commands/core-commands.js'
 import { DocumentStore } from '../src/commands/store.js'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
-import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
+import { asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId } from '../src/ids.js'
 import { readFileSync } from 'node:fs'
 import { registerCatalog, setLocale } from '../src/i18n/index.js'
 
@@ -416,6 +416,35 @@ describe('core contributions', () => {
       expect(requireAction(show).action).toEqual({ kind: 'command', invocation: {
         command: 'boundary.showOnSubgraphNode', params: { graphId: 'sub1', node: 'crop', port: 'set_by' },
       } })
+    }
+  })
+
+  it('removes an exposed inner field and its outside wires even when its value belongs to the parent use', () => {
+    for (const keepUnusedPins of [false, true]) {
+      const doc = docWith()
+      const original: WorkflowDocument = { ...doc, graphs: { ...doc.graphs,
+        g0: { ...doc.graphs.g0!, nodes: { ...doc.graphs.g0!.nodes, s2: node('s2', '#sub1') }, links: Object.fromEntries(
+          ['s1', 's2'].map((id) => [id, { id: asLinkId(id),
+            from: { node: asNodeId('n1'), port: asPortId('out') }, to: { node: asNodeId(id), port: asPortId('radius') } }]),
+        ) },
+        sub1: graph({ id: 'sub1', keepUnusedPins, nodes: { inner: { ...node('inner'), values: { radius: 1 } } },
+          boundary: { body: [{ kind: 'input', id: 'radius', promoted: true, wireHidden: true,
+            binds: { kind: 'port', node: asNodeId('inner'), port: asPortId('radius') } }] } }),
+      } }
+      const groups = coreRegistry().resolve(ctx({ kind: 'widget', nodeId: 'inner', inputId: 'radius',
+        address: { port: 'radius' }, owner: { graphId: 'g0', nodeId: 's1', inputId: 'radius' },
+      }, { doc: original, graphId: 'sub1' }))
+      const remove = groups.flatMap((group) => group.items).find((item) => item.id === 'core.widget.subgraphNode.remove')
+      expect(remove).toBeDefined()
+      const action = requireAction(remove!).action
+      if (action.kind !== 'command') throw new Error('Expected a removal command')
+      const store = new DocumentStore(original, coreCommandRegistry())
+      expect(store.dispatch(action.invocation).ok).toBe(true)
+      expect(store.doc.graphs.sub1!.boundary?.body).toEqual([])
+      expect(store.doc.graphs.g0!.links).toEqual({})
+      expect(store.doc.graphs.sub1!.nodes).toEqual(original.graphs.sub1!.nodes)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(original)
     }
   })
 

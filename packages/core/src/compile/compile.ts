@@ -701,6 +701,7 @@ function compileImpl(
     readonly runtimeId?: string
   }>()
   const flat = new Map<string, FlatNode>()
+  const absentBoundarySources = new Map<Json, DiagnosticRef>()
   const fileReaders = new Map<string, { readonly source: ResolvedNodeInput; readonly reader: FlatNode }>()
   interface RegionLowering {
     readonly runtimeId: string
@@ -1044,6 +1045,7 @@ function compileImpl(
     if (!ins?.length && !outs?.size) return base
     const inKeys = new Set((ins ?? []).map(({ address }) => portAddressKey(address.port)))
     return {
+      isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
       isInputConnected: (p) => inKeys.has(portAddressKey(p)) || base.isInputConnected(p),
       isOutputConnected: (p) => outs?.has(p) === true || base.isOutputConnected(p),
       inputPorts: () => [
@@ -1325,6 +1327,7 @@ function compileImpl(
           sink.push(diag('error', 'compile', 'compile.boundary.invalidInputBinding', `subgraph '${childId}' boundary input '${item.id}' cannot bind an output-only widget tap`, { anchor: anchorOf(path, node.id) }))
           continue
         }
+        if (child.nodes[b.node] === undefined) continue
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: b }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) continue
         let inner: PortRef = b
@@ -1680,7 +1683,7 @@ function compileImpl(
     /** `node` names the muted node the route reached, for the reason sent with $absent. */
     | { readonly kind: 'muted'; readonly reason: string; readonly node?: string }
     /** `absent`: the wire gives nothing (its field is no longer part of its node), sent as $absent when the server takes it. */
-    | { readonly kind: 'dropped'; readonly reason: string; readonly absent?: true }
+    | { readonly kind: 'dropped'; readonly reason: string; readonly absent?: true; readonly boundarySource?: DiagnosticRef }
 
   type RouteAt =
     | { readonly kind: 'bypass'; readonly bypass: BypassAt }
@@ -1823,7 +1826,18 @@ function compileImpl(
           }
           const resolved = resolveOutputPort(at.path, at.defId, endpoint, sink, delivery)
           if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
-          if (resolved === 'absent') return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `output '${endpoint.node}.${endpoint.port}' is no longer part of its node`, absent: true } }] }
+          if (resolved === 'absent') {
+            const node = def.nodes[endpoint.node]!
+            const schema = resolveNode(at.defId, node)
+            const ctx = occCtxByPath.get(pathKey(at.path))
+            const output = schema && (ctx ? elabAt(ctx, node, schema) : elabOf(at.defId, node, schema))
+              .outputsByAddr.get(portAddressKey(endpoint.port))
+            const name = schema?.source === 'subgraph' ? schema.displayName : nameOf(at.defId, node)
+            const reason = `output '${output?.spec.displayName ?? endpoint.port}' on '${name}' no longer has a source`
+            const boundarySource = output?.spec.unavailable?.code === 'boundary.danglingNode' ? output.spec.unavailable.source : undefined
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason, absent: true,
+              ...(boundarySource === undefined ? {} : { boundarySource }) } }] }
+          }
           if (!resolved) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `producer endpoint ${JSON.stringify(endpoint)} cannot deliver` } }] }
           return 'bypass' in resolved
             ? { steps: [{ kind: 'recurse', at: { kind: 'bypass', bypass: resolved.bypass } }] }
@@ -2161,6 +2175,7 @@ function compileImpl(
         : (rerouteInputTargets(child, binding.viaReroute) ?? []).map((target) => ({ kind: 'port' as const, ...target })))
       for (const b of targets) {
         if (b.kind === 'widgetTap' || b.kind === 'unbound') continue
+        if (child.nodes[b.node] === undefined) continue
         const targets = resolveInputPort(childPath, childId, b)
         // Muted/bypassed inner targets compile nothing; a promoted value for
         // them is dormant (bypass forwards connections, never widget values).
@@ -2699,6 +2714,7 @@ function compileImpl(
             const receiver = trace.absent === true && emitAbsentInputs ? flat.get(dst.runtimeId) : undefined
             if (receiver) {
               receiver.inputs[dst.inputId] = absentInputWire(trace.reason)
+              if (trace.boundarySource !== undefined) absentBoundarySources.set(receiver.inputs[dst.inputId] as Json, trace.boundarySource)
               receiver.linkedInputs.delete(dst.inputId)
               recordSuccessfulDelivery(dst)
             }
@@ -3367,9 +3383,11 @@ function compileImpl(
         if (!absent && (from === undefined || !skipped.has(from.runtimeId))) continue
         if (absent) {
           const reason = String(((v as { $absent: { reason?: unknown } }).$absent).reason ?? 'it receives nothing')
+          const boundarySource = absentBoundarySources.get(v as Json)
           diags.push(diag('warning', 'compile', 'compile.input.skipped',
             `Receives nothing because ${reason}, so this node is skipped in the run.`,
-            { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port as PortRef['port'] } } }))
+            { anchor: { occurrence: fn.occ, port: { node: fn.occ.node, port: input.address.port as PortRef['port'] } },
+              ...(boundarySource === undefined ? {} : { data: { boundarySource } }) }))
         }
         skipped.add(fn.runtimeId)
         grew = true

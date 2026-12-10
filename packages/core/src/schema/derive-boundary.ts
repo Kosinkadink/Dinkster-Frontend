@@ -750,6 +750,32 @@ export function deriveBoundarySchema(
     })
     const { alsoBinds: _also, ...single } = item
     return { ...single, binds: expanded[0] ?? item.binds, ...(expanded.length > 1 ? { alsoBinds: expanded.slice(1) } : {}) }
+  }).map((item): BoundaryItem => {
+    if (!item.alsoBinds?.length) return item
+    // A deleted destination keeps its authored binding, but cannot determine
+    // the shared row's interface while another destination still accepts it.
+    const bindings = [item.binds, ...item.alsoBinds]
+    const remaining = bindings.filter((binding) => {
+      if (binding.kind !== 'port' || binding.viaReroute !== undefined) return true
+      const node = graph.nodes[binding.node]
+      if (node === undefined) return false
+      const schema = resolveNode(node)
+      if (schema === undefined) return true
+      const route = resolveBoundaryRoute(schema, binding, 'input', node.values, node.dynamic)
+      return !route.ok || route.route.terminal.kind !== 'port' ||
+        route.route.terminal.slot.unavailable?.code !== 'boundary.danglingNode'
+    })
+    if (remaining.length === 0 || remaining.length === bindings.length) return item
+    if (!remaining.some((binding) => {
+      if (binding.kind !== 'port') return false
+      const node = graph.nodes[binding.node]
+      const schema = node === undefined ? undefined : resolveNode(node)
+      return schema !== undefined && elabInputsOf(elaborateInterface(schema, node!,
+        (connectivityOf ??= buildGraphConnectivity(graph))(node!.id))).some((input) =>
+        input.address.port === binding.port && input.kept === undefined)
+    })) return item
+    const { alsoBinds: _also, ...single } = item
+    return { ...single, binds: remaining[0]!, ...(remaining.length > 1 ? { alsoBinds: remaining.slice(1) } : {}) }
   })
   const outputs = boundaryItems(graph.boundary, 'outputs').map((item): BoundaryItem => {
     currentItem = item
@@ -882,7 +908,9 @@ export function deriveBoundarySchema(
     if (cached != null) return cached
     const node = def.nodes[binds.node]
     if (!node) {
-      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`, { graphId: graph.id, nodeId: binds.node })
+      fail('boundary.danglingNode', `${describe} binds missing node '${binds.node}'`, {
+        graphId: graph.id, nodeId: binds.node, portId: currentItem!.id, direction: expectedSide,
+      })
       return undefined
     }
     const schema = resolveNode(node)

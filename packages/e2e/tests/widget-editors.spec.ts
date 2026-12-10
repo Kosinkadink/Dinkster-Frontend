@@ -1027,41 +1027,36 @@ catalogTest('socketless native color keeps its editor and neighboring input sock
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((inputId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    const viewport = window.__dinksterTest!.renderer!.getViewport()
-    return {
-      x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
-      y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
-    }
-  }, inputId)
+  return nodeRowPoint(page, 'widgets', inputId)
 }
 
 async function nodeRowPoint(page: Page, nodeId: string, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate(({ nodeId, inputId }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ nodeId, inputId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
-  }, { nodeId, inputId })
+  }, { nodeId, inputId }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function nodeHeaderPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((nodeId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
+  const point = await page.waitForFunction((nodeId) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    if (node === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + 12) * viewport.scale + viewport.y,
     }
-  }, nodeId)
+  }, nodeId, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function toolboxButtonPoint(page: Page, buttonId: string): Promise<{ x: number; y: number }> {
@@ -1091,9 +1086,10 @@ async function openEditor(page: Page, inputId: string) {
 }
 
 async function stepperPoint(page: Page, inputId: string, side: 'left' | 'right') {
-  return page.evaluate(({ inputId, side }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ inputId, side }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const inset = row.inset!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
@@ -1101,7 +1097,8 @@ async function stepperPoint(page: Page, inputId: string, side: 'left' | 'right')
       x: rect.left + node.x + (side === 'left' ? inset + 6 : node.layout.width - inset - 6),
       y: rect.top + node.y + row.y + row.height / 2,
     }
-  }, { inputId, side })
+  }, { inputId, side }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 test.beforeEach(async ({ page, widgetDocument }) => {

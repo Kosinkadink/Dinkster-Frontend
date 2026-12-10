@@ -134,6 +134,66 @@ function interactionHarness(
   }
 }
 
+it('revives a kept list input through the frame or entered wall with one Undo and Redo', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const list: TypeExpr = { kind: 'list', element: image }
+  const schema: NodeSchema = { type: 'List', displayName: 'List', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'list', type: list, optional: false }, { kind: 'output', id: 'result', type: list }] }
+  for (const entered of [false, true]) for (const reverse of [false, true]) {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'revive-list', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+        use: { id: 'use', type: '#body', values: {} }, source: { id: 'source', type: 'List', values: {} },
+      }, links: { feed: { id: 'feed', from: { node: 'source', port: 'result' }, to: { node: 'use', port: 'list' } } } },
+      body: { id: 'body', name: 'Body', keepUnusedPins: true, nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+        old: { id: 'old', type: 'List', values: {} }, fresh: { id: 'fresh', type: 'List', values: {} },
+      }, boundary: { body: [{ kind: 'input', id: 'list', binds: { kind: 'port', node: 'old', port: 'list' } }] } },
+    }, view: { graphs: {
+      root: { nodes: { use: { position: { x: 400, y: 100 }, frame: { open: true } }, source: { position: { x: 0, y: 100 } } } },
+      body: { nodes: { old: { position: { x: 100, y: 100 } }, fresh: { position: { x: 350, y: 300 } } } },
+    } } }).document!
+    const resolve = () => schema
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    expect(store.dispatch({ command: 'node.remove', params: { graphId: 'body', nodeIds: ['old'] } }).ok).toBe(true)
+    const before = store.doc
+    const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'body' : 'root',
+      resolve: documentResolver(store.doc, resolve), tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }),
+      ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
+    })
+    const scene = sceneOf()
+    const wall = entered ? scene.boundaryNodes.find((node) => node.side === 'inputs')! : scene.nodes.find((node) => node.id === 'use')!
+    const wallPin = wall.layout.pins.find((pin) => pin.portId === 'list')!
+    if (!entered) expect(wallPin.kept).toBeDefined()
+    const target = scene.nodes.find((node) => node.id === 'fresh' || node.source?.nodeId === 'fresh')!
+    const input = target.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'list')!
+    const a = { x: wall.x + (entered ? wall.layout.width : wallPin.innerX ?? wallPin.x ?? 0), y: wall.y + wallPin.y }
+    const b = { x: target.x + (input.x ?? 0), y: target.y + input.y }
+    const harness = interactionHarness(scene, { dispatch: (invocation) => {
+      const result = store.dispatch(commandForScene(sceneOf(), invocation, store.doc))
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      return result
+    } })
+    const [start, end] = reverse ? [b, a] : [a, b]
+    harness.fire('pointerdown', start.x, start.y)
+    harness.fire('pointermove', end.x, end.y)
+    harness.fire('pointerup', end.x, end.y)
+    expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')[0]!.binds, `${entered}/${reverse}`).toEqual({ kind: 'port', node: 'fresh', port: 'list' })
+    expect(store.doc.graphs.root).toEqual(before.graphs.root)
+    const after = store.doc
+    const live = sceneOf()
+    const pin = entered ? live.boundaryNodes.find((node) => node.side === 'inputs')!.layout.pins.find((pin) => pin.portId === 'list')!
+      : live.nodes.find((node) => node.id === 'use')!.layout.pins.find((pin) => pin.portId === 'list')!
+    expect(pin.kept).toBeUndefined()
+    expect(live.links.filter((link) => link.dimmed)).toEqual([])
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(after)
+    harness.controller.dispose()
+  }
+})
+
 it('returns moved wires from refusing pins and still detaches on empty canvas', () => {
   const int = { kind: 'concrete', name: 'INT' } as const
   const image = { kind: 'concrete', name: 'IMAGE' } as const

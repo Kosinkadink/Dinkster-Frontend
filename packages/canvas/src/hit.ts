@@ -953,7 +953,8 @@ export function hitTestPin(
     const node = scene.nodes[i]!
     if (node.layout.minimized || frameOccludedAt(scene, node, wx, wy)) continue
     for (const pin of node.layout.pins) {
-      if (pin.widgetTap === true || pin.stacked === true || pin.lineHidden === true || pin.kept !== undefined) continue
+      if (pin.widgetTap === true || pin.stacked === true || pin.lineHidden === true) continue
+      if (pin.kept !== undefined && (node.frame === undefined || pin.direction !== 'in')) continue
       if (pinRevealed && !pinRevealed(node, pin)) continue
       const px = node.x + (pin.x ?? (pin.direction === 'in' ? 0 : node.layout.width))
       const py = node.y + pin.y
@@ -966,6 +967,7 @@ export function hitTestPin(
             direction: pin.direction === 'in' ? 'out' : 'in', x: innerX, y: py, type: pin.innerType ?? pin.type, pin }
         }
       }
+      if (pin.kept !== undefined && pin.innerX !== undefined) continue
       const d = Math.hypot(wx - px, wy - py)
       if (d <= bestDist && (best === undefined || d < bestDist)) {
         bestDist = d

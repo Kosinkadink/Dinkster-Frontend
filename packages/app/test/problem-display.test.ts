@@ -247,6 +247,24 @@ describe('problemDisplay', () => {
     const lost = compile({ document: missing, revision: 1, resolve, scope: { kind: 'full' },
       connection: asConnectionId('local'), schemaHash: 'test' })
     const warnings = (lost.ok ? lost.artifact.diagnostics : lost.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+    for (const title of ['Image stage', undefined]) {
+      Object.assign(missing.graphs.g0!.nodes.instance!, { title })
+      const run = compile({ document: missing, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('local'), schemaHash: 'test', graphFeatures: ['absentInput'] })
+      const skipped = (run.ok ? run.artifact.diagnostics : run.diagnostics).find((entry) =>
+        entry.code === 'compile.input.skipped' && entry.anchor?.occurrence?.node === 'sink')!
+      const message = "Receives nothing because output 'Next value' on 'Container' no longer has a source, so this node is skipped in the run."
+      expect(skipped?.message).toBe(message)
+      expect(problemDisplay(skipped, missing, { resolve })).toBe(message)
+      const recorded = JSON.stringify(run)
+      expect(uniqueProblemDiagnostics([skipped], missing)).toEqual([skipped])
+      const restored = structuredClone(missing)
+      Object.assign(restored.graphs.inner!, { nodes: doc.graphs.inner!.nodes })
+      expect(uniqueProblemDiagnostics([skipped], restored)).toEqual([])
+      expect(uniqueProblemDiagnostics([skipped], missing)).toEqual([skipped])
+      expect(JSON.stringify(run)).toBe(recorded)
+    }
+    Object.assign(missing.graphs.g0!.nodes.instance!, { title: undefined })
     const shared = groupNodeProblems(warnings, missing, 'g0', [])
     expect(shared.map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length }))).toEqual([
       { node: 'instance', places: 2, count: 1 },
@@ -254,6 +272,21 @@ describe('problemDisplay', () => {
     ])
     const badges = deriveNodeProblems({ document: missing, graphId: 'g0', instancePath: [], diagnostics: warnings })
     expect(Object.keys(badges)).toEqual(['instance', 'second', 'unrelated'])
+    const twoPins = structuredClone(missing)
+    Object.assign(twoPins.graphs.inner!, { boundary: { body: [
+      ...twoPins.graphs.inner!.boundary!.body,
+      { kind: 'input', id: 'stored_input', binds: { kind: 'port', node: 'work', port: 'removed_input' } },
+    ] } })
+    Object.assign(twoPins.graphs.g0!.nodes, { feed: { id: asNodeId('feed'), type: 'StoredWork', values: {} } })
+    Object.assign(twoPins.graphs.g0!.links, { feed: { id: asLinkId('feed'),
+      from: { node: asNodeId('feed'), port: asPortId('available') }, to: { node: asNodeId('instance'), port: asPortId('stored_input') } } })
+    const paired = compile({ document: twoPins, revision: 2, resolve, scope: { kind: 'full' },
+      connection: asConnectionId('local'), schemaHash: 'two-pins' })
+    const pairedDiagnostics = (paired.ok ? paired.artifact.diagnostics : paired.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+    expect(groupNodeProblems(pairedDiagnostics, twoPins, 'g0', []).flatMap((group) => group.lines.map((line) =>
+      [group.nodeId, line.row]))).toEqual([
+      ['instance', outputRowKey('stored_output')], ['instance', 'stored_input'], ['unrelated', outputRowKey('stored_output')],
+    ])
     for (const direction of ['input', 'output'] as const) {
       const nested = structuredClone(missing)
       for (const id of ['inner', 'independent']) Object.assign(nested.graphs[id]!, {
@@ -273,7 +306,7 @@ describe('problemDisplay', () => {
         connection: asConnectionId('local'), schemaHash: 'nested' })
       const causes = (compiled.ok ? compiled.artifact.diagnostics : compiled.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
       expect(groupNodeProblems(causes, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length })), direction).toEqual([
-        { node: 'instance', places: 2, count: 1 }, { node: 'unrelated', places: undefined, count: 1 },
+        { node: 'child', places: 2, count: 1 }, { node: 'unrelated', places: undefined, count: 1 },
       ])
       const projection = deriveProblemProjection({ document: nested, graphId: 'g0', instancePath: [], diagnostics: causes })
       expect(Object.fromEntries(Object.entries(projection.nodes).map(([id, lines]) => [id, lines.length])), direction)
@@ -285,7 +318,7 @@ describe('problemDisplay', () => {
         occurrence: { node: asNodeId('child'), instancePath: [asNodeId('second')] } } }
       const diagnostics = [...causes, live]
       expect(groupNodeProblems(diagnostics, nested, 'g0', []).map((group) => ({ node: group.nodeId, places: group.places })))
-        .toEqual([{ node: 'instance', places: undefined }, { node: 'unrelated', places: undefined }])
+        .toEqual([{ node: 'child', places: undefined }, { node: 'unrelated', places: undefined }])
       expect(deriveProblemProjection({ document: nested, graphId: 'middle', instancePath: ['second'], diagnostics }).nodes)
         .toEqual({})
     }

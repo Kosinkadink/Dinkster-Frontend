@@ -1423,16 +1423,14 @@ describe('Boundary sample acceptance compilation', () => {
     const broken: WorkflowDocument = { ...store.doc, graphs: { ...store.doc.graphs, detail } }
     const reopened = loadDocument(JSON.parse(JSON.stringify(broken)))
     expect(reopened.document, JSON.stringify(reopened.diagnostics)).toBeDefined()
-    expect(prompt(reopened.document!)['first.detail.sample']!.inputs.strength).toBe(0.3)
-    expect(prompt(broken)['first.detail.sample']!.inputs.strength).toBe(0.3)
+    expect(prompt(reopened.document!)['first.detail.sample']!.inputs.strength).toBe(0.2)
+    expect(prompt(broken)['first.detail.sample']!.inputs.strength).toBe(0.2)
+    expect(prompt(broken)['second.detail.sample']!.inputs.strength).toBe(0.8)
     expect(prompt(broken)['first.detail.sample']!.inputs.count).toBe(3)
     expect(prompt(broken)['second.detail.sample']!.inputs.count).toBe(2)
     const linked = structuredClone(broken)
     Object.assign(linked.graphs.root!.links, { bad: { id: 'bad', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: 'strength' } } })
-    const refused = compile({ document: linked, revision: 1, resolve: resolveBoundarySample,
-      scope: { kind: 'full' }, connection: asConnectionId('boundary-grid'), schemaHash: 'boundary-sample' })
-    expect(refused.ok).toBe(false)
-    expect(!refused.ok && refused.diagnostics.some((d) => d.code === 'boundary.danglingNode')).toBe(true)
+    expect(prompt(linked)['first.detail.sample']!.inputs.strength).toEqual(['imageA', 0])
   })
   const edit = (store: DocumentStore, command: string, params: Record<string, Json>) => {
     const before = store.doc
