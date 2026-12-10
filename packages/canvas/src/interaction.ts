@@ -1820,11 +1820,6 @@ type Gesture =
   | {
       readonly kind: 'group'
       readonly groupId: string
-      /** Persisted descendants captured at drag start. */
-      readonly memberIds: readonly string[]
-      readonly rerouteIds: readonly string[]
-      readonly groupIds: readonly string[]
-      readonly boundarySides: readonly ('inputs' | 'outputs')[]
       readonly startWX: number
       readonly startWY: number
       moved: boolean
@@ -2303,7 +2298,7 @@ export class InteractionController {
         g.anchor.x = choicePanel.x + choicePanel.layout.width
         g.anchor.y = choicePanel.y + choiceRow.y + choiceRow.height / 2
       }
-      if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance) {
+      if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance || g.kind === 'group') {
         // A surviving gesture keeps its transient visuals: pushOverlay
         // replaces the WHOLE overlay, so carry the live marquee, drag
         // ghosts, and resize previews through (ids stayed same-graph valid;
@@ -3204,10 +3199,6 @@ export class InteractionController {
         this.gesture = {
           kind: 'group',
           groupId: hit.group.id,
-          memberIds: nodesInGroup(scene, hit.group),
-          rerouteIds: reroutesInGroup(scene, hit.group),
-          groupIds: groupsInGroup(scene, hit.group),
-          boundarySides: boundaryNodesInGroup(scene, hit.group),
           startWX: w.x,
           startWY: w.y,
           moved: false,
@@ -4983,15 +4974,7 @@ export class InteractionController {
           const w = this.renderer.toWorld(sx, sy)
           const dx = w.x - g.startWX
           const dy = w.y - g.startWY
-          this.pushOverlay({
-            dragOffsets: new Map([
-              ...g.memberIds.map((id) => [id, { dx, dy }] as const),
-              ...g.rerouteIds.map((id) => [id, { dx, dy }] as const),
-              ...g.groupIds.map((id) => [id, { dx, dy }] as const),
-              ...g.boundarySides.map((side) => [boundarySceneId(side), { dx, dy }] as const),
-            ]),
-            groupDragOffset: { groupId: g.groupId, dx, dy },
-          })
+          this.pushOverlay(this.groupDragOverlay(g.groupId, dx, dy))
         })
         return
       }
@@ -5494,19 +5477,19 @@ export class InteractionController {
             const reroutes: Record<string, { x: number; y: number }> = {}
             const boundary: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>> = {}
             const groups: Record<string, { x: number; y: number }> = {}
-            for (const id of g.memberIds) {
+            for (const id of nodesInGroup(scene, group)) {
               const node = scene.nodes.find((n) => n.id === id)
               if (node) positions[id] = { x: snap(node.x + dx), y: snap(node.y + dy) }
             }
-            for (const id of g.rerouteIds) {
+            for (const id of reroutesInGroup(scene, group)) {
               const reroute = scene.reroutes.find((r) => r.id === id)
               if (reroute) reroutes[id] = { x: snap(reroute.x + dx), y: snap(reroute.y + dy) }
             }
-            for (const id of g.groupIds) {
+            for (const id of groupsInGroup(scene, group)) {
               const child = scene.groups.find((item) => item.id === id)
               if (child) groups[id] = { x: snap(child.x + dx), y: snap(child.y + dy) }
             }
-            for (const side of g.boundarySides) {
+            for (const side of boundaryNodesInGroup(scene, group)) {
               const node = scene.boundaryNodes.find((b) => b.side === side)
               if (node) boundary[side] = { x: snap(node.x + dx), y: snap(node.y + dy) }
             }
@@ -6913,6 +6896,20 @@ export class InteractionController {
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
   }
 
+  private groupDragOverlay(groupId: string, dx: number, dy: number) {
+    const scene = this.renderer.getScene()
+    const group = scene.groups.find((group) => group.id === groupId)
+    if (group === undefined) return {}
+    const ids = [
+      ...nodesInGroup(scene, group), ...reroutesInGroup(scene, group), ...groupsInGroup(scene, group),
+      ...boundaryNodesInGroup(scene, group).map(boundarySceneId),
+    ]
+    return {
+      dragOffsets: new Map(ids.map((id) => [id, { dx, dy }])),
+      groupDragOffset: { groupId, dx, dy },
+    }
+  }
+
   private liveGestureOverlay() {
     if (this.gesture.kind === 'idle') return {}
     const live = this.renderer.getOverlay()
@@ -6931,6 +6928,8 @@ export class InteractionController {
       ...(live.dropTargets !== undefined ? { dropTargets: live.dropTargets } : {}),
       ...(live.memberDrag !== undefined ? { memberDrag: live.memberDrag } : {}),
       ...(live.pressedButton !== undefined ? { pressedButton: live.pressedButton } : {}),
+      ...(this.gesture.kind === 'group' && live.groupDragOffset !== undefined
+        ? this.groupDragOverlay(live.groupDragOffset.groupId, live.groupDragOffset.dx, live.groupDragOffset.dy) : {}),
     }
   }
 

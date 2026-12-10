@@ -5929,6 +5929,20 @@ describe('group movement', () => {
     expect(store.doc.view.graphs.g0!.groups!.grp0!.bounds.x).toBe(40)
     expect(store.doc.view.graphs.g0!.groups![innerId]!.bounds.x).toBe(760)
     expect(store.doc.view.graphs.g0!.groupMembership!.nodes).toEqual({ a: innerId })
+    harness.controller.setSelection([])
+    const outer = store.doc.view.graphs.g0!.groups![outerId]!.bounds
+    const header = { x: outer.x + outer.width - 20, y: outer.y + 13 }
+    harness.fire('pointerdown', header.x, header.y)
+    harness.fire('pointermove', header.x + 20, header.y + 10)
+    const dropped = { x: outer.x + 30, y: outer.y + 60 }
+    expect(store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { b: dropped } } }).ok).toBe(true)
+    const beforeRegionMove = store.doc
+    harness.replaceScene(scene())
+    expect(harness.renderer.getOverlay().dragOffsets?.get('b')).toEqual({ dx: 20, dy: 10 })
+    harness.fire('pointerup', header.x + 20, header.y + 10)
+    expect(store.doc.view.graphs.g0!.nodes.b!.position).toEqual({ x: dropped.x + 20, y: dropped.y + 10 })
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(beforeRegionMove)
     harness.controller.dispose()
   })
 

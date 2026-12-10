@@ -27,6 +27,7 @@ import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
 import { groupAllocationFloor } from '../group-alloc.js'
+import { belongsToGroup } from '../group-membership.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
@@ -2756,16 +2757,52 @@ const viewMoveGroup: CommandDefinition = {
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.groupId !== 'string' || !isVec2(params.bounds) || !isObj(params.positions))
       return [err('params.invalid', 'view.moveGroup: params must be {graphId, groupId, bounds: {x,y}, positions}')]
+    const groupId = params.groupId
+    const bounds = params.bounds
+    let nodePositions = params.positions
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.moveGroup: unknown graph '${String(params.graphId)}'`)]
     const graphId = params.graphId as string
     const group = groupOf(doc, graphId, params.groupId)
     if (!group) return [err('group.missing', `view.moveGroup: unknown group '${params.groupId}'`)]
 
-    tx.set(['view', 'graphs', graphId, 'groups', params.groupId, 'bounds'], {
+    const membership = doc.view.graphs[graphId]?.groupMembership
+    if (membership !== undefined) {
+      const dx = params.bounds.x - group.bounds.x
+      const dy = params.bounds.y - group.bounds.y
+      const view = doc.view.graphs[graphId]!
+      const supplied = { nodes: params.positions, reroutes: params.reroutes, groups: params.groups, boundary: params.boundary }
+      const carried: Record<string, JsonObject> = {}
+      for (const kind of ['nodes', 'reroutes', 'groups', 'boundary'] as const) {
+        const positions = supplied[kind]
+        if (positions !== undefined && (!isObj(positions) || Object.values(positions).some((position) => !isVec2(position))))
+          return [err('params.invalid', `view.moveGroup: ${kind} must be a positions map`)]
+        const next: Record<string, Json> = {}
+        for (const id of Object.keys(membership[kind])) {
+          if (!belongsToGroup(membership, kind, id, groupId)) continue
+          const position = kind === 'groups' ? view.groups?.[id]?.bounds
+            : kind === 'boundary' ? view.boundary?.[id as 'inputs' | 'outputs']?.position
+              : view[kind]?.[id]?.position
+          // Persisted membership owns the move. Captured positions supply only
+          // layout defaults that have not yet been written to the document.
+          const fallback = isObj(positions) ? positions[id] : undefined
+          if (position === undefined && !isVec2(fallback))
+            return [err('params.invalid', `view.moveGroup: missing position for ${kind} '${id}'`)]
+          next[id] = position === undefined ? fallback! : {
+            x: Math.round((position.x + dx) * 100) / 100,
+            y: Math.round((position.y + dy) * 100) / 100,
+          }
+        }
+        carried[kind] = next
+      }
+      nodePositions = carried.nodes!
+      params = { ...params, positions: carried.nodes!, reroutes: carried.reroutes!, groups: carried.groups!, boundary: carried.boundary! }
+    }
+
+    tx.set(['view', 'graphs', graphId, 'groups', groupId, 'bounds'], {
       ...group.bounds,
-      x: params.bounds.x,
-      y: params.bounds.y,
+      x: bounds.x,
+      y: bounds.y,
     })
     if (params.groups !== undefined) {
       if (!isObj(params.groups)) return [err('params.invalid', 'view.moveGroup: groups must be a positions map')]
@@ -2775,7 +2812,7 @@ const viewMoveGroup: CommandDefinition = {
         tx.set(['view', 'graphs', graphId, 'groups', id, 'bounds'], { ...child.bounds, x: pos.x, y: pos.y })
       }
     }
-    for (const [nodeId, pos] of Object.entries(params.positions)) {
+    for (const [nodeId, pos] of Object.entries(nodePositions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `view.moveGroup: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `view.moveGroup: position for '${nodeId}' must be {x,y}`)]
       keepMovedNeighbour(tx, graphId, nodeId, pos)
