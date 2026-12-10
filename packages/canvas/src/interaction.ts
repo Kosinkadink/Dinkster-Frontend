@@ -2298,7 +2298,8 @@ export class InteractionController {
         g.anchor.x = choicePanel.x + choicePanel.layout.width
         g.anchor.y = choicePanel.y + choiceRow.y + choiceRow.height / 2
       }
-      if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance || g.kind === 'group') {
+      if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance || g.kind === 'group' ||
+          (g.kind === 'node' && g.groupIds.length > 0)) {
         // A surviving gesture keeps its transient visuals: pushOverlay
         // replaces the WHOLE overlay, so carry the live marquee, drag
         // ghosts, and resize previews through (ids stayed same-graph valid;
@@ -4723,44 +4724,7 @@ export class InteractionController {
         this.scheduleDragMove(() => {
           if (this.gesture !== g) return
           const w = this.renderer.toWorld(sx, sy)
-          const dx = w.x - g.startWX
-          const dy = w.y - g.startWY
-          const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
-          const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
-          const scene = this.renderer.getScene()
-          for (const node of scene.nodes) {
-            let parent = node.source?.frameId
-            while (parent !== undefined) {
-              if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
-              parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
-            }
-          }
-          let receivingGroups: Set<string>
-          if (scene.groups.length === 0) {
-            receivingGroups = new Set()
-          } else {
-            let cached = this.cachedGroupDragGeometry
-            if (cached?.scene !== scene) {
-              const geometry = groupItemGeometry(scene)
-              const membership = scene.groupMembership ?? initialGroupMembership(geometry)
-              cached = { scene, geometry, membership }
-              this.cachedGroupDragGeometry = cached
-            }
-            const { geometry, membership } = cached
-            const snap = (v: number) => Math.round(v * 100) / 100
-            const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
-              ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
-            receivingGroups = new Set(preview.flatMap((item) => {
-              if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
-                g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
-              const parent = containingGroup(item, preview, membership)
-              return parent === undefined ? [] : [parent]
-            }))
-          }
-          const destination = nodeDropDestination(scene, w, g.nodeIds)
-          this.pushOverlay({ dragOffsets: offsets, receivingGroups,
-            ...(destination?.frameId === undefined ? {} : { receivingFrame: destination.frameId }),
-          })
+          this.pushOverlay(this.nodeDragOverlay(g, w))
         })
         return
       }
@@ -5278,6 +5242,8 @@ export class InteractionController {
           this.pushOverlay()
           return
         }
+        if (g.groupIds.length > 0) Object.assign(g,
+          this.selectionMoveGesture(scene, g.startWX, g.startWY), { moved: g.moved })
         if (
           g.nodeIds.length > 0 || g.rerouteIds.length > 0 ||
           g.boundarySides.length > 0 || g.groupIds.length > 0 || g.netViewIds.length > 0
@@ -6896,6 +6862,46 @@ export class InteractionController {
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
   }
 
+  private nodeDragOverlay(g: Extract<Gesture, { kind: 'node' }>, w: { x: number; y: number }) {
+    const dx = w.x - g.startWX
+    const dy = w.y - g.startWY
+    const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
+    const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
+    const scene = this.renderer.getScene()
+    for (const node of scene.nodes) {
+      let parent = node.source?.frameId
+      while (parent !== undefined) {
+        if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
+        parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+      }
+    }
+    let receivingGroups: Set<string>
+    if (scene.groups.length === 0) {
+      receivingGroups = new Set()
+    } else {
+      let cached = this.cachedGroupDragGeometry
+      if (cached?.scene !== scene) {
+        const geometry = groupItemGeometry(scene)
+        const membership = scene.groupMembership ?? initialGroupMembership(geometry)
+        cached = { scene, geometry, membership }
+        this.cachedGroupDragGeometry = cached
+      }
+      const { geometry, membership } = cached
+      const snap = (v: number) => Math.round(v * 100) / 100
+      const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
+        ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
+      receivingGroups = new Set(preview.flatMap((item) => {
+        if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
+          g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
+        const parent = containingGroup(item, preview, membership)
+        return parent === undefined ? [] : [parent]
+      }))
+    }
+    const destination = nodeDropDestination(scene, w, g.nodeIds)
+    return { dragOffsets: offsets, receivingGroups,
+      ...(destination?.frameId === undefined ? {} : { receivingFrame: destination.frameId }) }
+  }
+
   private groupDragOverlay(groupId: string, dx: number, dy: number) {
     const scene = this.renderer.getScene()
     const group = scene.groups.find((group) => group.id === groupId)
@@ -6910,9 +6916,15 @@ export class InteractionController {
     }
   }
 
-  private liveGestureOverlay() {
+  private liveGestureOverlay(): Partial<OverlayState> {
     if (this.gesture.kind === 'idle') return {}
     const live = this.renderer.getOverlay()
+    const g = this.gesture
+    const delta = live.dragOffsets?.values().next().value
+    if (g.kind === 'node' && g.groupIds.length > 0 && delta !== undefined) {
+      Object.assign(g, this.selectionMoveGesture(this.renderer.getScene(), g.startWX, g.startWY), { moved: g.moved })
+      return this.nodeDragOverlay(g, { x: g.startWX + delta.dx, y: g.startWY + delta.dy })
+    }
     return {
       ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
       ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
