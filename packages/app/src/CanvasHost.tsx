@@ -8039,6 +8039,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       }
       const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
+      const fileFacts = frozen ? undefined : props.app.backendForTab(tab).fileFacts
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -8055,12 +8056,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, mirrorsOn, exec?.key ?? null, exec?.status ?? null,
+            JSON.stringify([path, def, mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
               input.automaticValues === undefined ? null
                 : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
-            producerValue === undefined ? undefined : ({ method, args: callArgs }) =>
-              method === 'producer' ? producerValue(...callArgs as [string, string, (readonly string[])?]) : undefined)
+            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
+              : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),

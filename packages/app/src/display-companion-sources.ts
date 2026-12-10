@@ -2,7 +2,7 @@ import {
   buildGraphConnectivity, companionSourcesOf, deriveMirrorEstimates, documentPrimitiveResolver,
   effectiveWidgetDefault, elabInputsOf, elaborateInterface, primitiveOf,
   valueKeyOf, withPrimitiveValue,
-  type CompanionSourceMap, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
+  type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -69,6 +69,10 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
   const sources = companionSourcesOf(def, undefined, automaticValues === undefined ? undefined : tapValueOf, resolveSchema, occurrence)
   const estimates = input.mirrorPreviews === true
     ? deriveMirrorEstimates(def, resolveSchema, {
+        ...(read === undefined ? {} : {
+          fileFacts: (digest) => read({ key: JSON.stringify(['file', digest]), method: 'file', args: [digest] }) as
+            ReturnType<NonNullable<ElaborateOptions['fileFacts']>>,
+        }),
         ...(input.hasExecution && read !== undefined ? {
           producerValue: (nodeId, outputId, path) => read({
             key: JSON.stringify(['producer', nodeId, outputId, path ?? null]),
