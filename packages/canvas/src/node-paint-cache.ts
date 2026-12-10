@@ -41,7 +41,7 @@ export class NodePaintCache {
     this.commands = 0
   }
 
-  /** The tile transform excludes the live moving-node origin applied by the caller. */
+  /** Entries are stationary world-coordinate paint programs for one tile transform. */
   paint(ctx: CanvasRenderingContext2D, id: string, tileTransform: DOMMatrix, draw: (target: CanvasRenderingContext2D) => void): void {
     const m = tileTransform
     const key = JSON.stringify([id, m.a, m.b, m.c, m.d, m.e, m.f, ctx.canvas.width, ctx.canvas.height, ctx.lineCap, ctx.lineJoin])

@@ -3975,22 +3975,10 @@ export class CanvasRenderer {
       }
       const size = this.nodePresentationForPaint(node.id).scale
       if (size === 1) {
-        const local = layer !== 'static' && this.overlay.dragOffsets?.has(node.id) === true
-        const transform = this.replayNodePaint ? ctx.getTransform() : undefined
-        // The live origin stays outside the recorded commands, without accumulated deltas.
-        const paintNode = local ? { ...node, x: 0, y: 0 } : node
-        const paintView = local ? { y: -structurePad, h: node.layout.height + 2 * structurePad } : view
-        if (local) {
-          ctx.save()
-          ctx.translate(node.x, node.y)
-        }
-        try {
-          const draw = (target: CanvasRenderingContext2D): void => this.drawNode(target, paintNode, detailLevel, paintView, 0, 0)
-          if (transform) this.nodePaintCache.paint(ctx, node.id, transform, draw)
-          else draw(ctx)
-        } finally {
-          if (local) ctx.restore()
-        }
+        const draw = (target: CanvasRenderingContext2D): void => this.drawNode(target, node, detailLevel, view, 0, 0)
+        if (this.replayNodePaint && !this.overlay.dragOffsets?.has(node.id)) {
+          this.nodePaintCache.paint(ctx, node.id, ctx.getTransform(), draw)
+        } else draw(ctx)
         continue
       }
       ctx.save()
