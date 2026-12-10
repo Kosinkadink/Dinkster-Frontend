@@ -600,6 +600,13 @@ export function App(props: {
     locale()
     return t(key, params)
   }
+  const recoveryProblemsOwner = Symbol('engine-recovery')
+  createEffect(() => {
+    app.replaceProblems(recoveryProblemsOwner, homeRecovery?.state() === 'failed'
+      ? [diag('error', 'command', 'engine.notResponding', message('shell.status.notAnsweringSentence'))]
+      : [])
+  })
+  onCleanup(() => app.clearProblems(recoveryProblemsOwner))
   const modalPanel = useSignal(app.modalPanel)
   const searchOpen = useSignal(app.searchOpen)
   const nodeInstallRequest = useSignal(app.nodeInstallRequest)
@@ -3676,10 +3683,15 @@ export function App(props: {
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
                       missingAssets={paneMissingAssets()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
+                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined &&
+                        (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
-                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
+                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined
+                        ? app.backendForTab(tab()).supervisor.get() ?? (app.backendForTab(tab()).id === 'local' && homeRecovery
+                          ? { protocol: 1 as const, state: 'starting' as const } : undefined) : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
+                          recovery={app.backendForTab(tab()).id === 'local' ? homeRecovery?.state() : undefined}
+                          catalogPending={(backendsTick(), app.backendForTab(tab()).schemaState.get().status !== 'ready')}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
                           onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
@@ -3930,14 +3942,6 @@ export function App(props: {
         )}
       </Show>
 
-      <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
-        <div class="dinkster-root">
-          <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<SharedProductButton density="panel" icon={homeRecovery?.retrying() ? undefined : RotateCcw} pending={homeRecovery?.retrying() === true} onClick={() => { void homeRecovery?.retry() }}>{message('common.tryAgain')}</SharedProductButton>}>
-            {message('shell.status.notAnsweringSentence')}
-          </ProductErrorBanner>
-        </div>
-      </Show>
       <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}

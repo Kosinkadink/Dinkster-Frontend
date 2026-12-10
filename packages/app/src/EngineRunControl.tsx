@@ -8,9 +8,12 @@ import Server from 'lucide-solid/icons/server'
 import { useAppMessage } from './locale.js'
 import { SandboxRemediation, sandboxRemediationCommands } from './SandboxRemediation.js'
 import ScrollText from 'lucide-solid/icons/scroll-text'
+import type { HomeRecovery } from './home-recovery.js'
 
 export function EngineRunControl(props: {
   readonly status: SupervisorStatus
+  readonly recovery?: ReturnType<HomeRecovery['state']> | undefined
+  readonly catalogPending?: boolean
   readonly baseUrl: string
   readonly onRestart: () => Promise<void>
   readonly onOpenInstallation?: (() => void) | undefined
@@ -77,6 +80,7 @@ export function EngineRunControl(props: {
   const startingLabel = (): string => {
     if (props.status.libraryPause === 'moving') return message('shell.library.movingShort')
     if (props.status.libraryPause === 'updating' || props.status.detail === 'Updating library...') return message('shell.library.updatingShort')
+    if (props.recovery === 'restarting') return message('shell.engine.restartingControl')
     return message('shell.engine.startingControl')
   }
 
@@ -90,7 +94,12 @@ export function EngineRunControl(props: {
       }}
     >
       <Switch fallback={props.children}>
-        <Match when={props.status.state === 'starting' || props.status.libraryPause === 'moving'}>
+        <Match when={props.recovery === 'failed'}>
+          <span class="engine-run-starting" role="status">{message('shell.engine.notRespondingControl')}</span>
+        </Match>
+        <Match when={props.status.state === 'starting' || props.status.libraryPause === 'moving' ||
+          props.recovery === 'restarting' || props.recovery === 'reconnecting' ||
+          props.status.state === 'ready' && (props.catalogPending || props.status.progress !== undefined)}>
           <span class="engine-run-starting" role="status" aria-live="polite">
             <ProductSpinner label={startingLabel()} />
             <span>{startingLabel()}</span>

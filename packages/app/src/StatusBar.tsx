@@ -225,7 +225,7 @@ export function StatusBar(props: {
           <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
           <Show when={libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
         </ProductButton>
-        <Show when={(props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') || libraryPause() !== undefined}>
+        <Show when={libraryPause() !== undefined}>
           <span class="status-item" role="status" data-testid={libraryPause() !== undefined ? 'library-pause-status' : undefined}>{connectionWords()}</span>
         </Show>
         <Show when={workflowTab()}>
