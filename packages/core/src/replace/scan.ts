@@ -26,10 +26,11 @@
 import { createTransactionBuilder } from '../commands/contract.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import type { Diagnostic } from '../diagnostics.js'
-import type { Json, WorkflowDocument } from '../format/document.js'
-import type { NodeSchema } from '../schema/model.js'
-import { isSameTypeMigration, type ReplacementRule } from './model.js'
-import { planReplacement, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
+import type { Json, JsonObject, WorkflowDocument } from '../format/document.js'
+import { memberRowsOf } from '../schema/body.js'
+import { inputsOf, outputsOf, scopeRowsOf, type InputSpec, type NodeSchema } from '../schema/model.js'
+import { isSameTypeMigration, type InputFamilyMapping, type ReplacementRule } from './model.js'
+import { planReplacement, sourceStateOf, type NodeReplacePlan, type ReplacementSchemaResolver } from './plan.js'
 import type { ReplacementRegistry } from './registry.js'
 
 export { replacementInvocation } from './plan.js'
@@ -125,6 +126,7 @@ function planChain(
   registry: ReplacementRegistry,
   resolve: ReplacementSchemaResolver,
   schemas: readonly NodeSchema[],
+  initialRules: readonly ReplacementRule[] = registry.rulesFor(sourceType),
 ): ReplacementScanItem {
   const hops: ReplacementChainHop[] = []
   const diagnostics: Diagnostic[] = []
@@ -135,7 +137,8 @@ function planChain(
   let currentType = sourceType
   let status: ReplacementChainStatus = 'terminal'
   for (;;) {
-    const rules = registry.rulesFor(currentType).filter((rule) => !appliedSameTypeMigrations.has(rule))
+    const rules = (hops.length === 0 ? initialRules : registry.rulesFor(currentType))
+      .filter((rule) => !appliedSameTypeMigrations.has(rule))
     if (rules.length === 0) break
     if (hops.length >= REPLACEMENT_CHAIN_LIMIT) {
       status = 'depth'
@@ -254,13 +257,69 @@ export function scanReplacements(
 ): readonly ReplacementScanItem[] {
   const available = [...schemas]
   const items: ReplacementScanItem[] = []
-  const sourceTypes = registry.sourceTypes()
   for (const [graphId, def] of Object.entries(document.graphs)) {
     for (const node of Object.values(def.nodes)) {
-      if (node.type.startsWith('#') || !sourceTypes.has(node.type)) continue
+      if (node.type.startsWith('#')) continue
+      let rules = registry.rulesFor(node.type)
+      const metadata = node.ext?.['importer.comfyTranslation']
+      const translation = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata as JsonObject : undefined
+      const inputs = node.ext?.['importer.inputs']
+      const snapshot = inputs !== null && typeof inputs === 'object' && !Array.isArray(inputs)
+        ? inputs as JsonObject : undefined
+      const sourceClass = translation?.['sourceClass'] ??
+        snapshot?.['type']
+      if (rules.length === 0 && resolve(node.type, 'target')?.type !== node.type && typeof sourceClass === 'string') {
+        // Only an imported node can recover through its recorded ComfyUI class.
+        rules = registry.rulesFor(sourceClass).filter((rule) =>
+          rule.fromVersion === undefined || node.ext?.['importer.comfyNodeType'] === rule.from &&
+            node.ext?.['importer.comfyNodeVersion'] === rule.fromVersion)
+          .map(({ fromVersion: _, ...rule }) => ({ ...rule, from: node.type }))
+        if (translation !== undefined && typeof snapshot?.['type'] === 'string' && snapshot['type'] !== sourceClass) {
+          // Conversion already consumed the ComfyUI interface. Its saved ports
+          // must not be interpreted as the original class's ports a second time.
+          const targets = new Set(rules.flatMap((rule) => rule.cases.map((candidate) => candidate.to)))
+          const target = targets.size === 1 ? resolve([...targets][0]!, 'target') : undefined
+          const sourceCase = rules.length === 1 && rules[0]!.cases.length === 1 ? rules[0]!.cases[0] : undefined
+          const state = sourceStateOf(def, node)
+          const labels = snapshot['labels']
+          const savedInputs = new Set([
+            ...Object.keys(node.values), ...state.linksIn.keys(), ...state.netsIn.keys(), ...state.boundaryInputs,
+            ...(labels !== null && typeof labels === 'object' && !Array.isArray(labels) ? Object.keys(labels) : []),
+          ])
+          const families: Record<string, InputFamilyMapping> = {}
+          for (const row of target === undefined ? [] : scopeRowsOf(target.body)) {
+            if (row.kind !== 'group' || row.value?.kind === 'output') continue
+            const rows = scopeRowsOf(memberRowsOf(row))
+            const template = rows.filter((input): input is InputSpec => input.kind === 'input')
+            if (template.length === 0 || template.length !== rows.length) continue
+            families[row.id] = { kind: 'copy', sourceFamily: row.id,
+              sourceTemplate: { inputs: template.map((input) => input.id) },
+              inputs: Object.fromEntries(template.map((input) => [input.id, { kind: 'copy', input: input.id }])),
+            }
+          }
+          rules = target === undefined ? [] : rules.map((rule) => ({ from: node.type,
+            ...(rule.fromSignature === undefined ? {} : { fromSignature: rule.fromSignature }),
+            cases: [{
+            to: target.type,
+            inputs: Object.fromEntries([...inputsOf(target), ...scopeRowsOf(target.body).filter((row) => row.kind === 'state')].map((input) =>
+              [input.id, savedInputs.has(input.id) ? { kind: 'copy' as const, input: input.id }
+                : sourceCase?.inputs?.[input.id] ?? { kind: 'copy' as const, input: input.id }])),
+            outputs: Object.fromEntries(outputsOf(target).map((output) =>
+              [output.id, state.connectedOutputs.has(output.id) ? output.id : sourceCase?.outputs?.[output.id] ?? output.id])),
+            inputFamilies: families,
+            outputFamilies: Object.fromEntries(scopeRowsOf(target.body)
+              .flatMap((row) => row.kind === 'group' && row.value?.kind === 'output'
+                ? [[row.id, { kind: 'copy' as const, sourceFamily: row.id }]] : [])),
+            slotVariants: Object.fromEntries(Object.entries(node.dynamic ?? {})
+              .flatMap(([path, state]) => state.selected === undefined ? [] : [[path, state.selected]])),
+          }] }))
+        }
+      }
+      if (rules.length === 0) continue
       // Undecoded positional widgets cannot safely become replacement defaults.
       if (node.ext?.['importer.unmarkedWidgets'] === true) continue
-      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available)
+      const item = planChain(document, graphId, node.id, node.type, registry, resolve, available, rules)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }
   }
