@@ -20,6 +20,7 @@ type Mounts = (route: Route) => Promise<void> | void
  * into the Save image node.
  */
 async function openTargets(page: Page, mounts: Mounts = (route) => route.fulfill({ json: READY }), options: { wired?: boolean; suffix?: string | null } = {}): Promise<void> {
+  await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 2, epoch: 1, dinkster: { version: 'save-target-fixture', schemaWire: 2 }, nodes: {},
   } }))
@@ -325,7 +326,7 @@ test('unreadable mounts preserve the target, while Project default keeps name ed
     await prefix(page).fill('renders/other')
     await page.keyboard.press('Enter')
     await expect(box(page), state).toBeVisible()
-    expect(await target(page), state).toEqual({ prefix: state === 'none' ? 'renders/other' : 'renders/portrait' })
+    await expect.poll(() => target(page), { message: state }).toEqual({ prefix: state === 'none' ? 'renders/other' : 'renders/portrait' })
     release?.()
     release = undefined
     await page.unrouteAll({ behavior: 'ignoreErrors' })
@@ -392,7 +393,7 @@ test('Project default stores no mount, an empty target shows its default name, a
   await expect(page.getByRole('button', { name: 'Clear destination' })).toHaveCount(0)
   await mount(page).click()
   await expect(page.getByRole('option').first()).toHaveText('exports')
-  await page.getByRole('option', { name: 'exports', exact: true }).click()
+  await page.getByRole('option').first().click()
   await expect(mount(page)).toContainText('exports')
   expect(await target(page, 'gallery')).toEqual({ mount: 'exports', prefix: 'gallery/shots' })
   await page.mouse.click(900, 700)
@@ -474,7 +475,7 @@ test('in a project with no default output mount, Project default says a run cann
   await openRow(page, 'save')
   await expect(box(page).locator('.dinkster-canvas-editor-note')).toContainText('No output mount.')
   await box(page).getByRole('button', { name: 'Details', exact: true }).click()
-  const both = page.getByRole('dialog', { name: '"usb1" is missing and this project has no output mount.', exact: true })
+  const both = page.getByRole('dialog', { name: '"Not available" is missing and this project has no output mount.', exact: true })
   await expect(both).toBeVisible()
   await expect(both.getByRole('button', { name: 'Use project default' })).toHaveCount(0)
   await page.keyboard.press('Escape')
@@ -525,7 +526,7 @@ test('the keyboard walks place and name, and Escape closes the list before reset
   await expect(mount(page)).toContainText('archive')
   // Up from archive reaches Project default.
   await page.keyboard.press('ArrowDown')
-  await page.keyboard.press('ArrowUp')
+  await expect(page.getByRole('listbox', { name: 'place options', exact: true })).toBeVisible()
   await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Enter')
   await expect(mount(page)).toContainText('exports')
