@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { effectiveWidgetDefault, formatWidgetValue, type Json } from '@dinkster/core'
+import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
 import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
@@ -92,6 +92,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const host = props.editor
   const ed = host.ed
   const spec = ed.spec!
+  const multi = spec.widgetType === 'MULTI_COMBO'
   const inRow = ed.inRow!
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
@@ -117,7 +118,19 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   // A press's Pick brings its list's state with it; Try again asks the
   // press's lookup again, which opens the list anew with its answer.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
-  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props)
+  const [selectedValues, setSelectedValues] = createSignal<Json[]>(Array.isArray(ed.initial) ? ed.initial : [])
+  let selectionGeneration = 0
+  if (multi && ed.target.kind === 'input') {
+    const target = ed.target
+    onCleanup(ed.tab.store.document.subscribe((doc) => {
+      const value = doc.graphs[target.familyOwner?.graphId ?? ed.graphId]?.nodes[target.familyOwner?.nodeId ?? target.nodeId]
+        ?.values[target.familyOwner?.valueKey ?? target.valueKey] ?? effectiveWidgetDefault(spec)
+      const values = Array.isArray(value) ? value : []
+      if (!jsonSameValue(selectedValues(), values)) selectionGeneration++
+      setSelectedValues(values)
+    }))
+  }
+  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props, multi, () => selectionGeneration)
   const lookup: RowListLookup | undefined = (remote === undefined ? undefined : {
     state: (): RowListLookupState => {
       const state = remote.remote()
@@ -154,9 +167,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (state.kind === 'paused') return state.options ?? []
     return []
   })
-  const isStored = (option: ComboOption): boolean => option.value === stored
+  const isStored = (option: ComboOption): boolean => multi
+    ? selectedValues().some((value) => jsonSameValue(value, option.value)) : option.value === stored
   const storedOption = (): ComboOption | undefined => options().find(isStored)
-  const missing = (): boolean => !mount && stored !== undefined && stored !== null && storedOption() === undefined &&
+  const missing = (): boolean => !mount && (multi
+    ? selectedValues().some((value) => !options().some((option) => jsonSameValue(option.value, value)))
+    : stored !== undefined && stored !== null && storedOption() === undefined) &&
     (lookupState() === undefined || ['ready', 'stale', 'paused'].includes(lookupState()!.kind))
 
   const [query, setQuery] = createSignal('')
@@ -239,6 +255,16 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const [picked, setPicked] = createSignal<string>()
   const store = (value: Json, text: string): void => {
     if (props.commitPending()) return
+    if (multi) {
+      setPicked(text)
+      void props.commitValue(value, false).then((accepted) => {
+        if (accepted && live && target.kind === 'local') {
+          selectionGeneration++
+          setSelectedValues(Array.isArray(value) ? value : [])
+        }
+      })
+      return
+    }
     if (value === stored) { props.close(); focusRow(); return }
     setPicked(text)
     void props.commitValue(mount && value === '' ? null : value).then((closed) => {
@@ -254,7 +280,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (entry === undefined) return
     if (entry.kind === 'back') openFolder(folder().slice(0, -1))
     else if (entry.kind === 'folder') openFolder(entry.path)
-    else store(entry.option.value, entry.option.label)
+    else {
+      const value = entry.option.value
+      store(multi ? isStored(entry.option)
+        ? selectedValues().filter((item) => !jsonSameValue(item, value))
+        : [...selectedValues(), value] : value, entry.option.label)
+    }
   }
 
   const [authoring, setAuthoring] = createSignal(false)
@@ -470,7 +501,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), unbounded: true }] : []),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true }] : []),
       // Shown only while the highlighted option is cut short, so the side part
       // keeps no empty room; known names reserve the widest of them meanwhile.
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
@@ -572,7 +603,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           savedLabel={message('fieldSide.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
-          placeholder={message('choiceList.filter')}
+          placeholder={multi ? formatWidgetValue(selectedValues(), spec) || message('choiceList.filter') : message('choiceList.filter')}
+          multiple={multi}
           options={shown}
           {...(highlight() === undefined || zone().kind !== 'list' ? {} : { highlight: highlight()! - window().start })}
           onHighlight={(index) => { setZone({ kind: 'list' }); setHighlight(index + window().start) }}

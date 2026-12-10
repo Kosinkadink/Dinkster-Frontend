@@ -250,6 +250,7 @@ export function CanvasRowList(
     moreLabel?: (count: number) => string
     placeholder?: string
     options: readonly CanvasListOption[]
+    multiple?: boolean
     /** Index of the candidate in `options`, when there is one. */
     highlight?: number
     onHighlight?: (index: number) => void
@@ -412,6 +413,7 @@ export function CanvasRowList(
         onScroll={() => pointer.scroll(entries)}
         role="listbox"
         aria-label={props.listLabel ?? `${props.inputLabel} options`}
+        aria-multiselectable={props.multiple || undefined}
       >
         <Show when={(props.hiddenBefore ?? 0) > 0}>{page(-1, props.hiddenBefore!)}</Show>
         <For each={props.options}>
@@ -420,7 +422,7 @@ export function CanvasRowList(
               id={optionId(index())}
               class="dinkster-canvas-list-option"
               role="option"
-              aria-selected={pointer.visible() && props.highlight === index()}
+              aria-selected={props.multiple ? option.saved === true : pointer.visible() && props.highlight === index()}
               aria-disabled={option.disabled === true}
               data-kind={option.kind ?? 'option'}
               data-active={pointer.visible() && props.highlight === index()}

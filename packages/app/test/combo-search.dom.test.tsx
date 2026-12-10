@@ -93,6 +93,53 @@ const editorState = (spec: WidgetEditorState['spec'], initial: WidgetEditorState
 })
 
 describe('combo search', () => {
+  it('stores each in-row multi-choice click, follows undo and refuses a late refresh replacement', async () => {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'checked-choices', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Choices', nodes: { n0: { id: 'n0', type: 'Choices', values: { choice: ['Wood', 'Glass', 'Wood'] } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} } })
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const refresh = deferred<readonly string[]>()
+    const remoteChoices = vi.fn().mockResolvedValueOnce(['Wood', 'Glass', 'Metal']).mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce(['Metal', 'Glass', 'Wood'])
+    const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
+    const mounted = mountEditor({ ...editorState({ widgetType: 'MULTI_COMBO', options: {},
+      remote: { route: '/api/choices/materials', refreshButton: true, controlAfterRefresh: 'first' } }, ['Wood', 'Glass', 'Wood']),
+      tab: { store } as unknown as Tab,
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: ['Wood', 'Glass', 'Wood'] },
+    }, { backendForTab: () => ({ scopedClient }), dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command) } as unknown as Partial<AppState>)
+    const values = () => store.doc.graphs['g0']!.nodes['n0']!.values['choice']
+    const pick = async (name: string) => {
+      const option = [...mounted.root.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!
+      option.click()
+      await flushMicrotasks()
+    }
+    try {
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[role="listbox"]')?.getAttribute('aria-multiselectable')).toBe('true')
+      await pick('Wood')
+      expect(values()).toEqual(['Glass'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
+      await pick('Metal')
+      expect(values()).toEqual(['Glass', 'Metal'])
+      store.undo()
+      expect(values()).toEqual(['Glass'])
+      expect([...mounted.root.querySelectorAll('[role="option"][aria-selected="true"]')].map((option) => option.textContent)).toEqual(['Glass'])
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      await pick('Wood')
+      expect(values()).toEqual(['Glass', 'Wood'])
+      refresh.resolve(['Metal', 'Glass', 'Wood'])
+      await flushMicrotasks()
+      expect(values()).toEqual(['Glass', 'Wood'])
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      await flushMicrotasks()
+      expect(values()).toEqual(['Metal'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
+      mounted.clickAway()
+      expect(values()).toEqual(['Metal'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
+    } finally { mounted.unmount() }
+  })
+
   it('opens Repeat choices without a field or header and stores a keyboard pick as one undo', async () => {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-menu', root: 'g0',
       graphs: {

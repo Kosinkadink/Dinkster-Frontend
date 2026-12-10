@@ -89,6 +89,8 @@ export function widgetEditorAnchorAlive(
  */
 export function inRowValueKept(ed: WidgetEditorState | undefined, doc: WorkflowDocument): boolean {
   if (ed?.inRow === undefined) return true
+  // Checked lists have no draft: they follow committed values, including undo.
+  if (ed.spec?.widgetType === 'MULTI_COMBO') return true
   const target = ed.target
   // A press's list or form row stores nothing in the document.
   if (target.kind !== 'input') return true
