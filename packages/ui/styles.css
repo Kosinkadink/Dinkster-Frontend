@@ -1830,12 +1830,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-root .dinkster-canvas-target-choice:not([data-tone='warning'], [data-tone='error']):focus-visible, .dinkster-canvas-target-choice:not([data-tone='warning'], [data-tone='error']):focus-visible { outline: 0; }
 .dinkster-canvas-target-glyph { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-text-secondary); stroke-width: 2; }
 .dinkster-canvas-target-spinner { width: var(--dinkster-space-12); height: var(--dinkster-space-12); }
-.dinkster-canvas-target-list { position: absolute; top: calc(100% + var(--dinkster-border-width) * 2); left: 0; min-width: 100%; width: max-content; box-sizing: border-box; z-index: 2; padding: var(--dinkster-space-4); border: var(--dinkster-border-width) solid var(--dinkster-border-strong); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
-.dinkster-canvas-target-option { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); box-sizing: border-box; height: var(--dinkster-input-canvas-height); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); border-radius: var(--dinkster-radius-small); color: var(--dinkster-text-primary); cursor: pointer; user-select: none; }
-.dinkster-canvas-target-option[data-active='true'] { background: var(--dinkster-surface-selected); }
-.dinkster-canvas-target-option[data-unavailable='true'] { color: var(--dinkster-text-disabled); cursor: default; }
-.dinkster-canvas-target-option-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.dinkster-canvas-target-check { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-border-focus); stroke-width: 2.5; }
 .dinkster-canvas-target-caption { padding: calc(var(--dinkster-space-4) / 2) calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2) 0; color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .dinkster-canvas-target-input { padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); outline: 0; }
 .dinkster-canvas-target-input[aria-invalid='true'], .dinkster-canvas-target-input[aria-invalid='true']:focus { outline: var(--dinkster-indicator-width) solid var(--dinkster-danger-foreground); outline-offset: calc(0px - var(--dinkster-indicator-width)); }
