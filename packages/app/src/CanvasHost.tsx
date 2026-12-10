@@ -3489,6 +3489,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         scope: 'local', ...(signal === undefined ? {} : { signal }),
       }))[0]?.status === 'available'
     },
+    inputFileFacts: async (digest) => {
+      const tab = activeTab()
+      if (tab === undefined) return undefined
+      const backend = props.app.backendForTab(tab)
+      await backend.fileFacts.ensure(digest)
+      return backend.fileFacts.read(digest)
+    },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
   })
@@ -7189,10 +7196,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             storedValueProblems(values, id, row, value).some((d) => d.severity !== 'info')
         }
       }
-      const schemas = new Map(shown?.schemas)
+      const schemas = new Map<string, NodeSchema>()
       for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
-        const virtual = props.app.virtualNodeSchema(node.type)
-        if (virtual !== undefined) schemas.set(node.type, virtual)
+        if (schemas.has(node.type)) continue
+        const schema = props.app.virtualNodeSchema(node.type) ?? shown?.schemas.get(node.type)
+        if (schema !== undefined) schemas.set(node.type, schema)
       }
       const built = valuesUpdated ?? repositioned ?? (() => {
         props.app.extensionRevision.get()
@@ -8038,6 +8046,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       }
       const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
+      const fileFacts = frozen ? undefined : props.app.backendForTab(tab).fileFacts
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -8054,12 +8063,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, mirrorsOn, exec?.key ?? null, exec?.status ?? null,
+            JSON.stringify([path, def, mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
               input.automaticValues === undefined ? null
                 : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
-            producerValue === undefined ? undefined : ({ method, args: callArgs }) =>
-              method === 'producer' ? producerValue(...callArgs as [string, string, (readonly string[])?]) : undefined)
+            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
+              : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
