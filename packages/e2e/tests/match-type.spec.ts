@@ -37,13 +37,17 @@ async function drillInto(page: Page, nodeId: string): Promise<void> {
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
 }
 
-const pinPresentation = (page: Page, nodeId: string, portId: string, direction?: 'in' | 'out') =>
-  page.evaluate(({ nodeId, portId, direction }) => {
+const pinPresentation = async (page: Page, nodeId: string, portId: string, direction?: 'in' | 'out') => {
+  await page.waitForFunction(({ nodeId, portId, direction }) => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === nodeId && node.layout.pins.some((pin) => pin.portId === portId &&
+      (direction === undefined || pin.direction === direction))), { nodeId, portId, direction }, { timeout: 5_000 })
+  return page.evaluate(({ nodeId, portId, direction }) => {
     const pin = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === nodeId)!
       .layout.pins.find((candidate) => candidate.portId === portId &&
         (direction === undefined || candidate.direction === direction))!
     return { type: pin.type, matchVariable: pin.matchVariable, inferred: pin.inferred }
   }, { nodeId, portId, direction })
+}
 
 test.beforeEach(async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'no supervisor' }))
