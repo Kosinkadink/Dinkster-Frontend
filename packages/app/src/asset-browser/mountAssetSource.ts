@@ -17,15 +17,15 @@ export function normalizeMountEntry(adapterId: string, label: string, entry: Mou
  * pages and searches; a search then names the folders whose own name
  * matches. Without it only a shallow page that is not a search has them.
  */
-export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean } = {}): AssetSourceAdapter {
+export function mountAssetSource(connection: DinksterConnection, mount: string | readonly string[], opts: { readonly folders?: boolean; readonly names?: Readonly<Record<string, string>> } = {}): AssetSourceAdapter {
   const mountId = typeof mount === 'string' ? mount : undefined
   const mountIds = typeof mount === 'string' ? undefined : [...mount]
   const id = mountId === undefined ? 'all-mounts' : `mount:${mountId}`
-  const label = mountId ?? 'All mounts'
+  const label = mountId === undefined ? 'All mounts' : opts.names?.[mountId] ?? mountId
   return {
     id, label, sourceLabel: label,
     readIdentity: () => ({ owner: connection, key: JSON.stringify([
-      connection.principalGeneration.get(), mountId, mountIds, opts.folders,
+      connection.principalGeneration.get(), mountId, mountIds, opts.folders, opts.names,
     ]) }),
     readRevision: connection.principalGeneration,
     capabilities: { folders: mountId !== undefined, query: true, kindFilter: true, thumbnails: true, actions: false },
@@ -46,7 +46,7 @@ export function mountAssetSource(connection: DinksterConnection, mount: string |
       })
       const items = page.entries.map((entry) => {
         const root = mountId ?? entry.virtualPath.split('/')[1]!
-        return normalizeMountEntry(`mount:${root}`, root, entry)
+        return normalizeMountEntry(`mount:${root}`, opts.names?.[root] ?? root, entry)
       })
       const folders = searching && opts.folders !== true ? undefined : page.folders?.map((name): AssetBrowserItem => {
         const virtualPath = folder === '' ? name : `${folder}/${name}`
@@ -71,7 +71,8 @@ export async function mountAssetSources(
   const mounts = (discoveredMounts ?? await connection.listMounts())
     .filter((mount) => mount.state === 'ready' || mount.state === 'scanning')
     .filter((mount) => kind?.startsWith('model/') === true || !mount.kind?.startsWith('model/'))
-  if (kind === undefined) return mounts.map((mount) => mountAssetSource(connection, mount.id))
+  const names = Object.fromEntries(mounts.flatMap((mount) => mount.name === undefined ? [] : [[mount.id, mount.name]]))
+  if (kind === undefined) return mounts.map((mount) => mountAssetSource(connection, mount.id, { names }))
   const scoped = await Promise.all(mounts.map(async (mount) => {
     if (mount.kind !== undefined) {
       if (assetKindMatches(mount.kind, kind)) return mount
@@ -95,7 +96,7 @@ export async function mountAssetSources(
     const page = await connection.listMountEntries(mount.id, { path: '', recursive: true, limit: 1, kind }).catch(() => undefined)
     return page !== undefined && page.entries.length > 0 ? mount : undefined
   }))
-  return scoped.flatMap((mount) => mount === undefined ? [] : [mountAssetSource(connection, mount.id)])
+  return scoped.flatMap((mount) => mount === undefined ? [] : [mountAssetSource(connection, mount.id, { names })])
 }
 
 /** The first pickable file in the field's all-places quick list order. */

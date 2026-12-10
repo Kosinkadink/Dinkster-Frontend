@@ -15,6 +15,7 @@ const installations: Record<string, InstallationFrontend> = {
   '/developed': { wire: here, selected: 'folder', available: true },
   '/none': { wire: here + 1, selected: null, available: false },
 }
+const mountedShells: (() => void)[] = []
 
 function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void | Response>> = new Map(), registrationStatus?: number) {
   let status: HomeStatus = { ...home }
@@ -83,6 +84,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
     }}
     navigate={(url) => navigated.push(url)}
   />, root)
+  mountedShells.push(dispose)
   return {
     root, editors, disposed, navigated, opened, recorded, dispose, gates, unnamed,
     get shell() { return shell },
@@ -100,6 +102,7 @@ describe('the one app shell', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
   })
   afterEach(() => {
+    for (const dispose of mountedShells.splice(0)) dispose()
     vi.unstubAllGlobals()
     document.body.replaceChildren()
   })

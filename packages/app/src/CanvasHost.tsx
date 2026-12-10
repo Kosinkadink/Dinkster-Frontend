@@ -3511,6 +3511,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         scope: 'local', ...(signal === undefined ? {} : { signal }),
       }))[0]?.status === 'available'
     },
+    inputFileFacts: async (digest) => {
+      const tab = activeTab()
+      if (tab === undefined) return undefined
+      const backend = props.app.backendForTab(tab)
+      await backend.fileFacts.ensure(digest)
+      return backend.fileFacts.read(digest)
+    },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
   })
@@ -4194,7 +4201,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setMountFacts({ SAVE_TARGET: {
             ready,
             ...(projectMount === undefined ? {} : { projectMount }),
-            names: Object.fromEntries([...ready, ...(projectMount === undefined ? [] : [projectMount])].map((id) => [id, placeLabel(message, id)])),
+            names: Object.fromEntries(settings.mounts.map((mount) => [mount.id, placeLabel(message, mount)])),
           } })
           setMountsKnown(true)
         }).catch(() => { if (live && current === request) setMountFacts({}) })
@@ -5462,7 +5469,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               link.to.port === target.hit.row.inputId &&
               (target.hit.row.selector === undefined || link.boundary !== true))
             const summary = editorSummaries()[target.hit.node.id]?.[target.hit.row.valueKey]
-            const facts = mountFacts()['SAVE_TARGET'] as { readonly projectMount?: string } | undefined
+            const facts = mountFacts()['SAVE_TARGET'] as { readonly projectMount?: string; readonly names?: Readonly<Record<string, string>> } | undefined
             const value = summary?.value ?? target.hit.row.derivedValue ??
               target.hit.node.node.values[target.hit.row.valueKey] ?? effectiveWidgetDefault(target.hit.row.spec) ?? null
             const destination = target.kind === 'widget' && target.hit.row.viewId === 'core.saveTarget'
@@ -5470,7 +5477,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 mount: isSaveTarget(value) ? value.mount : null,
                 prefix: isSaveTarget(value) || isProjectDefaultTarget(value) ? value.prefix : '',
                 ready: undefined,
-                projectMount: facts?.projectMount ?? message(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount'),
+                projectMount: facts?.projectMount === undefined ? message(facts === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount')
+                  : facts.names?.[facts.projectMount] ?? message('mountWidget.notAvailable'),
+                names: isSaveTarget(value) ? { [value.mount]: facts?.names?.[value.mount] ?? message('mountWidget.notAvailable') } : {},
               }).rowText
               : undefined
             tooltipTarget = {
@@ -7211,10 +7220,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             storedValueProblems(values, id, row, value).some((d) => d.severity !== 'info')
         }
       }
-      const schemas = new Map(shown?.schemas)
+      const schemas = new Map<string, NodeSchema>()
       for (const graph of Object.values(doc.graphs)) for (const node of Object.values(graph.nodes)) {
-        const virtual = props.app.virtualNodeSchema(node.type)
-        if (virtual !== undefined) schemas.set(node.type, virtual)
+        if (schemas.has(node.type)) continue
+        const schema = props.app.virtualNodeSchema(node.type) ?? shown?.schemas.get(node.type)
+        if (schema !== undefined) schemas.set(node.type, schema)
       }
       const built = valuesUpdated ?? repositioned ?? (() => {
         props.app.extensionRevision.get()
@@ -8059,6 +8069,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       }
       const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
+      const fileFacts = frozen ? undefined : props.app.backendForTab(tab).fileFacts
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -8075,12 +8086,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             hasExecution: exec !== undefined,
           }
           const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
-            JSON.stringify([path, def, mirrorsOn, exec?.key ?? null, exec?.status ?? null,
+            JSON.stringify([path, def, mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
               input.automaticValues === undefined ? null
                 : [...input.automaticValues].map(([id, values]) => [id, [...values]])]),
-            producerValue === undefined ? undefined : ({ method, args: callArgs }) =>
-              method === 'producer' ? producerValue(...callArgs as [string, string, (readonly string[])?]) : undefined)
+            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
+              : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),

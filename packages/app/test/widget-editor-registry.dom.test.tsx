@@ -35,13 +35,15 @@ it.each([false, true])('commits arithmetic in a local in-row editor on Tab (reve
 })
 
 it('keeps the Save mount filter query while narrowing choices and clears it when reopened', async () => {
-  const dispose = render(() => <SaveTargetSpace value={{ mount: 'output', prefix: 'renders/first' }} wired={false}
-    fetchMounts={async () => ({ activeOutputMount: 'output', mountChangesAllowed: false, mounts: [
-      { id: 'output', mode: 'readwrite', state: 'ready' }, { id: 'alternate', mode: 'readwrite', state: 'ready' },
-    ] })} commit={async () => true} queue={() => {}} />, document.body)
+  const commit = vi.fn(async () => true)
+  const dispose = render(() => <SaveTargetSpace value={{ mount: 'p-2372-output', prefix: 'renders/first' }} wired={false}
+    fetchMounts={async () => ({ activeOutputMount: 'p-2372-output', mountChangesAllowed: false, mounts: [
+      { id: 'p-2372-output', name: 'Film output', mode: 'readwrite', state: 'ready' },
+      { id: 'alternate', name: 'Alternate folder', mode: 'readwrite', state: 'ready' },
+    ] })} commit={commit} queue={() => {}} />, document.body)
   try {
     const mount = document.querySelector<HTMLButtonElement>('button')!
-    await vi.waitFor(() => expect(mount.textContent).toContain('Outputs'))
+    await vi.waitFor(() => expect(mount.textContent).toContain('Film output'))
     mount.click()
     const filter = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
     for (const character of 'tern') {
@@ -50,12 +52,14 @@ it('keeps the Save mount filter query while narrowing choices and clears it when
       await Promise.resolve()
     }
     expect(filter.value).toBe('tern')
-    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['alternate'])
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['Alternate folder'])
     filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
     expect(document.querySelector('input[role="combobox"]')).toBeNull()
     mount.click()
     expect(document.querySelector<HTMLInputElement>('input[role="combobox"]')!.value).toBe('')
-    expect(document.querySelectorAll('[role="option"]')).toHaveLength(3)
+    expect([...document.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['Film output', 'Alternate folder'])
+    expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Film output')
+    expect(commit).not.toHaveBeenCalled()
   } finally { dispose() }
 })
 
@@ -154,14 +158,14 @@ it('keeps mount recovery inside the Save target editor without changing a wired 
     commit={commit} queue={() => {}} />, root)
   const button = (label: string) => [...root.querySelectorAll('button')].find((entry) => entry.textContent === label)
   try {
-    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('"usb1" not found.'))
-    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('usb1')
+    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('"Not available" not found.'))
+    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('Not available')
     setRequestState(1)
     expect(button('Use project default')).toBeUndefined()
     expect(root.querySelector('.dinkster-canvas-target-name')?.getAttribute('data-tooltip-label')).toBe('Relative name only')
     button('Details')!.click()
     const recovery = document.querySelector('[role="dialog"] button') as HTMLButtonElement
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('"usb1" is not on this machine.')
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('"Not available" is not on this machine.')
     recovery.focus()
     const recoverKey = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     recovery.dispatchEvent(recoverKey)
@@ -170,7 +174,7 @@ it('keeps mount recovery inside the Save target editor without changing a wired 
     expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(root.querySelector('.dinkster-canvas-editor-note')).toBeNull()
     setValue({ mount: 'usb1', prefix: 'shots/shot_042' })
-    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('Project default')
+    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('Outputs')
     expect(root.querySelector('input')!.value).toBe('shots/shot_042')
     expect(document.activeElement).toBe(root.querySelector('input'))
     expect(commit).not.toHaveBeenCalled()
@@ -200,19 +204,19 @@ it('opens Storage for a missing target until the project output is writable, the
   try {
     await vi.waitFor(() => expect(details()).toBeDefined())
     details().click()
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(`"renders" is missing and this project's output mount "Outputs" is not available.`)
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(`"Not available" is missing and this project's output mount "Outputs" is not available.`)
     const storage = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!
     expect(storage.textContent).toBe('Open Storage')
     storage.click()
     expect(opened).toBe(1)
     expect(root.querySelector('input')!.value).toBe('portraits/first')
     setReady(true)
-    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('"renders" not found.'))
+    await vi.waitFor(() => expect(root.querySelector('.dinkster-canvas-editor-note')?.textContent).toContain('"Not available" not found.'))
     details().click()
     const fix = document.querySelector<HTMLButtonElement>('[role="dialog"] button')!
     expect(fix.textContent).toBe('Use project default')
     fix.click()
-    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('Project default')
+    expect(root.querySelector('.dinkster-canvas-target-value-text')?.textContent).toBe('Outputs')
     expect(root.querySelector('input')!.value).toBe('portraits/first')
     expect(commit).not.toHaveBeenCalled()
   } finally { dispose() }

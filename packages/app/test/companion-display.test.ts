@@ -58,6 +58,39 @@ const done = (outputs?: NodeProgress['outputs']): NodeProgress => ({
 
 describe('deriveCompanions: literals', () => {
 
+  it('shows a chosen video frame count downstream before a run and follows the frame choice', () => {
+    const schema: NodeSchema = {
+      type: 'VideoCount', displayName: 'Video count', category: '', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: {} } },
+        { kind: 'choice', id: 'pick', required: true, default: 'all', shared: [],
+          options: [{ key: 'all', rows: [] }, { key: 'third', rows: [] }] },
+        { kind: 'output', id: 'count', type: { kind: 'concrete', name: 'INT' },
+          mirror: { formula: "ceil(frames(file) / 3) if pick == 'third' else frames(file)" } },
+      ],
+    }
+    const digest = `blake3:${'a'.repeat(64)}`
+    let def = graph({ id: 'root', nodes: {
+      source: { ...node('source'), type: schema.type, values: {
+        file: { digest, name: 'clip.mp4', size: 13504, mediaType: 'video/mp4', virtualPath: 'clip.mp4' },
+      }, dynamic: { pick: { selected: 'third' } } },
+      consumer: node('consumer'),
+    }, links: { count: link('count', port('source', 'count'), port('consumer', 'steps')) } })
+    const display = (frames: number | undefined) => {
+      const result = displayCompanionSources({ document: undefined, def, instancePath: undefined,
+        schemas: new Map([[schema.type, schema]]), automaticValues: undefined, mirrorPreviews: true },
+      (query) => query.method === 'file' && query.args[0] === digest && frames !== undefined ? { frames } : undefined)
+      return deriveCompanions({ def, frozen: false, sourceSnapshot: { ...result, pending: false },
+        estimates: result.estimates }).companions.consumer?.steps
+    }
+    expect(display(undefined)).toBeUndefined()
+    expect(display(217)).toEqual({ value: 73, state: 'estimate' })
+    def = { ...def, nodes: { ...def.nodes, source: { ...def.nodes.source!, dynamic: { pick: { selected: 'all' } } } } }
+    expect(display(217)).toEqual({ value: 217, state: 'estimate' })
+    expect(display(undefined)).toBeUndefined()
+  })
+
   it('shows known inputs and field outputs through nested walls without mixing linked uses', () => {
     const schema: NodeSchema = {
       type: 'Int', displayName: 'Int', category: '', source: 'v3', isOutputNode: false,

@@ -4,8 +4,10 @@ import { retainedPageRead } from '@dinkster/ui'
 /** Stored names the engine creates; they read as words. A name the person gave is shown as given. */
 export const placeWords = ['models', 'output', 'imports', 'input', 'downloads'] as const
 
-/** The name Storage shows for a place stored as `id`. */
-export function placeLabel(message: (key: string) => string, id: string): string {
+/** The name Storage shows for a place, separate from its storage id. */
+export function placeLabel(message: (key: string) => string, place: string | { readonly id: string; readonly name?: string }): string {
+  if (typeof place !== 'string' && place.name !== undefined) return place.name
+  const id = typeof place === 'string' ? place : place.id
   return (placeWords as readonly string[]).includes(id) ? message(`storagePanel.place.${id}`) : id
 }
 

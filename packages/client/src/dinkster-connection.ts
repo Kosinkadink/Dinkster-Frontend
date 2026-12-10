@@ -1042,6 +1042,7 @@ export interface AssetSelectionOption {
 
 export interface MountDescriptor {
   readonly id: string
+  readonly name?: string
   /**
    * Server vocabulary (dinkster_assets MOUNT_MODES): 'read' | 'readwrite'.
    * The frontend briefly invented 'readonly' here, which silently hid
@@ -4550,6 +4551,7 @@ export class DinksterConnection {
         (progress['bytesDone'] as number) <= (progress['bytesTotal'] as number))
       return typeof row['id'] === 'string' && (row['mode'] === 'read' || row['mode'] === 'readwrite') &&
         typeof row['state'] === 'string' && (row['path'] === undefined || typeof row['path'] === 'string') &&
+        (row['name'] === undefined || typeof row['name'] === 'string') &&
         (row['error'] === undefined || typeof row['error'] === 'string') &&
         (row['saveError'] === undefined || typeof row['saveError'] === 'string') &&
         (row['kind'] === undefined || typeof row['kind'] === 'string') &&
@@ -4700,12 +4702,13 @@ export class DinksterConnection {
       const row = value as Record<string, unknown> | null
       if (row === null || typeof row !== 'object' || typeof row['id'] !== 'string' || typeof row['path'] !== 'string') throw new Error('GET /api/mounts/locations: malformed location')
       if ((row['mode'] !== undefined && row['mode'] !== 'read' && row['mode'] !== 'readwrite') ||
-        ['state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
+        ['name', 'state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
         !validFolderSize(row['folderSize']) ||
         (row['entryCount'] !== undefined && (typeof row['entryCount'] !== 'number' || !Number.isSafeInteger(row['entryCount']) || row['entryCount'] < 0))) {
         throw new Error('GET /api/mounts/locations: malformed location facts')
       }
       return { id: row['id'], path: row['path'],
+        ...(typeof row['name'] === 'string' ? { name: row['name'] } : {}),
         ...(row['mode'] === 'read' || row['mode'] === 'readwrite' ? { mode: row['mode'] } : {}),
         ...(typeof row['state'] === 'string' ? { state: row['state'] } : {}),
         ...(typeof row['error'] === 'string' ? { error: row['error'] } : {}),

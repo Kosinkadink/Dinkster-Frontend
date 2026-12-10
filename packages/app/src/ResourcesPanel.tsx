@@ -258,7 +258,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         </div></Show>
       </ProductPageLoad>
         <div class="dinkster-resource-folds">
-        <ProductPageLoad page={page} read={read} reserve={detailsOpen() ? undefined : 'heading'} presentation="inline" feedback={false} loadingLabel={message('resources.loading')} arrival="none">
+        <ProductPageLoad page={page} read={read} reserve={detailsOpen() || cards().length === 0 ? undefined : 'heading'} presentation="inline" feedback={false} loadingLabel={message('resources.loading')} arrival="none">
         <Show when={cards().length > 0}>
           <ProductDisclosure title={message('resources.details')} onToggle={setDetailsOpen}>
             <For each={cards()}>{(device) => {

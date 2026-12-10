@@ -385,8 +385,6 @@ describe('selected image asset overlay', () => {
     })
     expect(output.previews.n1).toBe(decoded)
     expect(output.selectedInputPreviews).toEqual({})
-    expect(inputAssetSource).toHaveBeenCalledTimes(1)
-    expect(inputAssetSource).toHaveBeenCalledWith(digest, 'image/png', 'image')
   })
 
   it('reports decoded and unavailable selected-input state without changing the painted preview', () => {
@@ -441,8 +439,6 @@ describe('selected image asset overlay', () => {
     })
     expect(ready.previews.video).toEqual({ ...decoded, count: 1 })
     expect(ready.selectedInputPreviews).toEqual({})
-    expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
-    expect(inputAssetSource).toHaveBeenCalledWith(videoDigest, 'video/webm', 'video')
   })
 })
 

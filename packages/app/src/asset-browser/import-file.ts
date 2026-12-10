@@ -20,7 +20,7 @@ export async function importAssetFile(
   file: File,
   options: {
     readonly baseUrl: string
-    readonly connection: Pick<DinksterConnection, 'fetchMountSettings' | 'uploadMediaAsset' | 'uploadLatentAsset' | 'uploadNamedAsset'>
+    readonly connection: Pick<DinksterConnection, 'uploadMediaAsset' | 'uploadLatentAsset' | 'uploadNamedAsset'>
     readonly accept: readonly string[]
     readonly kind: string | undefined
     readonly policy: ReturnType<typeof assetUploadPolicy>
@@ -46,7 +46,8 @@ export async function importAssetFile(
     throw new FileImportError(`Unsupported file type: ${effectiveType || 'unknown'}`)
   }
   const choice = options.destination
-  const mount = latent || existing ? undefined : choice.mount || (await connection.fetchMountSettings()).importMount
+  // The upload endpoint resolves the project's default without a folder-list read.
+  const mount = latent || existing ? undefined : choice.mount
   signal.throwIfAborted()
   if (!current()) return undefined
   if (mount) options.onDestination?.(mount)

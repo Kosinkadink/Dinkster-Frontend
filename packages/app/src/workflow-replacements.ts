@@ -7,6 +7,7 @@ import {
 export interface WorkflowReplacementsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly onlyNodes?: ReadonlySet<string>
   readonly actor?: string | undefined
   readonly extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
@@ -33,9 +34,9 @@ export function workflowReplacements(input: WorkflowReplacementsInput): Workflow
   const registry = createReplacementRegistry()
   const diagnostics = [...registerSchemaRules(registry, input.schemas.values())]
   for (const { layer, rule } of input.extraRules) diagnostics.push(...registry.register(layer, rule))
-  const sourceTypes = registry.sourceTypes()
   const pending = new Set(Object.values(input.document.graphs).flatMap((graph) =>
-    Object.values(graph.nodes).filter((node) => sourceTypes.has(node.type)).map((node) => JSON.stringify([graph.id, node.id]))))
+    Object.values(graph.nodes).map((node) => JSON.stringify([graph.id, node.id])))
+    .filter((key) => input.onlyNodes === undefined || input.onlyNodes.has(key)))
   const items: WorkflowReplacements['items'][number][] = []
   const invocations: CommandInvocation[] = []
   const commands = coreCommandRegistry()

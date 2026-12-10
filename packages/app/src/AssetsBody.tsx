@@ -151,13 +151,16 @@ export function AssetsBody(props: {
   const searchLabel = () => kindId() === 'all' ? message('assets.search') : message('assets.search.kind', { kind: message(`assets.kind.${kindId()}`).toLocaleLowerCase() })
   createEffect(() => { if (!kinds().some((choice) => choice.id === kindId())) setKindId('all') })
   createEffect(() => { if (props.modelsFocus !== undefined) setKindId('models') })
-  const placeLabel = (id: string) => assetPlaceLabel(id, message)
+  const placeLabel = (id: string) => assetPlaceLabel(id, message, mounts().find((mount) => mount.id === id)?.name)
   const assetUrl = (digest: string) => props.connection.assetUrl(digest)
 
-  const adapters = createMemo(() => [
-    ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id), { folders: true })]),
-    ...mounts().map((mount) => mountAssetSource(props.connection, mount.id, { folders: true })),
-  ])
+  const adapters = createMemo(() => {
+    const names = Object.fromEntries(mounts().map((mount) => [mount.id, placeLabel(mount.id)]))
+    return [
+      ...(mounts().length === 1 ? [] : [mountAssetSource(props.connection, mounts().map((mount) => mount.id), { folders: true, names })]),
+      ...mounts().map((mount) => mountAssetSource(props.connection, mount.id, { folders: true, names })),
+    ]
+  })
   const KindRow = () => <div class="asset-kinds" role="radiogroup" aria-label={message('assets.kind.label')}>
     <For each={kinds()}>{(choice) => <ProductButton class="asset-kind" variant="ghost" size="compact" role="radio"
       aria-checked={choice.id === kindId()} aria-label={message(`assets.kind.${choice.id}`)}
