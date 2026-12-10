@@ -4622,6 +4622,8 @@ export class AppState {
         session.adoptHistory(tab.store.historySnapshot())
         const kept = this.keptNumberFixes.get(tab.store)
         if (kept !== undefined) this.keptNumberFixes.set(session, new Map(kept))
+        const deferred = this.deferredImportedRecoveries.get(tab.store)
+        if (deferred !== undefined) this.deferredImportedRecoveries.set(session, deferred)
       }
       const current = live
       const backend = this.backendForTab(current)
@@ -6974,22 +6976,44 @@ export class AppState {
     workflowReplacements, () => {},
   )
   private nextReplacementScan = 0
+  private readonly deferredImportedRecoveries = new WeakMap<DocumentSession, {
+    registry: SchemaRegistry
+    readonly nodes: Set<string>
+  }>()
 
   /** Node replacements found on open are applied in one batch and reported in the tab's notice. */
-  private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>): Promise<void> | undefined {
+  private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>, onlyNodes?: ReadonlySet<string>): Promise<void> | undefined {
     if (this.settings.get<boolean>('execution.reviewUpgrades') || isReadOnlyTab(tab)) return
     const registry = this.registryForTab(tab)
     if (registry === undefined) return
     const store = tab.store
     const document = store.doc
     const rulesVersion = this.extraRulesVersion
+    let deferred = this.deferredImportedRecoveries.get(store)
+    if (deferred === undefined) {
+      deferred = { registry, nodes: new Set(Object.values(document.graphs).flatMap((graph) =>
+        Object.values(graph.nodes).filter((node) => !node.virtual && !node.type.startsWith('#') &&
+          registry.resolve(node.type) === undefined &&
+          (node.ext?.['importer.comfyTranslation'] !== undefined || node.ext?.['importer.inputs'] !== undefined))
+          .map((node) => JSON.stringify([graph.id, node.id])))) }
+      this.deferredImportedRecoveries.set(store, deferred)
+    }
+    deferred.registry = registry
+    for (const key of deferred.nodes) {
+      const [graphId, nodeId] = JSON.parse(key) as [string, string]
+      const node = document.graphs[graphId]?.nodes[nodeId]
+      if (node === undefined || registry.resolve(node.type) !== undefined ||
+        node.ext?.['importer.comfyTranslation'] === undefined && node.ext?.['importer.inputs'] === undefined) deferred.nodes.delete(key)
+    }
     const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
       Object.values(graph.nodes).map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
     const schemas = new Map([...types].flatMap((type) => {
       const schema = registry.resolve(type)
       return schema === undefined ? [] : [[type, schema] as const]
     }))
-    const input: WorkflowReplacementsInput = { document, schemas, extraRules: [...this.extraRules], actor: store.allocationActor,
+    const input: WorkflowReplacementsInput = { document, schemas,
+      ...(onlyNodes === undefined ? {} : { onlyNodes: new Set([...onlyNodes].filter((key) => deferred.nodes.has(key))) }),
+      extraRules: [...this.extraRules], actor: store.allocationActor,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() }
     const key = `replacement-${++this.nextReplacementScan}`
     const pending = this.replacementWorker.snapshot(key, input, '')
@@ -7029,10 +7053,12 @@ export class AppState {
           const current = this.liveTabContinuing(store)
           if (current !== undefined && (current.store === store ||
             store.doc === document && canonicalJson(current.store.doc) === canonicalJson(document)))
-            return this.upgradeOnOpen(current, yieldControl)
+            return this.upgradeOnOpen(current, yieldControl, onlyNodes)
         }
         if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
         if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
+        // Retire successful recoveries before Undo can restore their old types.
+        for (const item of items) deferred.nodes.delete(JSON.stringify([item.graphId, item.nodeId]))
         // A shared definition has one line; it goes to its first reachable
         // occurrence, not an arbitrary sibling's instance path.
         const paths = firstOccurrencePaths(tab.store.doc)
@@ -7134,33 +7160,37 @@ export class AppState {
 
   private readonly pendingSchemaProcessing = new Map<string, Promise<void>>()
 
-  /** Report once when both the document and its target schemas are available. */
+  /** Process open-time adjustments once, retaining imports awaiting a later catalog. */
   private drainSchemaDiagnostics(yieldControl?: () => Promise<void>): Promise<void> {
     const completions: Promise<void>[] = []
-    if (this.schemaDiagnosticsPending.size === 0) return Promise.resolve()
     for (const tab of this.tabs.get()) {
-      if (!this.schemaDiagnosticsPending.has(tab.id)) continue
+      if (this.pendingSchemaProcessing.has(tab.id)) continue
+      const initial = this.schemaDiagnosticsPending.has(tab.id)
+      const deferred = this.deferredImportedRecoveries.get(tab.store)
+      const registry = this.registryForTab(tab)
+      if (!initial && (deferred === undefined || deferred.nodes.size === 0 || deferred.registry === registry)) continue
       if (isReadOnlyTab(tab)) {
         this.schemaDiagnosticsPending.delete(tab.id)
         continue
       }
-      if (!this.registryForTab(tab)) continue // still waiting for schemas
+      if (registry === undefined) continue // still waiting for schemas
       this.schemaDiagnosticsPending.delete(tab.id)
       this.reportEnvironmentDrift(tab)
       const store = tab.store
-      const adjustment = this.adjustRemovedPartsOnOpen(tab, yieldControl)
+      const onlyNodes = initial ? undefined : new Set(deferred!.nodes)
+      const adjustment = initial ? this.adjustRemovedPartsOnOpen(tab, yieldControl) : undefined
       const upgrade = adjustment === undefined && yieldControl === undefined
-        ? this.upgradeOnOpen(tab)
+        ? this.upgradeOnOpen(tab, undefined, onlyNodes)
         : Promise.resolve(adjustment).then(async () => {
           if (yieldControl !== undefined) await yieldControl()
           const current = this.liveTabContinuing(store)
-          if (current !== undefined) return this.upgradeOnOpen(current, yieldControl)
+          if (current !== undefined) return this.upgradeOnOpen(current, yieldControl, onlyNodes)
         })
       const finish = async (): Promise<void> => {
         const current = this.liveTabContinuing(store)
         if (this.disposed || current === undefined) return
         this.reportUnresolvedTypes(current)
-        if (this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
+        if (initial && this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
           const currentStore = current.store
           const document = currentStore.doc
           const scanned = await this.scanTabProblemsInBackground(current, document)
@@ -7174,6 +7204,8 @@ export class AppState {
       }
       const completion = upgrade.then(finish).finally(() => {
         if (this.pendingSchemaProcessing.get(tab.id) === completion) this.pendingSchemaProcessing.delete(tab.id)
+        // A catalog may have arrived while the previous scan was in flight.
+        if (!this.disposed) void this.drainSchemaDiagnostics()
       })
       this.pendingSchemaProcessing.set(tab.id, completion)
       completions.push(completion)
