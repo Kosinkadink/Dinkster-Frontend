@@ -10095,6 +10095,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const group = scene.groups.find((g) => g.id === groupId)
         return group ? nodesInGroup(scene, group) : undefined
       },
+      groupGeometry: (document, graphId) => {
+        if (displayedScenePending || sceneBuildContext?.sourceDocument !== document || scene.graphId !== graphId ||
+            scene.nodes.some((node) => node.frame !== undefined)) return undefined
+        return groupItemGeometry(scene)
+      },
       deleteSelection,
       selectAll: () => controller.selectAll(),
       setSelectedMode: (mode) => {

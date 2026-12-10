@@ -25,6 +25,7 @@ export interface WorkflowCommandInput {
   readonly moveReplacementNodes?: boolean
   readonly graphId: string
   readonly path: readonly string[]
+  readonly groupGeometry?: ReturnType<import('@dinkster/core').GroupGeometryResolver>
   readonly diagnostics?: readonly Diagnostic[]
   readonly analyzeEdit?: boolean
   readonly completeEdit?: boolean
@@ -54,7 +55,7 @@ export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>
 export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
   setLocale(input.locale)
   if (input.beforeEdit !== undefined) {
-    const { beforeEdit, ...current } = input
+    const { beforeEdit, groupGeometry: _groupGeometry, ...current } = input
     const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read)
     if (!applied.ok) return applied
     const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
@@ -105,9 +106,16 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   }
   const geometry = commandGeometry(sceneInput)
   const commands = coreCommandRegistry([], base)
-  const createStore = () => new DocumentStore(input.document, commands, 0, undefined,
-    () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
-    undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor, geometry.groupGeometryFor)
+  const createStore = () => {
+    const store = new DocumentStore(input.document, commands, 0, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
+      undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor,
+      (document, graphId) => measuredGeometry.groupGeometryFor(document, graphId))
+    // The store owns a frozen copy; compare its immutable edits with that copy.
+    const measuredGeometry = commandGeometry(sceneInput, input.groupGeometry === undefined ? undefined
+      : { document: store.doc, graphId: input.graphId, items: input.groupGeometry })
+    return store
+  }
   const dispatch = (command: CommandInvocation) => {
     let result = createStore().dispatch(command)
     if (result.ok) {

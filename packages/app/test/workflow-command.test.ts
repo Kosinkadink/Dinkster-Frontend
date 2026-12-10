@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { loadDocument, type NodeSchema } from '@dinkster/core'
+import { applyOps, loadDocument, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 
 it('leaves execution corrections alone for view changes but checks value changes', async () => {
@@ -27,4 +28,37 @@ it('leaves execution corrections alone for view changes but checks value changes
   expect(value.ok).toBe(true)
   expect(value.analysis?.beforeNumberFixes).toHaveLength(1)
   expect(value.analysis?.afterNumberFixes).toHaveLength(1)
+})
+
+it('uses measured drop bounds only while the edit preserves the node size', async () => {
+  const schema: NodeSchema = { type: 'plain', displayName: 'Plain', category: 'test', source: 'v3', isOutputNode: false, body: [] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'geometry-control', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+      node: { id: 'node', type: 'plain', values: {} },
+    }, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: { root: { nodes: { node: { position: { x: 600, y: 10 }, size: { width: 150, height: 100 } } },
+      groups: { grp0: { id: 'grp0', title: 'Region', bounds: { x: 0, y: 0, width: 400, height: 400 } } },
+      groupMembership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} },
+    } } },
+  }).document!
+  const source = buildScene({ document, graphId: 'root', resolve: () => schema, tokens: defaultTokens,
+    measure: (text) => text.length * 7, widgetMeasure: () => undefined })
+  const move: CommandInvocation = { command: 'node.move', params: { graphId: 'root', positions: { node: { x: 30, y: 50 } } } }
+  const input: WorkflowCommandInput = { document, schemas: new Map([[schema.type, schema]]),
+    typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+    locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [], invocation: move }
+  for (const extra of [undefined,
+    { command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'node', size: { width: 600, height: 100 } } },
+    { command: 'node.setTitle', params: { graphId: 'root', nodeId: 'node', title: 'Changed' } },
+  ] as const) {
+    const invocation = extra === undefined ? move : { command: 'batch', params: { invocations: [move, extra] as unknown as Json[] } }
+    const read = (query: { method: string; args: readonly unknown[] }) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+    const fresh = await workflowCommand({ ...input, invocation }, read)
+    const measured = await workflowCommand({ ...input, invocation, groupGeometry: groupItemGeometry(source) }, read)
+    expect(measured).toEqual(fresh)
+    expect(measured.ok).toBe(true)
+    if (!measured.ok) continue
+    const after = applyOps(document as unknown as Json, measured.forward) as unknown as WorkflowDocument
+    expect(after.view.graphs.root!.groupMembership!.nodes).toEqual(extra?.command === 'view.setNodeSize' ? {} : { node: 'grp0' })
+  }
 })

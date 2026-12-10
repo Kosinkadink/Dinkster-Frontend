@@ -839,7 +839,9 @@ function positionOnlyNodeViewChange(
   const previousGraph = previous.view.graphs[graphId]
   const currentGraph = current.view.graphs[graphId]
   if (previousGraph === undefined || currentGraph === undefined) return false
-  if (!sameReferencesExcept(previousGraph as unknown as Readonly<Record<string, unknown>>, currentGraph as unknown as Readonly<Record<string, unknown>>, 'nodes')) return false
+  const { groupMembership: _previousMembership, ...previousGeometry } = previousGraph
+  const { groupMembership: _currentMembership, ...currentGeometry } = currentGraph
+  if (!sameReferencesExcept(previousGeometry, currentGeometry, 'nodes')) return false
 
   const nodeIds = new Set([...Object.keys(previousGraph.nodes), ...Object.keys(currentGraph.nodes)])
   for (const nodeId of nodeIds) {
@@ -859,9 +861,33 @@ function positionOnlyNodeViewChange(
   return true
 }
 
+/** Reuse measured bounds only when immutable updates leave every size unchanged. */
+export function updateGroupGeometryPositions(
+  geometry: readonly GroupItemGeometry[],
+  previous: WorkflowDocument,
+  current: WorkflowDocument,
+  graphId: string,
+): readonly GroupItemGeometry[] | undefined {
+  if (previous === current) return geometry
+  if (!positionOnlyNodeViewChange(previous, current, graphId)) return undefined
+  const view = current.view.graphs[graphId]!
+  if (current.graphs[graphId]?.boundary !== undefined &&
+      (view.boundary?.inputs?.position === undefined || view.boundary?.outputs?.position === undefined)) return undefined
+  if (Object.values(view.nodes).some((node) => node.frame?.open === true)) return undefined
+  // Adding a stored position shifts the fallback positions of later nodes.
+  if (Object.keys(current.graphs[graphId]?.nodes ?? {}).some((id) =>
+    previous.view.graphs[graphId]?.nodes[id]?.position === undefined || view.nodes[id]?.position === undefined)) return undefined
+  const moved = geometry.map((item) => {
+    if (item.kind !== 'nodes' || previous.view.graphs[graphId]?.nodes[item.id]?.position === view.nodes[item.id]?.position) return item
+    const position = view.nodes[item.id]?.position
+    return position === undefined ? undefined : { ...item, x: position.x, y: position.y }
+  })
+  return moved.some((item) => item === undefined) ? undefined : moved as readonly GroupItemGeometry[]
+}
+
 /**
  * Reproject an already-built scene when immutable document updates changed
- * only node positions. Undefined means the caller must perform a full build.
+ * only node positions and membership. Undefined requires a full build.
  */
 export function updateSceneNodePositions(
   scene: Scene,
@@ -891,7 +917,7 @@ export function updateSceneNodePositions(
     return { ...existing, x: position.x, y: position.y }
   })
   if (nodes.some((node) => node === undefined) || nodes.length !== scene.nodes.length) return undefined
-  if (deltas.size === 0) return scene
+  if (deltas.size === 0 && scene.groupMembership === graphView.groupMembership) return scene
 
   const links = scene.links.map((link) => {
     const from = deltas.get(sceneEndId(link.from))
@@ -916,7 +942,9 @@ export function updateSceneNodePositions(
       y: stub.y + (stub.authoredAbsolute === true ? 0 : delta.y),
     }
   })
-  return { ...scene, nodes: nodes as SceneNode[], links, netStubs }
+  const { groupMembership: _previousMembership, ...restScene } = scene
+  return { ...restScene, nodes: nodes as SceneNode[], links, netStubs,
+    ...(graphView.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }) }
 }
 
 /** Reuse static geometry only when numeric edits leave the effective interface unchanged. */

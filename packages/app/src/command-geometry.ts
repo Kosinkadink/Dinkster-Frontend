@@ -1,4 +1,4 @@
-import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
 /** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
@@ -326,7 +326,8 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
 }
 
 /** Live and background commands use the same natural and persisted geometry. */
-export function commandGeometry(input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): {
+export function commandGeometry(input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
+  measured?: { readonly document: WorkflowDocument; readonly graphId: string; readonly items: ReturnType<GroupGeometryResolver> }): {
   boundaryPositionsFor: BoundaryPositionResolver
   nodeHeightFor: NodeHeightResolver
   groupGeometryFor: GroupGeometryResolver
@@ -334,7 +335,9 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
 } {
   return {
     boundaryPositionsFor: (document, graphId) => boundaryPositions(input(document, graphId)),
-    groupGeometryFor: (document, graphId) => groupItemGeometry(buildScene(input(document, graphId))),
+    groupGeometryFor: (document, graphId) => (measured?.graphId === graphId
+      ? updateGroupGeometryPositions(measured.items, measured.document, document, graphId) : undefined)
+      ?? groupItemGeometry(buildScene(input(document, graphId))),
     boundaryFrameCommands: (document, definition) => Object.values(document.graphs).flatMap((graph) => {
       const frames = new Set(Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === definition &&
         document.view.graphs[graph.id]?.nodes[node.id]?.frame?.open === true &&
