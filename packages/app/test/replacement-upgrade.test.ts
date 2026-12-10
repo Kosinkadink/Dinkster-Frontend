@@ -54,7 +54,12 @@ describe('native open-time replacement', () => {
     }, nodes: {
       Preview: { pack: 'previews', body: [
         { kind: 'input', id: 'input', type: { kind: 'concrete', types: ['INT'] } },
-      ], replacements: [{ from: 'ComfyPreview', cases: [{ to: 'Preview', inputs: { input: { kind: 'copy', input: 'amount' } } }] }] },
+        { kind: 'input', id: 'background', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'output', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'state', id: 'frame_rate', type: { kind: 'concrete', types: ['FLOAT'] }, default: 24 },
+      ], replacements: [{ from: 'ComfyPreview', cases: [{ to: 'Preview',
+        inputs: { input: { kind: 'copy', input: 'amount' } }, outputs: { output: 'amount' },
+      }] }] },
       Source: { body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
     } }))
     const source = document()
@@ -67,11 +72,27 @@ describe('native open-time replacement', () => {
         recorded: { id: 'recorded', type: 'RetiredPreview', values: { amount: 41 }, ext: {
           'importer.inputs': { type: 'ComfyPreview', labels: { amount: 'amount' } },
         } },
+        converted: { id: 'converted', type: 'RetiredPreview', values: { input: 53, background: 17, frame_rate: 12 }, ext: {
+          ...imported, 'importer.inputs': { type: 'RetiredPreview', labels: { input: 'input', background: 'background' } },
+        } },
+        older: { id: 'older', type: 'RetiredPreview', values: { amount: 67 }, ext: {
+          ...imported, 'importer.inputs': { type: 'RetiredPreview', labels: { amount: 'amount' } },
+        } },
         unavailable: { id: 'unavailable', type: 'MissingPreview', values: {}, ext: {
           'importer.comfyTranslation': { sourceClass: 'UnknownPreview', pack: 'previews' },
         } },
       },
-      links: { edited: { id: 'edited', from: { node: 'source', port: 'value' }, to: { node: 'first', port: 'amount' } } },
+      links: {
+        edited: { id: 'edited', from: { node: 'source', port: 'value' }, to: { node: 'first', port: 'amount' } },
+        convertedInput: { id: 'convertedInput', from: { node: 'source', port: 'value' }, to: { node: 'converted', port: 'input' } },
+        convertedOutput: { id: 'convertedOutput', from: { node: 'converted', port: 'output' }, to: { node: 'second', port: 'amount' } },
+        olderInput: { id: 'olderInput', from: { node: 'source', port: 'value' }, to: { node: 'older', port: 'amount' } },
+        olderOutput: { id: 'olderOutput', from: { node: 'older', port: 'amount' }, to: { node: 'unavailable', port: 'amount' } },
+      },
+      boundary: { body: [
+        { kind: 'input', id: 'background', binds: { kind: 'port', node: 'converted', port: 'background' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'converted', port: 'output' } },
+      ] },
     } } }
     expect(await app.openDocument(saved, 'Saved import')).toEqual([])
     const tab = app.activeTab()!
@@ -82,6 +103,13 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
     expect(graph.nodes.second).toEqual(saved.graphs.g0.nodes.second)
     expect(graph.nodes.recorded).toMatchObject({ type: 'Preview', values: { input: 41 } })
+    expect(graph.nodes.converted).toMatchObject({ type: 'Preview', values: { input: 53, background: 17, frame_rate: 12 } })
+    expect(graph.links.convertedInput).toEqual(saved.graphs.g0.links.convertedInput)
+    expect(graph.links.convertedOutput).toEqual(saved.graphs.g0.links.convertedOutput)
+    expect(graph.nodes.older).toMatchObject({ type: 'Preview', values: { input: 67 } })
+    expect(graph.links.olderInput!.to).toEqual({ node: 'older', port: 'input' })
+    expect(graph.links.olderOutput!.from).toEqual({ node: 'older', port: 'output' })
+    expect(graph.boundary).toEqual(saved.graphs.g0.boundary)
     const registry = backend.registry.get()!
     expect(resolveImportedNodePacks(tab.store.doc, registry.resolve, registry.packs)
       .filter((node) => node.status === 'installable')).toEqual([])
