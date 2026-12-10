@@ -46,6 +46,8 @@ async function widgetRow(page: Page, nodeId: string, inputId: string): Promise<{
 }
 
 async function placeNode(page: Page, edge: boolean): Promise<void> {
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'clip'),
+    undefined, { timeout: 5000 })
   await page.evaluate(async (edge) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'clip')!
