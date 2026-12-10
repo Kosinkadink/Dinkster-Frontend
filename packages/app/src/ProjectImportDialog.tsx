@@ -59,17 +59,24 @@ export function ProjectImportDialog(props: {
     authority()
     setProjects(undefined); setSelected(''); setQuery(''); setAdded(new Set<string>()); setPending(new Set<string>()); setRefused(new Set<string>())
   })
-  const load = createMemo(() => {
+  const projectLoad = createMemo(() => {
     retry()
     const owner = authority()
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    const page = createPageLoad<readonly LibraryProject[]>()
+    const fresh = page.load(readImportProjects(owner.connection, owner.project, controller.signal))
+    return { page, fresh }
+  })
+  const load = createMemo(() => {
+    const owner = authority()
+    const { page: projectsPage, fresh: projectsFresh } = projectLoad()
     const { connection } = owner
     const requested = selected()
     const search = query()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    const projectsPage = createPageLoad<readonly LibraryProject[]>()
     const recordsPage = createPageLoad<readonly LibraryRecord[]>()
-    const projectsFresh = projectsPage.load(readImportProjects(connection, owner.project, controller.signal))
     const choose = (items: readonly LibraryProject[]) => items.some((item) => item.id === requested) ? requested : items[0]?.id ?? ''
     const startRecords = (project: string) => {
       const read = retainedPageRead(connection, JSON.stringify(['project-import-records', owner.principal, owner.project, project, owner.label, search]), async (): Promise<readonly LibraryRecord[]> => {
