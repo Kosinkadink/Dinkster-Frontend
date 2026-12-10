@@ -34,8 +34,10 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
         }
       }
       const missing = new Map<string, ViewRead>()
+      const requested = new Map<string, ViewRead>()
       const read = (query: ViewRead): unknown => {
         if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
+        requested.set(query.key, query)
         if (!task.answers.has(query.key)) missing.set(query.key, query)
         return task.answers.get(query.key)
       }
@@ -47,7 +49,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
       else {
         pending.delete(data.id)
-        self.postMessage({ id: data.id, result })
+        self.postMessage({ id: data.id, result, dependencies: [...requested.values()] })
       }
     } catch (error) {
       pending.delete(data.id)
