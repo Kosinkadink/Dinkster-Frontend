@@ -84,10 +84,10 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
   for (const place of places) {
     const runs = [...place.draws].sort((a, b) => a.left - b.left)
-    expect(runs[0]!.text).toMatch(/^Project/)
+    expect(runs[0]!.text).toMatch(/^Loading/)
     expect(runs[0]!.left, `Place at width ${place.width}`).toBeGreaterThanOrEqual(22 - 0.001)
     expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
-    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Project default\//)
+    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Loading folders\.\.\.\//)
   }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
