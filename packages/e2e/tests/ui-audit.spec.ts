@@ -20,6 +20,9 @@ const IMAGE_DIGEST = `blake3:${'1'.repeat(64)}`
 const SECOND_DIGEST = `blake3:${'2'.repeat(64)}`
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((inputId) => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'widgets')?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === inputId),
+  inputId, { timeout: 5000 })
   return page.evaluate((inputId) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
