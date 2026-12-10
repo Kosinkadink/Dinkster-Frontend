@@ -11,6 +11,7 @@ import { formatCollectionDate } from './collections.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineProjectsRead } from './engine-reads.js'
 
 export interface ProjectImportKind {
   readonly title: string
@@ -21,19 +22,13 @@ export interface ProjectImportKind {
 }
 
 export function readImportProjects(connection: Pick<DinksterConnection, 'listProjects' | 'principalGeneration'>, currentProject: string, signal?: AbortSignal) {
+  const read = engineProjectsRead(connection)
   return retainedPageRead(connection, JSON.stringify(['import-projects', connection.principalGeneration.get(), currentProject]), async (): Promise<readonly LibraryProject[]> => {
-    const projects: LibraryProject[] = []
-    const cursors = new Set<string>()
-    let cursor: string | undefined
-    do {
-      const page = await connection.listProjects(cursor, signal)
-      signal?.throwIfAborted()
-      projects.push(...page.items.filter((project) => !project.deleted && project.id !== currentProject))
-      cursor = page.cursor ?? undefined
-      if (cursor !== undefined && cursors.has(cursor)) throw new Error('Project list did not advance')
-      if (cursor !== undefined) cursors.add(cursor)
-    } while (cursor !== undefined)
-    return projects.sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? '') || a.name.localeCompare(b.name))
+    signal?.throwIfAborted()
+    const projects = await read()
+    signal?.throwIfAborted()
+    return projects.filter((project) => !project.deleted && project.id !== currentProject)
+      .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? '') || a.name.localeCompare(b.name))
   })
 }
 
