@@ -634,6 +634,7 @@
   "problems.scope.workflow": "Workflow",
   "problems.scope.selection": "Selection",
   "problems.scope.run": "This run",
+  "problems.loading": "Loading problems...",
   "problems.emptyWorkflow": "No problems in this workflow",
   "problems.emptySelection": "No problems in the selection",
   "problems.inGroup": "in {group}",

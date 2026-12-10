@@ -3371,6 +3371,7 @@ export class AppState {
    * the condition holds and vanish when the document stops exhibiting it.
    */
   readonly solveDiagnostics: Signal<readonly Diagnostic[]> = createSignal<readonly Diagnostic[]>([])
+  readonly solveDiagnosticsLoading = createSignal(false)
   /** Problems-to-canvas handoff; CanvasHost revalidates the anchor before acting. */
   readonly diagnosticFocus: Signal<DiagnosticFocusRequest | undefined> = createSignal<DiagnosticFocusRequest | undefined>(undefined)
   readonly logs: Signal<readonly AppLogEntry[]> = createSignal<readonly AppLogEntry[]>([])

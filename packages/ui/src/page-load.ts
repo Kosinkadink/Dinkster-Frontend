@@ -114,6 +114,16 @@ export function retainedPageValue<T>(
     : (retained.get(key.owner)?.get(key.key)?.answer?.value as T | undefined)
 }
 
+/** Publish a complete derived answer through the same cache as asynchronous reads. */
+export function retainPageValue<T>(key: PageReadKey, value: T): void {
+  let values = retained.get(key.owner)
+  if (!values) retained.set(key.owner, (values = new Map()))
+  let entry = values.get(key.key)
+  if (!entry) values.set(key.key, (entry = { request: {} }))
+  entry.answer = { value: keepEqual(entry.answer?.value, value) }
+  entry.retainOnFailure = true
+}
+
 /** Share decoded entity answers and concurrent reads, without grouping their consumers. */
 export function sharedPageRead<T>(
   owner: object,
@@ -137,7 +147,7 @@ export function sharedPageRead<T>(
             retained.get(owner)?.get(key) === current &&
             complete?.(value) !== false
           )
-            current.answer = { value: keepEqual(current.answer?.value, value) }
+            retainPageValue({ owner, key }, value)
           if (current.pending === pending) delete current.pending
         },
         () => {

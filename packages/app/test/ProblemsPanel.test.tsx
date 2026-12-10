@@ -21,6 +21,7 @@ const app = {
   tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
   problemReveal: createSignal(undefined),
   runProblems: createSignal(undefined),
+  solveDiagnosticsLoading: createSignal(false),
   workflowDependenciesChanged: createSignal(0),
   comparisonCompilesChanged: createSignal(0),
   activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),

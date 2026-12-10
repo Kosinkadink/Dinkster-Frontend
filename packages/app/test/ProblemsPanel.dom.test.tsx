@@ -86,6 +86,7 @@ function mountPanel(
     diagnosticFocus,
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
     runProblems: createSignal(undefined),
+    solveDiagnosticsLoading: createSignal(false),
     workflowDependenciesChanged: createSignal(0),
     comparisonCompilesChanged: createSignal(0),
     activeTab: () => tab,
@@ -297,13 +298,17 @@ describe('ProblemsPanel browser interactions', () => {
     } finally { unmount(); app.dispose() }
   })
 
-  it('updates scope and empty wording when the locale changes', () => {
+  it('shows loading until the first answer and localizes the empty result', () => {
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
       'problems.scope.workflow': '[Workflow]',
       'problems.emptyWorkflow': '[Keine Probleme.]',
     })
-    const { root, unmount } = mountPanel(undefined, () => [])
+    const { app, root, unmount } = mountPanel(undefined, () => [])
+    app.solveDiagnosticsLoading.set(true)
+    expect(root.textContent).toContain('Loading problems...')
+    expect(root.textContent).not.toContain('No problems in this workflow')
+    app.solveDiagnosticsLoading.set(false)
     expect(root.textContent).toContain('No problems in this workflow')
     setLocale('de-DE')
     expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')

@@ -652,6 +652,7 @@
   "problems.scope.workflow": "工作流",
   "problems.scope.selection": "所选项",
   "problems.scope.run": "本次运行",
+  "problems.loading": "正在加载问题...",
   "problems.emptyWorkflow": "此工作流没有问题",
   "problems.emptySelection": "所选项没有问题",
   "problems.inGroup": "位于 {group}",
