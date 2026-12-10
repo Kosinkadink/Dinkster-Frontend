@@ -3669,8 +3669,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
     documentRevision: number
-    readonly schemaRegistry: ReturnType<AppState['registryForTab']>
-    readonly extensionsGeneration: number
   }
   const [menu, setMenu] = createSolidSignal<OwnedMenuAnchor | undefined>(undefined)
   const menuPresence = createProductMenuPresence(menu)
@@ -4949,8 +4947,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(targetSceneNode === undefined ? {} : { nodeSceneId: targetSceneNode.id }),
         ...(target.kind === 'group' ? { groupSceneId: target.groupId } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
-        documentRevision: tab.store.revision, schemaRegistry: menuRegistry,
-        extensionsGeneration: props.app.extensions.changed.get(),
+        documentRevision: tab.store.revision,
       })
       const opened = menu()
       refreshMenuScopes = menuNodeIds.length === 0 ? undefined : () => {
@@ -7507,13 +7504,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       }
       const openMenu = untrack(menu)
-      // Menu items are a semantic snapshot: they also go stale when the
-      // drilled occurrence, an extension gate, or a diagnostic focus plan
-      // changes the scene without touching the document.
-      if (openMenu !== undefined && focusPlan === undefined && openMenu.graphId === graphId &&
-          openMenu.pathKey === path.join('/') && openMenu.schemaRegistry === reg &&
-          openMenu.extensionsGeneration === extensionsGeneration &&
-          tabDocumentUnchanged(openMenu.tab, openMenu.documentRevision, tab)) {
+      // Navigation owns menu lifetime; accepted edits do not dismiss a later menu.
+      // Invoked commands validate their targets against the current document.
+      if (openMenu !== undefined && openMenu.tab.id === tab.id && openMenu.graphId === graphId &&
+          openMenu.pathKey === path.join('/')) {
         if (openMenu.tab !== tab) {
           // The keyed menu must not remount: its retiring focusout would close
           // the equivalent replacement before the user can invoke it.
@@ -7521,7 +7515,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           openMenu.documentRevision = tab.store.revision
         }
       } else setMenu(undefined)
-      if (replaced) setLinkDoubleClickMenu(undefined)
+      if (previousBuild?.key !== key || previousBuild.pathKey !== pathKey) setLinkDoubleClickMenu(undefined)
       const openController = untrack(controllerMenu)
       if (openController !== undefined) {
         const anchorAlive = openController.tab.id === tab.id && fieldNodes.some((node) =>
