@@ -994,10 +994,9 @@ const widgetSubgraphNode: MenuContribution = {
       disabledReason: `This field is already shown as part of "${wholeLabel ?? wholly.port.replaceAll('_', ' ').toLowerCase()}". Remove that first.`,
       action: { kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId: ctx.graphId, ...target } } },
     }]
-    if (t.owner !== undefined) return []
     const state = boundaryFieldState(def, { node: asNodeId(target.node), port: asPortId(target.port) })
     if (state.item === undefined) {
-      return state.driven ? [] : [{
+      return state.driven || t.owner !== undefined ? [] : [{
         id: 'core.widget.subgraphNode.show',
         label: 'Show on subgraph node',
         action: { kind: 'command', invocation: { command: 'boundary.showOnSubgraphNode', params: { graphId: ctx.graphId, ...target } } },
@@ -1009,7 +1008,7 @@ const widgetSubgraphNode: MenuContribution = {
       {
         id: 'core.widget.subgraphNode.remove',
         label: 'Remove from subgraph node',
-        action: { kind: 'command', invocation: { command: 'boundary.unbind', params: { graphId: ctx.graphId, side: 'inputs', itemId: item.id, ...target } } },
+        action: { kind: 'command', invocation: { command: 'boundary.unbind', params: { graphId: ctx.graphId, side: 'inputs', itemId: item.id, removeItem: true, ...target } } },
       },
       ...(item.wireHidden === true ? [] : [{
         id: 'core.widget.subgraphNode.hideWire',
