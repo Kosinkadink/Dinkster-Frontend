@@ -2342,8 +2342,11 @@ button.dinkster-row-main { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .run-row-mark[data-status='running'] > svg { animation: none !important; } }
 .run-row-mark > svg { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
 /* A finished run's square: its first picture with "+N" for the outputs after it, or an icon for what it made. */
+.run-thumbnail { width: var(--dinkster-space-32); height: var(--dinkster-space-32); flex: none; border-radius: var(--dinkster-radius-small); }
+.run-thumbnail[data-ready='false'] { background: var(--dinkster-surface-raised); }
 .run-row-thumbnail { position: relative; display: grid; place-items: center; flex: none; width: 40px; height: 40px; overflow: hidden; border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-inset); }
-.run-row-thumbnail > .run-thumbnail, .run-row-thumbnail > img { width: 100%; height: 100%; border-radius: 0; }
+.run-row-thumbnail > .collection-image { display: block; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.run-row-thumbnail > .run-thumbnail, .run-row-thumbnail > img, .run-row-thumbnail > .collection-image > .run-thumbnail { width: 100%; height: 100%; border-radius: 0; }
 .run-row-thumbnail > [role='status'], .run-row-thumbnail > .output-preview-color { display: none; }
 .run-row-thumbnail-icon { display: inline-flex; color: var(--dinkster-text-secondary); }
 .run-row-thumbnail-icon[data-status='error'] { color: var(--dinkster-danger-foreground); }

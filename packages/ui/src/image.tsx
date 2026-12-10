@@ -22,7 +22,7 @@ export function ProductImage(props: {
   readonly alt: string
   readonly render?: ((signal?: AbortSignal) => Promise<string>) | undefined
   readonly sourceKey?: string | undefined
-  readonly place?: 'collection' | 'preview'
+  readonly place?: 'collection' | 'preview' | 'run'
   readonly fallback?: JSX.Element
   readonly loading?: 'lazy' | 'eager'
   readonly draggable?: boolean
@@ -81,11 +81,13 @@ export function ProductImage(props: {
     <span ref={host} class={props.place === undefined ? 'dinkster-result-picture' : 'collection-image'}>
       <Show when={!failed() && (props.src !== undefined || props.render !== undefined)} fallback={props.fallback === undefined ? <ProductImageUnavailable /> : props.fallback}>
         <Show when={props.src ?? rendered()} fallback={<span
-          class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : ''}
+          class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : props.place === 'run' ? 'run-thumbnail' : ''}
           data-pending={props.place !== undefined} aria-hidden="true" />}>
           {(url) => <img
-            class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : ''}
+            class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : props.place === 'run' ? 'run-thumbnail' : ''}
             data-pending={props.place !== undefined && loaded() !== url()}
+            data-ready={loaded() === url()}
+            data-testid={props.place === 'run' ? 'run-thumbnail' : undefined}
             src={url()}
             alt={props.alt}
             draggable={props.draggable ?? false}
