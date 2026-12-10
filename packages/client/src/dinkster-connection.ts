@@ -2405,7 +2405,10 @@ export class DinksterConnection {
       onResumed: () => { for (const listener of [...this.resumedListeners]) listener() },
     })
     this.status = this.socket.status
-    this.status.subscribe(() => { this.valuesClient = undefined })
+    this.status.subscribe(() => {
+      this.valuesClient = undefined
+      this.invalidateMountSettings()
+    })
   }
 
   /** Subscribe to normalized events. Returns unsubscribe. */

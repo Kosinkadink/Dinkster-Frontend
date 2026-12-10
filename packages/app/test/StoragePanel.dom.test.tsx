@@ -303,8 +303,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
     throw new Error(`Unexpected request: ${url}`)
   }
   vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => fetchFn(String(url), init))
-  const status = createCoreSignal<'connected' | 'reconnecting'>('connected')
-  Object.assign(selected.connection, { status })
+  const status = selected.connection.status as ReturnType<typeof createCoreSignal<'connected' | 'reconnecting'>>
+  status.set('connected')
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <StoragePanel app={app} focusBackend={{ id: selected.id }} activeBackend={() => active} onOpenAssets={() => {}} onOpenModels={() => {}} />, root)
   disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })

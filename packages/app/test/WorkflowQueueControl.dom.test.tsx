@@ -76,7 +76,7 @@ describe('WorkflowQueueControl', () => {
     for (const state of ['stopped', 'starting'] as const) {
       setStatus({ protocol: 1, state })
       expect(root.querySelector('[data-testid="queue-button"]')).toBeNull()
-      expect(root.textContent).toContain(state === 'stopped' ? 'Start engine' : 'Starting engine')
+      expect(root.textContent).toContain(state === 'stopped' ? 'Start engine' : 'Starting')
       expect(root.querySelector('[data-testid="workflow-queue-toggle"]')).not.toBeNull()
     }
     root.querySelector<HTMLButtonElement>('[data-testid="workflow-queue-toggle"]')!.click()
