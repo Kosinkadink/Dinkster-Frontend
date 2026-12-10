@@ -16,16 +16,18 @@ const exposedList = async (page: Page) =>
   (await activeDoc(page)).ext?.['dinkster.exposed'] as { nodeId: string; inputId: string; label?: string }[] | undefined
 
 async function widgetPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((inputId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction((inputId) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
-  }, inputId)
+  }, inputId, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function exposureAffordancePoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
