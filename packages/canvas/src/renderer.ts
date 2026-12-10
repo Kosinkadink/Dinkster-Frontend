@@ -25,7 +25,7 @@ import {
 } from './badges.js'
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
-import { NodePaintCache, type PaintBounds } from './node-paint-cache.js'
+import { NodePaintCache } from './node-paint-cache.js'
 import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
@@ -1037,11 +1037,8 @@ export class CanvasRenderer {
   private graphTileTransform = ''
   private graphTileSurface: OffscreenCanvas | undefined
   private dynamicTileSurface: OffscreenCanvas | undefined
-  private readonly dragTileSurfaces = new Map<string, { surface: OffscreenCanvas; damage: PaintBounds }>()
   private readonly nodePaintCache = new NodePaintCache()
-  private readonly stationaryPaintBounds = new Map<string, PaintBounds>()
-  private readonly stationaryWireBounds = new Map<string, readonly PaintBounds[]>()
-  private nodePaintDamage: readonly PaintBounds[] | undefined
+  private replayNodePaint = false
   private paintedTileScene: Scene | undefined
   private paintedTileDynamicIds: ReadonlySet<string> = new Set()
   private scaleSettleTimer: ReturnType<typeof setTimeout> | undefined
@@ -2517,10 +2514,7 @@ export class CanvasRenderer {
   }
 
   private clearDragPaint(): void {
-    this.dragTileSurfaces.clear()
     this.nodePaintCache.clear()
-    this.stationaryPaintBounds.clear()
-    this.stationaryWireBounds.clear()
   }
 
   private reconcilePaintedSceneTiles(nextDynamicIds: ReadonlySet<string>): void {
@@ -3134,32 +3128,6 @@ export class CanvasRenderer {
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
 
-  private wirePaintBounds(link: Scene['links'][number], moving: boolean): readonly PaintBounds[] {
-    const cached = moving ? undefined : this.stationaryWireBounds.get(link.id)
-    if (cached) return cached
-    const from = moving ? this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId) : { x: link.x1, y: link.y1 }
-    const to = moving ? this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId) : { x: link.x2, y: link.y2 }
-    const control = linkControlOffset(from.x, to.x)
-    const bounds: PaintBounds[] = []
-    const pad = Math.max(6 / this.viewport.scale, linkCullPad(this.viewport.scale))
-    type Point = Readonly<{ x: number; y: number }>
-    const split = (points: readonly [Point, Point, Point, Point], depth: number): void => {
-      if (depth === 0) {
-        bounds.push({ minX: Math.min(...points.map(p => p.x)) - pad, maxX: Math.max(...points.map(p => p.x)) + pad,
-          minY: Math.min(...points.map(p => p.y)) - pad, maxY: Math.max(...points.map(p => p.y)) + pad })
-        return
-      }
-      const mid = (a: Point, b: Point): Point => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
-      const [a, b, c, d] = points
-      const ab = mid(a, b), bc = mid(b, c), cd = mid(c, d), abc = mid(ab, bc), bcd = mid(bc, cd), center = mid(abc, bcd)
-      split([a, ab, abc, center], depth - 1)
-      split([center, bcd, cd, d], depth - 1)
-    }
-    split([from, { x: from.x + control, y: from.y }, { x: to.x - control, y: to.y }, to], moving ? 0 : 4)
-    if (!moving) this.stationaryWireBounds.set(link.id, bounds)
-    return bounds
-  }
-
   private drawGraphTiles(
     ctx: CanvasRenderingContext2D,
     pixelWidth: number,
@@ -3319,7 +3287,6 @@ export class CanvasRenderer {
     // Bin dynamic moving items onto the visible tile grid without creating ImageBitmaps.
     type DynBin = { nodes: SceneNode[]; links: Scene['links'][number][]; active: boolean }
     let dynBins: Map<string, DynBin> | undefined
-    const dragDamage: PaintBounds[] = []
     if (dynamicIds.size > 0 || (this.overlay.receivingGroups?.size ?? 0) > 0) {
       dynBins = new Map()
       for (let r = firstRow; r <= lastRow; r++) {
@@ -3358,7 +3325,6 @@ export class CanvasRenderer {
         const dx = sOff.dx + (gOff?.groupId === group.id ? gOff.dx : 0)
         const dy = sOff.dy + (gOff?.groupId === group.id ? gOff.dy : 0)
         const base = this.staticGroupPaintBounds(group)
-        if (retainDrag) dragDamage.push(base)
         assignToGrid(dynBins, { minX: base.minX + dx, maxX: base.maxX + dx, minY: base.minY + dy, maxY: base.maxY + dy },
           (bin) => { bin.active = true })
       }
@@ -3389,7 +3355,6 @@ export class CanvasRenderer {
         const original = retainDrag ? this.staticStubPaintBounds(stub) : bounds
         const combined = { minX: Math.min(bounds.minX, original.minX), minY: Math.min(bounds.minY, original.minY),
           maxX: Math.max(bounds.maxX, original.maxX), maxY: Math.max(bounds.maxY, original.maxY) }
-        if (retainDrag) dragDamage.push(combined)
         assignToGrid(dynBins, combined, (bin) => { bin.active = true })
       }
       if (guideSources.size > 0) {
@@ -3404,8 +3369,6 @@ export class CanvasRenderer {
           const bounds = linkBounds(source.x, source.y, stub.x + bodyOff.dx, stub.y + bodyOff.dy + stub.height / 2)
           if (retainDrag) {
             const original = linkBounds(source.originalX, source.originalY, stub.x, stub.y + stub.height / 2)
-            dragDamage.push({ minX: Math.min(bounds.minX, original.minX) - pad, maxX: Math.max(bounds.maxX, original.maxX) + pad,
-              minY: Math.min(bounds.minY, original.minY) - pad, maxY: Math.max(bounds.maxY, original.maxY) + pad })
             assignToGrid(dynBins, { minX: original.minX - pad, maxX: original.maxX + pad, minY: original.minY - pad, maxY: original.maxY + pad },
               (bin) => { bin.active = true })
           }
@@ -3423,17 +3386,6 @@ export class CanvasRenderer {
       }
     }
 
-    if (retainDrag) {
-      for (const node of this.scene.nodes) {
-        if (!dynamicIds.has(node.id)) continue
-        dragDamage.push(this.staticNodePaintBounds(node), this.dynamicNodePaintBounds(node))
-      }
-      for (const link of this.scene.links) {
-        if (!dynamicIds.has(sceneEndId(link.from)) && !dynamicIds.has(sceneEndId(link.to)) &&
-            !(link.source?.frameId !== undefined && dynamicIds.has(link.source.frameId))) continue
-        dragDamage.push(...this.wirePaintBounds(link, false), ...this.wirePaintBounds(link, true))
-      }
-    }
     for (let row = firstRow; row <= lastRow; row++) {
       for (let column = firstColumn; column <= lastColumn; column++) {
         const key = `${column}/${row}`
@@ -3443,19 +3395,15 @@ export class CanvasRenderer {
           if (tile !== null) ctx.drawImage(tile, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
           continue
         }
-        const retained = retainDrag ? this.dragTileSurfaces.get(key) : undefined
-        const dynSurface = retainDrag ? retained?.surface ?? new OffscreenCanvas(fullTileSize, fullTileSize)
-          : this.dynamicTileSurface ??= new OffscreenCanvas(fullTileSize, fullTileSize)
+        const dynSurface = this.dynamicTileSurface ??= new OffscreenCanvas(fullTileSize, fullTileSize)
         if (dynSurface.width !== fullTileSize || dynSurface.height !== fullTileSize) {
           dynSurface.width = fullTileSize
           dynSurface.height = fullTileSize
         }
         const target = dynSurface.getContext('2d')! as unknown as CanvasRenderingContext2D
         target.setTransform(1, 0, 0, 1, 0, 0)
-        if (!retainDrag) {
-          if (typeof target.clearRect === 'function') target.clearRect(0, 0, fullTileSize, fullTileSize)
-          else dynSurface.width = dynSurface.height = fullTileSize
-        }
+        if (typeof target.clearRect === 'function') target.clearRect(0, 0, fullTileSize, fullTileSize)
+        else dynSurface.width = dynSurface.height = fullTileSize
         const originX = -column * size + bleed
         const originY = -row * size + bleed
         const tileView = {
@@ -3475,23 +3423,11 @@ export class CanvasRenderer {
           const mergedNodes = this.scene.nodes.filter((node) => nodeSet.has(node.id))
           const mergedLinks = this.scene.links.filter((link) => linkSet.has(link.id))
           target.setTransform(densityX * scale, 0, 0, densityY * scale, originX, originY)
-          if (retainDrag) {
-            const visible = dragDamage.map(bounds => ({
-              minX: Math.max(bounds.minX, tileView.x), minY: Math.max(bounds.minY, tileView.y),
-              maxX: Math.min(bounds.maxX, tileView.x + tileView.w), maxY: Math.min(bounds.maxY, tileView.y + tileView.h),
-            })).filter(bounds => bounds.minX <= bounds.maxX && bounds.minY <= bounds.maxY)
-            if (visible.length > 0) {
-              const current = { minX: Math.min(...visible.map(b => b.minX)), minY: Math.min(...visible.map(b => b.minY)),
-                maxX: Math.max(...visible.map(b => b.maxX)), maxY: Math.max(...visible.map(b => b.maxY)) }
-              const damage = retained === undefined ? current : {
-                minX: Math.min(current.minX, retained.damage.minX), minY: Math.min(current.minY, retained.damage.minY),
-                maxX: Math.max(current.maxX, retained.damage.maxX), maxY: Math.max(current.maxY, retained.damage.maxY),
-              }
-              this.drawRetainedDragTile(target, tile, tileView, damage, mergedNodes, mergedLinks, dynamicIds, retained === undefined)
-              this.dragTileSurfaces.set(key, { surface: dynSurface, damage: current })
-            }
-          } else {
+          this.replayNodePaint = retainDrag
+          try {
             this.drawGraph(target, tileView, scale, { ...this.scene, nodes: mergedNodes, links: mergedLinks }, 'tile-merged')
+          } finally {
+            this.replayNodePaint = false
           }
         }
         ctx.drawImage(dynSurface, bleed, bleed, size, size, column * size + pixelX, row * size + pixelY, size, size)
@@ -3505,69 +3441,8 @@ export class CanvasRenderer {
       this.graphTiles.delete(key)
       this.graphTileBins.delete(key)
     }
-    for (const key of this.dragTileSurfaces.keys()) if (!used.has(key)) this.dragTileSurfaces.delete(key)
     this.paintedTileScene = this.scene
     this.paintedTileDynamicIds = dynamicIds
-  }
-
-  private drawRetainedDragTile(
-    ctx: CanvasRenderingContext2D,
-    tile: ImageBitmap,
-    view: Readonly<{ x: number; y: number; w: number; h: number }>,
-    damage: PaintBounds,
-    nodes: readonly SceneNode[],
-    links: Scene['links'],
-    dynamicIds: ReadonlySet<string>,
-    initialize: boolean,
-  ): void {
-    const transform = ctx.getTransform()
-    const pixels = { minX: Math.floor(damage.minX * transform.a + transform.e), minY: Math.floor(damage.minY * transform.d + transform.f),
-      maxX: Math.ceil(damage.maxX * transform.a + transform.e), maxY: Math.ceil(damage.maxY * transform.d + transform.f) }
-    const intersects = (bounds: PaintBounds): boolean => bounds.minX <= damage.maxX && bounds.maxX >= damage.minX &&
-      bounds.minY <= damage.maxY && bounds.maxY >= damage.minY
-    const selectedNodes = nodes.filter(node => {
-      if (dynamicIds.has(node.id)) return true
-      let bounds = this.stationaryPaintBounds.get(node.id)
-      if (!bounds) {
-        bounds = this.staticNodePaintBounds(node)
-        this.stationaryPaintBounds.set(node.id, bounds)
-      }
-      return intersects(bounds)
-    })
-    const selectedLinks = links.filter(link => dynamicIds.has(sceneEndId(link.from)) || dynamicIds.has(sceneEndId(link.to)) ||
-      link.source?.frameId !== undefined && dynamicIds.has(link.source.frameId) || this.wirePaintBounds(link, false).some(intersects))
-    const scratch = this.dynamicTileSurface ??= new OffscreenCanvas(ctx.canvas.width, ctx.canvas.height)
-    if (scratch.width !== ctx.canvas.width || scratch.height !== ctx.canvas.height) {
-      scratch.width = ctx.canvas.width
-      scratch.height = ctx.canvas.height
-    }
-    const target = scratch.getContext('2d')! as unknown as CanvasRenderingContext2D
-    target.save()
-    target.setTransform(1, 0, 0, 1, 0, 0)
-    target.clearRect(0, 0, scratch.width, scratch.height)
-    target.setTransform(transform)
-    this.nodePaintDamage = [pixels]
-    try {
-      // A narrower raster clip changes antialiasing at fractional text edges.
-      // Rasterize with the reference tile clip, then copy only damaged pixels.
-      this.drawGraph(target, view, this.viewport.scale, { ...this.scene, nodes: selectedNodes, links: selectedLinks }, 'tile-merged')
-    } finally {
-      this.nodePaintDamage = undefined
-      target.restore()
-    }
-    ctx.save()
-    ctx.setTransform(1, 0, 0, 1, 0, 0)
-    ctx.globalAlpha = 1
-    if (initialize) {
-      ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
-      ctx.drawImage(tile, 0, 0)
-    }
-    ctx.beginPath()
-    ctx.rect(pixels.minX, pixels.minY, pixels.maxX - pixels.minX, pixels.maxY - pixels.minY)
-    ctx.clip()
-    ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
-    ctx.drawImage(scratch, 0, 0)
-    ctx.restore()
   }
 
   private drawGraph(
@@ -4100,18 +3975,22 @@ export class CanvasRenderer {
       }
       const size = this.nodePresentationForPaint(node.id).scale
       if (size === 1) {
-        if (this.nodePaintDamage !== undefined) {
-          const moving = this.overlay.dragOffsets?.has(node.id) === true
-          // Capture all moving rows, including ones about to enter this tile.
-          const paintView = moving ? { y: node.y - structurePad, h: node.layout.height + 2 * structurePad } : view
-          this.nodePaintCache.paint(ctx, {
-            id: node.id, x: node.x, y: node.y, width: node.layout.width, height: node.layout.height,
-            moving,
-            opaque: (node.node.mode ?? 'active') === 'active' && this.nodePresentationForPaint(node.id).opacity === 1 &&
-              this.inactiveNodes?.has(node.id) !== true && (!this.scopeHighlight || this.scopeHighlight.nodes.has(node.id)),
-            cornerRadius: this.tokens.cornerRadius,
-          }, this.nodePaintDamage, target => this.drawNode(target, node, detailLevel, paintView, 0, 0))
-        } else this.drawNode(ctx, node, detailLevel, view, 0, 0)
+        const local = layer !== 'static' && this.overlay.dragOffsets?.has(node.id) === true
+        const transform = this.replayNodePaint ? ctx.getTransform() : undefined
+        // The live origin stays outside the recorded commands, without accumulated deltas.
+        const paintNode = local ? { ...node, x: 0, y: 0 } : node
+        const paintView = local ? { y: -structurePad, h: node.layout.height + 2 * structurePad } : view
+        if (local) {
+          ctx.save()
+          ctx.translate(node.x, node.y)
+        }
+        try {
+          const draw = (target: CanvasRenderingContext2D): void => this.drawNode(target, paintNode, detailLevel, paintView, 0, 0)
+          if (transform) this.nodePaintCache.paint(ctx, node.id, transform, draw)
+          else draw(ctx)
+        } finally {
+          if (local) ctx.restore()
+        }
         continue
       }
       ctx.save()
