@@ -2321,10 +2321,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     backendsTick()
     tabTargets()
     const tab = activeTab()
-    // Frozen views use their recorded catalog; a refused request keeps the saved table.
+    // A saved table can draw the editable workflow while the live catalog loads.
     return tab !== undefined && !isReadOnlyTab(tab) && (
       [...pendingImports()].some((store) => props.app.liveTabContinuing(store) === tab) ||
-      registry() === undefined && !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status))
+      registry() === undefined && keptRegistry() === undefined &&
+        !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status))
   })
   const widgetRegistry = createMemo(() => {
     registry()

@@ -15,9 +15,8 @@
  *   failed, and stopped states remain under low-cadence observation so an
  *   engine death after startup is surfaced without relying on its WebSocket.
  *
- * onReady fires on every transition INTO ready (including the first probe
- * already being ready after an earlier engine-not-ready failure) so the app
- * can retry a schema fetch the 503 gate rejected.
+ * onReady fires when a complete ready state arrives, including completion of
+ * pack composition, so the app can retry a deferred schema fetch.
  */
 import type { SupervisorProbe, SupervisorStatus } from '@dinkster/client'
 
@@ -87,7 +86,8 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
         if (probe.status.state === 'ready') {
           if (
             probe.status.libraryPause === undefined
-            && (previous?.state !== 'ready' || previous.libraryPause !== undefined)
+            && probe.status.progress === undefined
+            && (previous?.state !== 'ready' || previous.libraryPause !== undefined || previous.progress !== undefined)
           ) {
             opts.onReady()
           }

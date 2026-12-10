@@ -841,12 +841,17 @@ describe('workflow asset presence', () => {
 
     const unrelated = app.addBackend('http://other:8000', 'Other library', false, 'dinkster')!
     if (unrelated.protocol !== 'dinkster') throw new Error('native backend required')
-    check.mockResolvedValue([
-      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
-    ])
+    const refreshed = deferred<readonly { digest: string; status: 'available' }[]>()
+    check.mockReturnValue(refreshed.promise)
+    const beforeRefresh = check.mock.calls.length
     unrelated.connection.ingest({ type: 'library_changed' })
     expect(shownCodes(tab.id)).toContain('asset.availability.missing')
     backend.connection.ingest({ type: 'library_changed' })
+    await vi.waitFor(() => expect(check.mock.calls.length).toBeGreaterThan(beforeRefresh))
+    expect(shownCodes(tab.id)).toContain('asset.availability.missing')
+    refreshed.resolve([
+      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
+    ])
     await vi.waitFor(() => expect(shownCodes(tab.id)).not.toContain('asset.availability.missing'))
     expect(shownCodes(tab.id)).toContain('unrelated.notice')
     expect(JSON.stringify(tab.store.doc)).toBe(before)
@@ -873,7 +878,7 @@ describe('workflow asset presence', () => {
     await callStarted(check)
     check.mockRejectedValue(new Error('network unavailable'))
     expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
-      graphId: 'g0', nodeId: 'n0', inputId: 'a', value: other,
+      graphId: 'g0', nodeId: 'n0', inputId: 'a', value: { ...other, digest: 'blake3:' + 'c'.repeat(64) },
     } })).ok).toBe(true)
     await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.availability.unchecked'))
     pending.resolve([{ digest: first.digest, status: 'missing' }])

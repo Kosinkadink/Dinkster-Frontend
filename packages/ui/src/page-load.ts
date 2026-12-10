@@ -149,10 +149,26 @@ export function sharedPageRead<T>(
   )
 }
 
-/** Writes discard prior observations, including any reads still in flight. */
-export function invalidatePageReads(owner: object): void {
-  for (const entry of retained.get(owner)?.values() ?? []) entry.request = {}
+/** Retire in-flight reads; same-scope refreshes can keep completed display answers. */
+export function invalidatePageReads(
+  owner: object,
+  retainAnswers = false,
+): void {
+  const answers = new Map<
+    string,
+    { answer: { value: unknown }; request: object; retainOnFailure: true }
+  >()
+  for (const [key, entry] of retained.get(owner) ?? []) {
+    entry.request = {}
+    if (retainAnswers && entry.answer !== undefined)
+      answers.set(key, {
+        answer: entry.answer,
+        request: {},
+        retainOnFailure: true,
+      })
+  }
   retained.delete(owner)
+  if (answers.size > 0) retained.set(owner, answers)
 }
 
 export class PageLoadError extends Error {

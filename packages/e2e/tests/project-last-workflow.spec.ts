@@ -160,6 +160,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
   let reachable = true
+  let homeState: 'ready' | 'starting' = 'ready'
   let statusGate: Promise<void> | undefined
   let submissions = 0
   page.on('request', request => {
@@ -187,7 +188,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
     return route.fulfill({ json: path.endsWith('/installations')
       ? { installations: ['/installs/test', '/installs/second'].map(root => ({ root, frontend: { wire: 2, selected: null, available: true } })) }
       : path.includes('/setup') ? { activeJob: null }
-        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
+        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: homeState, installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
   await page.route('**/api/**', async route => {
     if (!reachable) return route.abort('connectionrefused')
@@ -407,13 +408,13 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'))
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('reconnecting')
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   await expect(page.locator('.tab')).toContainText(['Unsaved background', 'Unsaved selected'])
   await expect(page.getByTestId('queue-button')).toBeEnabled()
   await page.getByTestId('queue-button').click()
   const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
-  await expect(refusal).toContainText('Dinkster is restarting. Run again when it is back.')
+  await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
   expect(submissions).toBe(0)
   await refusal.getByRole('button', { name: 'Dismiss notification' }).evaluate(button => {
     button.addEventListener('click', () => setTimeout(() => {
@@ -424,6 +425,11 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   })
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
+  reachable = true
+  homeState = 'starting'
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
+  reachable = false
   await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))
   await expect(page.getByRole('alert')).toContainText('Dinkster is not answering')
   const retry = page.getByRole('alert').getByRole('button', { name: 'Try again' })
@@ -444,6 +450,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   expect(submissions).toBe(0)
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
+  homeState = 'ready'
   reachable = true
   await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -456,7 +463,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(page.getByTestId('projects-open')).toBeVisible()
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('projects-page').getByText('Dinkster is restarting', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('projects-page').getByText('reconnecting', { exact: true })).toBeVisible()
   await expect(page.getByRole('option')).toHaveCount(2)
   await expect(page.getByRole('option').filter({ hasText: 'Mountain lanterns' })).toBeVisible()
   await page.getByTestId('projects-open').click()
