@@ -7,7 +7,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; cancel?: boolean } & Work
   try {
     if (data.releaseLineage !== undefined) { snapshots.release(data.releaseLineage); return }
     const input = snapshots.receive(data)
-    snapshots.activate(input.document)
+    snapshots.activate(input)
     self.postMessage({ id: data.id, result: workflowReplacements(input) })
   } catch (error) {
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })

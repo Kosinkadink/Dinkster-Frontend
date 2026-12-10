@@ -17,7 +17,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowDependenciesInput>), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
-    snapshots.activate(task.input.document)
+    snapshots.activate(task.input)
     for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)
     const missing = new Map<string, ViewRead>()
     const result = workflowDependencies(task.input, (query) => {

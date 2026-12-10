@@ -137,8 +137,8 @@ export class WorkflowWorkerReceiver {
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
   private readonly interfaces = new ElaborationMemory()
 
-  activate(document: WorkflowDocument | undefined): void {
-    this.interfaces.activate(document)
+  activate(input: WorkflowWorkerInput): void {
+    this.interfaces.activate(input.document, input.schemas)
   }
 
   release(lineage: string, pending = new Map<number, { readonly input: WorkflowWorkerInput }>()): number[] {

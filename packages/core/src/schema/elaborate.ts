@@ -1229,6 +1229,7 @@ export class ElaborationMemory {
   private equalSchemas = new WeakMap<NodeSchema, WeakSet<NodeSchema>>()
   private readonly reading = new Set<string>()
   private nodes = new WeakMap<object, string | undefined>()
+  private declarations = new WeakSet<NodeSchema>()
   private unowned = new WeakMap<object, { readonly key: string; readonly questions: Map<string, RememberedInterface> }>()
   private nextUnowned = 0
   private readonly identities = new Map<string, string | undefined>()
@@ -1237,9 +1238,10 @@ export class ElaborationMemory {
 
   constructor(private readonly compare = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__) {}
 
-  activate(document: WorkflowDocument | undefined): void {
+  activate(document: WorkflowDocument | undefined, schemas?: ReadonlyMap<string, NodeSchema>): void {
     interfaceMemory = this
     this.nodes = new WeakMap()
+    this.declarations = new WeakSet(schemas?.values() ?? [])
     this.unowned = new WeakMap()
     this.identities.clear()
     if (document === undefined) { this.current = undefined; return }
@@ -1263,6 +1265,7 @@ export class ElaborationMemory {
     if (this.current === this.documents.get(lineage)) {
       this.current = undefined
       this.nodes = new WeakMap()
+      this.declarations = new WeakSet()
       this.unowned = new WeakMap()
       this.identities.clear()
     }
@@ -1274,6 +1277,7 @@ export class ElaborationMemory {
     this.equalSchemas = new WeakMap()
     this.current = undefined
     this.nodes = new WeakMap()
+    this.declarations = new WeakSet()
     this.unowned = new WeakMap()
     this.identities.clear()
     if (interfaceMemory === this) interfaceMemory = undefined
@@ -1305,7 +1309,8 @@ export class ElaborationMemory {
       if (typeof value !== 'function') plain[name] = value
     }
     for (const name of Object.keys(connectivity)) if (typeof connectivity[name as keyof Connectivity] === 'function') kind.push(`connectivity.${name}`)
-    const key = JSON.stringify([schema.type, options.promoteGhosts ?? true, options.includeDormant ?? false,
+    // Declared and consumer-resolved schemas answer different questions for the same node.
+    const key = JSON.stringify([schema.type, this.declarations.has(schema), options.promoteGhosts ?? true, options.includeDormant ?? false,
       options.inputPort, options.formulaContexts !== undefined, kind.sort()])
     const request = JSON.stringify([owner, key])
     if (this.reading.has(request)) {

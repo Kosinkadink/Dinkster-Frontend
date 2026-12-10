@@ -1127,7 +1127,7 @@ function compileImpl(
     // persisted link whose lowering is dropped (muted endpoint, undriven
     // reroute) conjure an api-visible member that leaks values/defaults or
     // shifts output wire indexes.
-    const e = elaborateInterface(schema, state, connectivity, {
+    const e = elaborateInterface(schema, { ...state, id: nodeId }, connectivity, {
       promoteGhosts: false, nodeId,
       listCountOf: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.listCountOf(nodeId, 'input', port),
       ...(listCountValues === undefined ? {} : { listCountValues }),

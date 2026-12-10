@@ -2172,6 +2172,23 @@ it('reuses unchanged interfaces without retaining stale file facts or uncloneabl
     memory.release(document.lineage)
     memory.activate(document)
     expect(elabInputsOf(read().result)[1]!.automatic?.value).toBe(31)
+    const declared = schemaOf([intInput('value')])
+    const resolved = schemaOf([intInput('value', { widget: { widgetType: 'INT', options: { min: 2 }, default: 2 } })])
+    memory.activate(document, new Map([[declared.type, declared]]))
+    const widget = (definition: NodeSchema) => elabInputsOf(elaborateInterface(definition, node, EMPTY_CONNECTIVITY))[0]!.spec.widget
+    expect(widget(declared)?.default).toBe(0)
+    expect(widget(resolved)?.default).toBe(2)
+    const hits = memory.counts.hits
+    for (let edit = 0; edit < 25; edit++) {
+      memory.activate(document, new Map([[declared.type, declared]]))
+      expect(widget(declared)?.default).toBe(0)
+      expect(widget(structuredClone(resolved))?.default).toBe(2)
+    }
+    expect(memory.counts.hits - hits).toBe(50)
+    const replacement = schemaOf([intInput('value', { widget: { widgetType: 'INT', options: {}, default: 7 } })])
+    memory.activate(document, new Map([[replacement.type, replacement]]))
+    expect(widget(replacement)?.default).toBe(7)
+    expect(widget(resolved)?.default).toBe(2)
   } finally {
     memory.dispose()
   }

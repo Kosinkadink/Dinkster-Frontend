@@ -40,7 +40,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     }
     const task = pending.get(data.id)
     if (task === undefined) return
-    snapshots.activate(task.input.document)
+    snapshots.activate(task.input)
     if ([...(data.answers?.keys() ?? [])].some((key) => key.startsWith('["file",'))) task.facts.clear()
     for (const [key, answer] of data.answers ?? []) {
       task.answers.set(key, answer)
