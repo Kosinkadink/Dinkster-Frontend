@@ -311,7 +311,7 @@ test('Editor problem details open by keyboard, return focus and resolve through 
   await expect(note).toHaveCount(0)
   await expect(details).toHaveCount(0)
   await expect(warning.locator('.dinkster-canvas-target-choice')).toContainText(
-    'Project default',
+    'output',
   )
   const error = page
     .getByTestId('save-target-box-foldout-missing-no-default')
@@ -572,7 +572,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
       )
       await expect(
         missing.locator('.dinkster-canvas-target-value-text'),
-      ).toHaveText('Project default')
+      ).toHaveText('output')
       const changed = stage('changed')
       await changed.locator('canvas').click({ button: 'right' })
       await changed
