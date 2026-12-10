@@ -1072,9 +1072,8 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // Do not work out a picture while the live table may still answer.
-  await expect(page.getByTestId('canvas-opening')).toBeVisible()
-  expect((await drawn()).nodes).toEqual({})
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
+  await expect(page.getByTestId('canvas-opening')).toHaveCount(0)
   release()
   // A refused request leaves the saved table usable without a live registry.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)

@@ -41,6 +41,10 @@ it('counts only the focused workflow and opens its explanatory panels without to
     extensions={<span>Extension state</span>} openPanel={(id) => opened.push(id)} openRuns={() => opened.push('workflow')}
     openAppLog={() => opened.push('app-log')} />, root)
   expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
+  backend.supervisor.set({ protocol: 1, state: 'starting' })
+  expect(root.querySelector('[data-testid="status-run"]')).toBeNull()
+  backend.supervisor.set(undefined)
+  expect(root.querySelector('[data-testid="status-run"]')?.textContent).toContain('Idle')
   expect(root.querySelector('[data-testid="status-problems"]')).toBeNull()
   const tab = app.activeTab()!
   const artifact = { snapshot: tab.store.doc, prompt: { first: {}, second: {} }, scope: { kind: 'full' }, provenance: { toSource: {}, toRuntime: {} }, schemaHash: 'test' }
@@ -105,15 +109,19 @@ it('counts only the focused workflow and opens its explanatory panels without to
     ['failed', 'Engine failed', 'failed'],
   ] as const) {
     backend.supervisor.set({ protocol: 1, state })
-    expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
+    if (state === 'starting') expect(root.querySelector('[data-testid="status-connection"]')?.textContent).not.toContain(words)
+    else expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain(words)
     expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('data-state')).toBe(dot)
     expect(root.querySelector('.status-catalog')).toBeNull()
   }
   backend.supervisor.set({ protocol: 1, state: 'ready' })
-  expect(root.querySelector('[data-testid="status-connection"]')?.textContent).toContain('disconnected')
+  expect(root.querySelector('[data-testid="status-connection"]')?.getAttribute('aria-label')).toContain('disconnected')
   expect(root.querySelector('.status-catalog')).toBeNull()
   status.set('connected')
-  expect(root.querySelector('.status-catalog')?.textContent).toContain('Loading nodes...')
+  expect(root.querySelector('.status-catalog')).toBeNull()
+  expect(root.textContent).not.toContain('Idle')
+  backend.schemaState.set({ status: 'error', message: 'Unavailable' })
+  expect(root.querySelector('[data-testid="status-catalog"]')?.textContent).toContain('Nodes not loaded')
 })
 
 it('combines connected backend work, opens App log and withdraws stale work on disconnect', async () => {

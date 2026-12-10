@@ -2824,7 +2824,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [linkConfirm, setLinkConfirm] = createSolidSignal<{ place: ButtonPlace; url: string; answer: (open: boolean) => void }>()
   const [buttonHover, setButtonHover] = createSolidSignal<{ place: ButtonPlace; box: ButtonBox }>()
   const [sceneVersion, setSceneVersion] = createSolidSignal(0)
-  const [sceneOpening, setSceneOpening] = createSolidSignal(false)
   let assetFieldTargetCurrent = (_editor: WidgetEditorState): boolean => false
   const assetFieldImports = createAssetFieldImports(props.app, (ed) => assetFieldTargetCurrent(ed))
   onCleanup(() => assetFieldImports.dispose())
@@ -7434,11 +7433,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setSceneVersion((version) => version + 1)
         }
         presentedDocument = doc
-        setSceneOpening(scene.nodes.length === 0 && scene.boundaryNodes.length === 0 &&
-          (Object.keys(doc.graphs[graphId]?.nodes ?? {}).length > 0 || doc.graphs[graphId]?.boundary !== undefined))
         return
       }
-      setSceneOpening(false)
       displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
@@ -10586,9 +10582,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         data-reroute-selection={rerouteSelectionSize()}
         data-group-selection={groupSelectionSize()}
       />
-      <Show when={sceneOpening()}>
-        <ProductCanvasHint testId="canvas-opening" hint={message('canvas.opening', { name: activeTab()?.title ?? '' })} or="" />
-      </Show>
       <Show when={canvasListsShown()}>
         <CanvasSemanticNavigator
           owner={semanticScene().owner}
