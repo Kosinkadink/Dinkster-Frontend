@@ -1203,6 +1203,15 @@ let taskMemory: ElaborationMemory | undefined
 let comparingInterface = false
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 
+// Callers can pass wider solver options. Only this contract affects elaboration;
+// requiring every key here keeps new options part of dependency validation.
+const interfaceOptions: Record<keyof ElaborateOptions, true> = {
+  budget: true, promoteGhosts: true, includeDormant: true, inputPort: true, inputContext: true,
+  nodeId: true, lookupAnswers: true, fileFacts: true, listCountValues: true, inputFacts: true,
+  problemRows: true, formulaContexts: true, incomingValue: true, incomingType: true,
+  listCountOf: true, incomingCardinality: true, hypotheticalChoices: true, upstream: true,
+}
+
 /** Workers retain current-document answers; other callers share only the current task. */
 export class ElaborationMemory {
   private readonly documents = new Map<string, Map<string, RememberedNode>>()
@@ -1281,7 +1290,7 @@ export class ElaborationMemory {
     const plain: Record<string, unknown> = { locale: activeLocale.get().tag }
     const kind: string[] = []
     for (const [name, value] of Object.entries(options)) {
-      if (name === 'formulaContexts' || value === undefined) continue
+      if (!Object.hasOwn(interfaceOptions, name) || name === 'formulaContexts' || value === undefined) continue
       kind.push(name)
       if (typeof value !== 'function') plain[name] = value
     }
