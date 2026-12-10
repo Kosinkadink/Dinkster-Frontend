@@ -4983,14 +4983,11 @@ export class AppState {
       }
       return previous.completion
     }
-    let lookupAnswers: ElaborateOptions['lookupAnswers']
     const snapshot = this.workflowDependenciesWorker.snapshot(tab.id, { document,
       schemas: registry?.schemas ?? this.emptyDependencySchemas,
       typeDisplayNames: registry?.resolve.typeDisplayNames, typeAcceptance: registry?.resolve.typeAcceptance?.(),
-    }, JSON.stringify([backend.id, generation]), ({ args }) => {
-      lookupAnswers ??= lookupAnswersOf({ entry: backend.lookups.snapshot() })
-      return lookupAnswers(...args as Parameters<NonNullable<ElaborateOptions['lookupAnswers']>>)
-    })
+      lookupEntries: backend.lookups.snapshotEntries(),
+    }, JSON.stringify([backend.id, generation]))
     if (snapshot.pending || snapshot.result === undefined) {
       return snapshot.completion.then(() => this.workflowAssetChecks.get(tab.store)?.completion)
     }

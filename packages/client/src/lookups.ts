@@ -88,6 +88,8 @@ export interface LookupClient {
   entry(call: Pick<LookupCall, 'function' | 'args' | 'typedArgs'>): LookupEntry | undefined
   /** Read held answers as they are now, even after later requests settle. */
   snapshot(): LookupClient['entry']
+  /** Captured held answers keyed by lookupArgsJson([function, args], typedArgs), for worker inputs. */
+  snapshotEntries(): ReadonlyMap<string, LookupEntry>
   /** Whether a kept answer was made old by a trigger and should be asked for again. */
   isOld(call: Pick<LookupCall, 'function' | 'args' | 'typedArgs'>): boolean
   subscribe(listener: () => void): () => void
@@ -352,6 +354,8 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
     return join(key, entry, entry.inflight, options.signal)
   }
 
+  const snapshotEntries = (): ReadonlyMap<string, LookupEntry> => new Map([...kept].map(([key, entry]) => [key, entry.state]))
+
   return {
     request,
     async resolve(call, use, options) {
@@ -372,9 +376,10 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
       return kept.get(keyOf(call))?.state
     },
     snapshot() {
-      const states = new Map([...kept].map(([key, entry]) => [key, entry.state]))
+      const states = snapshotEntries()
       return (call) => states.get(keyOf(call))
     },
+    snapshotEntries,
     isOld(call) {
       return kept.get(keyOf(call))?.old ?? false
     },

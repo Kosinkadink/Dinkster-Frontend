@@ -58,11 +58,21 @@ describe('lookup client', () => {
     // Ordinary JSON integer callers share the integer entry, not the decimal one.
     expect(await client.request({ ...call('b', 'unused'), args: [2] })).toEqual({ state: 'ready', answer: 1 })
     expect(bodies).toHaveLength(2)
+    const captured = client.snapshotEntries()
+    const cloned = structuredClone(captured)
+    expect(cloned.get('["pack.loras_in",[2]]')).toEqual({ state: 'ready', answer: 1 })
+    expect(cloned.get('["pack.loras_in",[2.0]]')).toEqual({ state: 'ready', answer: 2 })
     await client.resolve({ ...base, args: [[3n, 3, -0], 1e21] }, 'value', { signal })
     expect(bodies[2]).toContain('"args":[[3,3.0,-0.0],1e+21]')
     const text = '\u0000bigint0\u0000'
     await client.resolve({ ...base, args: [text, { [text]: text }, 2] }, 'value', { signal })
     expect(JSON.parse(bodies[3]!).args).toEqual([text, { [text]: text }, 2])
+    await client.request({ ...call('b', 'unused'), args: [2] }, { refresh: true })
+    expect(client.snapshotEntries().get('["pack.loras_in",[2]]')).toEqual({ state: 'ready', answer: 5 })
+    expect(captured.get('["pack.loras_in",[2]]')).toEqual({ state: 'ready', answer: 1 })
+    client.setPartition({ backend: 'other', epoch: 1, principal: 0 })
+    expect(client.snapshotEntries().size).toBe(0)
+    expect(captured.size).toBe(2)
     client.dispose()
   })
 
