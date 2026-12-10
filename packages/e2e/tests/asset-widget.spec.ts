@@ -24,13 +24,17 @@ const value = (page: Page): Promise<AssetValue | null> => page.evaluate(() => wi
  */
 const NATIVE_BACKEND = process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765'
 
-const widgetRowPoint = (page: Page): Promise<{ x: number; y: number }> =>
-  page.evaluate(() => {
+const widgetRowPoint = async (page: Page): Promise<{ x: number; y: number }> => {
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'asset' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'image'),
+  ), undefined, { timeout: 5000 })
+  return page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'asset')!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'image')!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return { x: rect.left + node.x + node.layout.width / 2, y: rect.top + node.y + row.y + row.height / 2 }
   })
+}
 
 async function openAsset(page: Page): Promise<void> {
   // A native dialog restores focus on a browser task after teardown. Wait for
