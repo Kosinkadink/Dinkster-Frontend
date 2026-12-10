@@ -135,12 +135,12 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
     const traced = traceEndpoint(initial, from, originalIndex)
     return traced.kind === 'output' ? traced.ref : undefined
   }
-  const original = new Map(Object.values(before.nodes).flatMap((node) => {
+  const original = Object.values(before.nodes).flatMap((node) => {
     const schema = resolve(node.type)
     return schema === undefined || excluded.has(node.id) ||
       !allRowsOf(schema.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
-      ? [] : [[node.id, elaborateInterface(schema, node, originalConnectivity(node.id), { promoteGhosts: false })] as const]
-  }))
+      ? [] : [{ node, schema }]
+  })
   let graph = initial
   let ports = new Map<string, string | undefined>()
   const visited = new Set<string>()
@@ -164,10 +164,12 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
       const acceptance = resolve.typeAcceptance?.()
       return acceptance === undefined ? typesCompatible(from, to) : catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)
     }
-    for (const [id, previous] of original) {
+    for (const { node: originalNode, schema: originalSchema } of original) {
+      const id = originalNode.id
       const node = graph.nodes[id]
       const schema = node === undefined ? undefined : resolve(node.type)
       if (schema === undefined || node === undefined) continue
+      const previous = elaborateInterface(originalSchema, originalNode, originalConnectivity(id), { promoteGhosts: false })
       const next = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
       if (next.diagnostics.some((item) => item.severity === 'error')) return { graph, ports, stable: false }
       if (canonicalJson((previous.choices ?? {}) as unknown as Json) === canonicalJson((next.choices ?? {}) as unknown as Json)) continue

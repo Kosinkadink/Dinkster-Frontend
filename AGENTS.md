@@ -12,7 +12,7 @@ Update the active document that owns current behavior.
 
 # Performance guidance
 
-Apply the scoped performance rules when editing [application loading and workers](packages/app/AGENTS.md), [canvas gestures and retained painting](packages/canvas/AGENTS.md), [shared backend reads](packages/client/AGENTS.md) or [Problems and scrollbar rendering](packages/ui/AGENTS.md). Each rule names its measured cost and existing regression check or diagnostic.
+Apply the scoped performance rules when editing [node interfaces](packages/core/AGENTS.md), [application loading and workers](packages/app/AGENTS.md), [canvas gestures and retained painting](packages/canvas/AGENTS.md), [shared backend reads](packages/client/AGENTS.md) or [Problems and scrollbar rendering](packages/ui/AGENTS.md). Each rule names its measured cost and existing regression check or diagnostic.
 
 # Locale catalogs
 
