@@ -649,9 +649,11 @@ describe('shared DocumentSession', () => {
   })
 
   it.each(['local', 'shared'] as const)('publishes background edits once with grouped Undo and rejects stale or refused results: %s', async (kind) => {
-    for (const change of ['none', 'edit', 'undo', 'history', 'policy', 'after', 'remote', 'close'] as const) {
-      if (kind === 'local' && (change === 'remote' || change === 'close')) continue
+    for (const change of ['none', 'ack', 'edit', 'undo', 'history', 'policy', 'after', 'remote', 'close'] as const) {
+      if (kind === 'local' && (change === 'ack' || change === 'remote' || change === 'close')) continue
       const conn = new FakeConnection(baseDoc())
+      const ack = deferred()
+      if (change === 'ack') conn.postHook = () => ack.promise
       let blocked = false
       const options = { actorId: 'actorA', validateCommit: () => blocked
         ? [{ severity: 'error', origin: 'command', code: 'test.refused', message: 'Not admitted' } as const] : [] }
@@ -659,7 +661,7 @@ describe('shared DocumentSession', () => {
       const session = shared ?? createLocalSession(baseDoc(), coreCommandRegistry(), options)
       try {
         expect(session.dispatch({ ...setTitle('n1', 'baseline'), historyGroup: { id: 'edit' } }).ok).toBe(true)
-        await shared?.settle()
+        if (change !== 'ack') await shared?.settle()
         const gate = deferred()
         const evaluate: DocumentCommandEvaluator = async (document, invocation) => {
           const { historyGroup: _historyGroup, ...command } = invocation
@@ -672,6 +674,12 @@ describe('shared DocumentSession', () => {
         const pending = session.prepareDispatchAsync!({ ...setTitle('n1', 'corrected'), historyGroup: { id: 'edit', continuation: true } }, evaluate)
         expect(session.doc).toBe(original)
         expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('baseline')
+        if (change === 'ack') {
+          expect(conn.revision).toBe(0)
+          ack.resolve()
+          await shared!.settle()
+          expect(conn.revision).toBe(1)
+        }
         if (change === 'edit') expect(session.dispatch(setTitle('n2', 'newer')).ok).toBe(true)
         if (change === 'undo') expect(session.undo()).toBe(true)
         if (change === 'history') session.clearHistory()
@@ -687,7 +695,7 @@ describe('shared DocumentSession', () => {
         const beforeCommit = session.doc
         const history = session.historySnapshot()
         const result = prepared.ok ? prepared.commit() : prepared
-        if (change === 'none') {
+        if (change === 'none' || change === 'ack') {
           expect(result.ok).toBe(true)
           expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('corrected')
           expect(session.doc.graphs.g0!.nodes.n2).toBe(original.graphs.g0!.nodes.n2)

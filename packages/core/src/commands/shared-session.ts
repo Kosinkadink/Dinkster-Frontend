@@ -642,14 +642,15 @@ class SharedDocumentSession implements DocumentSession {
     // The shared session owns history; its zero-history evaluation store does not.
     const { historyGroup: _historyGroup, ...evaluation } = stamped
     if (evaluate === undefined) return this.stageRun(stamped, store.prepareDispatch(evaluation), origin, recordHistory)
-    const confirmedRevision = this.confirmedRevision
-    const confirmed = this.confirmed
     const revision = this.revision
     const currentDocument = store.doc
     const undoRecords = this.undoStack.slice()
     const redoRecords = this.redoStack.slice()
     const finish = (prepared: PreparedDocumentDispatch): PreparedDocumentDispatch => {
-      if (this.store !== store || this.confirmedRevision !== confirmedRevision || this.confirmed !== confirmed ||
+      // Exact acknowledgments advance confirmed state without changing the
+      // evaluation document or history. Stage against that latest baseline;
+      // a rebase replaces the store and still invalidates this evaluation.
+      if (this.store !== store ||
         this.statusSignal.get() !== status || this.revision !== revision || this.doc !== currentDocument ||
         this.undoStack.length !== undoRecords.length || this.undoStack.some((record, index) => record !== undoRecords[index]) ||
         this.redoStack.length !== redoRecords.length || this.redoStack.some((record, index) => record !== redoRecords[index])) {
