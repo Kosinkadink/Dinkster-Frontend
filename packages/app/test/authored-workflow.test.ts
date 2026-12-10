@@ -854,8 +854,10 @@ it('waits for pending background wire commits before compiling a run', async () 
   const started = new Promise<void>((resolve) => { began = resolve })
   vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
     prepare(invocation, async (...args) => {
-      began()
-      await blocked
+      if (invocation.historyGroup?.continuation === true) {
+        began()
+        await blocked
+      }
       return evaluate(...args)
     }))
 
@@ -864,10 +866,10 @@ it('waits for pending background wire commits before compiling a run', async () 
     params: { graphId: 'root', from: { node: 'wrap', port: 'out' }, to: { node: 'preview', port: 'images' } },
   })
   await started
+  expect((await connect).ok).toBe(true)
   const queued = app.queue(tab)
   expect(submitted).toHaveLength(0)
   release()
-  expect((await connect).ok).toBe(true)
   await queued
 
   expect(app.problems.get().filter((entry) => entry.code === 'compile.input.missing')).toEqual([])

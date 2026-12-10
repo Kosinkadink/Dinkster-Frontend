@@ -1155,6 +1155,7 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
       hold.mockRestore()
       const outcome = await appA.dispatchEditInBackground(sharedTab, edit('cap', 13))
       expect(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome.diagnostics)).toBe(true)
+      await appA.settleWorkflow(sharedTab)
       await sharedSession(appA, tabA.id).settle()
       expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 12, cap: 13 })
     } else expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)

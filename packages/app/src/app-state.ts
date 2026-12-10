@@ -8100,7 +8100,7 @@ export class AppState {
     this.problems.update((problems) => problems.filter((problem) => problem.owner !== tabId || problem.code !== 'command.candidate.stale'))
   }
 
-  /** Prepare each input after its predecessor commits; pending input never enters session history or publication. */
+  /** Resolve when input is accepted; keep automatic completion in the queue that Run waits for. */
   dispatchEditInBackground(tab: Tab, invocation: CommandInvocation,
     reportFailure = (diagnostics: readonly Diagnostic[]) => {
       const failure = diagnostics[0]
@@ -8127,6 +8127,9 @@ export class AppState {
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store
     const authority = { cancelled: false, current, order, view }
     this.pendingEditAuthority.set(invocation, authority)
+    let accept!: (outcome: CommandOutcome) => void
+    let reject!: (error: unknown) => void
+    const accepted = new Promise<CommandOutcome>((resolve, refuse) => { accept = resolve; reject = refuse })
     const removePending = (): void => this.pendingEdits.update((pending) => {
       const next = new Map(pending)
       const remaining = (pending.get(store) ?? []).filter((edit) => edit !== invocation)
@@ -8164,6 +8167,7 @@ export class AppState {
           }
           if (outcome.ok && prepared.ok) {
             removePending()
+            accept(outcome)
             if (outcome.forward.some((operation) => operation.path[0] !== 'view')) {
               const accepted = outcome
               const completion = { ...prepared.invocation ?? invocation,
@@ -8219,7 +8223,8 @@ export class AppState {
     })
     this.backgroundEdits.set(store, result)
     this.pendingEdits.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
-    return result
+    void result.then(accept, reject)
+    return accepted
   }
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
@@ -12033,7 +12038,7 @@ export class AppState {
   /** Queue the union of upstream closures of the selection minima. */
   async queueSelection(tab: Tab, nodeIds: readonly string[]): Promise<void> {
     if (this.hasPendingQueueSettle(tab)) {
-      const settled = await this.settleQueueTab(tab)
+      const settled = await this.settleWorkflow(tab)
       if (settled === undefined) return
       tab = settled
     }
@@ -12044,7 +12049,7 @@ export class AppState {
   /** Queue the direct in-selection sinks of a contiguous selected range. */
   async queueSelectionBetween(tab: Tab, nodeIds: readonly string[]): Promise<void> {
     if (this.hasPendingQueueSettle(tab)) {
-      const settled = await this.settleQueueTab(tab)
+      const settled = await this.settleWorkflow(tab)
       if (settled === undefined) return
       tab = settled
     }
@@ -12055,7 +12060,7 @@ export class AppState {
   /** Queue outputs downstream of the selection maxima. */
   async queueSelectionOnwards(tab: Tab, nodeIds: readonly string[]): Promise<void> {
     if (this.hasPendingQueueSettle(tab)) {
-      const settled = await this.settleQueueTab(tab)
+      const settled = await this.settleWorkflow(tab)
       if (settled === undefined) return
       tab = settled
     }
@@ -13169,8 +13174,8 @@ export class AppState {
       this.pendingSchemaProcessing.has(tab.id)
   }
 
-  /** Settle open-time schema processing, workspace promotion and background edits before compiling a run. */
-  private async settleQueueTab(tab: Tab): Promise<Tab | undefined> {
+  /** Wait for schema processing, promotion and edit corrections before consuming the completed workflow. */
+  async settleWorkflow(tab: Tab): Promise<Tab | undefined> {
     while (true) {
       const schemas = this.pendingSchemaProcessing.get(tab.id)
       if (schemas !== undefined) {
@@ -13218,7 +13223,7 @@ export class AppState {
       return
     }
     if (this.hasPendingQueueSettle(tab)) {
-      const settled = await this.settleQueueTab(tab)
+      const settled = await this.settleWorkflow(tab)
       if (settled === undefined) return
       tab = settled
     }

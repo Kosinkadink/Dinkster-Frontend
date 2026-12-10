@@ -479,6 +479,8 @@ describe('native open-time replacement', () => {
       }))
     const params = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
     const first = app.dispatchEditInBackground(tab, { command: 'node.setValue', params })
+    let acceptedBeforeCorrection: CommandOutcome | undefined
+    void first.then((outcome) => { acceptedBeforeCorrection = outcome })
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('percent')
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
@@ -489,8 +491,10 @@ describe('native open-time replacement', () => {
     expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['pixels'])
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
     release()
+    expect(acceptedBeforeCorrection?.ok).toBe(true)
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
     for (const companion of submittedCompanions) app.editCompanions.add(companion)
     expect(app.pendingEdits.get().has(tab.store)).toBe(false)
@@ -503,6 +507,7 @@ describe('native open-time replacement', () => {
     const following = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     expect((await refused).ok).toBe(false)
     expect((await following).ok).toBe(true)
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     gate.mockRestore()
 
@@ -519,11 +524,15 @@ describe('native open-time replacement', () => {
       }))
     const interrupted = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     await startedCorrection
+    let completed = false
+    const settled = app.settleWorkflow(tab).then(() => { completed = true })
+    expect((await interrupted).ok).toBe(true)
+    expect(completed).toBe(false)
     expect(values()).toEqual({ ...original, unit: 'percent', remembered: 120 })
     app.commands.get('edit.undo')!.run()
     expect(values()).toEqual(original)
     releaseCorrection()
-    await interrupted
+    await settled
     expect(values()).toEqual(original)
     app.commands.get('edit.redo')!.run()
     await vi.waitFor(() => expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 }))
@@ -752,6 +761,7 @@ describe('native open-time replacement', () => {
           expect(tab.store.doc).toEqual(before)
           release()
           outcome = await pending
+          await app.settleWorkflow(tab)
           gate.mockRestore()
           restoreNavigation(tab, ['g0'], [])
         } else outcome = await app.dispatchEditTo(tab, edit)
