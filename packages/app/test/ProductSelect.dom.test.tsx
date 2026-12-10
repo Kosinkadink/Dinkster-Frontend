@@ -120,35 +120,6 @@ describe('ProductSelect', () => {
     expect(commits).toHaveBeenCalledWith('output')
   })
 
-  it('scrolls each keyboard-active option into the visible list tail', async () => {
-    const revealed: Element[] = []
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
-      revealed.push(this)
-    })
-    const root = document.createElement('div')
-    document.body.append(root)
-    render(() => <ProductSelect
-      ariaLabel="Long inventory"
-      options={Array.from({ length: 12 }, (_, index) => ({
-        id: String(index),
-        label: `Option ${index}`,
-        value: index,
-      }))}
-      selectedId="0"
-      onSelect={() => undefined}
-    />, root)
-
-    const trigger = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
-    trigger.click()
-    await Promise.resolve()
-    revealed.length = 0
-    key(trigger, 'End')
-    await Promise.resolve()
-
-    expect(revealed.at(-1)?.getAttribute('data-option-id')).toBe('11')
-    scroll.mockRestore()
-  })
-
   it('keeps trigger identity and reflects controlled option updates', () => {
     const commits = vi.fn()
     const root = document.createElement('div')

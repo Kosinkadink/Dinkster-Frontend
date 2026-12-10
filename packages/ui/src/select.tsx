@@ -2,6 +2,7 @@ import {
   For,
   Show,
   createEffect,
+  createMemo,
   createSignal,
   createUniqueId,
   onCleanup,
@@ -28,6 +29,7 @@ import { ProductScrollbar } from './scroll.js'
 export interface ProductSelectOption {
   readonly value: string
   readonly label: string
+  readonly labelContent?: JSX.Element
   readonly detail?: string
   readonly disabled?: boolean
 }
@@ -113,6 +115,11 @@ export function ProductSelect(
     readonly value?: string | undefined
     readonly onChange?: (value: string) => void
     readonly onSelect?: (value: string) => void
+    readonly onSelectAsync?:
+      | ((value: string, stillWanted: () => boolean) => Promise<boolean>)
+      | undefined
+    readonly selectedLabel?: JSX.Element
+    readonly 'data-testid'?: string | undefined
     readonly name?: string
     readonly placeholder?: string
   } & (
@@ -132,6 +139,8 @@ export function ProductSelect(
     'value',
     'onChange',
     'onSelect',
+    'onSelectAsync',
+    'selectedLabel',
     'name',
     'editable',
     'placeholder',
@@ -151,9 +160,21 @@ export function ProductSelect(
       ? ''
       : (local.options.find((option) => !option.disabled)?.value ?? ''))
   const [open, setOpen] = createSignal(false)
-  const presence = createProductMenuPresence(() => open() ? true : undefined)
+  const presence = createProductMenuPresence(() => (open() ? true : undefined))
   const [active, setActive] = createSignal(-1)
-  const pointer = createListPointer(setActive)
+  const [pending, setPending] = createSignal(false)
+  const pointer = createListPointer((index) => {
+    if (!pending() && !local.disabled) setActive(index)
+  })
+  const optionsByValue = createMemo(
+    () => new Map(local.options.map((option) => [option.value, option])),
+  )
+  let generation = 0
+  let live = true
+  onCleanup(() => {
+    live = false
+    generation++
+  })
   let trigger!: HTMLButtonElement | HTMLInputElement
   let list!: HTMLDivElement
   let typed = ''
@@ -197,8 +218,36 @@ export function ProductSelect(
     })
   }
   const close = () => {
+    generation++
+    setPending(false)
     setOpen(false)
     typed = ''
+  }
+  const focusTrigger = () => {
+    if (trigger.isConnected) {
+      trigger.focus()
+      return
+    }
+    queueMicrotask(() => {
+      const attributes = [
+        ['id', local.id],
+        ['data-testid', props['data-testid']],
+        ['aria-label', button['aria-label']],
+      ] as const
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="combobox"]'),
+      )
+      for (const [name, value] of attributes) {
+        if (value === undefined) continue
+        const matches = candidates.filter(
+          (candidate) => candidate.getAttribute(name) === value,
+        )
+        if (matches.length === 1) {
+          matches[0]!.focus()
+          return
+        }
+      }
+    })
   }
   const show = (index = initial()) => {
     if (local.disabled || !local.options.length) return
@@ -207,19 +256,48 @@ export function ProductSelect(
     setOpen(true)
     queueMicrotask(place)
   }
-  const pick = (index: number) => {
-    if (local.disabled || !enabled(index)) return
-    const next = local.options[index]!.value
+  const accept = (next: string, notify = true) => {
     const previous = value()
     setChosen(next)
     close()
-    trigger.focus()
-    if (next !== previous) local.onChange?.(next)
-    local.onSelect?.(next)
+    if (notify) {
+      if (next !== previous) local.onChange?.(next)
+      local.onSelect?.(next)
+    }
+    focusTrigger()
+  }
+  const pick = async (index: number) => {
+    if (pending() || local.disabled || !enabled(index)) return
+    const next = local.options[index]!.value
+    if (next === value() || local.onSelectAsync === undefined) {
+      accept(next)
+      return
+    }
+    const owner = generation
+    const stillWanted = () => live && generation === owner
+    setPending(true)
+    try {
+      if ((await local.onSelectAsync(next, stillWanted)) && stillWanted())
+        accept(next, false)
+    } catch {
+      // The caller presents refusal while the existing choice remains selected.
+    } finally {
+      if (stillWanted()) {
+        setPending(false)
+        queueMicrotask(place)
+      }
+    }
   }
   const move = (delta: -1 | 1) => {
     const count = local.options.length
-    const start = open() ? active() : local.editable ? -1 : initial()
+    const selected = local.options.findIndex(
+      (option) => option.value === value(),
+    )
+    const start = open()
+      ? active()
+      : !local.editable && enabled(selected)
+        ? selected
+        : -1
     for (let offset = 1; offset <= count; offset++) {
       const next =
         ((start < 0 && delta === -1 ? 0 : start) + delta * offset + count) %
@@ -241,6 +319,11 @@ export function ProductSelect(
       event.preventDefault()
       event.stopPropagation()
       close()
+      focusTrigger()
+      return
+    }
+    if (pending() || local.disabled) {
+      event.preventDefault()
       return
     }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -379,21 +462,29 @@ export function ProductSelect(
             role="combobox"
             aria-haspopup="listbox"
             aria-expanded={open()}
+            aria-busy={pending()}
+            aria-disabled={local.disabled === true || pending()}
             aria-controls={open() ? listId : undefined}
             aria-activedescendant={
               open() && pointer.visible() && active() >= 0
                 ? optionId(active())
                 : undefined
             }
-            onClick={() => (open() ? close() : show())}
+            onClick={() => {
+              if (!pending()) open() ? close() : show()
+            }}
             onKeyDown={keydown}
           >
             <span
               class="dinkster-canvas-list-label"
-              data-placeholder={value() === '' && local.placeholder ? '' : undefined}
+              data-placeholder={
+                value() === '' && local.placeholder ? '' : undefined
+              }
             >
-              {local.options.find((option) => option.value === value())
-                ?.label ?? (value() || local.placeholder)}
+              {local.selectedLabel ??
+                local.options.find((option) => option.value === value())
+                  ?.label ??
+                (value() || local.placeholder)}
             </span>
             <ChevronDown class="dinkster-icon" aria-hidden="true" />
           </button>
@@ -448,9 +539,14 @@ export function ProductSelect(
             data-closing={presence.closing() ? '' : undefined}
             inert={presence.closing()}
             aria-hidden={presence.closing() || undefined}
+            aria-busy={pending()}
             on:wheel={{ handleEvent: pointer.wheel, capture: true }}
             onPointerLeave={pointer.leave}
-            onPointerDown={pointer.wheel}
+            onPointerDown={(event) => {
+              pointer.wheel(event)
+              event.preventDefault()
+              event.stopPropagation()
+            }}
             onScroll={() => pointer.scroll(list)}
             data-density={
               trigger.closest('[data-density]')?.getAttribute('data-density') ??
@@ -462,41 +558,45 @@ export function ProductSelect(
               (button['aria-label'] ? undefined : triggerId())
             }
           >
-            <For each={local.options}>
-              {(option, index) => (
-                <div
-                  id={optionId(index())}
-                  role="option"
-                  class="dinkster-canvas-list-option"
-                  aria-selected={option.value === value()}
-                  aria-disabled={option.disabled === true}
-                  data-active={pointer.visible() && index() === active()}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onPointerMove={(event) => {
-                    if (enabled(index())) pointer.move(event, index())
-                  }}
-                  onClick={() => pick(index())}
-                >
-                  <span class="dinkster-canvas-list-copy">
-                    <span class="dinkster-canvas-list-label">
-                      {option.label}
-                    </span>
-                  </span>
-                  <Show when={option.detail}>
-                    {(detail) => (
-                      <span class="dinkster-metadata dinkster-select-detail">
-                        {detail()}
+            <For each={[...optionsByValue().keys()]}>
+              {(optionValue, index) => {
+                const option = () => optionsByValue().get(optionValue)!
+                return (
+                  <div
+                    id={optionId(index())}
+                    data-option-id={optionValue}
+                    role="option"
+                    class="dinkster-canvas-list-option"
+                    aria-selected={optionValue === value()}
+                    aria-disabled={option().disabled === true || pending()}
+                    data-active={pointer.visible() && index() === active()}
+                    onPointerDown={(event) => event.preventDefault()}
+                    onPointerMove={(event) => {
+                      if (enabled(index())) pointer.move(event, index())
+                    }}
+                    onClick={() => pick(index())}
+                  >
+                    <span class="dinkster-canvas-list-copy">
+                      <span class="dinkster-canvas-list-label">
+                        {option().labelContent ?? option().label}
                       </span>
-                    )}
-                  </Show>
-                  <Show when={option.value === value()}>
-                    <Check
-                      class="dinkster-canvas-list-check"
-                      aria-hidden="true"
-                    />
-                  </Show>
-                </div>
-              )}
+                    </span>
+                    <Show when={option().detail}>
+                      {(detail) => (
+                        <span class="dinkster-metadata dinkster-select-detail">
+                          {detail()}
+                        </span>
+                      )}
+                    </Show>
+                    <Show when={optionValue === value()}>
+                      <Check
+                        class="dinkster-canvas-list-check"
+                        aria-hidden="true"
+                      />
+                    </Show>
+                  </div>
+                )
+              }}
             </For>
             <ProductScrollbar target={() => list} />
           </div>

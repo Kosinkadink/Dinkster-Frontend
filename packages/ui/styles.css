@@ -1199,6 +1199,12 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-select-trigger > .dinkster-canvas-list-label[data-placeholder] { color: var(--dinkster-text-muted); }
 .dinkster-select-trigger > .dinkster-icon { flex: none; color: var(--dinkster-text-secondary); }
 .dinkster-select-trigger:disabled { color: var(--dinkster-text-disabled); cursor: default; }
+.dinkster-select-trigger[data-select-context='app-view-control'] { width: 100%; }
+.dinkster-select-trigger[data-select-context='app-layout-role'] { margin-right: auto; }
+.dinkster-select-trigger[data-select-context='tab-target'] { font-size: var(--dinkster-type-canvas-size); margin-right: var(--dinkster-space-8); }
+.dinkster-select-trigger:is([data-select-context='collection-filter'], [data-select-context='collection-source-select']) { min-width: 9rem; }
+.asset-editor .dinkster-select-trigger[data-select-context='asset-source-select'] { flex: 1; min-width: 0; box-sizing: border-box; height: var(--dinkster-input-primary-height); }
+.asset-editor .collection-toolbar .dinkster-select-trigger { width: auto; min-width: 120px; flex: 0 1 180px; }
 .dinkster-asset-field { width: 100%; min-width: 0; }
 .dinkster-asset-field > .dinkster-middle-text { flex: 1; }
 .dinkster-asset-field[data-empty] { color: var(--dinkster-text-disabled); }
@@ -1780,8 +1786,7 @@ button.dinkster-row-main { cursor: pointer; }
 .boundary-tree-setting-label { color: var(--dinkster-text-muted); line-height: var(--dinkster-input-canvas-height); white-space: nowrap; }
 .boundary-tree-setting-value { display: flex; flex-wrap: wrap; align-items: center; min-height: var(--dinkster-input-canvas-height); gap: var(--dinkster-space-4) var(--dinkster-space-8); min-width: 0; color: var(--dinkster-text-secondary); }
 .boundary-tree-setting-value > .dinkster-input { flex: 1 1 140px; min-width: 0; }
-.boundary-tree-setting-value > .boundary-show-select { flex: 1 1 140px; min-width: 0; }
-.boundary-tree-settings .product-select { min-height: 0; height: var(--dinkster-input-canvas-height); padding-block: 0; }
+.boundary-tree-settings .dinkster-select-trigger { min-height: 0; height: var(--dinkster-input-canvas-height); padding-block: 0; }
 /* A link to what a row reads or feeds, drawn as a node's open-field panel draws its links: secondary text over a dotted line. */
 .boundary-tree-setting-value > .dinkster-link { color: var(--dinkster-text-secondary); text-decoration: none; border-bottom: var(--dinkster-border-width) dotted var(--dinkster-text-muted); }
 .boundary-tree-setting-value > .dinkster-link:hover { color: var(--dinkster-text-primary); }
@@ -3047,7 +3052,7 @@ button.dinkster-row-main { cursor: pointer; }
 .product-field-control { grid-area: control; min-width: 0; max-width: calc(var(--dinkster-space-32) * 7); display: flex; justify-content: flex-end; }
 .product-field-control > input,
 .product-field-control > .product-number,
-.product-field-control > .product-select { width: 100%; }
+.product-field-control > .dinkster-select-trigger { width: 100%; }
 .product-field-control > input:not(.product-text-input),
 .binding-capture { min-width: 0; min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4) var(--dinkster-space-8); color: var(--dinkster-text-primary); background: var(--dinkster-surface-inset); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); font: inherit; }
 .product-field-control > input:not(.product-text-input):where(:hover:not(:disabled)), .binding-capture:where(:hover:not(:disabled)) { border-color: var(--dinkster-border-hover); }
@@ -3063,7 +3068,7 @@ button.dinkster-row-main { cursor: pointer; }
 .product-field-message[data-tone='status'] { color: var(--dinkster-info-foreground); }
 .product-field-invalid .product-field-control > input,
 .product-field-invalid .product-number,
-.product-field-invalid .product-select { border-color: var(--dinkster-danger-border); }
+.product-field-invalid .dinkster-select-trigger { border-color: var(--dinkster-danger-border); }
 .product-field-invalid .product-number:focus-within { box-shadow: inset 0 0 0 var(--dinkster-focus-ring-width) var(--dinkster-danger-border); }
 :root[data-field-focus='pointer'] .product-field-invalid .product-number:focus-within { box-shadow: none; }
 .product-field-invalid .product-number:not(:where(.settings-editor *)):has(.product-number-field:focus) { border-color: var(--dinkster-danger-border); box-shadow: none; }
@@ -3284,8 +3289,6 @@ button.dinkster-row-main { cursor: pointer; }
 .product-text-area[aria-invalid='true'] { border-color: var(--dinkster-danger-border); }
 .product-text-input:disabled,
 .product-text-area:disabled { color: var(--dinkster-text-disabled); background: var(--dinkster-surface-raised); cursor: default; }
-
-.product-select { width: auto; }
 
 .app-view-row {
   background: var(--dinkster-surface-panel);
