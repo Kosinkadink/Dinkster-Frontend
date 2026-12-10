@@ -1758,14 +1758,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const removesParentBinding = replaceBinding && parentConstraints.some(({ to }) => displaced(to))
     const key = JSON.stringify([node, port, removesParentBinding])
     if (!replacementTypes.has(key)) {
-      // The socket remains occupied in the proposed edit. Drop the old
-      // type constraint, not the connectivity that keeps the socket live.
-      const next = solveGraphTypes({ ...effectiveGraph,
-        links: Object.fromEntries(Object.entries(effectiveGraph.links).filter(([, link]) => !displaced(link.to))),
-        nets: Object.fromEntries(Object.entries(effectiveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
-      }, input.resolve, { ...solveOptions, ...(removesParentBinding ? { projectedInputs: parentConstraints.filter(({ to }) => !displaced(to)) } : {}),
-        unboundSlot: (id, key) => id === node && key === port })
-      replacementTypes.set(key, next.portTypeOf(node, 'input', port))
+      replacementTypes.set(key, solvedTypes.replacementInputTypeOf(node, port, removesParentBinding))
     }
     return replacementTypes.get(key)
   }
