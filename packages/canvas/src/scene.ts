@@ -4077,19 +4077,34 @@ export function scenesEqual(a: Scene, b: Scene): boolean {
 }
 
 export function structuralEqual(a: unknown, b: unknown): boolean {
-  if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true
+  // Exposed rows share entire formula scopes. Compare each shared pair once,
+  // without keeping scene objects or equality answers beyond this call.
+  const compared = new WeakMap<object, WeakSet<object>>()
+  const equal = (a: unknown, b: unknown): boolean => {
+    if (a === b || (Number.isNaN(a) && Number.isNaN(b))) return true
+    if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
+    let matches = compared.get(a)
+    if (matches?.has(b)) return true
+    if (!compareStructures(a, b, equal)) return false
+    if (matches === undefined) compared.set(a, matches = new WeakSet())
+    matches.add(b)
+    return true
+  }
+  return equal(a, b)
+}
+
+function compareStructures(a: object, b: object, equal: (a: unknown, b: unknown) => boolean): boolean {
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
     for (let i = 0; i < a.length; i++) {
-      if (!structuralEqual(a[i], b[i])) return false
+      if (!equal(a[i], b[i])) return false
     }
     return true
   }
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
   if (a instanceof Map || b instanceof Map) {
     if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false
     for (const [key, value] of a) {
-      if (!b.has(key) || !structuralEqual(value, b.get(key))) return false
+      if (!b.has(key) || !equal(value, b.get(key))) return false
     }
     return true
   }
@@ -4111,7 +4126,7 @@ export function structuralEqual(a: unknown, b: unknown): boolean {
   const keysB = Object.keys(recordB).filter((k) => recordB[k] !== undefined)
   if (keysA.length !== keysB.length) return false
   for (const key of keysA) {
-    if (!structuralEqual(recordA[key], recordB[key])) return false
+    if (!equal(recordA[key], recordB[key])) return false
   }
   return true
 }
