@@ -47,9 +47,9 @@ describe('native open-time replacement', () => {
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-  it('reconverts a missing imported type without resetting edits or renaming native nodes', async () => {
+  it.each([false, true])('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
-    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, packs: {
+    const catalog = { ...payload, packs: {
       previews: { version: '2', displayName: 'Previews' },
     }, nodes: {
       Preview: { pack: 'previews', body: [
@@ -61,7 +61,10 @@ describe('native open-time replacement', () => {
         inputs: { input: { kind: 'copy', input: 'amount' } }, outputs: { output: 'amount' },
       }] }] },
       Source: { body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
-    } }))
+    } }
+    backend.registry.set(buildDinksterRegistry(backend.id, catalog))
+    const complete = backend.registry.get()!
+    if (deferred) backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {} }))
     const source = document()
     const imported = { 'importer.comfyTranslation': { sourceClass: 'ComfyPreview', pack: 'previews' } }
     const saved = { ...source, environment: { nodes: {
@@ -101,6 +104,10 @@ describe('native open-time replacement', () => {
     } } }
     expect(await app.openDocument(saved, 'Saved import')).toEqual([])
     const tab = app.activeTab()!
+    if (deferred) {
+      expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+      backend.registry.set(complete)
+    }
     await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
     const graph = tab.store.doc.graphs.g0!
     expect(graph.nodes.first).toMatchObject({ type: 'Preview', title: 'My preview', values: { input: 29 } })
@@ -124,6 +131,16 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.graphs.g0!.links.edited!.to).toEqual({ node: 'first', port: 'amount' })
     expect(tab.store.redo()).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Preview')
+    expect(tab.store.undo()).toBe(true)
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...catalog, epoch: 2, nodes: {
+      ...catalog.nodes,
+      OtherPreview: { body: [], replacements: [{ from: 'UnknownPreview', cases: [{ to: 'OtherPreview' }] }] },
+      NativePreview: { body: [], replacements: [{ from: 'RetiredPreview', cases: [{ to: 'NativePreview' }] }] },
+    } }))
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.unavailable!.type).toBe('OtherPreview'))
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+    expect(tab.store.doc.graphs.g0!.nodes.second).toEqual(saved.graphs.g0.nodes.second)
+    expect(tab.store.doc.graphs.g0!.nodes.converted).toEqual(saved.graphs.g0.nodes.converted)
   })
 
   it.each([false, true])('imports dependent pass-through replacements together and restores their original wires with one undo, shared=%s', async (shared) => {
