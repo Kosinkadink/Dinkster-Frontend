@@ -247,6 +247,17 @@ describe('problemDisplay', () => {
     const lost = compile({ document: missing, revision: 1, resolve, scope: { kind: 'full' },
       connection: asConnectionId('local'), schemaHash: 'test' })
     const warnings = (lost.ok ? lost.artifact.diagnostics : lost.diagnostics).filter((entry) => entry.code === 'boundary.danglingNode')
+    for (const title of ['Image stage', undefined]) {
+      Object.assign(missing.graphs.g0!.nodes.instance!, { title })
+      const run = compile({ document: missing, revision: 1, resolve, scope: { kind: 'full' },
+        connection: asConnectionId('local'), schemaHash: 'test', graphFeatures: ['absentInput'] })
+      const skipped = (run.ok ? run.artifact.diagnostics : run.diagnostics).find((entry) =>
+        entry.code === 'compile.input.skipped' && entry.anchor?.occurrence?.node === 'sink')!
+      const message = `Receives nothing because output 'Next value' on '${title ?? 'Container'}' no longer has a source, so this node is skipped in the run.`
+      expect(skipped?.message).toBe(message)
+      expect(problemDisplay(skipped, missing, { resolve })).toBe(message)
+    }
+    Object.assign(missing.graphs.g0!.nodes.instance!, { title: undefined })
     const shared = groupNodeProblems(warnings, missing, 'g0', [])
     expect(shared.map((group) => ({ node: group.nodeId, places: group.places, count: group.lines.length }))).toEqual([
       { node: 'instance', places: 2, count: 1 },

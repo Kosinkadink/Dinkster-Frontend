@@ -1825,7 +1825,15 @@ function compileImpl(
           }
           const resolved = resolveOutputPort(at.path, at.defId, endpoint, sink, delivery)
           if (resolved === 'muted') return { steps: [{ kind: 'terminal', terminal: { kind: 'muted', reason: lastMutedReason ?? `producer '${endpoint.node}' is muted or in an inactive occurrence`, ...(lastMuted !== undefined ? { node: lastMuted } : {}) } }] }
-          if (resolved === 'absent') return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `output '${endpoint.node}.${endpoint.port}' is no longer part of its node`, absent: true } }] }
+          if (resolved === 'absent') {
+            const node = def.nodes[endpoint.node]!
+            const schema = resolveNode(at.defId, node)
+            const ctx = occCtxByPath.get(pathKey(at.path))
+            const output = schema && (ctx ? elabAt(ctx, node, schema) : elabOf(at.defId, node, schema))
+              .outputsByAddr.get(portAddressKey(endpoint.port))
+            const reason = `output '${output?.spec.displayName ?? endpoint.port}' on '${nameOf(at.defId, node)}' no longer has a source`
+            return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason, absent: true } }] }
+          }
           if (!resolved) return { steps: [{ kind: 'terminal', terminal: { kind: 'dropped', reason: `producer endpoint ${JSON.stringify(endpoint)} cannot deliver` } }] }
           return 'bypass' in resolved
             ? { steps: [{ kind: 'recurse', at: { kind: 'bypass', bypass: resolved.bypass } }] }
