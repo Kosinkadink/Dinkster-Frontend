@@ -258,6 +258,10 @@ for (const denied of [true, false]) test(`recording asset flow, permission denie
     await route.fulfill({ json: { asset, kind: 'media/audio' } })
   })
   await graph(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'audio' &&
+      node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'clip')),
+  )).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!; const node = renderer.getScene().nodes.find((entry) => entry.id === 'audio')!
     const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'clip')!
