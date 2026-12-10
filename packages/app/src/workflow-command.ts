@@ -12,6 +12,7 @@ import type { ViewRead } from './workflow-view-worker.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
+  readonly beforeEdit?: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly virtualSchemas?: ReadonlyMap<string, NodeSchema>
   readonly invocation: CommandInvocation
@@ -43,11 +44,38 @@ export interface WorkflowEditAnalysis {
     readonly stepsOutcome?: PressOutcome
   }
 }
-export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>> & { readonly analysis?: WorkflowEditAnalysis }
+export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>> & {
+  readonly analysis?: WorkflowEditAnalysis
+  readonly invocation?: CommandInvocation
+}
 
 /** Commands, start states, geometry and invariant checks run with captured host measurements. */
 export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
   setLocale(input.locale)
+  if (input.beforeEdit !== undefined) {
+    const { beforeEdit, ...current } = input
+    const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read)
+    if (!applied.ok) return applied
+    const completed = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: true, completeEdit: true }, read)
+    if (!completed.ok) return completed
+    const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
+      command.command === 'batch' || command.command === 'view.navigate'
+        ? (command.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [command]
+    const leading = commandsOf(applied.invocation ?? input.invocation)
+    const planned = completed.analysis?.edit?.invocation ?? applied.invocation ?? input.invocation
+    const commands = commandsOf(planned)
+    if (JSON.stringify(commands.slice(0, leading.length)) !== JSON.stringify(leading)) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', 'The edit completion no longer matches its accepted command')] }
+    }
+    if (commands.length === leading.length) return { ok: true, forward: [], inverse: [], diagnostics: [],
+      invocation: input.invocation, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
+    // Only the suffix is published. Reapplying the leading command could
+    // allocate a second node or move a relative edit twice.
+    const invocation: CommandInvocation = { ...planned, command: 'batch',
+      params: { invocations: commands.slice(leading.length) as unknown as Json[] } }
+    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false }, read)
+    return { ...corrected, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
+  }
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
   const base = Object.assign((type: string) => input.virtualSchemas?.get(type) ?? input.schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(input.virtualSchemas?.values() ?? [], role) ?? schemaForEditorRole(input.schemas.values(), role),
@@ -124,7 +152,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     if (result.forward.every((operation) => operation.path[0] === 'view')) {
       analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [],
         ...(invocation === requested ? {} : { edit: { invocation, numberFixes: [] } }) }
-      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
+      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis, invocation }
     }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
     const actionBase = Object.assign((type: string) => schemas.get(type), {
@@ -219,6 +247,6 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         ...(stepsOutcome === undefined ? {} : { stepsOutcome }) } }
     }
   }
-  return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics,
+  return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, invocation,
     ...(analysis === undefined ? {} : { analysis }) }
 }

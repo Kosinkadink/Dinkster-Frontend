@@ -474,7 +474,7 @@ describe('native open-time replacement', () => {
     let hold = true
     const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
       prepare(invocation, async (...args) => {
-        if (hold) { hold = false; began(); await blocked }
+        if (hold && invocation.historyGroup?.continuation === true) { hold = false; began(); await blocked }
         return evaluate(...args)
       }))
     const params = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
@@ -485,8 +485,8 @@ describe('native open-time replacement', () => {
     await started
     const submittedCompanions = [...app.editCompanions]
     app.editCompanions.clear()
-    expect(values()).toEqual(original)
-    expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
+    expect(values()).toEqual({ ...original, unit: 'percent', remembered: 120 })
+    expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['pixels'])
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
     release()
     expect((await first).ok).toBe(true)
@@ -506,6 +506,28 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     gate.mockRestore()
 
+    app.commands.get('edit.undo')!.run()
+    expect(values()).toEqual(original)
+    let releaseCorrection!: () => void
+    let beganCorrection!: () => void
+    const blockedCorrection = new Promise<void>((resolve) => { releaseCorrection = resolve })
+    const startedCorrection = new Promise<void>((resolve) => { beganCorrection = resolve })
+    const correctionGate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (invocation.historyGroup?.continuation === true) { beganCorrection(); await blockedCorrection }
+        return evaluate(...args)
+      }))
+    const interrupted = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    await startedCorrection
+    expect(values()).toEqual({ ...original, unit: 'percent', remembered: 120 })
+    app.commands.get('edit.undo')!.run()
+    expect(values()).toEqual(original)
+    releaseCorrection()
+    await interrupted
+    expect(values()).toEqual(original)
+    app.commands.get('edit.redo')!.run()
+    await vi.waitFor(() => expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 }))
+    correctionGate.mockRestore()
     app.commands.get('edit.undo')!.run()
     expect(values()).toEqual(original)
     let releaseUndo!: () => void

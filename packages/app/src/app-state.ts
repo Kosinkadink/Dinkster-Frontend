@@ -259,7 +259,7 @@ import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
-import type { WorkflowEditAnalysis } from './workflow-command.js'
+import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
 import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
@@ -8111,6 +8111,7 @@ export class AppState {
     const restored = this.restoringPendingEdits.delete(invocation) ? this.pendingEditAuthority.get(invocation)! : undefined
     const order = restored?.order ?? ++this.pendingEditOrder
     view = restored?.view ?? view
+    invocation = { ...invocation, historyGroup: invocation.historyGroup ?? { id: uuidv4() } }
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) {
       this.recordHostLog('error', 'commands', `${invocation.command}: invocation is not JSON: ${owned.reason}`)
@@ -8126,6 +8127,13 @@ export class AppState {
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store
     const authority = { cancelled: false, current, order, view }
     this.pendingEditAuthority.set(invocation, authority)
+    const removePending = (): void => this.pendingEdits.update((pending) => {
+      const next = new Map(pending)
+      const remaining = (pending.get(store) ?? []).filter((edit) => edit !== invocation)
+      if (remaining.length > 0) next.set(store, remaining)
+      else next.delete(store)
+      return next
+    })
     const run = async (): Promise<CommandOutcome> => {
       let outcome: CommandOutcome
       try {
@@ -8140,7 +8148,7 @@ export class AppState {
             outcome = { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
             break
           }
-          const prepared = await this.prepareEditInBackground(tab, invocation, 'edit', view)
+          const prepared = await this.prepareEditInBackground(tab, invocation, 'input', view)
           if (authority.cancelled) return { ok: false, diagnostics: [] }
           outcome = prepared.ok ? prepared.commit() : prepared
           // Fact, lookup, schema or document updates arriving mid-evaluation invalidate the
@@ -8153,6 +8161,26 @@ export class AppState {
               this.pendingEditAuthority.get(edit)!.order > authority.order)
             if (remaining !== undefined && remaining.length > 0) this.undonePendingEdits.set(store, remaining)
             else this.undonePendingEdits.delete(store)
+          }
+          if (outcome.ok && prepared.ok) {
+            removePending()
+            if (outcome.forward.some((operation) => operation.path[0] !== 'view')) {
+              const accepted = outcome
+              const completion = { ...prepared.invocation ?? invocation,
+                historyGroup: { id: invocation.historyGroup!.id, continuation: true as const } }
+              while (current()) {
+                if (store.doc !== accepted.doc && canonicalJson(store.doc) !== canonicalJson(accepted.doc)) break
+                const settled = await this.prepareEditInBackground(tab, completion, 'settlement', view, prepared.currentDocument)
+                const corrected = settled.ok ? settled.commit() : settled
+                if (!corrected.ok && corrected.diagnostics.length > 0 &&
+                    corrected.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
+                if (corrected.ok) outcome = { ...corrected,
+                  forward: [...accepted.forward, ...corrected.forward], inverse: [...corrected.inverse, ...accepted.inverse] }
+                else if (!corrected.diagnostics.every((diagnostic) => diagnostic.code === 'history.owner.missing'))
+                  reportFailure(corrected.diagnostics)
+                break
+              }
+            }
           }
           break
         }
@@ -8184,13 +8212,7 @@ export class AppState {
     }
     const previous = this.backgroundEdits.get(store)
     const result = (previous === undefined ? Promise.resolve().then(run) : previous.then(run, run)).finally(() => {
-      this.pendingEdits.update((pending) => {
-        const next = new Map(pending)
-        const remaining = (pending.get(store) ?? []).filter((edit) => edit !== invocation)
-        if (remaining.length > 0) next.set(store, remaining)
-        else next.delete(store)
-        return next
-      })
+      removePending()
       if (this.backgroundEdits.get(store) === result) this.backgroundEdits.delete(store)
       if (!this.disposed) this.persistPendingEdits()
     })
@@ -8200,12 +8222,14 @@ export class AppState {
   }
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
-  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' = 'edit',
-    submittedView?: SubmittedEditView): Promise<PreparedDocumentDispatch & {
+  async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' | 'input' | 'settlement' = 'edit',
+    submittedView?: SubmittedEditView, beforeEdit?: WorkflowDocument): Promise<PreparedDocumentDispatch & {
+    readonly invocation?: CommandInvocation
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
-    if (origin === 'edit') invocation = this.withListCountAnswers(tab, invocation)
+    if (origin === 'edit' || origin === 'input') invocation = { ...this.withListCountAnswers(tab, invocation),
+      ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
     const owned = ownJson(invocation, { undefinedProps: 'reject' })
     if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson',
       `${invocation.command}: invocation is not JSON: ${owned.reason}`)] }
@@ -8247,6 +8271,7 @@ export class AppState {
       diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared command is stale or already consumed')] })
     const measures = canvasMeasures(() => this.widgetRegistryForTab(tab), () => backend.protocol !== 'dinkster')
     let analysis: WorkflowEditAnalysis | undefined
+    let evaluated: WorkflowCommandResult | undefined
     let lookupAnswers: ElaborateOptions['lookupAnswers']
     let fileFacts: ElaborateOptions['fileFacts']
     const evaluate = (document: WorkflowDocument, command: CommandInvocation, completeEdit: boolean) => this.workflowCommandWorker.evaluate(() => {
@@ -8261,7 +8286,8 @@ export class AppState {
         const schema = resolve(type)
         return schema === undefined ? [] : [[type, schema] as const]
       }))
-      return { document, schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
+      return { document, ...(beforeEdit === undefined ? {} : { beforeEdit }),
+        schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
         locale, seedControllerEnabled, moveNodesAsideForSubgraphs,
         moveReplacementNodes: origin === 'automatic' && document.ext?.['importer.comfyWorkflow'] !== undefined,
@@ -8285,7 +8311,7 @@ export class AppState {
         }
         default: return undefined
       }
-    }).then((result) => { if (result.analysis !== undefined) analysis = result.analysis; return result })
+    }).then((result) => { evaluated = result; if (result.analysis !== undefined) analysis = result.analysis; return result })
     let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, origin === 'edit')).catch((error) => {
       if (!current()) return stale()
       throw error
@@ -8297,7 +8323,7 @@ export class AppState {
       const candidate = prepared
       return Object.freeze({ ...candidate, commit: () => current() ? candidate.commit() : stale() })
     }
-    if (companions.length > 0) {
+    if (companions.length > 0 && origin !== 'settlement') {
       // Like the direct path, each companion sees only the person's edit,
       // before either other companions or declared field steps run.
       const after = prepared.document
@@ -8308,12 +8334,19 @@ export class AppState {
             : [{ command: invocation.command, params: invocation.params } as unknown as Json]),
           ...additions.map((companion) => ({ command: companion.command, params: companion.params }) as unknown as Json),
         ] } }
-        prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, true))
+        prepared = await store.prepareDispatchAsync!(invocation, (document, command) => evaluate(document, command, origin === 'edit'))
         if (!current()) return stale()
         if (!prepared.ok) return prepared
       }
     }
-    if (analysis?.edit !== undefined) {
+    if ((origin === 'input' || origin === 'settlement') && evaluated?.ok && evaluated.invocation !== undefined) {
+      const result = evaluated
+      invocation = { ...evaluated.invocation,
+        ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
+      prepared = await store.prepareDispatchAsync!(invocation, async () => result)
+      if (!current()) return stale()
+      if (!prepared.ok) return prepared
+    } else if (analysis?.edit !== undefined) {
       // The session must own the actual batch, not publish corrected patches
       // while sending peers only the original, uncorrected intention.
       const command = { ...analysis.edit.invocation,
@@ -8329,7 +8362,7 @@ export class AppState {
         problemFixKey(before) === problemFixKey(fix)))
     const candidate = prepared
     const editAnalysis = analysis
-    return Object.freeze({ ...candidate,
+    return Object.freeze({ ...candidate, invocation,
       analysis: { parts: analysis?.parts ?? [], numberFixes },
       commit: (): CommandOutcome => {
         if (!current()) return stale()
