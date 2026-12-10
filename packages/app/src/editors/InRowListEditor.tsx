@@ -509,17 +509,19 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       sideSize(),
     )
     const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
+    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout)
     return {
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
-      ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout),
+      ...layout,
+      layout,
     }
   })
   createEffect(on(() => [host.viewport(), bounds()], () => {
     setOpening(undefined)
     // Resolve opening measurements before holding the list and its side in place.
-    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement), heading: untrack(headingSize) }))
+    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement).layout, heading: untrack(headingSize) }))
     onCleanup(() => cancelAnimationFrame(frame))
   }))
   createEffect(() => { if (!authoring()) placeRow(frame, placement()) })

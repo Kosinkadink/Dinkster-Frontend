@@ -8723,15 +8723,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           (!inRow && hit.row.viewId === 'core.line' && typeof value === 'string' && /[\r\n]/u.test(value)),
         // An in-row field and a text box open exactly over the box the canvas
         // paints, so clicking into them moves no pixel of the label or text.
-        rect: inRow || hit.row.viewId === 'core.text'
-          ? { x: hit.x, y: hit.y + fieldInsetY, width: hit.width, height: hit.height - fieldInsetY * 2 }
-          : { x: hit.x, y: hit.y, width: hit.width, height: hit.height },
+        get rect() {
+          sceneVersion()
+          const node = paintedNodeFor(nodeId) ?? rowNodeOf(nodeId)?.node
+          const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === rowValueKey)
+          const current = node !== undefined && row?.kind === 'widget' ? rowHit(node, row) : hit
+          return inRow || hit.row.viewId === 'core.text'
+            ? { x: current.x, y: current.y + fieldInsetY, width: current.width, height: current.height - fieldInsetY * 2 }
+            : { x: current.x, y: current.y, width: current.width, height: current.height }
+        },
         ...(caret === undefined || inRow || hit.row.viewId !== 'core.text' ? {} : { caret }),
         ...(hit.row.viewId === 'core.text' && !inRow ? { rowInsetY: fieldInsetY } : {}),
         ...(inRow ? { inRow: {
           look: tokens.nodeLook,
-          nodeTop: hit.node.y,
-          nodeBottom: hit.node.y + hit.node.layout.height,
+          get nodeTop() {
+            sceneVersion()
+            return (paintedNodeFor(nodeId) ?? rowNodeOf(nodeId)?.node ?? hit.node).y
+          },
+          get nodeBottom() {
+            sceneVersion()
+            const node = paintedNodeFor(nodeId) ?? rowNodeOf(nodeId)?.node ?? hit.node
+            return node.y + node.layout.height
+          },
           sideEdges: {
             ...rowSideEdges(hit.node.layout.rows, hit.row),
             ...(renderer.getLensCapabilities().widgetRowAffordance?.(hit.node, hit.row) === undefined ? {} : { right: false }),
