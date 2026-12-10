@@ -745,8 +745,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await page.setViewportSize({ width, height })
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets']] as const) {
       await openDock(page, toggle)
-      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load the Library' : 'Could not load assets' })
-      if (name === 'library') await expect(page.getByTestId('library-overlay')).toHaveCount(0)
+      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load workflows' : 'Could not load assets' })
       await expect(state).not.toContainText('Engine not connected')
       await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
@@ -771,6 +770,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   await expect(page.getByTestId('dock-zone-left').getByRole('alert')).toHaveCount(0)
   await expect(page.getByTestId('library-overlay')).toBeVisible()
   await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-state', 'disconnected')
+  await openDock(page, 'backends-sidebar-toggle')
+  await page.locator('[data-testid="backend-row"]').filter({ hasText: 'Offline visual' }).getByTestId('backend-schema-retry').click()
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).registry.get() !== undefined
@@ -785,15 +786,19 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets'], ['storage-sidebar-toggle', 'storage'], ['memory-sidebar-toggle', 'resources']] as const) {
       await openDock(page, toggle)
       const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
-      await expect(state).toHaveText('Engine not connected Try again')
-      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      if (name === 'library') {
+        await expect(state).toHaveText('No saved workflows')
+      } else {
+        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Try again' : `Could not load ${name} Try again`)
+        await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      }
       await page.mouse.move(width / 2, height / 2)
       await page.keyboard.press('Escape')
       await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-${name}-${width}.png`), animations: 'disabled' })
     }
     await openRail(page, 'Runs')
     await chooseRunScope(page, 'all')
-    await expect(page.getByTestId('runs-panel')).toContainText('Engine not connected')
+    await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
     await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
   }
 })

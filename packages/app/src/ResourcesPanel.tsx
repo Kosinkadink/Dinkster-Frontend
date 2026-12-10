@@ -88,6 +88,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     void detailPage.load(readDetails)
   }
   const stale = () => connectionState() !== 'connected' || clock() - receivedAt() > 6000
+  const showReadings = () => open() && (connectionState() === 'connected' || page.value() !== undefined)
   const cards = () => Object.keys(status()?.memoryGovernor ?? {}).filter((device) => (device.startsWith('vram:') || device.startsWith('cuda:')) && status()!.memoryGovernor![device]!.measured !== null)
   const usedOfTotal = (used: number, total: number) => {
     const pair = formatByteProgress(used, total)
@@ -233,13 +234,13 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         }}</For>
       </div>
   return <section class="dinkster-resource-backend" data-backend={props.backend.id}>
-    <div class="dinkster-resource-backend-toggle dinkster-read-heading"><ProductButton disabled={connectionState() !== 'connected'} aria-expanded={connectionState() === 'connected' && open()} onClick={toggle}>
+    <div class="dinkster-resource-backend-toggle dinkster-read-heading"><ProductButton disabled={connectionState() !== 'connected'} aria-expanded={showReadings()} onClick={toggle}>
       <span class="dinkster-resource-backend-name"><Show when={props.multiple}><span class="dinkster-resource-backend-chevron" data-connected={connectionState() === 'connected'}><ProductIcon icon={ChevronRight} /></span></Show><i class="dinkster-resource-state" data-connected={connectionState() === 'connected'} aria-hidden="true" /><strong>{props.backend.label}</strong></span>
       <span class="dinkster-metadata">{connectionState() !== 'connected' ? message('resources.disconnected') : props.multiple ? aggregate() : null}</span>
     </ProductButton><ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} /></div>
-    <Show when={connectionState() !== 'connected'}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
+    <Show when={connectionState() !== 'connected' && page.value() === undefined}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
       action={<ProductButton density="panel" icon={RotateCcw} onClick={() => connection().connect()}>{message('common.tryAgain')}</ProductButton>} /></Show>
-    <Show when={connectionState() === 'connected' && open()}>
+    <Show when={showReadings()}>
       <ProductPageLoad page={page} read={read} reserve={reserveCards() ? 'list' : undefined} reserveKey={{ owner: connection(), key: JSON.stringify(['resource-cards', principalGeneration()]) }} initialReservation={reserveCards() ? <ResourceCards sizing /> : undefined} feedback={page.value() === undefined} presentation="inline" arrival="none" loadingLabel={message('resources.loading')}>
       <div class="dinkster-stack">
         <Show when={cards().length > 0}><ResourceCards /></Show>
