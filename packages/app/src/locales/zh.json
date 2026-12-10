@@ -1963,7 +1963,7 @@
   "nodeHelp.state.disconnected": "该帮助页面的后端已断开连接。",
   "nodeHelp.state.error": "无法加载帮助。",
   "nodeHelp.state.fallback": "显示在 {locale}（无 {requestedLocale} 翻译）。",
-  "nodeHelp.state.idle": "选择一个文档节点并按下F1。",
+  "nodeHelp.state.idle": "选择节点以查看帮助。",
   "nodeHelp.state.loading": "加载帮助...",
   "nodeHelp.state.loadingMedia": "正在加载媒体...",
   "nodeHelp.state.mediaError": "无法加载媒体",
