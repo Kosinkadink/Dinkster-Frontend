@@ -57,14 +57,16 @@ describe('native open-time replacement', () => {
         { kind: 'input', id: 'background', type: { kind: 'concrete', types: ['INT'] } },
         { kind: 'output', id: 'output', type: { kind: 'concrete', types: ['INT'] } },
         { kind: 'state', id: 'frame_rate', type: { kind: 'concrete', types: ['FLOAT'] }, default: 24 },
-      ], replacements: [{ from: 'ComfyPreview', cases: [{ to: 'Preview',
+      ], replacements: [{ from: 'ComfyPreview', fromSignature: 'preview-v1', cases: [{ to: 'Preview',
         inputs: { input: { kind: 'copy', input: 'amount' } }, outputs: { output: 'amount' },
       }] }] },
       Source: { body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
     } }))
     const source = document()
     const imported = { 'importer.comfyTranslation': { sourceClass: 'ComfyPreview', pack: 'previews' } }
-    const saved = { ...source, graphs: { g0: { ...source.graphs.g0,
+    const saved = { ...source, environment: { nodes: {
+      RetiredPreview: { signature: 'preview-v1' }, OtherRetiredPreview: { signature: 'different-preview' },
+    } }, graphs: { g0: { ...source.graphs.g0,
       nodes: {
         source: { id: 'source', type: 'Source', values: {} },
         first: { id: 'first', type: 'RetiredPreview', title: 'My preview', values: { amount: 29 }, ext: imported },
@@ -77,6 +79,9 @@ describe('native open-time replacement', () => {
         } },
         older: { id: 'older', type: 'RetiredPreview', values: { amount: 67 }, ext: {
           ...imported, 'importer.inputs': { type: 'RetiredPreview', labels: { amount: 'amount' } },
+        } },
+        guarded: { id: 'guarded', type: 'OtherRetiredPreview', values: { input: 83 }, ext: {
+          ...imported, 'importer.inputs': { type: 'OtherRetiredPreview', labels: { input: 'input' } },
         } },
         unavailable: { id: 'unavailable', type: 'MissingPreview', values: {}, ext: {
           'importer.comfyTranslation': { sourceClass: 'UnknownPreview', pack: 'previews' },
@@ -109,6 +114,7 @@ describe('native open-time replacement', () => {
     expect(graph.nodes.older).toMatchObject({ type: 'Preview', values: { input: 67 } })
     expect(graph.links.olderInput!.to).toEqual({ node: 'older', port: 'input' })
     expect(graph.links.olderOutput!.from).toEqual({ node: 'older', port: 'output' })
+    expect(graph.nodes.guarded).toEqual(saved.graphs.g0.nodes.guarded)
     expect(graph.boundary).toEqual(saved.graphs.g0.boundary)
     const registry = backend.registry.get()!
     expect(resolveImportedNodePacks(tab.store.doc, registry.resolve, registry.packs)

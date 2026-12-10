@@ -298,7 +298,9 @@ export function scanReplacements(
               inputs: Object.fromEntries(template.map((input) => [input.id, { kind: 'copy', input: input.id }])),
             }
           }
-          rules = target === undefined ? [] : [{ from: node.type, cases: [{
+          rules = target === undefined ? [] : rules.map((rule) => ({ from: node.type,
+            ...(rule.fromSignature === undefined ? {} : { fromSignature: rule.fromSignature }),
+            cases: [{
             to: target.type,
             inputs: Object.fromEntries([...inputsOf(target), ...scopeRowsOf(target.body).filter((row) => row.kind === 'state')].map((input) =>
               [input.id, savedInputs.has(input.id) ? { kind: 'copy' as const, input: input.id }
@@ -311,7 +313,7 @@ export function scanReplacements(
                 ? [[row.id, { kind: 'copy' as const, sourceFamily: row.id }]] : [])),
             slotVariants: Object.fromEntries(Object.entries(node.dynamic ?? {})
               .flatMap(([path, state]) => state.selected === undefined ? [] : [[path, state.selected]])),
-          }] }]
+          }] }))
         }
       }
       if (rules.length === 0) continue
