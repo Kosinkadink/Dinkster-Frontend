@@ -689,7 +689,7 @@ export function deriveNodePreviewSurface(args: {
       : undefined
   const animatedPreview = animation === undefined ? base : { ...base, animation }
   const downloadedPreview = savingDownload === undefined ? animatedPreview : { ...animatedPreview, download: savingDownload }
-  const preview = representedOutput
+  const preview = representedOutput || (selectedAsset?.edits?.length ?? 0) > 0
     ? { ...downloadedPreview, state: 'estimate' as const }
     : downloadedPreview
   const retainedPreview = source.runtimeId !== undefined && (
