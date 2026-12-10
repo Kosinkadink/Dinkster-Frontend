@@ -1129,6 +1129,7 @@ export function deriveBoundarySchema(
     return source
   }
 
+  const carriedSources = new WeakMap<NodeData, WeakMap<OuterSource, OuterSource>>()
   /**
    * What each name in the scopes around an inner row means on the subgraph
    * node: the subgraph row that shows it, else the definition's value. On an
@@ -1142,12 +1143,13 @@ export function deriveBoundarySchema(
       return { source: sourceOf(node), path: flat }
     }
     if (carried !== undefined) {
-      const carriedSources = new WeakMap<OuterSource, OuterSource>()
+      let sourcesForNode = carriedSources.get(node)
+      if (sourcesForNode === undefined) carriedSources.set(node, sourcesForNode = new WeakMap())
       const carrySource = (source: OuterSource): OuterSource => {
-        let outer = carriedSources.get(source)
+        let outer = sourcesForNode.get(source)
         if (outer === undefined) {
           outer = { ...source, parent: source.parent === undefined ? sourceOf(node) : carrySource(source.parent) }
-          carriedSources.set(source, outer)
+          sourcesForNode.set(source, outer)
         }
         return outer
       }
