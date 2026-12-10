@@ -21,6 +21,9 @@ type Part =
 
 /** Page coordinates of a feature of a scene node (assumes identity viewport). */
 async function pointOn(page: Page, nodeId: string, part: Part): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+  nodeId, { timeout: 5000 })
   return page.evaluate(
     ({ nodeId, part }) => {
       const r = window.__dinksterTest!.renderer!
