@@ -26,7 +26,7 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { NodePaintCache } from './node-paint-cache.js'
-import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -7217,7 +7217,7 @@ export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly
         ctx.stroke()
       } else {
         ctx.clip()
-        ctx.drawImage(part.thumbnail, Math.round(left), top, size, size)
+        paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
       }
       ctx.restore()
       left += size + fileNameGap

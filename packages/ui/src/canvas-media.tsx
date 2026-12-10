@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { containRect } from '@dinkster/canvas'
 import { ProductIconButton } from './controls.js'
 import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
@@ -213,7 +214,7 @@ export function CanvasTrimStrip(props: {
       }}>
       <rect class="dinkster-trim-track" width={width()} height="30" />
       <For each={props.thumbnails}>{(src, index) => <image href={src} x={width() * index() / props.thumbnails!.length}
-        width={width() / props.thumbnails!.length} height="30" preserveAspectRatio="xMidYMid slice" />}</For>
+        width={width() / props.thumbnails!.length} height="30" preserveAspectRatio="xMidYMid meet" />}</For>
       <rect class="dinkster-trim-cut" width={position(props.start)} height="30" />
       <rect class="dinkster-trim-cut" x={position(props.end)} width={Math.max(0, width() - position(props.end))} height="30" />
       <Show when={props.startKnown !== false && props.endKnown !== false}>
@@ -305,7 +306,10 @@ export function CanvasMediaPicture(props: {
     }
     video.onloadeddata = seek
     video.onseeked = () => {
-      thumb.getContext('2d')?.drawImage(video, box.x, box.y, box.width, box.height, 0, 0, 80, 45)
+      const context = thumb.getContext('2d')!
+      const fit = containRect({ x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
+      context.clearRect(0, 0, thumb.width, thumb.height)
+      context.drawImage(video, box.x, box.y, box.width, box.height, fit.x, fit.y, fit.width, fit.height)
       images.push(thumb.toDataURL('image/jpeg', 0.6))
       receive([...images])
       if (++index < 10) seek()
