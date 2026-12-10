@@ -2125,6 +2125,20 @@ describe('group commands (view-only)', () => {
     expect(store.doc).toEqual(before)
     expect(store.redo()).toBe(true)
     expect(store.doc).toEqual(moved)
+
+    expect(store.undo()).toBe(true)
+    expect(store.dispatch({ command: 'selection.move', params: {
+      graphId: 'g0', groups: { grp0: { x: 200, y: -50 } },
+      nodes: { n1: { x: 1100, y: 750 } },
+    } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.nodes.n1!.position).toEqual({ x: 1100, y: 750 })
+    expect(store.doc.view.graphs.g0!.nodes.n2!.position).toEqual({ x: 270, y: 40 })
+    expect(store.doc.view.graphs.g0!.groups!.grp1!.bounds).toEqual({ x: 240, y: 10, width: 200, height: 150 })
+    const selectionMoved = store.doc
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(selectionMoved)
   })
 
   it('view.setGroupBounds resizes; rejects non-positive size', () => {

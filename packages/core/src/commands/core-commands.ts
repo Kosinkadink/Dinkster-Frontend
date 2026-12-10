@@ -888,7 +888,7 @@ const nodeMove: CommandDefinition = {
 
 const selectionMove: CommandDefinition = {
   id: 'selection.move',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params)) return [err('params.invalid', 'selection.move: params must be an object')]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `selection.move: unknown graph '${String(params.graphId)}'`)]
@@ -921,6 +921,22 @@ const selectionMove: CommandDefinition = {
         if (!groupOf(doc, graphId, id)) return [err('group.missing', `selection.move: unknown group '${id}'`)]
         if (!isVec2(pos)) return [err('params.invalid', `selection.move: position for group '${id}' must be {x,y}`)]
       }
+      const membership = doc.view.graphs[graphId]?.groupMembership
+      if (membership !== undefined) {
+        const groups = Object.keys(params.groups)
+        for (const id of groups) {
+          if (groups.some((parent) => parent !== id && belongsToGroup(membership, 'groups', id, parent))) continue
+          // Use the same current-membership move as a lone region drag. The
+          // explicit positions below still own independently selected items.
+          const diagnostics = executeCommand(viewMoveGroup, doc, {
+            graphId, groupId: id, bounds: params.groups[id]!, positions: params.nodes ?? {},
+            ...(params.reroutes === undefined ? {} : { reroutes: params.reroutes }),
+            groups: params.groups,
+            ...(params.boundary === undefined ? {} : { boundary: params.boundary }),
+          }, tx, context)
+          if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+        }
+      }
     }
     const netViews: NetViewPosition[] = []
     if (params.netViews !== undefined) {
@@ -932,7 +948,7 @@ const selectionMove: CommandDefinition = {
       // an offset; the tag keeps absolute geometry until one exists.
       const geometryFor = (ownerId: string, position: { x: number; y: number }): NetViewGeometry => {
         const movedTo = isObj(params.nodes) ? params.nodes[ownerId] : undefined
-        const ownerPos = isVec2(movedTo) ? movedTo : doc.view.graphs[graphId]?.nodes[ownerId]?.position
+        const ownerPos = isVec2(movedTo) ? movedTo : tx.current.view.graphs[graphId]?.nodes[ownerId]?.position
         if (ownerPos === undefined) return { kind: 'absolute', x: position.x, y: position.y }
         const snap = (v: number): number => Math.round(v * 100) / 100
         return { kind: 'offset', x: snap(position.x - ownerPos.x), y: snap(position.y - ownerPos.y) }
