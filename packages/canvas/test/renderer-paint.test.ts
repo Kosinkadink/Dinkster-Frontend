@@ -32,6 +32,9 @@ beforeAll(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined)
   vi.stubGlobal('Path2D', class Path2D {
     constructor(readonly d: string) {}
+    moveTo() {}
+    lineTo() {}
+    closePath() {}
   })
   vi.stubGlobal('OffscreenCanvas', undefined)
 })
@@ -69,8 +72,7 @@ function fitted(painted: unknown, text: string): boolean {
   return value === text || (value.endsWith('...') && value.length > 3 && text.startsWith(value.slice(0, -3)))
 }
 
-function recordingCtx(): { ctx: CanvasRenderingContext2D; calls: PaintCall[] } {
-  const calls: PaintCall[] = []
+function recordingCtx(calls: PaintCall[] = []): { ctx: CanvasRenderingContext2D; calls: PaintCall[] } {
   let state: Record<string, unknown> = {
     strokeStyle: '',
     fillStyle: '',
@@ -84,15 +86,30 @@ function recordingCtx(): { ctx: CanvasRenderingContext2D; calls: PaintCall[] } {
     font: '',
     textAlign: 'left',
     textBaseline: 'alphabetic',
+    transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
   }
   const stack: Record<string, unknown>[] = []
+  const multiply = (a: number, b: number, c: number, d: number, e: number, f: number) => {
+    const m = state.transform as DOMMatrix
+    state.transform = { a: m.a * a + m.c * b, b: m.b * a + m.d * b,
+      c: m.a * c + m.c * d, d: m.b * c + m.d * d, e: m.a * e + m.c * f + m.e, f: m.b * e + m.d * f + m.f }
+  }
   const ctx = new Proxy({} as Record<string | symbol, unknown>, {
     get(_t, prop) {
       if (typeof prop !== 'string') return undefined
       if (prop in state) return state[prop]
       if (prop === 'measureText') return (text: unknown) => ({ width: String(text).length * 6 })
+      if (prop === 'getTransform') return () => ({ ...(state.transform as DOMMatrix) })
+      if (prop === 'getLineDash') return () => [...state.lineDash as number[]]
       return (...args: unknown[]) => {
         if (prop === 'save') stack.push({ ...state })
+        if (prop === 'setTransform') state.transform = typeof args[0] === 'object' ? { ...args[0] } :
+          { a: args[0], b: args[1], c: args[2], d: args[3], e: args[4], f: args[5] }
+        if (prop === 'resetTransform') state.transform = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }
+        if (prop === 'translate') multiply(1, 0, 0, 1, Number(args[0]), Number(args[1]))
+        if (prop === 'scale') multiply(Number(args[0]), 0, 0, Number(args[1]), 0, 0)
+        if (prop === 'rotate') { const n = Number(args[0]); multiply(Math.cos(n), Math.sin(n), -Math.sin(n), Math.cos(n), 0, 0) }
+        if (prop === 'transform') multiply(...args as [number, number, number, number, number, number])
         calls.push({
           method: prop,
           args,
@@ -1651,8 +1668,12 @@ describe('graph image reuse', () => {
     vi.stubGlobal('OffscreenCanvas', class {
       width = 0
       height = 0
-      constructor() { lost = false }
-      getContext() { return painted.ctx }
+      private readonly context = recordingCtx(painted.calls).ctx
+      constructor(width = 0, height = 0) {
+        this.width = width; this.height = height; lost = false
+        this.context.isContextLost = () => lost
+      }
+      getContext() { Reflect.set(this.context, 'canvas', this); return this.context }
       transferToImageBitmap() {
         if (lost) throw new DOMException('ImageBitmap construction failed', 'InvalidStateError')
         const image = { close: vi.fn() }
@@ -1747,6 +1768,9 @@ describe('graph image reuse', () => {
           expect(painted.calls.some((call) => call.method === 'fillText')).toBe(true)
           expect(painted.calls.some((call) => call.method === 'bezierCurveTo')).toBe(true)
           expect(output.calls.some((call) => call.method === 'drawImage')).toBe(true)
+        } else if (step === 'drag-start') {
+          expect(images.length).toBe(beforeEdit)
+          expect(live.every((image) => image.close.mock.calls.length === 0)).toBe(true)
         } else {
           expect(images.length - beforeEdit).toBeGreaterThan(0)
           expect(images.length - beforeEdit).toBeLessThan(live.length)
