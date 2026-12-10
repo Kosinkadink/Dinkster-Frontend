@@ -1326,6 +1326,7 @@ function compileImpl(
           sink.push(diag('error', 'compile', 'compile.boundary.invalidInputBinding', `subgraph '${childId}' boundary input '${item.id}' cannot bind an output-only widget tap`, { anchor: anchorOf(path, node.id) }))
           continue
         }
+        if (child.nodes[b.node] === undefined) continue
         const route = [...boundaryRoute, { graph: child.id, boundaryId: item.id, binding: b }]
         if (routeIsSuppressed([...path, node.id], delivery, route)) continue
         let inner: PortRef = b
@@ -2162,6 +2163,7 @@ function compileImpl(
         : (rerouteInputTargets(child, binding.viaReroute) ?? []).map((target) => ({ kind: 'port' as const, ...target })))
       for (const b of targets) {
         if (b.kind === 'widgetTap' || b.kind === 'unbound') continue
+        if (child.nodes[b.node] === undefined) continue
         const targets = resolveInputPort(childPath, childId, b)
         // Muted/bypassed inner targets compile nothing; a promoted value for
         // them is dormant (bypass forwards connections, never widget values).
