@@ -127,7 +127,7 @@ test('select, context menu and drag release do not compile availability before t
         const full = ctx.getImageData(0, 0, canvas.width, canvas.height).data
         let different = 0
         for (let i = 0; i < retained.length; i += 4) {
-          if (Math.abs(retained[i]! - full[i]!) + Math.abs(retained[i + 1]! - full[i + 1]!) + Math.abs(retained[i + 2]! - full[i + 2]!) > 30) different++
+          if (retained[i] !== full[i] || retained[i + 1] !== full[i + 1] || retained[i + 2] !== full[i + 2] || retained[i + 3] !== full[i + 3]) different++
         }
         differences.push(different)
       }
