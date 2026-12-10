@@ -259,6 +259,11 @@ export function CanvasRowList(
     hiddenAfter?: number
     onPage?: (direction: -1 | 1) => void
     status?: CanvasListStatus
+    /** An initial answer is pending; reserve its last height or five rows. */
+    pending?: boolean
+    previousHeight?: number
+    /** The answered options/status place, excluding the actions. */
+    onAnsweredSize?: (height: number) => void
     /** What the list says when it has no entries and nothing is loading. */
     empty?: string
     actions?: readonly CanvasListAction[]
@@ -281,6 +286,7 @@ export function CanvasRowList(
   let root: HTMLDivElement | undefined
   let heading!: HTMLSpanElement
   let body!: HTMLDivElement
+  let source!: HTMLDivElement
   let status: HTMLElement | undefined
   let entries!: HTMLDivElement
   let actions: HTMLDivElement | undefined
@@ -295,15 +301,19 @@ export function CanvasRowList(
     const cap = items.length > CANVAS_LIST_ROWS
       ? items[CANVAS_LIST_ROWS]!.offsetTop - items[0]!.offsetTop
       : entries.scrollHeight
-    const fixed = (status?.offsetHeight ?? 0) + (actions?.offsetHeight ?? 0)
-    const natural = fixed + Math.min(cap, entries.scrollHeight)
+    const content = (statusBelow() ? 0 : status?.offsetHeight ?? 0) + Math.min(cap, entries.scrollHeight)
+    if (props.pending !== true) props.onAnsweredSize?.(content)
+    source.style.minHeight = props.pending === true && props.previousHeight !== undefined ? `${props.previousHeight}px` : ''
+    const reserved = props.pending === true ? Math.max(content, source.offsetHeight) : content
+    const fixed = (statusBelow() ? 0 : status?.offsetHeight ?? 0) + (actions?.offsetHeight ?? 0)
+    const natural = reserved + (actions?.offsetHeight ?? 0)
     if (natural !== reported) {
       reported = natural
       props.onListSize?.(natural)
     }
     const limit = props.listMaxHeight
     const first = items[0]?.offsetHeight ?? 0
-    if (limit !== undefined && limit < natural && limit - fixed < first) {
+    if (limit !== undefined && limit < natural && (props.pending === true || limit - fixed < first)) {
       body.dataset['scroll'] = 'whole'
       entries.style.maxHeight = ''
       body.style.maxHeight = `${limit}px`
@@ -314,7 +324,7 @@ export function CanvasRowList(
     }
   }
   createEffect(() => {
-    void [props.options, props.status, props.actions, props.listMaxHeight, props.empty, props.hiddenBefore, props.hiddenAfter, props.label, props.rowWidth]
+    void [props.options, props.status, props.actions, props.listMaxHeight, props.empty, props.hiddenBefore, props.hiddenAfter, props.label, props.rowWidth, props.pending, props.previousHeight]
     queueMicrotask(measure)
   })
   onMount(() => {
@@ -383,7 +393,7 @@ export function CanvasRowList(
       data-tone={current.tone}
       role="status"
     >
-      <Show when={current.tone === 'busy'}>
+      <Show when={current.tone === 'busy' && props.pending !== true}>
         <span class="dinkster-spinner dinkster-canvas-list-spinner" aria-hidden="true" />
       </Show>
       <Show when={current.tone === 'warning' || current.tone === 'error'}>
@@ -404,6 +414,7 @@ export function CanvasRowList(
       onPointerDown={pointer.wheel}
       onScroll={() => pointer.scroll(body)}>
       <span ref={heading} class="dinkster-canvas-list-heading-measure" aria-hidden="true"><span>{props.label}</span><span>{props.placeholder ?? 'Filter options'}</span></span>
+      <div ref={source} class="dinkster-canvas-list-source" data-pending={props.pending === true} data-remembered={props.previousHeight !== undefined}>
       <Show when={!statusBelow() && props.status} keyed>{(current) => statusLine(current, true)}</Show>
       <div
         ref={(element) => (entries = element)}
@@ -454,6 +465,7 @@ export function CanvasRowList(
         </Show>
       </div>
       <ProductScrollbar target={() => entries} />
+      </div>
       <Show when={(props.actions?.length ?? 0) > 0 || statusBelow()}>
         <div ref={(element) => (actions = element)} class="dinkster-canvas-list-actions">
           <Show when={statusBelow() && props.status} keyed>{(current) => statusLine(current, false)}</Show>

@@ -22,6 +22,7 @@ import { ComboOptionsEditor } from './ComboOptionsEditor.js'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 import { savePlacesRead, placeLabel } from '../storage-places.js'
+import { scopedStorageKey } from '../projects.js'
 import X from 'lucide-solid/icons/x'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -71,6 +72,7 @@ export interface RowListLookup {
 
 type LookupProvider = (props: WidgetEditorImplementationProps) => RowListLookup | undefined
 let lookupProvider: LookupProvider | undefined
+const listHeights = new WeakMap<object, Map<string, number>>()
 
 /** Lets the host's lookup service feed lists from declared lookups. */
 export function provideRowListLookups(provider: LookupProvider | undefined): void {
@@ -134,6 +136,26 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     refresh: () => { pickList.retry?.(); props.close() },
   })
   const lookupState = (): RowListLookupState | undefined => lookup?.state()
+  const heightScope = () => {
+    const client = host.app.backendForTab(ed.tab).scopedClient
+    const key = scopedStorageKey(JSON.stringify([
+      client.remoteChoiceAuthority(), ed.tab.id, ed.graphId, ed.target,
+      spec.remote?.route, bounds().width, ed.rect.width, host.viewport().scale, inRow.look,
+    ]))
+    return { client, key }
+  }
+  const previousHeight = (): number | undefined => {
+    if (lookup === undefined) return undefined
+    const { client, key } = heightScope()
+    return listHeights.get(client)?.get(key)
+  }
+  const rememberHeight = (height: number): void => {
+    if (lookup === undefined || !['ready', 'stale', 'paused', 'unavailable'].includes(lookupState()!.kind) || query() !== '' || folder().length > 0) return
+    const { client, key } = heightScope()
+    const heights = listHeights.get(client) ?? new Map<string, number>()
+    heights.set(key, height)
+    listHeights.set(client, heights)
+  }
   const stored = mount ? ed.initial ?? '' : ed.initial
   const options = createMemo<readonly ComboOption[]>(() => {
     if (mount) {
@@ -158,6 +180,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const storedOption = (): ComboOption | undefined => options().find(isStored)
   const missing = (): boolean => !mount && stored !== undefined && stored !== null && storedOption() === undefined &&
     (lookupState() === undefined || ['ready', 'stale', 'paused'].includes(lookupState()!.kind))
+  const missingAtOpen = untrack(missing)
 
   const [query, setQuery] = createSignal('')
   const [folder, setFolder] = createSignal<readonly string[]>([])
@@ -470,7 +493,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), unbounded: true }] : []),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), unbounded: true, transient: !missingAtOpen }] : []),
       // Shown only while the highlighted option is cut short, so the side part
       // keeps no empty room; known names reserve the widest of them meanwhile.
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
@@ -580,6 +603,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           hiddenBefore={window().hiddenBefore}
           hiddenAfter={window().hiddenAfter}
           onPage={(direction) => setHighlight(direction < 0 ? window().start - 1 : window().end)}
+          pending={lookupState()?.kind === 'loading'}
+          {...(previousHeight() === undefined ? {} : { previousHeight: previousHeight()! })}
+          onAnsweredSize={rememberHeight}
           {...(status() === undefined ? {} : { status: status()! })}
           {...(empty() === undefined ? {} : { empty: empty()! })}
           actions={actions()}
