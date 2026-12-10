@@ -1327,16 +1327,9 @@ export function buildScene(input: BuildSceneInput): Scene {
     const type = solvedTypes.projectedInputTypeOf(index)
     if (type !== undefined) parentInputTypes.set(constraint.identity, type)
   })
-  const replacementTypes = new Map<string, TypeExpr | undefined>()
   const replacementInputType = (node: NodeId, port: string, replaceBinding: boolean): TypeExpr | undefined => {
     if (!replaceBinding && (projectedInputs.get(node)?.has(port) || !baseConnectivityOf(node).isInputConnected(port))) return undefined
-    const displaced = (to: LinkEndpoint) => isPortEndpoint(to) && to.node === node && to.port === port
-    const removesParentBinding = replaceBinding && parentConstraints.some(({ to }) => displaced(to))
-    const key = JSON.stringify([node, port, removesParentBinding])
-    if (!replacementTypes.has(key)) {
-      replacementTypes.set(key, solvedTypes.replacementInputTypeOf(node, port, removesParentBinding))
-    }
-    return replacementTypes.get(key)
+    return solvedTypes.replacementInputTypeOf(node, port, replaceBinding)
   }
   // Definition-owned identities (the shown body graph's own links and net
   // sinks) keep their ordinary scene ids so every selection/gesture seam
