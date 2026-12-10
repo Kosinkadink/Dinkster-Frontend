@@ -32,7 +32,7 @@ import Workflow from 'lucide-solid/icons/workflow'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
 import type { LucideIcon } from 'lucide-solid'
 import { defaultProductStrings, ProductImageUnavailable, ProductSpellcheckProvider, ProductStringsProvider } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -1557,40 +1557,6 @@ export function App(props: {
   // from the registry, so moving a surface is a descriptor change, not a
   // JSX rewrite. Bodies stay local components so they can close over App
   // state.
-  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly failureMessage: string; readonly inset?: boolean; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
-    const [retrying, setRetrying] = createSolidSignal(false)
-    const disconnected = () => {
-      backendsTick()
-      return (props.backend?.() ?? activeBackend()).connection.status.get() !== 'connected'
-    }
-    const error = () => {
-      backendsTick()
-      const backend = props.backend?.() ?? activeBackend()
-      if (props.independentMounts && backend.schemaState.get().status !== 'error') return undefined
-      return backendMetadataError(backend)
-    }
-    const retry = async (): Promise<void> => {
-      if (retrying()) return
-      const backend = props.backend?.() ?? activeBackend()
-      setRetrying(true)
-      try {
-        if (disconnected()) {
-          await app.startBackend(backend)
-          return
-        }
-        await Promise.all([
-          backend.schemaState.get().status === 'error' ? app.refreshBackendSchemas(backend) : undefined,
-          backend.protocol === 'dinkster' && backend.connection.mountError.get() !== undefined
-            ? backend.connection.fetchMountSettings().catch(() => undefined) : undefined,
-        ])
-      } finally { setRetrying(false) }
-    }
-    return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
-      <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
-        <SharedProductButton density="panel" icon={RotateCcw} disabled={retrying()} onClick={() => void retry()}>{message('common.tryAgain')}</SharedProductButton>
-      } />
-    </Show>
-  }
   const newBoardAvailable = (): boolean => {
     settingsTick()
     backendsTick()
@@ -1605,7 +1571,6 @@ export function App(props: {
   const LibraryBody = () => {
     onCleanup(() => app.blueprintLibraryRequest.set(undefined))
     return (
-    <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
       initialSourceId={librarySourceId}
@@ -1625,7 +1590,6 @@ export function App(props: {
       onActivate={activateLibraryEntry}
       onAction={libraryEntryAction}
     />
-    </BackendMetadataState>
     )
   }
   const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
@@ -1665,7 +1629,7 @@ export function App(props: {
     {(backend) => {
       const project = activeProjectId()
       return backend.protocol === 'dinkster'
-      ? <BackendMetadataState independentMounts inset failureMessage={message('panel.assetsLoadFailed')}><AssetsBody
+      ? <AssetsBody
           connection={backend.connection}
           backendId={String(backend.id)}
           baseUrl={backend.baseUrl}
@@ -1690,7 +1654,7 @@ export function App(props: {
               stillCurrent: () => backends().includes(backend) && activeProjectId() === project,
             })
           }}
-        /></BackendMetadataState>
+        />
       : <ProductEmptyState title={message('shell.backend.assetsRequireNative')} />
     }}
   </Show>
@@ -1982,7 +1946,6 @@ export function App(props: {
         </RunSection>
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
-        <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
           listOnly populatedTitle={message('runs.section.finished')} refreshTick={libraryTick} searchLabel={message('runs.search')}
           renderState={(state) => state.kind === 'empty'
@@ -1993,7 +1956,6 @@ export function App(props: {
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
           onSourceAction={librarySourceAction} />
-        </BackendMetadataState>
       </>}>
       <Show when={workflowExecutions().length > 0} fallback={<ProductEmptyState title={message('runs.empty')} />}>
         <Show when={workflowExecutions().some((execution) => !runIsPending(execution))}>

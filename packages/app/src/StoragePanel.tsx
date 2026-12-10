@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type FolderRemovalPreview, type ModelLocationChildren, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
@@ -68,17 +68,13 @@ export function StoragePanel(props: {
       {(native) => {
         const status = useSignal(native.connection.status)
         const supervisor = useSignal(native.supervisor)
-        const [restartActive, setRestartActive] = createSignal(false)
-        return <Show when={status() === 'connected' || restartActive()} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => void props.app.startBackend(native)}>{message('common.tryAgain')}</ProductButton>} />}>
-        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
+        return <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
-        connected={status() === 'connected'} onRestartActivity={setRestartActive}
+        connected={status() === 'connected'}
         restartFailed={supervisor()?.state === 'failed'}
         onFailure={(detail) => props.app.recordHostLog('error', 'Storage', detail)}
         focus={props.focusBackend?.id === native.id ? props.focusBackend : undefined} onOpenAssets={(id) => props.onOpenAssets(native, id)}
         onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} />
-        </Show>
       }}
     </Show>
   </section>
@@ -92,7 +88,6 @@ export function StorageFolders(props: {
   readonly onRestart?: (() => Promise<boolean>) | undefined
   readonly restartFailed?: boolean | undefined
   readonly connected?: boolean | undefined
-  readonly onRestartActivity?: ((active: boolean) => void) | undefined
   readonly onFailure?: ((detail: string) => void) | undefined
   readonly focus?: { readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
@@ -103,8 +98,8 @@ export function StorageFolders(props: {
   const modelsPage = createPageLoad<ModelSettingsState | undefined>()
   const removalsPage = createPageLoad<Awaited<ReturnType<DinksterConnection['folderRemovals']>> | undefined>()
   const settings = () => settingsPage.value()
-  const locations = () => locationsPage.error() ? undefined : locationsPage.value()
-  const models = () => modelsPage.error() ? undefined : modelsPage.value()
+  const locations = () => isAccessRefusal(locationsPage.error()) ? undefined : locationsPage.value()
+  const models = () => isAccessRefusal(modelsPage.error()) ? undefined : modelsPage.value()
   const isAccessRefusal = (failure: Error | undefined) => failure instanceof RequestFailure && (failure.status === 401 || failure.status === 403)
   const operatorNotice = () => isAccessRefusal(locationsPage.error()) || isAccessRefusal(modelsPage.error())
   const kindLabel = useModelKindLabel()
@@ -189,12 +184,9 @@ export function StorageFolders(props: {
     void removalsPage.load(removalsRead())
     await settingsTask
   }
-  createEffect(() => {
-    props.onRestartActivity?.(restartPending() || restartError())
-  })
-  createEffect(() => {
-    if (props.connected && untrack(restartPending)) void load()
-  })
+  createEffect(on(() => props.connected, (connected) => {
+    if (connected) void load()
+  }, { defer: true }))
   createEffect(() => {
     const connection = props.connection
     useSignal(connection.principalGeneration)()
