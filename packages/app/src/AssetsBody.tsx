@@ -171,8 +171,8 @@ export function AssetsBody(props: {
       const source = assetCollectionSource(adapter, { assetUrl })
       return {
         ...source,
+        get ready() { return discoveryGate },
         page: async (request) => {
-          await discoveryGate
           if (discoveryError() && mounts().length === 0) return { items: [], owner }
           return { ...await source.page(request), owner }
         },

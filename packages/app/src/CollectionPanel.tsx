@@ -467,29 +467,33 @@ export function CollectionPanel(props: {
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    const reading = pageLoad.load(() => requestWithDeadline(async (signal) => {
-      const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
-        onPage: (page: CollectionPage) => queueMicrotask(() => {
-          if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
-          batch(() => {
-            setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
-            setTotal(undefined)
-          })
-        }),
-      } satisfies CollectionPageRequest
-      const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
-      if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
-      request.signal.throwIfAborted()
-      let page = await src.page(request)
-      const refreshed = [...page.items]
-      // Refresh the loaded range, not just its first page, so readers do not lose later rows.
-      while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+    const reading = pageLoad.load(async () => {
+      if (src.ready !== undefined) await src.ready
+      req.signal.throwIfAborted()
+      return requestWithDeadline(async (signal) => {
+        const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
+          onPage: (page: CollectionPage) => queueMicrotask(() => {
+            if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
+            batch(() => {
+              setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
+              setTotal(undefined)
+            })
+          }),
+        } satisfies CollectionPageRequest
+        const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
+        if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
         request.signal.throwIfAborted()
-        page = await src.page({ ...request, cursor: page.cursor })
-        refreshed.push(...page.items)
-      }
-      return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
-    }), { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
+        let page = await src.page(request)
+        const refreshed = [...page.items]
+        // Refresh the loaded range, not just its first page, so readers do not lose later rows.
+        while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+          request.signal.throwIfAborted()
+          page = await src.page({ ...request, cursor: page.cursor })
+          refreshed.push(...page.items)
+        }
+        return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
+      })
+    }, { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
     if (!append && changed) {
       const kept = untrack(pageLoad.value)
       batch(() => {
