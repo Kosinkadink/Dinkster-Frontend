@@ -13,6 +13,7 @@ import type { ViewRead } from './workflow-view-worker.js'
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
   readonly beforeEdit?: WorkflowDocument
+  readonly completionCommands?: readonly CommandInvocation[]
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly virtualSchemas?: ReadonlyMap<string, NodeSchema>
   readonly invocation: CommandInvocation
@@ -56,13 +57,16 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const { beforeEdit, ...current } = input
     const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read)
     if (!applied.ok) return applied
-    const completed = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: true, completeEdit: true }, read)
-    if (!completed.ok) return completed
     const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
       command.command === 'batch' || command.command === 'view.navigate'
         ? (command.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [command]
     const leading = commandsOf(applied.invocation ?? input.invocation)
-    const planned = completed.analysis?.edit?.invocation ?? applied.invocation ?? input.invocation
+    const withCompanions = input.completionCommands?.length ? { ...input.invocation, command: 'batch',
+      params: { invocations: [...leading, ...input.completionCommands] as unknown as Json[] } } : input.invocation
+    const completed = await workflowCommand({ ...current, invocation: withCompanions,
+      document: beforeEdit, analyzeEdit: true, completeEdit: true }, read)
+    if (!completed.ok) return completed
+    const planned = completed.analysis?.edit?.invocation ?? completed.invocation ?? withCompanions
     const commands = commandsOf(planned)
     if (JSON.stringify(commands.slice(0, leading.length)) !== JSON.stringify(leading)) {
       return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', 'The edit completion no longer matches its accepted command')] }

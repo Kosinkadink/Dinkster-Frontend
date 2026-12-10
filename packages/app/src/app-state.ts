@@ -32,6 +32,7 @@ import {
   type DinksterGraphWire,
   CORE_VIRTUAL_NODE_KINDS,
   activeLocale,
+  applyOps,
   asConnectionId,
   asLineageId,
   blueprintFromSubgraph,
@@ -8011,6 +8012,7 @@ export class AppState {
     this.persistPendingEdits()
   }
 
+  private readonly backgroundInputs = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
   private readonly backgroundEdits = new WeakMap<DocumentSession, Promise<CommandOutcome>>()
   private pendingEditOrder = 0
   private readonly restoringPendingEdits = new WeakSet<CommandInvocation>()
@@ -8130,6 +8132,7 @@ export class AppState {
     let accept!: (outcome: CommandOutcome) => void
     let reject!: (error: unknown) => void
     const accepted = new Promise<CommandOutcome>((resolve, refuse) => { accept = resolve; reject = refuse })
+    let complete: (() => Promise<CommandOutcome>) | undefined
     const removePending = (): void => this.pendingEdits.update((pending) => {
       const next = new Map(pending)
       const remaining = (pending.get(store) ?? []).filter((edit) => edit !== invocation)
@@ -8172,18 +8175,19 @@ export class AppState {
               const accepted = outcome
               const completion = { ...prepared.invocation ?? invocation,
                 historyGroup: { id: invocation.historyGroup!.id, continuation: true as const } }
-              while (current()) {
-                if (store.doc !== accepted.doc && canonicalJson(store.doc) !== canonicalJson(accepted.doc) &&
-                  !store.historySnapshot().redo.some((record) => record.historyGroup === completion.historyGroup.id)) break
-                const settled = await this.prepareEditInBackground(tab, completion, 'settlement', view, prepared.currentDocument)
-                const corrected = settled.ok ? settled.commit() : settled
-                if (!corrected.ok && corrected.diagnostics.length > 0 &&
-                    corrected.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
-                if (corrected.ok) outcome = { ...corrected,
-                  forward: [...accepted.forward, ...corrected.forward], inverse: [...corrected.inverse, ...accepted.inverse] }
-                else if (!corrected.diagnostics.every((diagnostic) => diagnostic.code === 'history.owner.missing'))
-                  reportFailure(corrected.diagnostics)
-                break
+              complete = async () => {
+                while (current()) {
+                  const settled = await this.prepareEditInBackground(tab, completion, 'settlement', view, prepared.currentDocument)
+                  const corrected = settled.ok ? settled.commit() : settled
+                  if (!corrected.ok && corrected.diagnostics.length > 0 &&
+                      corrected.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
+                  if (corrected.ok) return { ...corrected,
+                    forward: [...accepted.forward, ...corrected.forward], inverse: [...corrected.inverse, ...accepted.inverse] }
+                  if (!corrected.diagnostics.every((diagnostic) => diagnostic.code === 'history.owner.missing'))
+                    reportFailure(corrected.diagnostics)
+                  break
+                }
+                return accepted
               }
             }
           }
@@ -8215,13 +8219,27 @@ export class AppState {
       }
       return outcome
     }
-    const previous = this.backgroundEdits.get(store)
+    const previous = this.backgroundInputs.get(store)
     const result = (previous === undefined ? Promise.resolve().then(run) : previous.then(run, run)).finally(() => {
       removePending()
-      if (this.backgroundEdits.get(store) === result) this.backgroundEdits.delete(store)
+      if (this.backgroundInputs.get(store) === result) this.backgroundInputs.delete(store)
       if (!this.disposed) this.persistPendingEdits()
     })
-    this.backgroundEdits.set(store, result)
+    this.backgroundInputs.set(store, result)
+    const finish = async (): Promise<CommandOutcome> => {
+      const outcome = await result
+      return complete === undefined ? outcome : complete()
+    }
+    const previousCompletion = this.backgroundEdits.get(store)
+    const completion = (previousCompletion === undefined ? finish() : previousCompletion.then(finish, finish)).catch((error) => {
+      const diagnostics = [diag('error', 'command', 'command.threw',
+        `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)]
+      reportFailure(diagnostics)
+      return { ok: false as const, diagnostics }
+    }).finally(() => {
+      if (this.backgroundEdits.get(store) === completion) this.backgroundEdits.delete(store)
+    })
+    this.backgroundEdits.set(store, completion)
     this.pendingEdits.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
     void result.then(accept, reject)
     return accepted
@@ -8280,6 +8298,9 @@ export class AppState {
     let evaluated: WorkflowCommandResult | undefined
     let lookupAnswers: ElaborateOptions['lookupAnswers']
     let fileFacts: ElaborateOptions['fileFacts']
+    const history = origin === 'settlement' ? store.historySnapshot() : undefined
+    const completing = history === undefined ? undefined : [...history.undo, ...history.redo]
+      .find((record) => record.historyGroup === invocation.historyGroup?.id)
     const evaluate = (document: WorkflowDocument, command: CommandInvocation, completeEdit: boolean) => this.workflowCommandWorker.evaluate(() => {
       if (!current()) throw new Error('Command context changed')
       lookupAnswers = lookupAnswersOf({ entry: backend.lookups.snapshot() })
@@ -8292,7 +8313,10 @@ export class AppState {
         const schema = resolve(type)
         return schema === undefined ? [] : [[type, schema] as const]
       }))
-      return { document, ...(beforeEdit === undefined ? {} : { beforeEdit }),
+      const previous = completing === undefined ? beforeEdit
+        : applyOps(document as unknown as Json, completing.inverse) as unknown as WorkflowDocument
+      return { document, ...(previous === undefined ? {} : { beforeEdit: previous }),
+        ...(origin !== 'settlement' ? {} : { completionCommands: companions.flatMap((companion) => companion(tab, invocation, document) ?? []) }),
         schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
         typeDisplayNames: resolve.typeDisplayNames, typeAcceptance: resolve.typeAcceptance?.(),
         locale, seedControllerEnabled, moveNodesAsideForSubgraphs,
@@ -8329,7 +8353,7 @@ export class AppState {
       const candidate = prepared
       return Object.freeze({ ...candidate, commit: () => current() ? candidate.commit() : stale() })
     }
-    if (companions.length > 0 && origin !== 'settlement') {
+    if (companions.length > 0 && origin === 'edit') {
       // Like the direct path, each companion sees only the person's edit,
       // before either other companions or declared field steps run.
       const after = prepared.document

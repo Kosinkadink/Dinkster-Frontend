@@ -71,7 +71,7 @@ import type {
 import { predictAllocatedId } from './alloc.js'
 import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
-import { DocumentStore, jsonSameValue, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import { DocumentStore, jsonSameValue, prepareEarlierDispatch, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
 import { toWirePatch, type DocumentSession, type SessionOp, type WirePatchOp } from './session.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -204,6 +204,10 @@ interface PendingEntry {
    * otherwise undo state a foreign actor authored.
    */
   record?: HistoryRecord | undefined
+  completion?: {
+    readonly forward: readonly PatchOp[]
+    readonly records: readonly { before: HistoryRecord; after: HistoryRecord }[]
+  }
 }
 
 /** Mutable on purpose: rebases rewrite records in place (see PendingEntry.record). */
@@ -426,6 +430,11 @@ class SharedDocumentSession implements DocumentSession {
 
   async prepareDispatchAsync(invocation: CommandInvocation, evaluate: DocumentCommandEvaluator): Promise<PreparedDocumentDispatch> {
     if (invocation.command === sessionPatchCommand.id) return this.prepareDispatch(invocation)
+    if (invocation.historyGroup?.continuation === true) {
+      const owner = this.undoStack.findIndex((record) => record.historyGroup === invocation.historyGroup!.id)
+      if (owner >= 0 && (owner < this.undoStack.length - 1 || this.redoStack.length > 0) ||
+          this.redoStack.some((record) => record.historyGroup === invocation.historyGroup!.id)) await this.settle()
+    }
     return this.prepareRun(invocation, undefined, true, evaluate)
   }
 
@@ -589,11 +598,28 @@ class SharedDocumentSession implements DocumentSession {
         () => this.store === store && this.doc === document && this.revision === revision && this.statusSignal.get() === status &&
           this.undoStack.length === undo.length && this.undoStack.every((record, index) => record === undo[index]) &&
           this.redoStack.length === redo.length && this.redoStack.every((record, index) => record === redo[index]),
-        (forward, inverse) => {
-          const record: HistoryRecord = { historyGroup: stamped.historyGroup!.id,
-            parts: [redo[redoOwner]!, { forward, inverse }], forward: [], inverse: [] }
-          refreshHistoryRecord(record)
-          this.redoStack[redoOwner] = record
+        (records) => {
+          this.redoStack.splice(0, this.redoStack.length, ...records.map((record) => ({ ...record })))
+        })
+    }
+    const owner = stamped.historyGroup?.continuation === true
+      ? this.undoStack.findIndex((record) => record.historyGroup === stamped.historyGroup!.id) : -1
+    if (evaluate !== undefined && recordHistory && owner >= 0 &&
+        (owner < this.undoStack.length - 1 || this.redoStack.length > 0)) {
+      const store = this.store
+      const document = this.doc
+      const revision = this.revision
+      const undo = this.undoStack.slice()
+      const redo = this.redoStack.slice()
+      return prepareEarlierDispatch(document, this.historySnapshot(), owner, stamped, evaluate,
+        () => this.store === store && this.doc === document && this.revision === revision && this.statusSignal.get() === status &&
+          this.undoStack.length === undo.length && this.undoStack.every((record, index) => record === undo[index]) &&
+          this.redoStack.length === redo.length && this.redoStack.every((record, index) => record === redo[index]),
+        (outcome, history) => {
+          const command: CommandInvocation = { command: sessionPatchCommand.id,
+            params: { ops: toWirePatch(outcome.forward) as unknown as Json }, actor: this.actorId }
+          const prepared = this.stageRun(command, this.store.prepareDispatch(command), 'session.completion', false, history)
+          return prepared.ok ? prepared.commit() : prepared
         })
     }
     if (definition?.prepareForSharedReplay !== undefined) {
@@ -662,7 +688,7 @@ class SharedDocumentSession implements DocumentSession {
   }
 
   private stageRun(stamped: CommandInvocation, prepared: PreparedDocumentDispatch, origin: string | undefined,
-    recordHistory: boolean): PreparedDocumentDispatch {
+    recordHistory: boolean, completedHistory?: HistorySnapshot): PreparedDocumentDispatch {
     if (!prepared.ok) return prepared
     const store = this.store
     const status = this.statusSignal.get()
@@ -711,8 +737,8 @@ class SharedDocumentSession implements DocumentSession {
     }
     const history = freezeHistory({
       revision: currentHistory.revision + (changes ? 1 : 0),
-      undo,
-      redo: recordHistory && changes ? [] : currentHistory.redo,
+      undo: completedHistory?.undo ?? undo,
+      redo: completedHistory?.redo ?? (recordHistory && changes ? [] : currentHistory.redo),
     })
     const pendingPatches = this.pending.map((entry) => entry.predicted)
     let retainedDocuments: readonly WorkflowDocument[] | undefined
@@ -735,12 +761,21 @@ class SharedDocumentSession implements DocumentSession {
           return { ok: false, diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared shared command is stale or already consumed')] }
         }
         consumed = true
-        if (recordHistory) {
+        if (recordHistory || completedHistory !== undefined) {
           const diagnostics = this.validateCommit?.(currentDocument, prepared.document, currentHistory) ?? []
           if (hasErrors(diagnostics)) return { ok: false, diagnostics }
         }
         const outcome = prepared.commit()
         if (outcome.ok && outcome.forward.length > 0) {
+          const completedUndo = completedHistory?.undo.map((record) => ({ ...record }))
+          const completedRedo = completedHistory?.redo.map((record) => ({ ...record }))
+          const completion = completedUndo === undefined || completedRedo === undefined ? undefined : {
+            forward: outcome.forward,
+            records: [
+              ...completedUndo.map((after, index) => ({ before: this.undoStack[index]!, after })),
+              ...completedRedo.map((after, index) => ({ before: this.redoStack[index]!, after })),
+            ],
+          }
           const record: HistoryRecord | undefined = recordHistory
             ? { forward: outcome.forward, inverse: outcome.inverse,
               ...(group === undefined ? {} : { historyGroup: group.id }) } : undefined
@@ -751,6 +786,7 @@ class SharedDocumentSession implements DocumentSession {
             predicted: toWirePatch(outcome.forward),
             attempts: [],
             ...(record !== undefined ? { record } : {}),
+            ...(completion === undefined ? {} : { completion }),
           })
           if (record !== undefined) {
             if (owner >= 0) {
@@ -760,6 +796,10 @@ class SharedDocumentSession implements DocumentSession {
             } else this.undoStack.push(record)
             if (this.undoStack.length > this.maxUndo) this.undoStack.shift()
             this.redoStack.length = 0
+          }
+          if (completedUndo !== undefined && completedRedo !== undefined) {
+            this.undoStack.splice(0, this.undoStack.length, ...completedUndo)
+            this.redoStack.splice(0, this.redoStack.length, ...completedRedo)
           }
           this.docSignal.set(this.store.doc)
           this.pump()
@@ -1230,7 +1270,16 @@ class SharedDocumentSession implements DocumentSession {
             if (params !== undefined) entry.invocation = { ...entry.invocation, params }
           }
           const { historyGroup: _historyGroup, ...evaluation } = entry.invocation
-          const prepared = this.store.prepareDispatch(evaluation)
+          let matches = true
+          if (entry.completion !== undefined) {
+            try {
+              matches = replayHistoryOps(this.store.doc, entry.completion.forward, { requireRecordedValues: true }).stale === undefined
+            } catch {
+              matches = false
+            }
+          }
+          const prepared = matches ? this.store.prepareDispatch(evaluation) : { ok: false as const,
+            diagnostics: [diag('error', 'command', 'history.completion.conflict', 'The workflow changed before its edit completed')] }
           // Old history is not rooted at this rebuilt prefix. Its pending intentions
           // are already represented by the retained old optimistic documents.
           const diagnostics = prepared.ok
@@ -1269,10 +1318,12 @@ class SharedDocumentSession implements DocumentSession {
               // entries are skipped rather than retained as survivors).
               attempts: entry.attempts.filter((a) => a.baseRevision >= this.confirmedRevision),
               record: entry.record,
+              ...(entry.completion === undefined ? {} : { completion: entry.completion }),
             })
           } else {
             // Dropped (conflict) or dissolved into a no-op: either way the
             // intention will never be confirmed, so its history record must go.
+            this.restoreCompletionHistory(entry, entries)
             if (entry.record) this.removeRecord(entry.record)
             if (!outcome.ok) {
               conflicts.push({ invocation: entry.invocation, diagnostics: outcome.diagnostics, during: 'rebase' })
@@ -1333,6 +1384,7 @@ class SharedDocumentSession implements DocumentSession {
    * queued after it re-execute as on any rebase.
    */
   private dropRefused(entry: PendingEntry, code: string, message: string): void {
+    this.restoreCompletionHistory(entry)
     if (entry.record) this.removeRecord(entry.record)
     this.rebase(this.confirmed, new Set([entry]))
     this.notifyConflict({
@@ -1685,6 +1737,22 @@ class SharedDocumentSession implements DocumentSession {
       this.onConflict?.(conflict)
     } catch (e) {
       this.safeSink(e, 'conflict notify')
+    }
+  }
+
+  /** Refused corrections must not survive in a later edit's recorded inverse. */
+  private restoreCompletionHistory(entry: PendingEntry, entries = this.pending): void {
+    for (const { before, after } of entry.completion?.records ?? []) {
+      after.forward = before.forward
+      after.inverse = before.inverse
+      if (before.parts === undefined) delete after.parts
+      else after.parts = before.parts
+      for (const pending of entries) {
+        if (pending.record !== after || !['session.undo', 'session.redo'].includes(pending.origin)) continue
+        pending.invocation = { ...pending.invocation, params: { ops: toWirePatch(
+          pending.origin === 'session.undo' ? after.inverse : after.forward,
+        ) as unknown as Json } }
+      }
     }
   }
 

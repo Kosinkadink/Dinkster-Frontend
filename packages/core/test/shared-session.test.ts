@@ -1833,6 +1833,93 @@ describe('shared DocumentSession', () => {
       expect(session.undo()).toBe(true)
       await settle()
       expect(session.doc.graphs.g0!.nodes[id]).toBeUndefined()
+      for (const undone of [0, 1, 2]) {
+        expect(session.dispatch({ ...setTitle('n1', 'first'), historyGroup: { id: 'title' } }).ok).toBe(true)
+        expect(session.dispatch(setTitle('n1', 'second')).ok).toBe(true)
+        for (let index = 0; index < undone; index++) expect(session.undo()).toBe(true)
+        await settle()
+        const titleCompletion = await session.prepareDispatchAsync!({ ...setTitle('n1', 'corrected first'),
+          historyGroup: { id: 'title', continuation: true } }, async (document, invocation) => {
+          const { historyGroup: _group, ...command } = invocation
+          return new DocumentStore(document, coreCommandRegistry()).dispatch(command)
+        })
+        expect(titleCompletion.ok).toBe(true)
+        if (!titleCompletion.ok) throw new Error('Earlier title could not complete')
+        expect(titleCompletion.commit().ok).toBe(true)
+        if (remote) remote.conn.appendForeign('peer', [{ op: 'replace', path: ['graphs', 'g0', 'nodes', 'n2', 'title'], value: `peer ${undone}` }])
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe(undone === 2 ? undefined : undone === 1 ? 'corrected first' : 'second')
+        for (let index = 0; index < undone; index++) {
+          expect(session.redo()).toBe(true)
+          await settle()
+        }
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('second')
+        expect(session.undo()).toBe(true)
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('corrected first')
+        expect(session.undo()).toBe(true)
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+        expect(session.redo()).toBe(true)
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('corrected first')
+        expect(session.redo()).toBe(true)
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('second')
+        if (remote) expect(session.doc.graphs.g0!.nodes.n2!.title).toBe(`peer ${undone}`)
+        expect(session.undo()).toBe(true)
+        expect(session.undo()).toBe(true)
+        await settle()
+      }
+      for (const undoBeforeReply of remote ? [false, true] : []) {
+        if (!remote) throw new Error('Shared session required')
+        expect(session.dispatch({ ...setTitle('n1', 'first'), historyGroup: { id: 'refused-title' } }).ok).toBe(true)
+        expect(session.dispatch(setTitle('n1', 'second')).ok).toBe(true)
+        await settle()
+        const gate = deferred()
+        remote.conn.postHook = () => gate.promise
+        remote.conn.refuse = () => { remote.conn.refuse = undefined; return 'Correction refused' }
+        const refused = await session.prepareDispatchAsync!({ ...setTitle('n1', 'refused correction'),
+          historyGroup: { id: 'refused-title', continuation: true } }, async (document, invocation) => {
+          const { historyGroup: _group, ...command } = invocation
+          return new DocumentStore(document, coreCommandRegistry()).dispatch(command)
+        })
+        expect(refused.ok).toBe(true)
+        if (!refused.ok) throw new Error('Correction could not be prepared')
+        expect(refused.commit().ok).toBe(true)
+        if (undoBeforeReply) expect(session.undo()).toBe(true)
+        gate.resolve()
+        await settle()
+        remote.conn.postHook = undefined
+        if (!undoBeforeReply) {
+          expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('second')
+          expect(session.undo()).toBe(true)
+          await settle()
+        }
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('first')
+        expect(session.undo()).toBe(true)
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+      }
+      if (remote) {
+        expect(session.dispatch({ ...setTitle('n1', 'first'), historyGroup: { id: 'concurrent-title' } }).ok).toBe(true)
+        expect(session.dispatch(setTitle('n1', 'second')).ok).toBe(true)
+        await settle()
+        const gate = deferred()
+        remote.conn.postHook = () => gate.promise
+        const completion = await session.prepareDispatchAsync!({ ...setTitle('n1', 'stale correction'),
+          historyGroup: { id: 'concurrent-title', continuation: true } }, async (document, invocation) => {
+          const { historyGroup: _group, ...command } = invocation
+          return new DocumentStore(document, coreCommandRegistry()).dispatch(command)
+        })
+        if (!completion.ok) throw new Error('Correction could not be prepared')
+        expect(completion.commit().ok).toBe(true)
+        remote.conn.appendForeign('peer', [{ op: 'replace', path: ['graphs', 'g0', 'nodes', 'n1', 'title'], value: 'peer title' }])
+        gate.resolve()
+        await settle()
+        expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('peer title')
+        expect(remote.conflicts.some((conflict) => conflict.diagnostics.some((diagnostic) => diagnostic.code === 'history.completion.conflict'))).toBe(true)
+      }
       remote?.session.close()
     }
   })

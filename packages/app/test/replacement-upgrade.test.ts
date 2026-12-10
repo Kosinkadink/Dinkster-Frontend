@@ -487,9 +487,9 @@ describe('native open-time replacement', () => {
     await started
     const submittedCompanions = [...app.editCompanions]
     app.editCompanions.clear()
-    expect(values()).toEqual({ ...original, unit: 'percent', remembered: 120 })
-    expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['pixels'])
-    expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
+    expect((await second).ok).toBe(true)
+    expect(values()).toEqual({ ...original, unit: 'pixels' })
+    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     release()
     expect(acceptedBeforeCorrection?.ok).toBe(true)
     expect((await first).ok).toBe(true)
@@ -528,7 +528,7 @@ describe('native open-time replacement', () => {
     const settled = app.settleWorkflow(tab).then(() => { completed = true })
     expect((await interrupted).ok).toBe(true)
     expect(completed).toBe(false)
-    expect(values()).toEqual({ ...original, unit: 'percent', remembered: 120 })
+    expect(values()).toEqual({ ...original, unit: 'percent' })
     app.commands.get('edit.undo')!.run()
     expect(values()).toEqual(original)
     releaseCorrection()
