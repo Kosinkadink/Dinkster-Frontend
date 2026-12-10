@@ -71,7 +71,7 @@ import type {
 import { predictAllocatedId } from './alloc.js'
 import { isValidActorId, uuidv4 } from '../ids.js'
 import { applyOps, type PatchOp } from './patch.js'
-import { DocumentStore, jsonSameValue, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
+import { DocumentStore, jsonSameValue, prepareUndoneDispatch, replayHistoryOps, type BoundaryPositionResolver, type NodeHeightResolver, type DocumentCommandEvaluator, type DocumentCommitPolicy, type HistorySnapshot, type ListenerErrorSink, type PreparedDocumentDispatch } from './store.js'
 import type { GroupGeometryResolver } from '../group-membership.js'
 import { toWirePatch, type DocumentSession, type SessionOp, type WirePatchOp } from './session.js'
 import { diag, type Diagnostic } from '../diagnostics.js'
@@ -577,6 +577,25 @@ class SharedDocumentSession implements DocumentSession {
     let stamped = owned.value as unknown as CommandInvocation
     const definition = this.commands.get(stamped.command)
     recordHistory &&= definition?.history !== 'omit'
+    const redoOwner = stamped.historyGroup?.continuation === true
+      ? this.redoStack.findIndex((record) => record.historyGroup === stamped.historyGroup!.id) : -1
+    if (evaluate !== undefined && recordHistory && redoOwner >= 0) {
+      const store = this.store
+      const document = this.doc
+      const revision = this.revision
+      const undo = this.undoStack.slice()
+      const redo = this.redoStack.slice()
+      return prepareUndoneDispatch(document, this.historySnapshot(), redoOwner, stamped, evaluate,
+        () => this.store === store && this.doc === document && this.revision === revision && this.statusSignal.get() === status &&
+          this.undoStack.length === undo.length && this.undoStack.every((record, index) => record === undo[index]) &&
+          this.redoStack.length === redo.length && this.redoStack.every((record, index) => record === redo[index]),
+        (forward, inverse) => {
+          const record: HistoryRecord = { historyGroup: stamped.historyGroup!.id,
+            parts: [redo[redoOwner]!, { forward, inverse }], forward: [], inverse: [] }
+          refreshHistoryRecord(record)
+          this.redoStack[redoOwner] = record
+        })
+    }
     if (definition?.prepareForSharedReplay !== undefined) {
       let prepared: SharedReplayPreparation | undefined
       try {

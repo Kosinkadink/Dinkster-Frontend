@@ -8169,7 +8169,8 @@ export class AppState {
               const completion = { ...prepared.invocation ?? invocation,
                 historyGroup: { id: invocation.historyGroup!.id, continuation: true as const } }
               while (current()) {
-                if (store.doc !== accepted.doc && canonicalJson(store.doc) !== canonicalJson(accepted.doc)) break
+                if (store.doc !== accepted.doc && canonicalJson(store.doc) !== canonicalJson(accepted.doc) &&
+                  !store.historySnapshot().redo.some((record) => record.historyGroup === completion.historyGroup.id)) break
                 const settled = await this.prepareEditInBackground(tab, completion, 'settlement', view, prepared.currentDocument)
                 const corrected = settled.ok ? settled.commit() : settled
                 if (!corrected.ok && corrected.diagnostics.length > 0 &&

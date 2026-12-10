@@ -112,6 +112,47 @@ export type DocumentCommitPolicy = (
   retainedDocuments?: readonly WorkflowDocument[],
 ) => readonly Diagnostic[]
 
+/** Finish an undone edit in its replay record without restoring it on screen. */
+export async function prepareUndoneDispatch(
+  document: WorkflowDocument, history: HistorySnapshot, owner: number,
+  invocation: CommandInvocation, evaluate: DocumentCommandEvaluator,
+  current: () => boolean, complete: (forward: readonly PatchOp[], inverse: readonly PatchOp[]) => void,
+): Promise<PreparedDocumentDispatch> {
+  const stale = (): Extract<CommandOutcome, { ok: false }> => ({ ok: false,
+    diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Prepared history completion is stale or already consumed')] })
+  try {
+    let restored = document
+    for (let index = history.redo.length - 1; index >= owner; index--) {
+      const replay = replayHistoryOps(restored, history.redo[index]!.forward, { requireRecordedValues: true })
+      if (replay.stale) return { ok: false,
+        diagnostics: [diag('error', 'command', 'history.completion.conflict', 'The undone edit no longer matches the workflow')] }
+      restored = replay.doc
+    }
+    const outcome = await evaluate(restored, invocation)
+    if (!current()) return stale()
+    if (!outcome.ok) return outcome
+    const owned = ownJson({ forward: outcome.forward, inverse: outcome.inverse } as unknown as Json, { undefinedProps: 'reject' })
+    if (!owned.ok) return { ok: false, diagnostics: [diag('error', 'command', 'command.params.notJson', `History completion is not JSON: ${owned.reason}`)] }
+    const { forward, inverse } = owned.value as unknown as Pick<Extract<CommandOutcome, { ok: true }>, 'forward' | 'inverse'>
+    const record = history.redo[owner]!
+    const redo = history.redo.map((item, index) => index !== owner ? item : {
+      ...record, forward: [...record.forward, ...forward], inverse: [...inverse, ...record.inverse],
+    })
+    let consumed = false
+    return Object.freeze({ ok: true, currentDocument: document, document,
+      currentHistory: history, history: { ...history, redo }, forward: [], inverse: [],
+      commit: (): CommandOutcome => {
+        if (consumed || !current()) return stale()
+        consumed = true
+        if (forward.length > 0) complete(forward, inverse)
+        return { ok: true, doc: document, forward: [], inverse: [], diagnostics: outcome.diagnostics }
+      } })
+  } catch (error) {
+    return { ok: false, diagnostics: [diag('error', 'command', 'command.threw',
+      `${invocation.command}: ${error instanceof Error ? error.message : String(error)}`)] }
+  }
+}
+
 const defaultSink: ListenerErrorSink = (error, context) => {
   // eslint-disable-next-line no-console
   console.error(`[DocumentStore] listener threw during ${context}:`, error)
@@ -664,6 +705,17 @@ export class DocumentStore implements DocumentStoreContract {
     const owned = this.ownDispatch(invocation)
     if (!owned.ok) return owned
     const ownedInvocation = owned.invocation
+    const redoOwner = invocation.historyGroup?.continuation === true
+      ? redo.findIndex((record) => record.historyGroup === invocation.historyGroup!.id) : -1
+    if (redoOwner >= 0) return prepareUndoneDispatch(currentDocument, this.historySnapshot(), redoOwner, ownedInvocation, evaluate,
+      () => this.doc === currentDocument && this.revision === revision &&
+        this.undoStack.length === undo.length && this.undoStack.every((record, index) => record === undo[index]) &&
+        this.redoStack.length === redo.length && this.redoStack.every((record, index) => record === redo[index]),
+      (forward, inverse) => {
+        const record = redo[redoOwner]!
+        this.redoStack[redoOwner] = Object.freeze({ ...record,
+          forward: [...record.forward, ...forward], inverse: [...inverse, ...record.inverse] })
+      })
     let outcome: Awaited<ReturnType<DocumentCommandEvaluator>>
     try {
       outcome = await evaluate(currentDocument, ownedInvocation)

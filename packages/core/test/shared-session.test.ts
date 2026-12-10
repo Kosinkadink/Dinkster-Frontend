@@ -1806,6 +1806,25 @@ describe('shared DocumentSession', () => {
         historyGroup: { ...historyGroup, continuation: true } }).ok).toBe(false)
       expect(session.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
       if (remote) expect(session.doc.graphs.g0!.nodes.n2!.title).toBe('peer')
+      const remoteRevision = remote?.conn.revision
+      const completion = await session.prepareDispatchAsync!({ command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: id, inputId: 'image', value: imageRef(IMAGE_SOURCE, 'completed.png'),
+      }, historyGroup: { ...historyGroup, continuation: true } }, async (document, invocation) => {
+        const { historyGroup: _group, ...command } = invocation
+        return new DocumentStore(document, coreCommandRegistry()).dispatch(command)
+      })
+      expect(completion.ok).toBe(true)
+      if (!completion.ok) throw new Error('Undone insertion could not complete')
+      expect(completion.commit().ok).toBe(true)
+      await settle()
+      expect(session.doc.graphs.g0!.nodes[id]).toBeUndefined()
+      if (remote) expect(remote.conn.revision).toBe(remoteRevision)
+      expect(session.redo()).toBe(true)
+      await settle()
+      expect(session.doc.graphs.g0!.nodes[id]!.values.image).toEqual(imageRef(IMAGE_SOURCE, 'completed.png'))
+      expect(session.undo()).toBe(true)
+      await settle()
+      expect(session.doc.graphs.g0!.nodes[id]).toBeUndefined()
       remote?.session.close()
     }
   })
