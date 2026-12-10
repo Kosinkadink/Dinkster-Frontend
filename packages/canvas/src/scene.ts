@@ -2931,12 +2931,21 @@ export function buildScene(input: BuildSceneInput): Scene {
             ? derivedInputs.find((s) => s.id === item.id)
             : derivedOutputs.find((s) => s.id === item.id)
         const binding = item.binds
-        const innerType = side === 'outputs' && binding.viaReroute !== undefined ? tracedType({ reroute: binding.viaReroute })
+        let innerType = side === 'outputs' && binding.viaReroute !== undefined ? tracedType({ reroute: binding.viaReroute })
           : side === 'outputs' && binding.kind === 'unbound' && binding.fromInput !== undefined
           ? inputsLayout.pins.find((pin) => pin.portId === binding.fromInput)?.type
           : binding.kind === 'port' && !(side === 'inputs' && baseConnectivityOf(binding.node).isInputConnected(binding.port) && binding.viaReroute === undefined)
           ? solvedTypes.portTypeOf(binding.node, side === 'inputs' ? 'input' : 'output', binding.port)
           : binding.kind === 'widgetTap' ? tracedType(binding) : undefined
+        if (side === 'inputs' && item.alsoBinds?.length && (innerType === undefined || canonicalTypeIdOf(innerType) === undefined)) {
+          const liveTypes = [binding, ...item.alsoBinds].flatMap((target) => {
+            if (target.kind !== 'port' || (target.viaReroute === undefined && baseConnectivityOf(target.node).isInputConnected(target.port))) return []
+            const pin = nodes.find((node) => node.id === target.node)?.layout.pins.find((pin) =>
+              pin.direction === 'in' && pin.portId === target.port && pin.kept === undefined)
+            return pin === undefined ? [] : [pin.type]
+          })
+          innerType = liveTypes.find((type) => canonicalTypeIdOf(type) !== undefined) ?? innerType
+        }
         const type = innerType !== undefined && (!item.alsoBinds?.length || canonicalTypeIdOf(innerType) !== undefined)
           ? innerType : spec?.type
         const fields = side === 'inputs' ? outsideRows.get(item.id) : undefined
