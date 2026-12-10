@@ -1366,8 +1366,12 @@ function compileImpl(
     }
     const ctx = occCtxByPath.get(pathKey(path))
     const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
-    if (solvedTypesOf(defId, path)?.inputIsInactive(node.id, ref.port)) return []
     const input = elab.inputsByAddr.get(portAddressKey(ref.port))
+    const choice = input?.spec.sharedKind ?? (input?.origin.kind === 'slot' ? input.origin : undefined)
+    // A present ordinary field cannot become inactive through type solving.
+    // Missing rows and selected type-choice inputs still need the solver.
+    if ((input?.apiName === undefined || choice?.selected !== undefined) &&
+        solvedTypesOf(defId, path)?.inputIsInactive(node.id, ref.port)) return []
     if (!input) {
       if (elab.isDormantInput(ref.port)) return []
       sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))
