@@ -413,7 +413,8 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     body = child === undefined ? undefined : doc.graphs[child]
   }
   if (path.length > 0 && body?.id !== target.graphId) return undefined
-  const occurrence = path.length > 0 ? occurrenceDynamicView(doc, resolve, path) : undefined
+  const occurrence = path.length > 0 ? occurrenceDynamicView(doc, resolve, path, doc.root,
+    (graph, node, instancePath) => host.schemaOf(doc, graph, node, instancePath)) : undefined
   const node = stored && {
     ...stored,
     values: occurrence?.values.get(stored.id) ?? stored.values,
