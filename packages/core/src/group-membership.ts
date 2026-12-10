@@ -96,11 +96,20 @@ export function groupMembershipAfter(
   const afterDef = after.graphs[graphId]
   const beforeView = before.view.graphs[graphId]
   const afterView = after.view.graphs[graphId]
-  const hasOpenFrame = (view: typeof beforeView): boolean =>
-    Object.values(view?.nodes ?? {}).some((node) => node.frame?.open === true && node.collapsed !== true)
+  // Open frames project other definitions into this picture. Their members
+  // remain owned by those definitions, not by the graph displaying the frame.
+  const geometryInGraph = (document: WorkflowDocument): readonly GroupItemGeometry[] => {
+    const def = document.graphs[graphId]
+    const view = document.view.graphs[graphId]
+    return geometryFor(document, graphId).filter((item) => {
+      if (item.kind === 'nodes') return Object.hasOwn(def?.nodes ?? {}, item.id)
+      if (item.kind === 'reroutes') return Object.hasOwn(def?.reroutes ?? {}, item.id)
+      if (item.kind === 'groups') return Object.hasOwn(view?.groups ?? {}, item.id)
+      return def?.boundary !== undefined && (item.id === 'inputs' || item.id === 'outputs')
+    })
+  }
   const canInspectGraphDirectly = (beforeView?.groupMembership !== undefined || !authored) &&
-    beforeDef !== undefined && afterDef !== undefined &&
-    !hasOpenFrame(beforeView) && !hasOpenFrame(afterView)
+    beforeDef !== undefined && afterDef !== undefined
 
   let oldIds: Set<string>
   let geometry: readonly GroupItemGeometry[]
@@ -118,7 +127,7 @@ export function groupMembershipAfter(
     })
     const oldLive = directIds(beforeDef, beforeView)
     const live = directIds(afterDef, afterView)
-    previous = afterView?.groupMembership ?? beforeView?.groupMembership ?? initialGroupMembership(geometryFor(before, graphId))
+    previous = afterView?.groupMembership ?? beforeView?.groupMembership ?? initialGroupMembership(geometryInGraph(before))
     const anyCreated = !authored && kinds.some((kind) => [...live[kind]].some((id) => !oldLive[kind].has(id)))
     const anyMoved = kinds.some((kind) => moved[kind].size > 0)
     if (!anyCreated && !drawsGroup && !anyMoved) {
@@ -146,11 +155,11 @@ export function groupMembershipAfter(
         })),
       ]
     } else {
-      geometry = geometryFor(after, graphId)
+      geometry = geometryInGraph(after)
     }
   } else {
-    const oldGeometry = geometryFor(before, graphId)
-    geometry = geometryFor(after, graphId)
+    const oldGeometry = geometryInGraph(before)
+    geometry = geometryInGraph(after)
     const baseline = before.view.graphs[graphId]?.groupMembership ?? initialGroupMembership(oldGeometry)
     const supplied = after.view.graphs[graphId]?.groupMembership
     previous = supplied === undefined ? baseline : before.view.graphs[graphId]?.groupMembership !== undefined ? supplied : {

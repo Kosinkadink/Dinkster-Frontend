@@ -1003,8 +1003,9 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   } } }).document!
   const build = (document: WorkflowDocument, graphId: string) => buildScene({ document, graphId, resolve: documentResolver(document, () => schema),
     tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => undefined })
+  let geometryReads = 0
   const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined, undefined, undefined, undefined, undefined,
-    (document, graphId) => groupItemGeometry(build(document, graphId)))
+    (document, graphId) => { geometryReads++; return groupItemGeometry(build(document, graphId)) })
   const scene = () => build(store.doc, 'root')
   const before = scene()
   const group = before.groups.filter((item) => item.title === 'Work').sort((a, b) => a.x - b.x)[0]!
@@ -1038,6 +1039,28 @@ it('moves and resizes persisted groups inside nested frames without adopting cov
   expect(store.undo()).toBe(true)
   expect(scene()).toEqual(before)
   harness.controller.dispose()
+
+  const frame = scene().nodes.find((node) => node.id === 'first')!
+  const wrapped = store.dispatch({ command: 'view.createGroup', params: { graphId: 'root', title: 'Wrapper',
+    bounds: { x: frame.x - 10, y: frame.y - 10, width: frame.layout.width + 20, height: frame.layout.height + 20 } } })
+  expect(wrapped.ok).toBe(true)
+  expect(wrapped.diagnostics.filter((diagnostic) => diagnostic.code === 'doc.view.danglingGroupMember')).toEqual([])
+  const wrapper = Object.keys(store.doc.view.graphs.root!.groups!)[0]!
+  const membership = { nodes: { first: wrapper }, reroutes: {}, groups: {}, boundary: {} }
+  expect(store.doc.view.graphs.root!.groupMembership).toEqual(membership)
+  expect(store.doc.view.graphs.leaf!.groupMembership).toEqual(document.view.graphs.leaf!.groupMembership)
+  const readsBeforeFold = geometryReads
+  for (const collapsed of [true, false]) {
+    expect(store.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['first'], collapsed } }).ok).toBe(true)
+    expect(store.doc.view.graphs.root!.groupMembership).toEqual(membership)
+    expect(nodesInGroup(scene(), scene().groups.find((group) => group.id === wrapper)!)).toEqual(['first'])
+  }
+  expect(geometryReads).toBe(readsBeforeFold)
+  expect(store.undo()).toBe(true)
+  expect(scene().nodes.find((node) => node.id === 'first')!.layout.minimized).toBe(true)
+  expect(store.redo()).toBe(true)
+  expect(scene().nodes.find((node) => node.id === 'first')!.layout.minimized).not.toBe(true)
+  expect(store.doc.view.graphs.root!.groupMembership).toEqual(membership)
 })
 
 it('connects an outside source to a member of an already exposed construct without creating a sibling pin', () => {
