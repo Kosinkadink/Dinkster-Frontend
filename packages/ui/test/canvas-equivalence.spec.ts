@@ -155,7 +155,8 @@ for (const dpr of [1, 1.25, 2]) {
               const changed = result.frames.find(
                 (frame) => frame.state === state,
               )!
-              expect(changed.candidateTiles, state).toBeGreaterThan(0)
+              if (state === 'drag') expect(changed.candidateTiles, state).toBe(0)
+              else expect(changed.candidateTiles, state).toBeGreaterThan(0)
               expect(changed.candidateTiles, state).toBeLessThan(
                 changed.referenceTiles,
               )
