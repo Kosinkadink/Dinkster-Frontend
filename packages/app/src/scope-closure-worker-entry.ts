@@ -11,10 +11,15 @@ const pending = new Map<number, { readonly input: ComparisonCompileInput; readon
 const snapshots = new WorkflowWorkerReceiver()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<ComparisonCompileInput>>>) => {
   try {
+    if (data.releaseLineage !== undefined) {
+      for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+      return
+    }
     if (data.cancel) { pending.delete(data.id); return }
     if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<ComparisonCompileInput>), answers: new Map() })
     const task = pending.get(data.id)
     if (task === undefined) return
+    snapshots.activate(task.input)
     for (const [key, answer] of data.answers ?? []) task.answers.set(key, answer)
     const missing = new Map<string, ViewRead>()
     const result = fullScopeClosure(task.input, (query) => {

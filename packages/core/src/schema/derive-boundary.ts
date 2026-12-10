@@ -815,15 +815,8 @@ export function deriveBoundarySchema(
   const routeCache = new WeakMap<object, Partial<Record<'input' | 'output', { node: NodeData; route: BoundaryRoute }>>>()
   const inactiveBindings = new WeakSet<object>()
   const slotTypeBindings = new WeakMap<NodeData, { readonly bindings: ReadonlyMap<string, TypeExpr>; readonly choices: Readonly<Record<string, string>> }>()
-  const interfaces = new WeakMap<NodeData, ReturnType<typeof elaborateInterface>>()
-  const interfaceOf = (node: NodeData): ReturnType<typeof elaborateInterface> => {
-    let result = interfaces.get(node)
-    if (result === undefined) {
-      result = elaborateInterface(resolveNode(node)!, node, (connectivityOf ??= buildGraphConnectivity(graph))(node.id))
-      interfaces.set(node, result)
-    }
-    return result
-  }
+  const interfaceOf = (node: NodeData): ReturnType<typeof elaborateInterface> =>
+    elaborateInterface(resolveNode(node)!, node, (connectivityOf ??= buildGraphConnectivity(graph))(node.id))
 
   /** Elaborate the requested route's selections without retaining replaced scopes. */
   const typeBindingsFor = (node: NodeData, route?: BoundaryRoute): ReadonlyMap<string, TypeExpr> => {
@@ -1263,7 +1256,8 @@ export function deriveBoundarySchema(
       continue
     }
     const inner = route.terminal.slot as InputSpec
-    const origin = elabInputsOf(interfaceOf(node)).find((input) => input.address.port === item.binds.port)?.origin
+    const elaboratedInputs = elabInputsOf(interfaceOf(node))
+    const origin = elaboratedInputs.find((input) => input.address.port === item.binds.port)?.origin
     const sharedKind = inner.sharedKind ?? (origin?.kind === 'slot' && origin.variants !== undefined
       ? { graphId: def.id, nodeId: node.id, construct: origin.construct,
           variants: origin.variants, ...(origin.selected === undefined ? {} : { selected: origin.selected }) }
@@ -1327,7 +1321,7 @@ export function deriveBoundarySchema(
     if (!fanoutOk) continue
     const inheritedOptions = inner.widget?.editableOptions ? node.dynamic?.[item.binds.port]?.options : undefined
     const recordSelectionSource = promoted
-      ? elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.recordSelectionSource : undefined
+      ? elaboratedInputs.find((input) => input.spec.id === item.binds.port)?.recordSelectionSource : undefined
     const narrowed = promoted ? narrowedRange(item, inner) : undefined
     const promotedWidget = promoted ? {
       ...inner.widget!,
@@ -1351,7 +1345,7 @@ export function deriveBoundarySchema(
       id: item.id,
       ...(sharedKind === undefined ? {} : { sharedKind }),
       // An unlabelled row reads as its pin reads on the inner node: `a`, not its path `values.a`.
-      ...displayNameOf(item, inner, elabInputsOf(interfaceOf(node)).find((input) => input.spec.id === item.binds.port)?.spec.displayName),
+      ...displayNameOf(item, inner, elaboratedInputs.find((input) => input.spec.id === item.binds.port)?.spec.displayName),
       ...tooltipOf(item, inner),
       ...(item.displayName === undefined && inner.labelFormula !== undefined ? { labelFormula: inner.labelFormula } : {}),
       ...outerScopesOf(inner, item.binds as RouteBoundaryBinding, node, item.binds.port as string, item.id),

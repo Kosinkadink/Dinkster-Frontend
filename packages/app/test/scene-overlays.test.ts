@@ -6,6 +6,8 @@ import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
+import type { WorkflowScenes } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
 import { executionAtIterations } from '../src/region-iteration.js'
@@ -2566,6 +2568,79 @@ describe('last run automatic warnings', () => {
 })
 
 describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
+  it('keeps unchanged painted nodes and applies scene updates after a superseded reply', () => {
+    const document = boundarySample(1)
+    const original: WorkflowScenes = [{ path: [], scene: buildScene({ document, graphId: document.root,
+      resolve: documentResolver(document, resolveBoundarySample), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => undefined }) }]
+    const input = { document, schemas: new Map<string, NodeSchema>() }
+    const posted: { id: number }[] = []
+    class FakeWorker {
+      private readonly sender = new WorkflowSceneSender()
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      postMessage(message: { id: number }): void { posted.push(message) }
+      terminate(): void {}
+      reply(id: number, result: WorkflowScenes): void {
+        this.onmessage?.({ data: { id, result: structuredClone(this.sender.send(result)) } } as MessageEvent)
+      }
+    }
+    const previousWorker = globalThis.Worker
+    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+    let port!: FakeWorker
+    const worker = new WorkflowViewWorker(() => (port = new FakeWorker()) as unknown as Worker, () => original, () => {},
+      { immediate: true, receiveResult: receiveWorkflowScenes })
+    try {
+      worker.snapshot('shown', input, '1')
+      port.reply(posted.at(-1)!.id, original)
+      const before = worker.snapshot('shown', input, '1').result!
+      expect(before).toEqual(structuredClone(original))
+
+      const moved: WorkflowScenes = [{ ...original[0]!, scene: { ...original[0]!.scene,
+        nodes: original[0]!.scene.nodes.map((node, index) => index === 0 ? { ...node, x: node.x + 91 } : node) } }]
+      worker.snapshot('shown', input, '2')
+      port!.reply(posted.at(-1)!.id, moved)
+      worker.snapshot('shown', input, '3')
+      const reordered: WorkflowScenes = [{ ...moved[0]!, scene: { ...moved[0]!.scene,
+        nodes: [moved[0]!.scene.nodes[1]!, moved[0]!.scene.nodes[0]!] } }]
+      port.reply(posted.at(-1)!.id, reordered)
+      const after = worker.snapshot('shown', input, '3').result!
+      expect(after).toEqual(structuredClone(reordered))
+      expect(after[0]!.scene.nodes[0]).toBe(before[0]!.scene.nodes[1])
+      expect(after[0]!.scene.nodes[1]!.x).toBe(before[0]!.scene.nodes[0]!.x + 91)
+
+      worker.snapshot('shown', input, '4')
+      port.reply(posted.at(-1)!.id, structuredClone(reordered))
+      expect(worker.snapshot('shown', input, '4').result).toBe(after)
+      worker.snapshot('shown', input, '5')
+      port.reply(posted.at(-1)!.id, [])
+      expect(worker.snapshot('shown', input, '5').result).toEqual([])
+
+      const nested: WorkflowScenes = [original[0]!, { ...original[0]!, path: ['nested'] }]
+      worker.snapshot('shown', input, '6')
+      port.reply(posted.at(-1)!.id, nested)
+      const both = worker.snapshot('shown', input, '6').result!
+      worker.snapshot('shown', input, '7')
+      port.reply(posted.at(-1)!.id, [nested[1]!, nested[0]!])
+      const swapped = worker.snapshot('shown', input, '7').result!
+      expect(swapped).toEqual(structuredClone([nested[1]!, nested[0]!]))
+      expect(swapped[0]).toBe(both[1])
+      expect(swapped[1]).toBe(both[0])
+
+      worker.snapshot('shown', input, '8')
+      const obsoletePort = port!
+      const superseded = posted.at(-1)!.id
+      worker.snapshot('shown', input, '9')
+      obsoletePort.reply(superseded, moved)
+      expect(worker.snapshot('shown', input, '9').result).toBe(swapped)
+      port!.reply(posted.at(-1)!.id, reordered)
+      expect(worker.snapshot('shown', input, '9').result).toEqual(structuredClone(reordered))
+    } finally {
+      worker.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
+  })
+
   it('retains per-lineage documents and unchanged input references across interleaved tab updates', () => {
     const sender = new WorkflowWorkerSender()
     const receiver = new WorkflowWorkerReceiver()
@@ -2601,6 +2676,13 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(messages[2]!.input).toEqual({})
     expect(messages[2]!.removedInputKeys).toEqual(['extra'])
     expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+
+    sender.release(port, docA2.lineage)
+    receiver.release(docA2.lineage)
+    sender.send(port, 4, { document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
+    expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
+    sender.send(port, 5, { document: docA1, schemas, typeAcceptance: acceptance })
+    expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance })
   })
 
   it('waits for the catalog and interrupts obsolete views without losing other pending results', async () => {

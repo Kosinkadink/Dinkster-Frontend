@@ -146,12 +146,15 @@ import { fileTapOutput } from '../schema/type-relations.js'
 // Schema resolution over a document (backend types + '#<defId>' boundaries)
 // ---------------------------------------------------------------------------
 
+const resolverDocuments = new WeakMap<SchemaResolver, WorkflowDocument>()
+
 /**
  * Wrap a backend-schema resolver so subgraph-instance types ('#<defId>')
  * resolve to boundary-derived schemas of this document, recursively. Memoized
  * per document instance; create a fresh resolver when the document changes.
  */
 export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): SchemaResolver {
+  if (resolverDocuments.get(base) === doc) return base
   const cache = new Map<string, NodeSchema | undefined>()
   const resolve: SchemaResolver = Object.assign(
     (nodeType: string) => {
@@ -173,6 +176,7 @@ export function documentResolver(doc: WorkflowDocument, base: SchemaResolver): S
       ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
     }
   )
+  resolverDocuments.set(resolve, doc)
   return resolve
 }
 
@@ -1124,7 +1128,7 @@ function compileImpl(
     // persisted link whose lowering is dropped (muted endpoint, undriven
     // reroute) conjure an api-visible member that leaks values/defaults or
     // shifts output wire indexes.
-    const e = elaborateInterface(schema, state, connectivity, {
+    const e = elaborateInterface(schema, { ...state, id: nodeId }, connectivity, {
       promoteGhosts: false, nodeId,
       listCountOf: (port) => solvedTypesOf(owner.graphId, owner.instancePath ?? [])?.listCountOf(nodeId, 'input', port),
       ...(listCountValues === undefined ? {} : { listCountValues }),
@@ -1364,8 +1368,12 @@ function compileImpl(
     }
     const ctx = occCtxByPath.get(pathKey(path))
     const elab = ctx ? elabAt(ctx, node, schema) : elabOf(defId, node, schema)
-    if (solvedTypesOf(defId, path)?.inputIsInactive(node.id, ref.port)) return []
     const input = elab.inputsByAddr.get(portAddressKey(ref.port))
+    const choice = input?.spec.sharedKind ?? (input?.origin.kind === 'slot' ? input.origin : undefined)
+    // A present ordinary field cannot become inactive through type solving.
+    // Missing rows and selected type-choice inputs still need the solver.
+    if ((input?.apiName === undefined || choice?.selected !== undefined) &&
+        solvedTypesOf(defId, path)?.inputIsInactive(node.id, ref.port)) return []
     if (!input) {
       if (elab.isDormantInput(ref.port)) return []
       sink.push(diag('error', 'compile', 'compile.port.unknownInput', `'${node.type}' has no input '${ref.port}'`, { anchor: anchorOf(path, node.id), data: { input: ref.port } }))

@@ -1,4 +1,4 @@
-import { applyOps, type Json, type JsonObject, type NodeSchema, type WirePatchOp, type WorkflowDocument } from '@dinkster/core'
+import { applyOps, ElaborationMemory, type Json, type JsonObject, type NodeSchema, type WirePatchOp, type WorkflowDocument } from '@dinkster/core'
 
 export interface WorkflowWorkerInput {
   readonly document: WorkflowDocument | undefined
@@ -6,6 +6,7 @@ export interface WorkflowWorkerInput {
 }
 
 export interface WorkflowWorkerSnapshot<Input extends WorkflowWorkerInput> {
+  readonly releaseLineage?: string
   readonly input: Partial<Omit<Input, 'document' | 'schemas'>>
   readonly removedInputKeys?: readonly string[]
   readonly lineage?: string
@@ -60,12 +61,13 @@ function documentPatch(before: WorkflowDocument, after: WorkflowDocument): reado
   return patch
 }
 
-function retainLineageDocument(map: Map<string, WorkflowDocument>, lineage: string, doc: WorkflowDocument): void {
+function retainLineageDocument(map: Map<string, WorkflowDocument>, lineage: string, doc: WorkflowDocument): string | undefined {
   map.delete(lineage)
   map.set(lineage, doc)
   if (map.size > MAX_RETAINED_LINEAGES) {
     const oldest = map.keys().next().value
     if (oldest !== undefined) map.delete(oldest)
+    return oldest
   }
 }
 
@@ -76,7 +78,14 @@ export class WorkflowWorkerSender {
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
   private initialized = false
 
-  send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input): void {
+  release(port: Pick<Worker, 'postMessage'>, lineage: string): void {
+    this.documents.delete(lineage)
+    this.retainedInput.clear()
+    port.postMessage({ id: 0, releaseLineage: lineage })
+  }
+
+  send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input,
+    answers?: ReadonlyMap<string, unknown>): void {
     const { document, schemas, ...rawInput } = source
     const lineage = document?.lineage
     const previous = lineage !== undefined ? this.documents.get(lineage) : undefined
@@ -112,7 +121,7 @@ export class WorkflowWorkerSender {
       schemas: changedSchemas,
       removedSchemas,
     }
-    port.postMessage({ id, ...snapshot })
+    port.postMessage({ id, ...snapshot, ...(answers === undefined ? {} : { answers }) })
     if (document !== undefined && lineage !== undefined) retainLineageDocument(this.documents, lineage, document)
     this.retainedInput.clear()
     for (const [key, value] of Object.entries(rawInput)) this.retainedInput.set(key, value)
@@ -126,13 +135,34 @@ export class WorkflowWorkerReceiver {
   private readonly retainedInput = new Map<string, unknown>()
   private lastDocument: WorkflowDocument | undefined
   private schemas: ReadonlyMap<string, NodeSchema> = new Map()
+  private readonly interfaces = new ElaborationMemory()
+
+  activate(input: WorkflowWorkerInput): void {
+    this.interfaces.activate(input.document, input.schemas)
+  }
+
+  release(lineage: string, pending = new Map<number, { readonly input: WorkflowWorkerInput }>()): number[] {
+    this.documents.delete(lineage)
+    this.retainedInput.clear()
+    if (this.lastDocument?.lineage === lineage) this.lastDocument = undefined
+    this.interfaces.release(lineage)
+    const cancelled: number[] = []
+    for (const [id, task] of pending) if (task.input.document?.lineage === lineage) {
+      pending.delete(id)
+      cancelled.push(id)
+    }
+    return cancelled
+  }
 
   receive<Input extends WorkflowWorkerInput>(snapshot: WorkflowWorkerSnapshot<Input>): Input {
     const lineage = snapshot.lineage
     const base = (lineage !== undefined ? this.documents.get(lineage) : undefined) ?? this.lastDocument
     const document = 'value' in snapshot.document ? snapshot.document.value
       : applyOps(base as unknown as Json, snapshot.document.patch) as unknown as WorkflowDocument
-    if (document !== undefined && lineage !== undefined) retainLineageDocument(this.documents, lineage, document)
+    if (document !== undefined && lineage !== undefined) {
+      const removed = retainLineageDocument(this.documents, lineage, document)
+      if (removed !== undefined) this.interfaces.release(removed)
+    }
     this.lastDocument = document
 
     if (snapshot.removedInputKeys !== undefined) {

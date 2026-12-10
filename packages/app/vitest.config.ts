@@ -7,6 +7,7 @@ import solid from 'vite-plugin-solid'
 // Browser-mode component tests use the .dom.test.tsx suffix and run under
 // vitest.component.config.ts (happy-dom, client solid-js builds).
 export default defineConfig({
+  define: { __DINKSTER_COMPARE_INTERFACES__: true },
   plugins: [solid({ ssr: true })],
   test: {
     environment: 'node',

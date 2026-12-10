@@ -173,17 +173,12 @@ function deriveGraphMirrorEstimates(
       : solveOccurrenceTypes(options.occurrence.document, resolveSchema, stored.id, options.occurrence.instancePath.map(asNodeId))
     return solved?.portTypeOf(asNodeId(nodeId), side, port) ?? declared
   }
-  const elaborated = new Map<string, ElaboratedInterface>()
   const interfaceOfNode = (nodeId: string): ElaboratedInterface | undefined => {
-    const cached = elaborated.get(nodeId)
-    if (cached) return cached
     const node = def.nodes[nodeId]
     const schema = node ? resolveSchema(node.type) : undefined
     if (!node || !schema) return undefined
     connectivity ??= buildGraphConnectivity(def)
-    const result = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id })
-    elaborated.set(nodeId, result)
-    return result
+    return elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id })
   }
   const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
     const result = interfaceOfNode(nodeId)
