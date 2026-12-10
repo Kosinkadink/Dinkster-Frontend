@@ -47,16 +47,13 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   }
   const fixes = new Map<string, StoredProblemFix>()
   const saveTargets = new Map<string, StoredSaveTargetFix>()
-  const companions = new Map<string, CompanionSourceMap>()
+  let companions: Map<string, CompanionSourceMap> | undefined
   const occurrenceCauses = new Set<string>()
   const checkSaveTargets = !numbersOnly && Object.values(document.graphs).some(graph =>
     Object.values(graph.nodes).some(node => Object.values(node.values).some(isSaveTarget)))
   for (const place of places()) {
     const schema = schemas.get(document.graphs[place.graphId]!.nodes[place.nodeId]!.type)
     const checkRules = !numbersOnly && (schema === undefined || (schema.validate?.length ?? 0) > 0)
-    const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
-    if (!numbersOnly && !companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
-      undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
     for (const fix of [...storedNumberFixes(document, place, host), ...(checkRules ? storedRuleFixes(document, place, host) : [])]) {
       const cause = JSON.stringify([place.graphId, place.nodeId, fix.kind, fix.kind === 'rule' ? fix.rule : fix.valueKey, fix.stamp])
       if (place.instancePath?.length) occurrenceCauses.add(cause)
@@ -69,5 +66,18 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       if (!saveTargets.has(key)) saveTargets.set(key, fix)
     }
   }
-  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()], companions }
+  return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()],
+    // Edit checks need fixes, not the linked values displayed by the Problems view.
+    // Reading or transferring the complete result still includes those values.
+    get companions() {
+      if (companions !== undefined) return companions
+      companions = new Map()
+      if (!numbersOnly) for (const place of places()) {
+        const occurrence = JSON.stringify([place.graphId, place.instancePath ?? []])
+        if (!companions.has(occurrence)) companions.set(occurrence, companionSourcesOf(document.graphs[place.graphId]!,
+          undefined, undefined, resolve, { document, instancePath: place.instancePath ?? [] }))
+      }
+      return companions
+    },
+  }
 }
