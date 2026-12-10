@@ -3536,6 +3536,25 @@ export class CanvasRenderer {
     })
     const selectedLinks = links.filter(link => dynamicIds.has(sceneEndId(link.from)) || dynamicIds.has(sceneEndId(link.to)) ||
       link.source?.frameId !== undefined && dynamicIds.has(link.source.frameId) || this.wirePaintBounds(link, false).some(intersects))
+    const scratch = this.dynamicTileSurface ??= new OffscreenCanvas(ctx.canvas.width, ctx.canvas.height)
+    if (scratch.width !== ctx.canvas.width || scratch.height !== ctx.canvas.height) {
+      scratch.width = ctx.canvas.width
+      scratch.height = ctx.canvas.height
+    }
+    const target = scratch.getContext('2d')! as unknown as CanvasRenderingContext2D
+    target.save()
+    target.setTransform(1, 0, 0, 1, 0, 0)
+    target.clearRect(0, 0, scratch.width, scratch.height)
+    target.setTransform(transform)
+    this.nodePaintDamage = [pixels]
+    try {
+      // A narrower raster clip changes antialiasing at fractional text edges.
+      // Rasterize with the reference tile clip, then copy only damaged pixels.
+      this.drawGraph(target, view, this.viewport.scale, { ...this.scene, nodes: selectedNodes, links: selectedLinks }, 'tile-merged')
+    } finally {
+      this.nodePaintDamage = undefined
+      target.restore()
+    }
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
     ctx.globalAlpha = 1
@@ -3547,14 +3566,8 @@ export class CanvasRenderer {
     ctx.rect(pixels.minX, pixels.minY, pixels.maxX - pixels.minX, pixels.maxY - pixels.minY)
     ctx.clip()
     ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height)
-    ctx.setTransform(transform)
-    this.nodePaintDamage = [pixels]
-    try {
-      this.drawGraph(ctx, view, this.viewport.scale, { ...this.scene, nodes: selectedNodes, links: selectedLinks }, 'tile-merged')
-    } finally {
-      this.nodePaintDamage = undefined
-      ctx.restore()
-    }
+    ctx.drawImage(scratch, 0, 0)
+    ctx.restore()
   }
 
   private drawGraph(
@@ -4072,7 +4085,9 @@ export class CanvasRenderer {
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
-      const node = this.nodeForPaint(sceneNode)
+      // A retained base includes the moving node at its authored position.
+      const node = layer === 'static' && this.overlay.dragOffsets?.has(sceneNode.id)
+        ? sceneNode : this.nodeForPaint(sceneNode)
       const badges = contentDetail ? this.badgedNodeBounds(node) : undefined
       // External tabs can remain visible after the body leaves the viewport.
       if (
