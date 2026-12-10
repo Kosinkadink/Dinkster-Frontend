@@ -153,6 +153,20 @@ test('documented node context Help renders its immutable Markdown page', async (
   await page.mouse.click(point.x, point.y)
   await expect(panel.getByRole('heading', { name: 'Add Values' })).toBeVisible()
   await expect(panel.locator('.dinkster-markdown')).toContainText('Add the two integer inputs.')
+
+  await page.mouse.dblclick(bounds.x + bounds.width / 2, bounds.y + bounds.height - 60)
+  const palette = page.getByTestId('node-palette')
+  await expect(palette).toBeVisible()
+  await palette.locator('input[type="search"]').fill('Add Values')
+  await palette.getByRole('option').first().hover()
+  const help = palette.getByRole('button', { name: 'Help', exact: true })
+  if (proofDir !== undefined) {
+    await page.screenshot({ path: join(proofDir, 'palette-help-button.png'), animations: 'disabled' })
+  }
+  await help.click({ timeout: 5000 })
+  await expect(palette).not.toBeVisible()
+  await expect(panel.getByRole('heading', { name: 'Add Values' })).toBeVisible()
+  await expect(panel.locator('.dinkster-markdown')).toContainText('Add the two integer inputs.')
 })
 
 test('live wire-42 backend serves descriptor metadata separately from the Markdown body', async ({ page }) => {
