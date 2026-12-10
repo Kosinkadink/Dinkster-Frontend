@@ -6,7 +6,7 @@ import { readHomeStatus, type HomeStatus, type ProjectInstallation } from './she
 export type HomeLibraryPause = 'updating' | 'moving'
 
 export interface HomeRecovery {
-  readonly state: Accessor<'ready' | 'restarting' | 'failed'>
+  readonly state: Accessor<'ready' | 'reconnecting' | 'restarting' | 'failed'>
   readonly libraryPause: Accessor<HomeLibraryPause | undefined>
   readonly libraryError: Accessor<string | undefined>
   readonly revision: Accessor<number>
@@ -102,7 +102,7 @@ const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 1000))
 
 /** One outage state for the page and its retained editor, not one error per read. */
 export function createHomeRecovery(initial: HomeStatus, resume: (installation: ProjectInstallation) => Promise<void>): HomeRecovery {
-  const [state, setState] = createSignal<'ready' | 'restarting' | 'failed'>('ready')
+  const [state, setState] = createSignal<'ready' | 'reconnecting' | 'restarting' | 'failed'>('ready')
   const [libraryPause, setLibraryPause] = createSignal<HomeLibraryPause | undefined>(initial.libraryPause)
   const libraryErrors = createLibraryErrorTracker()
   const [revision, setRevision] = createSignal(0)
@@ -151,7 +151,8 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
       || (since !== undefined && status.state === 'failed') || resumeInstallation !== undefined
     if (unavailable) {
       since ??= Date.now()
-      setState(Date.now() - since >= RESTART_GRACE_MS ? 'failed' : 'restarting')
+      const restarting = status?.state === 'starting' || resumeInstallation !== undefined || state() === 'restarting'
+      setState(Date.now() - since >= RESTART_GRACE_MS ? 'failed' : restarting ? 'restarting' : 'reconnecting')
       if (resumeInstallation) await resume(resumeInstallation).catch(() => undefined)
       return false
     }

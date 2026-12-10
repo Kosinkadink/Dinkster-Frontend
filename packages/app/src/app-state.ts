@@ -13178,7 +13178,7 @@ export class AppState {
     if (this.disposed || isReadOnlyTab(tab)) return // read-only views never queue
     this.queueRefusal.set(undefined)
     const recovery = this.backendForTab(tab).id === 'local' ? this.homeRecovery?.state() : undefined
-    if (recovery === 'restarting' || recovery === 'failed') {
+    if (recovery !== undefined && recovery !== 'ready') {
       this.refuseQueue(tab, [diag('error', 'validation', 'submit.homeUnavailable',
         t(recovery === 'restarting' ? 'shell.run.restarting' : 'shell.run.notAnswering'))])
       return

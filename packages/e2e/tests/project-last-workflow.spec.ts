@@ -160,6 +160,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
   let reachable = true
+  let homeState = 'ready'
   let statusGate: Promise<void> | undefined
   let submissions = 0
   page.on('request', request => {
@@ -187,7 +188,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
     return route.fulfill({ json: path.endsWith('/installations')
       ? { installations: ['/installs/test', '/installs/second'].map(root => ({ root, frontend: { wire: 2, selected: null, available: true } })) }
       : path.includes('/setup') ? { activeJob: null }
-        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
+        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: homeState, installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
   await page.route('**/api/**', async route => {
     if (!reachable) return route.abort('connectionrefused')
@@ -374,6 +375,12 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   return
   }
 
+  reachable = false
+  await expect(page.getByTestId('projects-page').getByText('reconnecting', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('projects-reconnecting.png') })
+  reachable = true
+  await expect(page.getByTestId('projects-page').getByText('reconnecting', { exact: true })).toHaveCount(0)
+
   recordGate = undefined
   releaseRecord()
   tablesGate = undefined
@@ -405,15 +412,25 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   // A failed focus read must not replace this editor or any of its unsaved tabs.
   await page.evaluate(() => { (window as unknown as { retainedEditor: unknown }).retainedEditor = window.__dinksterTest!.app })
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'))
+  homeState = 'starting'
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
+  await page.screenshot({ path: testInfo.outputPath('confirmed-restarting.png') })
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
+  await expect(page.getByTestId('status-connection')).toHaveAttribute('data-recovery', 'restarting')
+  homeState = 'ready'
+  reachable = true
+  await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-recovery')
+  reachable = false
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('reconnecting')
+  await page.screenshot({ path: testInfo.outputPath('editor-reconnecting.png') })
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   await expect(page.locator('.tab')).toContainText(['Unsaved background', 'Unsaved selected'])
   await expect(page.getByTestId('queue-button')).toBeEnabled()
   await page.getByTestId('queue-button').click()
   const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
-  await expect(refusal).toContainText('Dinkster is restarting. Run again when it is back.')
+  await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
   expect(submissions).toBe(0)
   await refusal.getByRole('button', { name: 'Dismiss notification' }).evaluate(button => {
     button.addEventListener('click', () => setTimeout(() => {
@@ -426,6 +443,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(refusal).toHaveCount(0)
   await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))
   await expect(page.getByRole('alert')).toContainText('Dinkster is not answering')
+  await page.screenshot({ path: testInfo.outputPath('editor-not-answering.png') })
   const retry = page.getByRole('alert').getByRole('button', { name: 'Try again' })
   let releaseStatus!: () => void
   statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
@@ -456,14 +474,14 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(page.getByTestId('projects-open')).toBeVisible()
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('projects-page').getByText('Dinkster is restarting', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('projects-page').getByText('reconnecting', { exact: true })).toBeVisible()
   await expect(page.getByRole('option')).toHaveCount(2)
   await expect(page.getByRole('option').filter({ hasText: 'Mountain lanterns' })).toBeVisible()
   await page.getByTestId('projects-open').click()
   reachable = true
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
-  await expect(page.getByText('Dinkster is restarting', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('reconnecting', { exact: true })).toHaveCount(0)
 })
 
 for (const mode of ['pan-only', 'edited', 'stopped-then-failed'] as const) {
