@@ -25,6 +25,7 @@ interface Slot<Input, Result> {
   result: Result | undefined
   completion: Promise<void>
   settle: (() => void) | undefined
+  reads: readonly ViewRead[] | undefined
 }
 export function sameExecutionDocument(left: WorkflowDocument, right: WorkflowDocument): boolean {
   return left === right || (Object.keys(left).length === Object.keys(right).length &&
@@ -65,10 +66,11 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
     const desired = { input, signature, read }
     let slot = this.slots.get(key)
     if (slot === undefined) {
-      slot = { desired, running: undefined, completed: undefined, result: undefined, completion: Promise.resolve(), settle: undefined }
+      slot = { desired, running: undefined, completed: undefined, result: undefined, completion: Promise.resolve(), settle: undefined, reads: undefined }
       this.slots.set(key, slot)
     }
     const previousLineage = slot.desired.input.document?.lineage
+    if (previousLineage !== input.document?.lineage) slot.reads = undefined
     if (!same(slot.desired, desired, this.executionOnly)) {
       delete slot.failed
       slot.retried = false
@@ -103,7 +105,8 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       if (this.worker === undefined) {
         const worker = this.spawn()
         this.worker = worker
-        worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[]; reset?: boolean }>) => {
+        worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[];
+          dependencies?: readonly ViewRead[]; reset?: boolean }>) => {
           if (this.worker !== worker) return
           if (data.reset) this.received = undefined
           const result = data.result === undefined ? undefined : this.options?.receiveResult === undefined ? data.result
@@ -126,6 +129,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           if (result !== undefined) {
             slot.result = result
             slot.completed = finished
+            slot.reads = data.dependencies
             this.changed()
           } else console.error('Workflow view evaluation failed', data.error)
           settle?.()
@@ -160,7 +164,9 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         }
       }
       slot.running = slot.desired
-      this.sender.send(this.worker!, id, slot.running.input)
+      const answers = slot.reads === undefined ? undefined
+        : new Map(slot.reads.map((query) => [query.key, slot.running!.read?.(query)]))
+      this.sender.send(this.worker!, id, slot.running.input, answers)
     }
     if (this.immediate || typeof requestAnimationFrame === 'undefined') send()
     else this.frames.set(id, requestAnimationFrame(() => {

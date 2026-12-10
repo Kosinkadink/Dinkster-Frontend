@@ -84,7 +84,8 @@ export class WorkflowWorkerSender {
     port.postMessage({ id: 0, releaseLineage: lineage })
   }
 
-  send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input): void {
+  send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input,
+    answers?: ReadonlyMap<string, unknown>): void {
     const { document, schemas, ...rawInput } = source
     const lineage = document?.lineage
     const previous = lineage !== undefined ? this.documents.get(lineage) : undefined
@@ -120,7 +121,7 @@ export class WorkflowWorkerSender {
       schemas: changedSchemas,
       removedSchemas,
     }
-    port.postMessage({ id, ...snapshot })
+    port.postMessage({ id, ...snapshot, ...(answers === undefined ? {} : { answers }) })
     if (document !== undefined && lineage !== undefined) retainLineageDocument(this.documents, lineage, document)
     this.retainedInput.clear()
     for (const [key, value] of Object.entries(rawInput)) this.retainedInput.set(key, value)
