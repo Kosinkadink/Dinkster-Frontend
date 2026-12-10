@@ -7473,7 +7473,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
         publishWorkflowScenes = () => {
-          if (signature !== String(workflowSceneGeneration)) return
+          if (workflowSceneNonCurrent !== state) return
           const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
           if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab ||
               !sameExecutionDocument(tab.store.doc, doc)) return
