@@ -312,16 +312,6 @@
   line-height: var(--dinkster-type-body-line);
 }
 .asset-browser-section[aria-busy='true'] .collection-toolbar { opacity: var(--dinkster-interaction-disabled-opacity); }
-.asset-preview {
-  width: 100%;
-  min-height: 64px;
-  max-height: 140px;
-  box-sizing: border-box;
-  object-fit: contain;
-  background: var(--dinkster-surface-canvas);
-  border: 1px solid var(--dinkster-border-subtle);
-  border-radius: var(--dinkster-radius-control);
-}
 .asset-video-preview { flex: none; overflow: hidden; border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
 .asset-video-preview:has(.video-preview[data-unavailable='true']) { border: 0; }
 .asset-video-preview .video-preview { height: auto; }
