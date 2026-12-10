@@ -4859,10 +4859,16 @@ export class AppState {
     const check = this.workflowAssetChecks.get(tab.store)
     const backend = this.backendForTab(tab)
     if (isReadOnlyTab(tab) || check?.backend !== backend) return { files: 0, models: 0, diagnostics: [] }
-    const unchangedBinding = (graph: string, node: string, input: string, path: readonly string[] = []): boolean => {
+    const currentResult = this.previewComparisonCompile(tab)
+    const cached = this.comparisonCompiles.get(tab)
+    const held = cached?.connection === backend.id ? cached : undefined
+    const result = currentResult ?? held?.result
+    if (result === undefined) return { files: 0, models: 0, diagnostics: [] }
+    const observations = currentResult === undefined && held ? [check.document, held.document] : [check.document]
+    const unchangedBinding = (graph: string, node: string, input: string, path: readonly string[] = []): boolean => observations.every((document) => {
       const current = tab.store.doc
-      if (current.root !== check.document.root) return false
-      const before = check.document.graphs[graph]
+      if (current.root !== document.root) return false
+      const before = document.graphs[graph]
       const after = current.graphs[graph]
       const oldNode = before?.nodes[node]
       const newNode = after?.nodes[node]
@@ -4871,7 +4877,7 @@ export class AppState {
           before?.links !== after?.links || before?.nets !== after?.nets || before?.boundary !== after?.boundary) return false
       let parent: string = current.root
       for (const instance of path) {
-        const oldGraph = check.document.graphs[parent]
+        const oldGraph = document.graphs[parent]
         const newGraph = current.graphs[parent]
         if (oldGraph?.links !== newGraph?.links || oldGraph?.nets !== newGraph?.nets ||
             oldGraph?.boundary !== newGraph?.boundary) return false
@@ -4884,9 +4890,8 @@ export class AppState {
         parent = child
       }
       return parent === graph
-    }
-    const result = this.previewComparisonCompile(tab)
-    const included = result?.ok ? new Set(Object.values(result.artifact.provenance.toSource)) : undefined
+    })
+    const included = result.ok ? new Set(Object.values(result.artifact.provenance.toSource)) : undefined
     const wanted = (nodeId: string, path?: readonly string[]): boolean => path !== undefined &&
       (included ?? check.wiredOccurrences).has(occurrenceKey({ instancePath: path.map(asNodeId), node: asNodeId(nodeId) }))
     const diagnostics: Diagnostic[] = check.unresolvedFiles.filter((field) => wanted(field.node, field.instancePath) &&
@@ -5944,6 +5949,8 @@ export class AppState {
         base.invalidateRemoteChoices()
         for (const tab of this.tabs.get()) {
           if (this.backendForTab(tab) !== nativeBackend) continue
+          this.comparisonCompiles.delete(tab)
+          this.availabilityPreviews.delete(tab)
           this.workflowAssetChecks.get(tab.store)?.controller.abort()
           this.workflowAssetChecks.delete(tab.store)
           this.workflowModelChecks.get(tab.store)?.controller.abort()

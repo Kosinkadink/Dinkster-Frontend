@@ -240,6 +240,8 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
 }
 
 it('counts missing files on wired loads and keeps all affected rows without counting disconnected loads', async () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', () => {})
   const { backend } = await nativeSetup()
   const schema: NodeSchema = {
     type: 'FileLoader', displayName: 'Load file', category: 'test', source: 'v3', isOutputNode: false,
@@ -250,23 +252,30 @@ it('counts missing files on wired loads and keeps all affected rows without coun
     ],
   }
   const registry = backend.registry.get()!
-  backend.registry.set({ ...registry, schemas: new Map([...registry.schemas, [schema.type, schema]]),
-    resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+  const output = { ...registry.resolve('std.math.add_ints')!, type: 'FileOutput', isOutputNode: true }
+  backend.registry.set({ ...registry, schemas: new Map([...registry.schemas, [schema.type, schema], [output.type, output]]),
+    resolve: (type) => type === schema.type ? schema : type === output.type ? output : registry.resolve(type) })
   expect(await app.openDocument({ ...CHAIN_DOC, lineage: 'missing-run-files', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
     nodes: {
       n0: { id: 'n0', type: schema.type, values: { file: 'shared.mp4' } },
       second: { id: 'second', type: schema.type, values: { file: 'shared.mp4' } },
       unused: { id: 'unused', type: schema.type, values: { file: 'disconnected.mp4' } },
-      n1: { id: 'n1', type: 'std.math.add_ints', values: {} },
+      n1: { id: 'n1', type: output.type, values: {} },
+      other: { id: 'other', type: 'std.math.add_ints', values: { b: 1 } },
     }, links: { ...CHAIN_DOC.graphs.g0.links,
       l3: { id: 'l3', from: { node: 'second', port: 'sum' }, to: { node: 'n1', port: 'b' } },
-    }, nextOrdinal: 4,
+      l4: { id: 'l4', from: { node: 'unused', port: 'sum' }, to: { node: 'other', port: 'a' } },
+    }, nextOrdinal: 5,
   } } }, 'Missing run files')).toEqual([])
   const tab = app.activeTab()!
   app.setTabTarget(tab.id, backend.id)
+  const comparison = app.compileTabCached(tab)
+  expect(comparison?.ok).toBe(true)
   await vi.waitFor(() => expect(app.missingRunAssets(tab).files).toBe(1))
   expect(app.missingRunAssets(tab).diagnostics.map((entry) => entry.refs?.[0]?.nodeId).sort()).toEqual(['n0', 'second'])
   expect(app.missingRunAssets(tab).models).toBe(0)
+  backend.lookupGeneration.update(value => value + 1)
+  expect(app.missingRunAssets(tab).files).toBe(1)
   await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'file', value: null } })
   await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'second', inputId: 'file', value: null } })
   await vi.waitFor(() => expect(app.missingRunAssets(tab)).toEqual({ files: 0, models: 0, diagnostics: [] }))
