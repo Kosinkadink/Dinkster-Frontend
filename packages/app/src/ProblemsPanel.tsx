@@ -265,8 +265,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     fieldTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
-    const input = { document: tab.store.doc, schemas: props.app.registryForTab(tab)?.schemas ?? emptySchemas,
-      groups: groups().map((group) => ({ ...group, lines: group.lines.map(({ row }) => row === undefined ? {} : { row }) })) }
+    const registry = props.app.registryForTab(tab)
+    const input = { document: tab.store.doc, schemas: registry?.schemas ?? emptySchemas,
+      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups() }
     const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
     // Names may remain visible while checking, but pending fields offer no new actions.
     return snapshot
@@ -292,7 +293,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab), ...(group.nodeId === undefined ? {} : {
+      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab) || evaluated?.pending !== false,
+        listRepairs: field?.listRepairs ?? new Map(), ...(group.nodeId === undefined ? {} : {
         occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
       }) }).map((line) => {
         const key = line.problem.diagnostic.data?.['problemFixKey']

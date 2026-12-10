@@ -171,7 +171,8 @@ export function problemBoxLines(
   rows: readonly ProblemBoxRow[],
   rowName: (row: string) => string,
   display: (problem: NodeProblemLine) => string | MessageParts = (problem) => problem.diagnostic.message,
-  wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence; readonly readOnly?: boolean },
+  wires?: { readonly document: WorkflowDocument; readonly resolve: SchemaResolver; readonly occurrence?: Occurrence; readonly readOnly?: boolean;
+    readonly listRepairs?: ReadonlyMap<string, readonly ListInputRepair[]> },
 ): readonly (ProblemBoxLine & { readonly kind: NodeProblemKind; readonly problem: NodeProblemLine })[] {
   const order = new Map<string, number>()
   rows.forEach((row, index) => { if (!order.has(row.key)) order.set(row.key, index) })
@@ -202,7 +203,8 @@ export function problemBoxLines(
       const removal = wires === undefined || wires.readOnly === true ? undefined : problemWireRemoval(wires.document, wires.resolve,
         wires.occurrence === undefined ? diagnostic : { ...diagnostic, anchor: { ...diagnostic.anchor, occurrence: wires.occurrence } })
       const actions: readonly ProblemBoxAction[] = listInputDirection(diagnostic) !== undefined
-        ? wires === undefined || wires.readOnly === true ? [] : listInputActions(wires.document, wires.resolve, anchored)
+        ? wires === undefined || wires.readOnly === true ? [] : wires.listRepairs === undefined
+          ? listInputActions(wires.document, wires.resolve, anchored) : wires.listRepairs.get(key) ?? []
         : diagnostic.code === 'secret.required.missing'
         ? ['set-secret']
         : diagnostic.code === 'elab.group.retainedOutputs' ? ['clear-unused-slots']
