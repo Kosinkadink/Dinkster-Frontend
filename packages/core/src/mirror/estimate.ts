@@ -61,6 +61,7 @@ export interface MirrorEstimateOptions {
   readonly producerValue?: (nodeId: string, outputId: string, instancePath?: readonly string[]) => Json | undefined
   /** Authorized metadata already held for chosen files; never starts requests. */
   readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly inputFacts?: (nodeId: string, inputId: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Resolve incoming boundary deliveries in the exact entered occurrence. */
   readonly occurrence?: { readonly document: WorkflowDocument; readonly instancePath: readonly string[] }
 }
@@ -182,7 +183,8 @@ function deriveGraphMirrorEstimates(
     if (!node || !schema) return undefined
     connectivity ??= buildGraphConnectivity(def)
     return elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id,
-      ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }) })
+      ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+      ...(options.inputFacts === undefined ? {} : { inputFacts: (path) => options.inputFacts!(node.id, path) }) })
   }
   const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
     const result = interfaceOfNode(nodeId)

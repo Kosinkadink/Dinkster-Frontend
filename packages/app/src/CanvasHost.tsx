@@ -3489,6 +3489,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         scope: 'local', ...(signal === undefined ? {} : { signal }),
       }))[0]?.status === 'available'
     },
+    inputFileFacts: async (digest) => {
+      const tab = activeTab()
+      if (tab === undefined) return undefined
+      const backend = props.app.backendForTab(tab)
+      await backend.fileFacts.ensure(digest)
+      return backend.fileFacts.read(digest)
+    },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
   })

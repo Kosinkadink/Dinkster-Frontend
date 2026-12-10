@@ -1,4 +1,4 @@
-import { allRowsOf, asNodeId, asPortId, buildRerouteIndex, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, outputsOf, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildRerouteIndex, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -120,11 +120,14 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const producer = graph.nodes[source.node]
     const schema = producer === undefined ? undefined : resolve(producer.type)
     if (producer === undefined || schema === undefined) return undefined
+    const elaborated = elaborateInterface(schema, producer)
+    const output = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)?.spec
+    if (output === undefined || output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
     // The editor in the options the node's choices are set to; its parts are
     // the flattened ids of the rows it names in its own scope.
     const editor = allRowsOf(schema.body).some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
-      ? elaborateInterface(schema, producer).items.find((item): item is ElaboratedEditor =>
+      ? elaborated.items.find((item): item is ElaboratedEditor =>
         item.kind === 'editor' && item.inactiveOption !== true && passThroughs.has(item.widget.widgetType))
       : undefined
     const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
@@ -136,7 +139,7 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     })
     if (through !== undefined && edit === undefined) return undefined
     if (edit) edits.push(edit)
-    const represents = outputsOf(schema).find((output) => output.id === source.output)?.represents
+    const represents = output.represents
     if (represents !== undefined) {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
@@ -146,6 +149,9 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     }
     const input = through === undefined ? undefined : editor!.parts.reads[through.source]
     if (input === undefined) return undefined
+    const value = literal(producer.id, input)
+    if (isAssetRefValue(value)) return { asset: value as unknown as AssetRef,
+      rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
     current = { nodeId: producer.id, inputId: input }
   }
 }

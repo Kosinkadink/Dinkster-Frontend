@@ -89,6 +89,7 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
+import { mediaBeforeRun } from './media-before-run.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
@@ -735,6 +736,12 @@ export function chosenUpstreamAsset(
   previewRendererFor: WidgetRegistry['previewRendererFor'],
   tapValueOf?: CompanionTapValueResolver,
 ): SelectedPreviewAsset | undefined {
+  const media = mediaBeforeRun(def, resolveSchema, { nodeId, inputId })
+  if (media !== undefined) {
+    const selected = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json },
+      [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+    if (selected !== undefined) return { ...selected, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
+  }
   const arriving = companionSourceOf(def, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, tapValueOf, resolveSchema)
   if (arriving?.kind !== 'producer') return undefined
   const producer = def.nodes[arriving.node]
@@ -746,7 +753,9 @@ export function chosenUpstreamAsset(
   const chosen = companionSourceOf(def, { node: producer.id, tap: asPortId(represents.input) }, undefined, tapValueOf, resolveSchema)
   if (chosen?.kind !== 'literal') return undefined
   const value = parseTypedLiteralWire(chosen.value)?.value ?? chosen.value
-  return selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+  const selected = selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+  // Unknown picture edits must not fall back to the original file.
+  return selected?.mediaKind === 'image' || selected?.mediaKind === 'video' ? undefined : selected
 }
 
 /**

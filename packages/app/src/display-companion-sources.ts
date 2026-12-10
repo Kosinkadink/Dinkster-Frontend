@@ -6,6 +6,7 @@ import {
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
+import { videoInputFacts } from './video-frames.js'
 
 export interface DisplayCompanionInput {
   readonly document: WorkflowDocument | undefined
@@ -67,11 +68,13 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
   }
   const occurrence = document === undefined || instancePath === undefined ? undefined : { document, instancePath }
   const sources = companionSourcesOf(def, undefined, automaticValues === undefined ? undefined : tapValueOf, resolveSchema, occurrence)
+  const fileFacts: ElaborateOptions['fileFacts'] = read === undefined ? undefined : (digest) =>
+    read({ key: JSON.stringify(['file', digest]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   const estimates = input.mirrorPreviews === true
     ? deriveMirrorEstimates(def, resolveSchema, {
-        ...(read === undefined ? {} : {
-          fileFacts: (digest) => read({ key: JSON.stringify(['file', digest]), method: 'file', args: [digest] }) as
-            ReturnType<NonNullable<ElaborateOptions['fileFacts']>>,
+        ...(fileFacts === undefined ? {} : {
+          fileFacts,
+          inputFacts: (nodeId, inputId) => videoInputFacts(def, resolveSchema, fileFacts, nodeId, inputId),
         }),
         ...(input.hasExecution && read !== undefined ? {
           producerValue: (nodeId, outputId, path) => read({

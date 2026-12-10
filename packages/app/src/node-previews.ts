@@ -14,6 +14,7 @@ import {
   parseListTypeId,
   type CompanionSourceMap,
   type Json,
+  type ElaborateOptions,
   type ElaboratedInterface,
   type NodeSchema,
   type TypeDisplayNames,
@@ -33,6 +34,7 @@ import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
 import type { Model3dLoadOptions } from './model3d-viewer.js'
+import { applyMediaEdits, type MediaEdit } from './media-before-run.js'
 
 // Sized for animated live previews: one video node's frame ring can hold
 // ~20 decoded slots alongside the ordinary per-node stills and thumbnails.
@@ -160,7 +162,7 @@ export interface PreviewLoader {
   ): PreviewSource | undefined
   inventoryFor?(exec: ExecutionState, runtimeIds: readonly string[]): readonly ExecutedImage[]
   /** Selected renderable ASSET input, independent of execution state. */
-  inputAssetSource?(digest: string, mediaType: string, mediaKind: 'image' | 'video' | 'audio' | 'model3d'): PreviewSource | undefined
+  inputAssetSource?(digest: string, mediaType: string, mediaKind: 'image' | 'video' | 'audio' | 'model3d', edits?: readonly MediaEdit[]): PreviewSource | undefined
   /**
    * Native peek source (GET /api/values) for recorded outputs the event
    * stream never carried. Returns undefined when the key is negative-cached
@@ -205,6 +207,7 @@ export interface SelectedPreviewAsset {
   readonly count: number
   readonly mediaType: string
   readonly mediaKind: 'image' | 'video' | 'audio' | 'model3d'
+  readonly edits?: readonly MediaEdit[]
   /** Exact represented output when this asset is a schema-declared estimate. */
   readonly outputId?: string
 }
@@ -594,7 +597,7 @@ export function deriveNodePreviewSurface(args: {
   const selected = args.selectedAsset
   const representedOutputId = selected?.outputId
   if (selected !== undefined && representedOutputId !== undefined && (source === undefined || retainedSource)) {
-    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind)
+    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits)
     if (inputSource !== undefined) {
       source = { ...inputSource, outputId: representedOutputId }
       selectedAsset = selected
@@ -604,7 +607,7 @@ export function deriveNodePreviewSurface(args: {
     }
   }
   if (source === undefined && selected !== undefined && selected.outputId === undefined) {
-    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind)
+    const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits)
     if (inputSource !== undefined) {
       source = inputSource
       selectedAsset = selected
@@ -713,6 +716,7 @@ export function createPreviewLoader(deps: {
   assetUrlForInput: (digest: string) => string | undefined
   /** Check local video presence before loading bytes; without a check, video inputs stay unavailable. */
   inputVideoAvailable?: (digest: string, signal?: AbortSignal) => Promise<boolean>
+  inputFileFacts?: (digest: string) => Promise<ReturnType<NonNullable<ElaborateOptions['fileFacts']>>>
   readFile3dAsset?: (execution: ExecutionState['ref'], asset: Readonly<Record<string, Json>>, signal?: AbortSignal) => Promise<ArrayBuffer | undefined>
   /** A finished async decode: re-assemble the preview map. */
   onDecoded: () => void
@@ -1135,9 +1139,35 @@ export function createPreviewLoader(deps: {
       return undefined
     },
 
-    inputAssetSource(digest, mediaType, mediaKind) {
+    inputAssetSource(digest, mediaType, mediaKind, edits) {
       const url = deps.assetUrlForInput(digest)
       if (url === undefined) return undefined
+      if (edits?.length) return {
+        key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}`,
+        mediaKind: 'image',
+        load: async (signal) => {
+          const facts = await deps.inputFileFacts?.(digest)
+          signal?.throwIfAborted()
+          if (!facts?.width || !facts.height) throw new Error('File picture facts unavailable')
+          const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
+            ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
+          if (typeof media === 'string') throw new Error(media)
+          const frame = media.frames?.[0] ?? 0
+          const response = await (deps.fetchRecordedOutput ?? fetch)(mediaKind === 'video' ? `${url}/video?frame=${frame}` : url,
+            signal === undefined ? undefined : { signal })
+          if (!response.ok) throw new Error(`Input picture request failed (${response.status})`)
+          const image = await createImageBitmap(await response.blob())
+          try {
+            signal?.throwIfAborted()
+            const scaleX = image.width / facts.width, scaleY = image.height / facts.height
+            const picture = await createImageBitmap(image, Math.round(media.box.x * scaleX), Math.round(media.box.y * scaleY),
+              Math.max(1, Math.round(media.box.width * scaleX)), Math.max(1, Math.round(media.box.height * scaleY)),
+              { resizeWidth: media.width, resizeHeight: media.height })
+            if (signal?.aborted) { picture.close(); signal.throwIfAborted() }
+            return { image: picture, width: picture.width, height: picture.height }
+          } finally { image.close() }
+        },
+      }
       const key = mediaKind !== 'image' ? directMediaKey(digest, mediaType, url) : `asset:${digest}`
       return {
         key,
