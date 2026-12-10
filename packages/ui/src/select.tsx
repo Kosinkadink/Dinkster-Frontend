@@ -125,10 +125,13 @@ export function ProductSelect(
   } & (
       | {
           readonly editable: true
+          readonly selectedValues?: never
           readonly ref?: JSX.InputHTMLAttributes<HTMLInputElement>['ref']
         }
       | {
           readonly editable?: false
+          /** Controlled multiple choices; onSelect or onSelectAsync toggles the picked value. */
+          readonly selectedValues?: readonly string[]
           readonly ref?: JSX.ButtonHTMLAttributes<HTMLButtonElement>['ref']
         }
     ),
@@ -137,6 +140,7 @@ export function ProductSelect(
   const [local, button] = splitProps(props, [
     'options',
     'value',
+    'selectedValues',
     'onChange',
     'onSelect',
     'onSelectAsync',
@@ -169,6 +173,17 @@ export function ProductSelect(
   const optionsByValue = createMemo(
     () => new Map(local.options.map((option) => [option.value, option])),
   )
+  const isSelected = (candidate: string) =>
+    local.selectedValues === undefined
+      ? candidate === value()
+      : local.selectedValues.includes(candidate)
+  const selectionLabel = () =>
+    local.selectedValues === undefined
+      ? (local.options.find((option) => option.value === value())?.label ??
+        (value() || local.placeholder))
+      : local.selectedValues
+          .map((item) => optionsByValue().get(item)?.label ?? item)
+          .join(', ') || local.placeholder
   let generation = 0
   let live = true
   onCleanup(() => {
@@ -182,8 +197,8 @@ export function ProductSelect(
   const enabled = (index: number) =>
     local.options[index] !== undefined && !local.options[index]!.disabled
   const initial = () => {
-    const selected = local.options.findIndex(
-      (option) => option.value === value(),
+    const selected = local.options.findIndex((option) =>
+      isSelected(option.value),
     )
     return enabled(selected)
       ? selected
@@ -258,8 +273,10 @@ export function ProductSelect(
   }
   const accept = (next: string, notify = true) => {
     const previous = value()
-    setChosen(next)
-    close()
+    if (local.selectedValues === undefined) {
+      setChosen(next)
+      close()
+    }
     if (notify) {
       if (next !== previous) local.onChange?.(next)
       local.onSelect?.(next)
@@ -269,7 +286,10 @@ export function ProductSelect(
   const pick = async (index: number) => {
     if (pending() || local.disabled || !enabled(index)) return
     const next = local.options[index]!.value
-    if (next === value() || local.onSelectAsync === undefined) {
+    if (
+      (local.selectedValues === undefined && next === value()) ||
+      local.onSelectAsync === undefined
+    ) {
       accept(next)
       return
     }
@@ -290,8 +310,8 @@ export function ProductSelect(
   }
   const move = (delta: -1 | 1) => {
     const count = local.options.length
-    const selected = local.options.findIndex(
-      (option) => option.value === value(),
+    const selected = local.options.findIndex((option) =>
+      isSelected(option.value),
     )
     const start = open()
       ? active()
@@ -386,7 +406,7 @@ export function ProductSelect(
   }
   createEffect(() => {
     const options = local.options
-    const selected = value()
+    const selected = local.selectedValues ?? value()
     if (local.disabled) close()
     if (!open()) return
     if (!enabled(active()) && !(local.editable && active() === -1))
@@ -438,12 +458,16 @@ export function ProductSelect(
   return (
     <>
       <Show when={local.name}>
-        <input
-          type="hidden"
-          name={local.name}
-          value={value()}
-          disabled={local.disabled}
-        />
+        <For each={local.selectedValues ?? [value()]}>
+          {(selected) => (
+            <input
+              type="hidden"
+              name={local.name}
+              value={selected}
+              disabled={local.disabled}
+            />
+          )}
+        </For>
       </Show>
       <Show
         when={local.editable}
@@ -478,13 +502,14 @@ export function ProductSelect(
             <span
               class="dinkster-canvas-list-label"
               data-placeholder={
-                value() === '' && local.placeholder ? '' : undefined
+                (local.selectedValues === undefined
+                  ? value() === ''
+                  : local.selectedValues.length === 0) && local.placeholder
+                  ? ''
+                  : undefined
               }
             >
-              {local.selectedLabel ??
-                local.options.find((option) => option.value === value())
-                  ?.label ??
-                (value() || local.placeholder)}
+              {local.selectedLabel ?? selectionLabel()}
             </span>
             <ChevronDown class="dinkster-icon" aria-hidden="true" />
           </button>
@@ -535,6 +560,9 @@ export function ProductSelect(
             ref={list}
             id={listId}
             role="listbox"
+            aria-multiselectable={
+              local.selectedValues === undefined ? undefined : true
+            }
             class="floating-surface dinkster-select-list"
             data-closing={presence.closing() ? '' : undefined}
             inert={presence.closing()}
@@ -567,7 +595,7 @@ export function ProductSelect(
                     data-option-id={optionValue}
                     role="option"
                     class="dinkster-canvas-list-option"
-                    aria-selected={optionValue === value()}
+                    aria-selected={isSelected(optionValue)}
                     aria-disabled={option().disabled === true || pending()}
                     data-active={pointer.visible() && index() === active()}
                     onPointerDown={(event) => event.preventDefault()}
@@ -588,7 +616,7 @@ export function ProductSelect(
                         </span>
                       )}
                     </Show>
-                    <Show when={optionValue === value()}>
+                    <Show when={isSelected(optionValue)}>
                       <Check
                         class="dinkster-canvas-list-check"
                         aria-hidden="true"

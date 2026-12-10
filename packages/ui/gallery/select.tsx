@@ -26,6 +26,7 @@ export function SelectGallery() {
   const [submitted, setSubmitted] = createSignal('')
   const [version, setVersion] = createSignal('main')
   const [appValue, setAppValue] = createSignal('0')
+  const [colors, setColors] = createSignal(['red', 'blue'])
   const [highlight, setHighlight] = createSignal(0)
   const [canvasOpen, setCanvasOpen] = createSignal(false)
   const longOptions = Array.from({ length: 80 }, (_, index) => ({
@@ -107,6 +108,31 @@ export function SelectGallery() {
         <ProductLink href="#field-alignment">
           Compare field alignment
         </ProductLink>
+      </ProductSection>
+      <ProductSection title="Several choices">
+        <ProductField
+          label="Colors"
+          description="Each click saves one change. Escape or clicking away closes the list."
+        >
+          {(attributes) => (
+            <ProductSelect
+              {...attributes}
+              options={['red', 'green', 'blue'].map((value) => ({
+                value,
+                label: value,
+              }))}
+              selectedValues={colors()}
+              placeholder="No selections"
+              onSelect={(value) =>
+                setColors((current) =>
+                  current.includes(value)
+                    ? current.filter((item) => item !== value)
+                    : [...current, value],
+                )
+              }
+            />
+          )}
+        </ProductField>
       </ProductSection>
       <ProductSection title="Scrollable candidates">
         <ProductField label="App environment">

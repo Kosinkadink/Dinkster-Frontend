@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProductSelect, type ProductSelectOption } from '../src/ProductSelect.js'
+import { ProductSelect as SharedProductSelect } from '@dinkster/ui'
 
 const key = (target: Element, value: string): KeyboardEvent => {
   const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
@@ -17,6 +18,48 @@ afterEach(() => {
 })
 
 describe('ProductSelect', () => {
+  it('toggles multiple saved choices in order without closing and retains refused choices', async () => {
+    const root = document.createElement('form')
+    document.body.append(root)
+    const [selected, setSelected] = createSignal(['red', 'blue'])
+    let settle!: (accepted: boolean) => void
+    const dispose = render(() => <SharedProductSelect name="colors"
+      options={['red', 'green', 'blue'].map((value) => ({ value, label: value }))}
+      selectedValues={selected()}
+      onSelectAsync={async (value, current) => {
+        const accepted = await new Promise<boolean>((resolve) => { settle = resolve })
+        if (!accepted || !current()) return false
+        setSelected((values) => values.includes(value) ? values.filter((item) => item !== value) : [...values, value])
+        return true
+      }}
+    />, root)
+    try {
+      const trigger = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
+      trigger.click()
+      const option = (value: string) => document.querySelector<HTMLElement>(`[data-option-id="${value}"]`)!
+      option('red').click()
+      expect(option('red').getAttribute('aria-selected')).toBe('true')
+      settle(true)
+      await vi.waitFor(() => expect(trigger.textContent).toBe('blue'))
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      expect(option('red').getAttribute('aria-selected')).toBe('false')
+      option('green').click()
+      settle(false)
+      await vi.waitFor(() => expect(trigger.getAttribute('aria-busy')).toBe('false'))
+      expect(trigger.textContent).toBe('blue')
+      option('red').click()
+      settle(true)
+      await vi.waitFor(() => expect(trigger.textContent).toBe('blue, red'))
+      expect(new FormData(root).getAll('colors')).toEqual(['blue', 'red'])
+      option('green').click()
+      key(trigger, 'Escape')
+      settle(true)
+      await Promise.resolve()
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(trigger.textContent).toBe('blue, red')
+    } finally { dispose() }
+  })
+
   it('waits for async acceptance, retains refused selection and isolates dismissed completions', async () => {
     const root = document.createElement('div')
     document.body.append(root)
