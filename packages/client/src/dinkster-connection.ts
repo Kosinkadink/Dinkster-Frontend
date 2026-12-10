@@ -2676,6 +2676,9 @@ export class DinksterConnection {
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
     }
+    // A partial catalog cannot establish that a node is missing. The composition
+    // event retries this read; all consumers keep the last complete table meanwhile.
+    if (payload.composing === true) throw new EngineNotReadyError('starting')
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
       try {
@@ -2724,13 +2727,11 @@ export class DinksterConnection {
       this.schemaBody = body
       this.decodedSchemas = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
-      if (payload.composing !== true) {
-        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
-        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
-          ? { ...payload, dinkster: { ...persistentHeader,
-              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
-          : payload)
-      }
+      const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+      this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+        ? { ...payload, dinkster: { ...persistentHeader,
+            uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+        : payload)
     }
     return registry
   }

@@ -2268,19 +2268,27 @@ describe('fetchSchemas wire contract', () => {
 
 describe('fetchSchemas payload validation (CL5)', () => {
   it('reuses an unchanged catalog after reconnect but replaces changed capabilities', async () => {
-    let payload = { ...regionNodesPayload, epoch: 7 }
+    let payload: DinksterNodesPayload = { ...regionNodesPayload, nodes: {}, composing: true, epoch: 7 }
     const conn = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'cid',
       fetchFn: async () => jsonResponse(200, payload),
     })
+    await expect(conn.fetchSchemas()).rejects.toMatchObject({ name: 'EngineNotReadyError', state: 'starting' })
+    expect(conn.currentRegistry).toBeUndefined()
+    payload = { ...regionNodesPayload, epoch: 7 }
     const first = await conn.fetchSchemas()
     conn.invalidateExtensionSnapshotPair()
     expect(await conn.fetchSchemas()).toBe(first)
+    payload = { ...regionNodesPayload, nodes: {}, composing: true, epoch: 8 }
+    await expect(conn.fetchSchemas()).rejects.toMatchObject({ name: 'EngineNotReadyError', state: 'starting' })
+    expect(conn.currentRegistry).toBe(first)
     payload = { ...placementNodesPayload, epoch: 7 }
     const changed = await conn.fetchSchemas()
     expect(changed).not.toBe(first)
     expect(changed.graphFeatures).toEqual(['placement'])
     expect(changed.epoch).toBe(7)
+    payload = { ...placementNodesPayload, nodes: {}, epoch: 8 }
+    expect((await conn.fetchSchemas()).schemas.size).toBe(0)
   })
 
   it('installs the serializer fixture with streaming policies intact', async () => {
