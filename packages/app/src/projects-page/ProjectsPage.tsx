@@ -52,6 +52,7 @@ import {
   ProductMenu,
   createPageLoad,
   retainedPageRead,
+  invalidatePageReads,
   ProductPageLoad,
   ProductPanelMessage,
   ProductPath,
@@ -242,10 +243,10 @@ export function processSource(connection: DinksterConnection = processConnection
       }
     },
     listProjects: () => engineProjectsRead(connection)(),
-    registerProject: (id, name, creation) => connection.registerProject(id, name, creation),
-    renameProject: (project, name) => connection.renameProject(project.id, name, project.revision),
+    registerProject: (id, name, creation) => connection.registerProject(id, name, creation).finally(() => invalidatePageReads(connection)),
+    renameProject: (project, name) => connection.renameProject(project.id, name, project.revision).finally(() => invalidatePageReads(connection)),
     projectRemoval: (project) => connection.projectRemoval(project.id),
-    deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders),
+    deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders).finally(() => invalidatePageReads(connection)),
     async projectInstallation(project) {
       return (await readProjectInstallation(project))?.root ?? null
     },

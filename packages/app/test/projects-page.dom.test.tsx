@@ -1745,22 +1745,25 @@ it('does not suggest opening a project to create workflows without an installati
 
 it('shares paged project discovery without a dismissed importer cancelling another reader', async () => {
   let release!: () => void
-  const held = new Promise<void>((resolve) => { release = resolve })
+  let held = new Promise<void>((resolve) => { release = resolve })
   const requested: (string | null)[] = []
-  const current = project('current', 'Current', hoursAgo(1))
+  let current = project('current', 'Current', hoursAgo(1))
   const older = project('older', 'Older', hoursAgo(4), hoursAgo(3))
   const recent = project('recent', 'Recent', hoursAgo(5), hoursAgo(2))
   const deleted = { ...project('deleted', 'Deleted', hoursAgo(6)), deleted: true }
   const connection = new DinksterConnection({
     id: asConnectionId('project-discovery'), baseUrl: 'http://test', clientId: 'project-discovery',
     fetchFn: async (url, init) => {
+      if (init?.method === 'PATCH') {
+        current = { ...current, name: 'Renamed', revision: current.revision + 1 }
+        return Response.json({ project: current })
+      }
       const cursor = new URL(url).searchParams.get('cursor')
+      const items = cursor === null ? [current, older] : [recent, deleted]
       requested.push(cursor)
       await held
       init?.signal?.throwIfAborted()
-      return Response.json(cursor === null
-        ? { items: [current, older], cursor: 'next' }
-        : { items: [recent, deleted], cursor: null })
+      return Response.json({ items, cursor: cursor === null ? 'next' : null })
     },
   })
   const controller = new AbortController()
@@ -1775,6 +1778,13 @@ it('shares paged project discovery without a dismissed importer cancelling anoth
   expect(requested).toEqual([null, 'next'])
   await processSource(connection).listProjects()
   expect(requested).toEqual([null, 'next', null, 'next'])
+  held = new Promise<void>((resolve) => { release = resolve })
+  const beforeRename = processSource(connection).listProjects()
+  await processSource(connection).renameProject(current, 'Renamed')
+  const afterRename = processSource(connection).listProjects()
+  release()
+  expect((await beforeRename)[0]?.name).toBe('Current')
+  expect((await afterRename)[0]?.name).toBe('Renamed')
 })
 
 it('shows unlabeled workflows across library pages without including tagged non-workflows', async () => {
