@@ -1134,13 +1134,16 @@ describe('mount listing decode', () => {
 
   it.each([200, 503])('answers an older mount read with the newer snapshot after a late HTTP %s response', async (status) => {
     let finish!: (response: Response) => void
+    let obsoleteSignal: AbortSignal | null | undefined
     const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current', importMount: 'incoming' }
     const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; obsoleteSignal = init?.signal }))
       .mockResolvedValue(jsonResponse(200, current))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
     await expect(connection.fetchMountSettings({ fresh: true })).resolves.toEqual(current)
+    expect(obsoleteSignal?.aborted).toBe(true)
+    await expect(older).resolves.toEqual(current)
     finish(jsonResponse(status, { mounts: [{ id: 'removed', mode: 'read', state: 'ready' }], outputMount: 'removed' }))
     await expect(older).resolves.toEqual(current)
     expect(connection.mountError.get()).toBeUndefined()
