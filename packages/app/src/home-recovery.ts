@@ -111,6 +111,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   let alive = true
   let since: number | undefined
   let wasReady = initial.state === 'ready'
+  let enginePending = initial.state === 'starting' || initial.progress !== undefined
   let installation = initial.open
   let homeId = initial.homeId
   let probing: Promise<boolean> | undefined
@@ -140,6 +141,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
   const probe = (): Promise<boolean> => probing ??= (async () => {
     const status = await readHomeStatus(AbortSignal.timeout(2000))
     if (!alive) return false
+    enginePending = status?.state === 'starting' || status?.progress !== undefined
     const hadPause = libraryPause() !== undefined
     if (applyPause(status)) return true
     if (hadPause && status?.state === 'failed' && isLibraryPauseErrorText(status.detail)) return true
@@ -189,11 +191,13 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     reportLibraryError: (message) => libraryErrors.report(message),
     observeStatus: (status) => { void applyPause(status) },
     async read<T>(work: () => Promise<T>): Promise<T> {
+      let waitingForEngine = false
       while (alive) {
-        if (state() === 'ready') {
+        if (state() === 'ready' && (!waitingForEngine || !enginePending)) {
           try { return await work() } catch (error) {
-            // A healthy Home leaves answered request failures to their own surface.
-            if (await probe()) throw error
+            // A healthy Home can still be waiting for its engine's library.
+            if (await probe() && !(enginePending && error instanceof RequestFailure && error.status === 503)) throw error
+            waitingForEngine = enginePending
           }
         }
         await pause()
