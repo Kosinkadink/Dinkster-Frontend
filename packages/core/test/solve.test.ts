@@ -1316,7 +1316,10 @@ describe('type choice MatchType binding', () => {
         const expected = consumer ? { kind: 'concrete', name: 'IMAGE' } : T('T', ['IMAGE', 'MASK'])
         expect(solved.replacementInputTypeOf(n('matched'), 'source', true)).toEqual(expected)
         expect(solved.replacementInputTypeOf(n('peer'), 'source', true)).toEqual(T('T', ['IMAGE', 'MASK']))
+        const constraints = visits.constraint
         expect(solved.replacementInputTypeOf(n('matched'), 'source', true)).toEqual(expected)
+        if (driver !== 'projected') expect(solved.replacementInputTypeOf(n('matched'), 'source')).toEqual(expected)
+        expect(visits.constraint).toBe(constraints)
         expect(solved.portTypeOf(n('matched'), 'input', 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
         expect(solved.portTypeOf(n('peer'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'MASK' })
         expect(visits.node).toBe(before.node)
