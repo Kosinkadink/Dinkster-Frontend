@@ -28,6 +28,8 @@ export interface SupervisorPollOptions {
   readonly set: (status: SupervisorStatus | undefined) => void
   /** Engine just became ready: reload anything the 503 gate blocked. */
   readonly onReady: () => void
+  /** An unanswered read needs another healthy observation before retrying. */
+  readonly retryReady?: () => boolean
   readonly schedule?: (fn: () => void, ms: number) => unknown
   readonly cancel?: (handle: unknown) => void
 }
@@ -87,7 +89,7 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
           if (
             probe.status.libraryPause === undefined
             && probe.status.progress === undefined
-            && (previous?.state !== 'ready' || previous.libraryPause !== undefined || previous.progress !== undefined)
+            && (previous?.state !== 'ready' || previous.libraryPause !== undefined || previous.progress !== undefined || opts.retryReady?.())
           ) {
             opts.onReady()
           }

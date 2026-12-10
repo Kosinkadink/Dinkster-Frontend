@@ -11561,6 +11561,10 @@ export class AppState {
       connected: () => backend.connection.status.get() === 'connected',
       get: () => backend.supervisor.get(),
       set: (status) => backend.supervisor.set(status),
+      retryReady: () => {
+        const state = backend.schemaState.get()
+        return state.status === 'error' && state.reason === 'unanswered'
+      },
       onReady: () => {
         // The 503 gate or a library pause may have deferred schema loading;
         // the engine answering healthy without a pause retries it.
