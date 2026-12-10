@@ -91,10 +91,11 @@ registerMediaPassThrough('CROP', {
 })
 
 /**
- * The chosen file whose picture reaches `inputId` of `nodeId`, with the edits
- * on the way; undefined when only a run knows what arrives there.
+ * The chosen file whose picture reaches a node's input or output, with the
+ * edits on the way; undefined when only a run knows what arrives there.
  */
-export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): MediaBeforeRun | undefined {
+export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
+  at: { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string })): MediaBeforeRun | undefined {
   const index = buildRerouteIndex(graph)
   // An unwired field with nothing stored holds what the node shows for it: an
   // automatic field's value in use, else its widget's default, in the scope
@@ -112,9 +113,11 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
   }
   const edits: MediaEdit[] = []
   const visited = new Set<string>()
-  let current = { nodeId: at.nodeId, inputId: at.inputId }
+  let current = at
   for (;;) {
-    const source = companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
+    const source = 'inputId' in current
+      ? companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
+      : { kind: 'producer' as const, node: asNodeId(current.nodeId), output: asPortId(current.outputId) }
     if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
     visited.add(source.node)
     const producer = graph.nodes[source.node]

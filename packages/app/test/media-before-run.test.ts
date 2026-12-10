@@ -316,6 +316,8 @@ describe('media before a run', () => {
     try {
       expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
+      expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'load', outputId: 'video' })).toEqual({ asset, rendition: 'video',
+        edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
       expect(mediaBeforeRun(graph('off'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
       const fromOutput = (frames: string, port: string) => ({ ...graph(frames), links: {
         l: { ...graph(frames).links['l']!, from: { node: asNodeId('load'), port: asPortId(port) } },

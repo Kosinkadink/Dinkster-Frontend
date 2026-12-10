@@ -701,8 +701,20 @@ export function representedPreviewAssetForNode(
   node: Scene['nodes'][number],
   schema: NodeSchema,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
+  graph?: GraphDef,
+  resolveSchema?: (type: string) => NodeSchema | undefined,
 ): SelectedPreviewAsset | undefined {
   if (node.layout === undefined) return undefined
+  if (graph !== undefined && resolveSchema !== undefined && node.elaborated !== undefined) {
+    for (const output of elabOutputsOf(node.elaborated)) {
+      if (output.spec.preview !== true) continue
+      const media = mediaBeforeRun(graph, resolveSchema, { nodeId: node.id, outputId: output.address.port })
+      if (media === undefined || media.edits.length === 0) continue
+      const selected = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json },
+        [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+      if (selected !== undefined) return { ...selected, edits: media.edits, outputId: output.address.port }
+    }
+  }
   for (const output of outputsOf(schema)) {
     const represents = output.represents
     if (!supportsOutputRepresentation(represents)) continue
@@ -1481,7 +1493,7 @@ export function deriveSceneOverlays(args: {
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
-      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
+      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, args.def, args.resolveSchema) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
         ? undefined
         : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor))
       : undefined
