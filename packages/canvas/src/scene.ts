@@ -1016,6 +1016,13 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 }
 
 export function buildScene(input: BuildSceneInput): Scene {
+  return buildSceneWithPrimitives(input, documentPrimitiveResolver(input.document, input.resolve))
+}
+
+function buildSceneWithPrimitives(
+  input: BuildSceneInput,
+  resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
+): Scene {
   const def: GraphDef | undefined = input.document.graphs[input.graphId]
   const typeAcceptance = input.resolve.typeAcceptance?.()
   let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
@@ -1105,11 +1112,7 @@ export function buildScene(input: BuildSceneInput): Scene {
     const body = subgraphDefIdOf(owner.type)
     enclosing = body === undefined ? undefined : input.document.graphs[body]
   }
-  let resolvePrimitive: ReturnType<typeof documentPrimitiveResolver> | undefined
-  const resolveNode = documentNodeResolver(input.document, input.resolve, (graphId, node, path) => {
-    resolvePrimitive ??= documentPrimitiveResolver(input.document, input.resolve)
-    return resolvePrimitive(graphId, node, path)
-  })
+  const resolveNode = documentNodeResolver(input.document, input.resolve, resolvePrimitive)
   const view = input.document.view.graphs[input.graphId]
   // Held providers can change their answers without changing layout generation or identity.
   if (input.fileFacts !== undefined || input.listCountEstimateOf !== undefined || input.listCountChoices !== undefined || input.listCountFallback !== undefined) positionedSceneCache.delete(def)
@@ -1362,7 +1365,6 @@ export function buildScene(input: BuildSceneInput): Scene {
     const base = input.resolve(node.type)
     const shape = base && primitiveOf(base)
     if (!shape) continue
-    resolvePrimitive ??= documentPrimitiveResolver(input.document, input.resolve)
     for (const diagnostic of resolvePrimitive(input.graphId, node, sourcePath)?.diagnostics ?? []) {
       primitiveDiagnostics.push({ ...diagnostic, anchor: { port: { node: node.id, port: asPortId(shape.value.id) } } })
       for (const link of Object.values(def.links)) {
@@ -2922,7 +2924,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       scene: result,
     })
   }
-  return projectSubgraphFrames(input, result)
+  return projectSubgraphFrames(input, result, resolvePrimitive)
 }
 
 /** Grow edited frames around moving children without translating their other contents. */
@@ -2971,7 +2973,11 @@ export function frameBoundsForMoves(
 }
 
 /** Project body geometry, never copy its nodes into the parent definition. */
-function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
+function projectSubgraphFrames(
+  input: BuildSceneInput,
+  scene: Scene,
+  resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
+): Scene {
   scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
     if (region?.kind !== 'repeat') return node
@@ -3007,11 +3013,11 @@ function projectSubgraphFrames(input: BuildSceneInput, scene: Scene): Scene {
     const graphId = subgraphDefIdOf(node.node.type)!
     const instancePath = [...path, node.id]
     const owner = { instancePath: path.map(asNodeId), node: asNodeId(node.id) }
-    const body = buildScene({ ...input, graphId, layoutGeneration: undefined,
+    const body = buildSceneWithPrimitives({ ...input, graphId, layoutGeneration: undefined,
       occurrence: { owner, plannerAvailable: input.occurrence?.plannerAvailable ?? false },
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
-    })
+    }, resolvePrimitive)
     const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
     const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
     const wallPadding = (direction?: 'in' | 'out'): number => wallWidth + Math.max(input.tokens.padX * 2,
