@@ -84,6 +84,11 @@ test.beforeEach(async ({ page, seedWorkflows }, testInfo) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
   await waitForWorkspaceReady(page)
   if (!seedWorkflows) return
+  await page.waitForFunction(() => {
+    const test = window.__dinksterTest! as any
+    const node = test.renderer!.getScene().nodes.find((item: any) => item.id === 'n0')
+    return node !== undefined && test.app.registry.get()?.resolve(node.node.type) !== undefined
+  })
   await page.evaluate(() => {
     const test = window.__dinksterTest! as any
     const node = test.renderer!.getScene().nodes.find((item: any) => item.id === 'n0')!
