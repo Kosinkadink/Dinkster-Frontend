@@ -4179,7 +4179,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setMountFacts({ SAVE_TARGET: {
             ready,
             ...(projectMount === undefined ? {} : { projectMount }),
-            names: Object.fromEntries([...ready, ...(projectMount === undefined ? [] : [projectMount])].map((id) => [id, placeLabel(message, id)])),
+            names: Object.fromEntries(settings.mounts.map((mount) => [mount.id, placeLabel(message, mount)])),
           } })
           setMountsKnown(true)
         }).catch(() => { if (live && current === request) setMountFacts({}) })
@@ -5447,7 +5447,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               link.to.port === target.hit.row.inputId &&
               (target.hit.row.selector === undefined || link.boundary !== true))
             const summary = editorSummaries()[target.hit.node.id]?.[target.hit.row.valueKey]
-            const facts = mountFacts()['SAVE_TARGET'] as { readonly projectMount?: string } | undefined
+            const facts = mountFacts()['SAVE_TARGET'] as { readonly projectMount?: string; readonly names?: Readonly<Record<string, string>> } | undefined
             const value = summary?.value ?? target.hit.row.derivedValue ??
               target.hit.node.node.values[target.hit.row.valueKey] ?? effectiveWidgetDefault(target.hit.row.spec) ?? null
             const destination = target.kind === 'widget' && target.hit.row.viewId === 'core.saveTarget'
@@ -5455,7 +5455,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 mount: isSaveTarget(value) ? value.mount : null,
                 prefix: isSaveTarget(value) || isProjectDefaultTarget(value) ? value.prefix : '',
                 ready: undefined,
-                projectMount: facts?.projectMount ?? message(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount'),
+                projectMount: facts?.projectMount === undefined ? message(facts === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount')
+                  : facts.names?.[facts.projectMount] ?? message('mountWidget.notAvailable'),
+                names: isSaveTarget(value) ? { [value.mount]: facts?.names?.[value.mount] ?? message('mountWidget.notAvailable') } : {},
               }).rowText
               : undefined
             tooltipTarget = {

@@ -311,7 +311,7 @@ export function StorageFolders(props: {
   const removalBlocked = (folder: FolderRemovalPreview) => !folder.writable ? message('storagePanel.delete.readOnly')
     : folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') })
     : !folder.available ? message('storagePanel.delete.unavailable') : undefined
-  const deleteItems = (id: string, name = placeLabel(message, id), unused = false, location?: string): MenuEntry[] => {
+  const deleteItems = (id: string, name = placeLabel(message, all().find((mount) => mount.id === id) ?? id), unused = false, location?: string): MenuEntry[] => {
     const folder = removal(id)
     const trackingOnly = !folder?.createdByProject || !folder.available
     const reason = folder && (trackingOnly ? folder.usedBy.length ? message('storagePanel.delete.usedBy', { projects: folder.usedBy.map((project) => `"${project.name}"`).join(', ') }) : undefined : removalBlocked(folder))
@@ -462,7 +462,7 @@ export function StorageFolders(props: {
     })
     return [...pairs, ...mounts.filter((row) => !paired.has(row.id)).map((mount): Place => ({ mount }))]
   }
-  const placeName = (place: Place) => placeLabel(message, place.location?.id ?? place.mount!.id)
+  const placeName = (place: Place) => placeLabel(message, place.location?.id ?? place.mount!)
   const placeBytes = (place: Place) => {
     const size = place.mount?.state === 'ready' && place.mount.folderSize?.status === 'available' ? place.mount.folderSize.bytes : undefined
     if (size !== undefined || !place.location) return size
@@ -620,7 +620,7 @@ export function StorageFolders(props: {
       setReplacement('')
       setLeaving({ id: mount.id, model: false, ...(location?.enabled && location.visibility !== 'always-on' ? { location: location.id } : {}) })
     } },
-    ...deleteItems(mount.id, placeLabel(message, location?.id ?? mount.id)),
+    ...deleteItems(mount.id, placeLabel(message, location?.id ?? mount)),
   ]
   const modelRow = (location: ModelLocation, mount: MountDescriptor | undefined, color: string | undefined, used: boolean): JSX.Element => {
     const place: Place = mount ? { location, mount } : { location }

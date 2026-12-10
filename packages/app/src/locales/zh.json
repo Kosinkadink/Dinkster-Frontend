@@ -795,8 +795,6 @@
   "saveTargetWidget.loading": "正在读取挂载点",
   "saveTargetWidget.none": "没有就绪的挂载点",
   "saveTargetWidget.couldNotLoad": "无法读取",
-  "saveTargetWidget.projectDefault": "项目默认",
-  "saveTargetWidget.projectDefaultIs": "项目默认（{mount}）",
   "saveTargetWidget.notHere": "{id}（不在本机）",
   "saveTargetWidget.notHereSaving": "{id} 不在本机。保存到 {mount}。",
   "saveTargetWidget.useProjectDefault": "使用项目默认",

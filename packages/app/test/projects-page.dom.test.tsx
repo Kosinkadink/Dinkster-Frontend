@@ -1610,7 +1610,7 @@ it('removes a project permanently, selects the next one and offers no Restore', 
 
   data.projectRemoval = async (project) => ({ project, workflows: 12, boards: 2, history: 340, runs: 2, sessions: 1,
     folderRevision: 3, projectFoldersRevision: 8, folders: [
-      { id: 'input', path: '/valley/input', name: 'input', createdByProject: 'owner', writable: true, available: true, usedBy: [], files: 14, bytes: 96, canDelete: true },
+      { id: 'input', path: '/valley/input', name: 'Valley input', createdByProject: 'owner', writable: true, available: true, usedBy: [], files: 14, bytes: 96, canDelete: true },
       { id: 'shared', path: '/shared', name: 'Shared results', createdByProject: 'owner', writable: true, available: true,
         usedBy: [{ id: 'p-bookshop', name: 'Bookshop diorama' }], files: 20, bytes: 100, canDelete: false },
     ] })
@@ -1629,8 +1629,8 @@ it('removes a project permanently, selects the next one and offers no Restore', 
   const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
   expect(toggle().getAttribute('aria-checked')).toBe('false')
   toggle().click()
-  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Inputs" and its 14 files')
-  expect(document.querySelector('dialog')?.textContent).toContain('"shared" is also used by "Bookshop diorama". It is kept.')
+  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Valley input" and its 14 files')
+  expect(document.querySelector('dialog')?.textContent).toContain('"Shared results" is also used by "Bookshop diorama". It is kept.')
   button('Cancel')!.click()
   await settle()
   await openDelete()

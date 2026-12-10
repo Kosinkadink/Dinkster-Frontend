@@ -75,28 +75,28 @@ describe('registered widget disposition inventory', () => {
       } }, value, spec, { focused: false, connected: false, readonly: false, ...(hostFacts === undefined ? {} : { hostFacts }) })
       return { run, parts: style?.['parts'] }
     }
-    const facts = { SAVE_TARGET: { projectMount: 'output', ready: ['output', 'archive'] } }
-    expect(drawn({ prefix: 'renders/portrait' }, facts)).toEqual({ run: 'output/renders/portrait', parts: [{ text: 'output', look: 'resolved' }, { text: '/renders/portrait' }] })
-    expect(drawn({ mount: 'archive', prefix: 'renders/portrait' }, facts)).toEqual({ run: 'archive/renders/portrait', parts: undefined })
+    const facts = { SAVE_TARGET: { projectMount: 'output', ready: ['output', 'archive'], names: { output: 'Film output', archive: 'Archive', usb1: 'USB folder' } } }
+    expect(drawn({ prefix: 'renders/portrait' }, facts)).toEqual({ run: 'Film output/renders/portrait', parts: [{ text: 'Film output', look: 'resolved' }, { text: '/renders/portrait' }] })
+    expect(drawn({ mount: 'archive', prefix: 'renders/portrait' }, facts)).toEqual({ run: 'Archive/renders/portrait', parts: undefined })
     // A stored mount this machine lacks shows as stored, in the warning colour, with no fallback after it.
     expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' }, facts)).toEqual({
-      run: 'usb1/renders/portrait', parts: [{ text: 'usb1/renders/portrait', look: 'warning' }],
+      run: 'USB folder/renders/portrait', parts: [{ text: 'USB folder/renders/portrait', look: 'warning' }],
     })
-    // Without the mounts nothing is struck through and Project default is named as such.
-    expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' })).toEqual({ run: 'usb1/renders/portrait', parts: undefined })
-    expect(drawn({ prefix: 'renders/portrait' }).parts).toEqual([{ text: t('saveTargetWidget.projectDefault'), look: 'resolved' }, { text: '/renders/portrait' }])
+    // Without the mounts, keep loading rather than exposing stored identifiers.
+    expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' })).toEqual({ run: `${t('mountWidget.loading')}/renders/portrait`, parts: undefined })
+    expect(drawn({ prefix: 'renders/portrait' }).parts).toEqual([{ text: t('mountWidget.loading'), look: 'resolved' }, { text: '/renders/portrait' }])
     // An empty target reads as Project default with the declared name.
-    expect(drawn(null, facts).run).toBe('output/ComfyUI')
-    // The host's place names replace ready mount ids; a missing mount keeps its stored id.
+    expect(drawn(null, facts).run).toBe('Film output/ComfyUI')
+    // The host's names apply to ready and unavailable destinations.
     const named = { SAVE_TARGET: { ...facts.SAVE_TARGET, names: { output: 'Outputs', archive: 'Archive' } } }
     expect(drawn({ mount: 'archive', prefix: 'renders/portrait' }, named).run).toBe('Archive/renders/portrait')
     expect(drawn({ prefix: 'renders/portrait' }, named).run).toBe('Outputs/renders/portrait')
     expect(drawn({ mount: 'models-checkpoint', prefix: 'renders/portrait' }, named).parts).toEqual([
-      { text: 'models-checkpoint/renders/portrait', look: 'warning' }])
+      { text: `${t('mountWidget.notAvailable')}/renders/portrait`, look: 'warning' }])
     // A missing mount still names the unavailable destination instead of suggesting a root path.
     const noDefault = { SAVE_TARGET: { ready: ['output', 'archive'] } }
     expect(drawn({ prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: t('saveTargetWidget.noOutputMount'), look: 'resolved' }, { text: '/renders/portrait' }])
-    expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: 'usb1/renders/portrait', look: 'warning' }])
+    expect(drawn({ mount: 'usb1', prefix: 'renders/portrait' }, noDefault).parts).toEqual([{ text: `${t('mountWidget.notAvailable')}/renders/portrait`, look: 'warning' }])
   })
 
   it('validates list elements and keeps display and submission defaults aligned', () => {
