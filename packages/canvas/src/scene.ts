@@ -772,7 +772,7 @@ export interface BuildSceneInput {
   readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
-  readonly inputFacts?: (nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
+  readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
   /** Ephemeral measured result boxes, by visible node and elaborated button id. */
   readonly buttonNoticeHeights?: Readonly<Record<string, Readonly<Record<string, number>>>>
   /** Graph definition to render (the root, or a subgraph being edited). */
@@ -1463,7 +1463,7 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       listCountOf: (port: string) => solvedTypes.listCountOf(asNodeId(nodeId), 'input', port),
       ...(countValues.get(nodeId) === undefined ? {} : { listCountValues: countValues.get(nodeId)! }),
-      ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(nodeId, path) }),
+      ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => input.inputFacts!(input.graphId, nodeId, path) }),
       incomingCardinality: (path: string, source?: OuterSource) => {
         if (source === undefined) return solvedTypes.incomingCardinalityOf(node.id, path)
         typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)

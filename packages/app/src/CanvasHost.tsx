@@ -7212,7 +7212,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
           ...(countEstimates === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) =>
             countEstimates[occurrenceKey({ instancePath, node })]?.[port] }),
-          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (graphId: string, nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
           graphId,
           resolve,
           schemasPending: reg === undefined,

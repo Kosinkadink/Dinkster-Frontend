@@ -47,18 +47,27 @@ describe('media before a run', () => {
       })
     expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([24, 16, 5, 24])
     expect(read().diagnostics).toEqual([])
-    const sceneValues = () => {
+    const sceneValues = (openFrame = false) => {
       const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-facts',
-        root: 'g0', graphs: { g0: { ...graph, links: Object.fromEntries(Object.entries(graph.links)
-          .map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) } }, view: { graphs: {} } })
+        root: 'g0', graphs: { g0: { ...graph, nodes: { ...graph.nodes,
+          ...(openFrame ? { frame: { id: 'frame', type: '#body', values: {} } } : {}),
+        }, links: Object.fromEntries(Object.entries(graph.links)
+          .map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) },
+        ...(openFrame ? { body: { ...graph, id: 'body', nodes: { ...graph.nodes,
+          image: { ...graph.nodes['image'], values: { width: 71 } },
+        }, links: Object.fromEntries(Object.entries(graph.links)
+          .map(([id, link]) => [`body-wire-${id}`, { ...link, id: `body-wire-${id}` }])) } } : {}),
+        }, view: { graphs: openFrame ? { g0: { nodes: { frame: { position: { x: 0, y: 0 }, frame: { open: true } } } } } : {} } })
       expect(loaded.diagnostics).toEqual([])
       const scene = workflowScenes({ document: loaded.document!, schemas, typeDisplayNames: undefined, typeAcceptance: undefined,
         locale: 'en', seedControllerEnabled: false, schemasPending: false, live: true,
         onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } })[0]!.scene
-      return elabInputsOf(scene.nodes.find(node => node.id === 'read')!.elaborated!)
+      return elabInputsOf(scene.nodes.find(node => openFrame
+        ? node.source?.graphId === 'body' && node.source.nodeId === 'read' : node.id === 'read')!.elaborated!)
         .filter(row => row.automatic).map(row => row.automatic?.value)
     }
     expect(sceneValues()).toEqual([24, 16, 5, 24])
+    expect(sceneValues(true)).toEqual([71, 16, 5, 24])
     imageValues['width'] = 37
     expect(sceneValues()).toEqual([37, 16, 5, 24])
     imageValues['width'] = 0

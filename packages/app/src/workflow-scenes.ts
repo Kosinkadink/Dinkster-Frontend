@@ -68,7 +68,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
         ...(input.live ? {
           lookupAnswers: (lookup, args) => ask('lookup', [lookup, args]) as ReturnType<NonNullable<BuildSceneInput['lookupAnswers']>>,
           fileFacts,
-          inputFacts: (nodeId, field) => {
+          inputFacts: (graphId, nodeId, field) => {
             const key = JSON.stringify([graphId, nodeId, field])
             if (!inputFacts.has(key)) {
               const graph = input.document.graphs[graphId]
