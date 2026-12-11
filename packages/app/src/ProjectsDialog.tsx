@@ -10,10 +10,11 @@ import { ProjectAccountLink } from './ProjectAccountLink.js'
 import { ProductActionFooter } from './ProductForm.js'
 import { ProductButton, ProductTextInput } from './ProductControls.js'
 import { ProductListRow } from './ProductSurfaces.js'
-import { activeProjectId, migrateBrowserProjects } from './projects.js'
+import { activeProjectId, migrateBrowserProjects, PROJECTS_KEY } from './projects.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineProjectsRead } from './engine-reads.js'
 
 /** The engine owns project records; switching reloads the window's device scope. */
 export function ProjectsDialog(props: {
@@ -41,29 +42,18 @@ export function ProjectsDialog(props: {
   let lifetime: AbortController | undefined
   let newProjectName!: HTMLInputElement
 
-  const readProjects = async (connection: typeof props.connection, signal: AbortSignal): Promise<readonly LibraryProject[]> => {
-    const items: LibraryProject[] = []
-    const cursors = new Set<string>()
-    let cursor: string | undefined
-    do {
-      const page = await connection.listProjects(cursor, signal)
-      signal.throwIfAborted()
-      items.push(...page.items.filter((project) => !project.deleted))
-      cursor = page.cursor ?? undefined
-      if (cursor !== undefined && cursors.has(cursor)) throw new Error('Project list did not advance')
-      if (cursor !== undefined) cursors.add(cursor)
-    } while (cursor !== undefined)
-    return items
-  }
   const read = (connection: typeof props.connection, signal: AbortSignal) => retainedPageRead(connection,
     JSON.stringify(['projects-dialog', connection.principalGeneration.get()]), async () => {
       try {
+        const migrating = globalThis.localStorage?.getItem(PROJECTS_KEY) != null
         await migrateBrowserProjects(connection, globalThis.localStorage, signal)
+        if (migrating) invalidatePageReads(connection)
         const [projects, account] = await Promise.all([
-          readProjects(connection, signal), connection.accountStatus(signal).catch(() => undefined),
+          engineProjectsRead(connection)(), connection.accountStatus(signal).catch(() => undefined),
         ])
         signal.throwIfAborted()
-        return { projects, accountAvailable: account?.available === true, complete: account !== undefined }
+        const visible: readonly LibraryProject[] = projects.filter((project) => !project.deleted)
+        return { projects: visible, accountAvailable: account?.available === true, complete: account !== undefined }
       } catch (cause) {
         throw pageLoadFailure(cause, message('request.projectsLoadFailed'), message('request.access.project'))
       }
@@ -100,6 +90,7 @@ export function ProjectsDialog(props: {
     try {
       await action(connection, controller.signal)
       if (controller.signal.aborted || props.connection !== connection) return
+      invalidatePageReads(connection)
       await page.load(read(connection, controller.signal))
     } catch (cause) {
       if (controller.signal.aborted || props.connection !== connection) return
