@@ -12,6 +12,62 @@ import chinese from '../src/locales/zh.json'
 const disposers: (() => void)[] = []
 afterEach(() => { for (const dispose of disposers.splice(0)) dispose(); document.body.replaceChildren(); vi.restoreAllMocks() })
 
+it('inspects only visible Storage and coalesces events behind the current inspection', async () => {
+  const [visible, setVisible] = createSignal(false)
+  let changed = () => {}
+  let inspections = 0
+  let active = 0
+  let maximumActive = 0
+  const releases: (() => void)[] = []
+  const connection = new DinksterConnection({ id: asConnectionId('visible-storage'), baseUrl: 'http://storage.test', clientId: 'browser',
+    fetchFn: async (url) => {
+      const path = new URL(url).pathname
+      if (path === '/api/mounts' || path === '/api/mounts/locations') return Response.json({ mounts: [], mountChangesAllowed: true })
+      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, locations: [], downloadLocation: null },
+        locations: [], changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/mounts/removal') {
+        inspections++
+        maximumActive = Math.max(maximumActive, ++active)
+        await new Promise<void>((resolve) => releases.push(resolve))
+        active--
+        return Response.json({ folders: [], revision: inspections })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    } })
+  connection.onMountsChanged = (listener) => { changed = listener; return () => { changed = () => {} } }
+  const root = document.createElement('div'); document.body.append(root)
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" visible={visible()} onOpenAssets={() => {}} />, root))
+  const settle = async () => { for (let i = 0; i < 30; i++) await Promise.resolve() }
+  changed(); changed()
+  await settle()
+  expect(inspections).toBe(0)
+  setVisible(true)
+  await vi.waitFor(() => expect(inspections).toBe(1))
+  changed(); changed(); changed()
+  await settle()
+  expect(inspections).toBe(1)
+  releases.shift()!()
+  await vi.waitFor(() => expect(inspections).toBe(2))
+  releases.shift()!()
+  await vi.waitFor(() => expect(active).toBe(0))
+  await settle()
+  expect(inspections).toBe(2)
+  changed()
+  await vi.waitFor(() => expect(inspections).toBe(3))
+  changed(); changed()
+  setVisible(false)
+  releases.shift()!()
+  await vi.waitFor(() => expect(active).toBe(0))
+  changed()
+  await settle()
+  expect(inspections).toBe(3)
+  setVisible(true)
+  await vi.waitFor(() => expect(inspections).toBe(4))
+  releases.shift()!()
+  await vi.waitFor(() => expect(active).toBe(0))
+  expect(maximumActive).toBe(1)
+})
+
 it('uses current disk counts and sizes for used and unused folders instead of scan counts', async () => {
   let files = 11
   let bytes = 78683
