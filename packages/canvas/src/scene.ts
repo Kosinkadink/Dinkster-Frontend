@@ -151,6 +151,8 @@ const positionedSceneCache = new WeakMap<GraphDef, PositionedSceneCacheEntry>()
 const frameSceneInputs = new WeakMap<NonNullable<SceneNode['frame']>, () => BuildSceneInput>()
 const replacementTypesByInterface = new WeakMap<ElaboratedInterface, (port: string, replaceBinding: boolean) => TypeExpr | undefined>()
 
+export const scopedSceneId = (frameId: string, kind: string, id: string): string => JSON.stringify(['frame', frameId, kind, id])
+
 /** Reattach host capabilities to frame geometry received from a worker. */
 export function retainFrameSceneInput(scene: Scene, input: () => BuildSceneInput): void {
   for (const node of scene.nodes) if (node.frame !== undefined && node.source === undefined) frameSceneInputs.set(node.frame, input)
@@ -3061,7 +3063,7 @@ function projectSubgraphFrames(
     const minHeight = origin.y + bottom + verticalPad + returnRoom
     const width = Math.max(minWidth, view?.width ?? 0)
     const height = Math.max(minHeight, view?.height ?? 0)
-    const scopedId = (kind: string, id: string): string => JSON.stringify(['frame', node.id, kind, id])
+    const scopedId = (kind: string, id: string): string => scopedSceneId(node.id, kind, id)
     const scopedEnd = (end: SceneLinkEnd): SceneLinkEnd => end.kind === 'boundary'
       ? { kind: 'port', node: node.id, port: end.port ?? end.item }
       : end.kind === 'reroute' ? { ...end, reroute: scopedId('reroute', end.reroute) }

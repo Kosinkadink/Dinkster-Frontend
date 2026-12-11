@@ -13,7 +13,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import { commandForScene, frameInsertionGrowthCommands, nodeDropDestination } from './interaction.js'
-import { type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
+import { scopedSceneId, type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
 
 /** Plan on private documents; commit the entire drop as one shared edit. */
 export function planNodeDrop(
@@ -216,13 +216,16 @@ export function planNodeDrop(
       const pastedIds = kind === 'nodes' ? paste.nodeIds : kind === 'reroutes' ? paste.rerouteIds : paste.groupIds
       for (let index = 0; index < selected.length; index++) {
         const localId = pastedIds[index]!
-        const appearance = current.scene[kind].find((item) =>
-          (item.source?.graphId ?? current.scene.graphId) === destination.graphId &&
-          (item.source === undefined ? item.id : 'nodeId' in item.source ? item.source.nodeId : item.source.id) === localId &&
-          item.source?.frameId === destination.frameId)
-        if (appearance === undefined) return
+        let appearance = localId
+        let frame = scene.nodes.find((node) => node.id === destination.frameId)
+        while (frame !== undefined) {
+          appearance = scopedSceneId(frame.source?.nodeId ?? frame.id,
+            kind === 'nodes' ? 'node' : kind === 'reroutes' ? 'reroute' : 'group', appearance)
+          const parent = frame.source?.frameId
+          frame = scene.nodes.find((node) => node.id === parent)
+        }
         for (const original of movingItems.filter((item) => item.graphId === graphId && item.kind === kind &&
-          item.localId === selected[index]!.localId)) replacements.set(original.id, appearance.id)
+          item.localId === selected[index]!.localId)) replacements.set(original.id, appearance)
       }
     }
     for (const side of ['inputs', 'outputs'] as const) {
