@@ -93,7 +93,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const ed = host.ed
   const spec = ed.spec!
   const multi = props.multiple === true
-  const inRow = ed.inRow!
+  const inRow: NonNullable<typeof ed.inRow> = ed.inRow ?? {
+    look: 'original',
+    get nodeTop() { return ed.rect.y },
+    get nodeBottom() { return ed.rect.y + ed.rect.height },
+    storedAtOpen: ed.initial ?? null,
+  }
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
   const mount = ed.viewId === 'core.mount'
