@@ -707,6 +707,7 @@ describe('peekSource negative cache', () => {
       expect(source).toBeDefined()
       await expect(source!.load()).resolves.toEqual({
         image: bitmap,
+        typeId: 'comfy.IMAGE',
         mime: 'image/png',
         src: 'blob:image',
         download: { src: 'blob:image', name: 'image.png' },
@@ -812,6 +813,46 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     selectedAsset: undefined,
     loader: l,
     outputKey: 'n1',
+  })
+
+  it('keeps the selected output kind while its picture loads after another output is unavailable', async () => {
+    let start!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => { start = resolve })
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const descriptor = { typeId: 'MASK', fingerprint: 'mask', meta: { shape: [1, 29, 17] } }
+    const values = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+      const query = new URL(url)
+      if (query.searchParams.get('outputId') === 'video') return Response.json({ available: false, reason: 'not-retained', error: 'Not retained' }, { status: 404 })
+      if (!query.searchParams.has('rendition')) return Response.json({ available: true, descriptor,
+        renditions: [{ kind: 'png', mime: 'image/png', default: true }] })
+      start()
+      await held
+      return new Response(new Uint8Array([1, 2]), { headers: { 'Content-Type': 'image/png' } })
+    } })
+    const schema: NodeSchema = { type: 'test.media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true },
+      { kind: 'output', id: 'mask', type: { kind: 'concrete', name: 'MASK' }, preview: true },
+    ] }
+    const e = { ...exec({}), nodes: { n1: { state: 'done' as const, outputs: {
+      video: { typeId: 'VIDEO' }, mask: { typeId: 'MASK' },
+    } } } }
+    const l = loader()
+    const args = { ...surfaceArgs(e, l, false), schema, values, runtimeIdsOf: () => ['n1'], frozen: true }
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 17, height: 29 })))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mask')
+    try {
+      deriveNodePreviewSurface(args)
+      await started
+      expect(deriveNodePreviewSurface(args).preview).toMatchObject({ status: 'loading', typeId: 'MASK', kind: 'image' })
+      release()
+      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toMatchObject({ typeId: 'MASK', width: 17, height: 29 }))
+    } finally {
+      release()
+      l.dispose()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows only the selected scoped output text, including stored group members', () => {

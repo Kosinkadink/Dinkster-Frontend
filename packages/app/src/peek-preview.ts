@@ -41,14 +41,14 @@ export interface PeekCandidate {
   readonly model3d?: { readonly cameraOutput?: string; readonly modelsOutput?: string }
 }
 
-const mediaKindOfType = (type: TypeExpr): 'image' | 'video' | 'audio' | 'model3d' | undefined => {
+export const mediaKindOfType = (type: TypeExpr): 'image' | 'video' | 'audio' | 'model3d' | undefined => {
   if (type.kind === 'list' || type.kind === 'asset') return mediaKindOfType(type.element)
   if (type.kind !== 'concrete') return undefined
   if (type.name === 'VIDEO') return 'video'
   if (type.name === 'AUDIO') return 'audio'
   if (isFile3dType(type.name)) return 'model3d'
   const name = type.name.toLowerCase()
-  return name === 'image' || name.endsWith('.image')
+  return name === 'image' || name.endsWith('.image') || name === 'mask' || name.endsWith('.mask')
     ? 'image'
     // SPLAT renders through the model3d pipeline via its PLY rendition.
     : name === 'model3d' || name === 'splat' || name.endsWith('.model3d') || name.endsWith('.splat') ? 'model3d' : undefined
@@ -202,7 +202,7 @@ export async function fetchPeekRendition(
   jobId: string,
   candidates: readonly PeekCandidate[],
   validate?: (result: { readonly bytes: ArrayBuffer; readonly mime: string }, deadline?: number) => Promise<boolean>,
-  options?: { readonly batchIndex?: number; readonly elementIndex?: number; readonly signal?: AbortSignal },
+  options?: { readonly batchIndex?: number; readonly elementIndex?: number; readonly signal?: AbortSignal; readonly onType?: (typeId: string) => void },
 ): Promise<{
   readonly bytes: ArrayBuffer
   readonly mime: string
@@ -256,6 +256,7 @@ export async function fetchPeekRendition(
     }
     const rootQuery = query
     const rootPeek = peeked
+    options?.onType?.(rootPeek.descriptor.typeId)
     if (emptyMediaKind(peeked.descriptor) !== undefined) return {
       bytes: new ArrayBuffer(0), mime: '', node: c.node, output: c.output, empty: peeked.descriptor,
     }
