@@ -10036,7 +10036,8 @@ export class AppState {
             'info',
             'import',
             'import.assets.autoResolved',
-            `${entry.original} -> ${entry.candidate.virtualPath} (${entry.candidate.digest})`,
+            `${entry.original} -> ${entry.candidate.virtualPath}`,
+            { data: { digest: entry.candidate.digest } },
           )))
         }
       }
@@ -11159,7 +11160,7 @@ export class AppState {
     const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
-      ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { detail: entry.message } }
+      ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { ...entry.data, detail: entry.message } }
       : entry) }
   }
 
