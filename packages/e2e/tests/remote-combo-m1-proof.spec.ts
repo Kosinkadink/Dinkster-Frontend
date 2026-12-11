@@ -59,7 +59,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }, multi)
     await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))
     const prefix = multi ? 'multiple-choice' : 'single-choice'
-    const surface = multi ? page.getByTestId('multi-combo-dropdown') : page.locator('[data-editor-surface="in-row-list"]')
+    const surface = page.locator('[data-editor-surface="in-row-list"]')
     if (!multi) await page.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().nodes.find((item) => item.id === 'n0')!
@@ -70,10 +70,8 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     const point = await rowPoint(page, 'style')
     await page.mouse.click(point.x, point.y)
     await expect(surface.getByText('Loading options...', { exact: true })).toBeVisible()
-    const actions = surface.getByRole('button', { name: 'Apply', exact: true })
-    const resultList = surface.getByRole('listbox')
-    const pendingActions = multi ? await actions.boundingBox() : undefined
-    const pendingResults = multi ? await resultList.boundingBox() : undefined
+    const search = surface.getByRole('combobox')
+    const pendingSearch = await search.boundingBox()
     const side = surface.locator('.dinkster-canvas-field-side')
     const defaultLink = side.getByRole('button', { name: 'a', exact: true })
     if (!multi) {
@@ -85,10 +83,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     if (pointer) await page.mouse.move(pointer.x, pointer.y)
     releaseReady()
     await expect(surface.getByRole('option')).toHaveText(['a', portrait])
-    if (multi) {
-      await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)
-      await expect.poll(() => resultList.boundingBox()).toEqual(pendingResults)
-    }
+    await expect.poll(() => search.boundingBox()).toEqual(pendingSearch)
     if (!multi) {
       await expect(side).toHaveAttribute('data-place', 'above-field')
       await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
@@ -126,26 +121,22 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     await expect(surface.getByText('Could not refresh options', { exact: true })).toBeVisible()
     await expect(surface.getByRole('option')).toHaveText(['a', portrait])
     if (multi) {
-      await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)
-      await expect.poll(() => resultList.boundingBox()).toEqual(pendingResults)
+      await expect.poll(() => search.boundingBox()).toEqual(pendingSearch)
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-stale.png`), animations: 'disabled' })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
     await surface.getByRole('button', { name: 'Try again', exact: true }).click()
     await expect(surface.getByRole('option')).toHaveText([portrait, 'Line art'])
     if (multi) {
-      await expect.poll(() => actions.boundingBox()).toEqual(pendingActions)
-      await expect.poll(() => resultList.boundingBox()).toEqual(pendingResults)
+      await expect.poll(() => search.boundingBox()).toEqual(pendingSearch)
     }
-    if (multi) await surface.getByRole('button', { name: 'Cancel', exact: true }).click()
-    else await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
     if (!multi) await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
     const empty = await rowPoint(page, 'empty')
     await page.mouse.click(empty.x, empty.y)
     await expect(surface.getByText('No options available', { exact: true })).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-empty.png`), animations: 'disabled' })
-    if (multi) await surface.getByRole('button', { name: 'Cancel', exact: true }).click()
-    else await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n0!.values)).toEqual({
       style: multi ? ['a'] : 'a', empty: multi ? [] : null,
     })
