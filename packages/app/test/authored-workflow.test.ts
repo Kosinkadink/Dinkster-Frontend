@@ -560,9 +560,9 @@ describe('authored workflows on a native backend', () => {
     }
   })
 
-  it.each([false, true])('refuses LiteGraph import before schemas with translations available=%s without changing the active document', async (available) => {
+  it.each([false, true])('waits for complete schemas before importing a dropped workflow, translations available=%s', async (available) => {
+    const backend = app.backends.get()[0]!
     if (available) {
-      const backend = app.backends.get()[0]!
       const schema = historicalRegistry(backend.id).resolve('EmptyImage')!
       backend.comfyTranslations.set([{
         pack: 'dinkster-image', version: '0.0.1', schema,
@@ -571,10 +571,31 @@ describe('authored workflows on a native backend', () => {
     }
     const tab = app.activeTab()!
     const authored = structuredClone(tab.store.doc)
-    expect((await app.openDocument(imageWorkflow, 'Image chain'))).toContainEqual(expect.objectContaining({ code: 'import.registryMissing' }))
+    let settled = false
+    const opening = app.importWorkflowFile({ name: 'Image chain.json', text: async () => JSON.stringify(imageWorkflow) })
+      .then((result) => { settled = true; return result })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
     expect(app.activeTab()).toBe(tab)
     expect(tab.store.doc).toEqual(authored)
     expect(tab.store.canUndo).toBe(false)
+    backend.schemaState.set({ status: 'loading' })
+    loadNativeSchemas()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
+    backend.schemaState.set({ status: 'ready' })
+    expect(await opening).toBe(true)
+    expect(app.activeTab()!.title).toBe('Image chain')
+    expect(Object.values(app.activeTab()!.store.doc.graphs.g0!.nodes).map((node) => node.type)).toEqual(['EmptyImage', 'PreviewImage'])
+    expect(app.problems.get().some((entry) => entry.code === 'import.registryMissing' || entry.code === 'workflow.importFailed')).toBe(false)
+
+    backend.schemaState.set({ status: 'loading' })
+    const cancelled = app.importWorkflowFile({ name: 'Cancelled.json', text: async () => JSON.stringify(imageWorkflow) })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await app.openDocument(seedBasic, 'Chosen instead')
+    expect(await cancelled).toBe(false)
+    backend.schemaState.set({ status: 'ready' })
+    expect(app.activeTab()!.title).toBe('Chosen instead')
   })
 
   it.each([false, true])('keeps a native document intact when schemas are initially available=%s', async (available) => {

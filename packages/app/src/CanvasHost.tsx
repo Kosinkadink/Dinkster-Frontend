@@ -3045,6 +3045,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
   let moveEditorRow = (_from: { readonly nodeId: string; readonly valueKey?: string; readonly buttonId?: string }, _direction: 1 | -1): boolean => false
   let onRowFocusKey = (_event: KeyboardEvent): void => {}
+  let openFocusedRow = (): void => {}
   let editsRowsInPlace = (): boolean => false
   let focusEditorRow = (_from: { readonly nodeId: string; readonly valueKey: string }, _options: { readonly markOnly?: boolean; readonly tooltipOnly?: boolean } = {}): void => {}
   let rowRepresentationOf = (_tab: Tab, _node: SceneNode, _row: WidgetLayoutRow): RowRepresentation | undefined => undefined
@@ -3901,7 +3902,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     const isInside = (event: Event, selector: string): boolean =>
       event.composedPath().some((item) => item instanceof Element && item.matches(selector))
-    const EDITOR_SURFACES = '.widget-editor, .widget-in-row-field, .combo-dropdown, .color-editor, .asset-editor, .product-select-listbox, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]'
+    const EDITOR_SURFACES = '.widget-editor, .widget-in-row-field, .color-editor, .asset-editor, .product-select-listbox, .dinkster-canvas-side-representation-list, .suggestion-surface, .modal-surface[data-modal^="widget-"]'
     const AUDIO_SLIDER = '.node-media-overlay .product-slider'
     // An editor can refuse host dismissal while an effect is in flight (an
     // asset upload batch must not keep uploading into a closed overlay).
@@ -7379,7 +7380,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
           schemasPending: reg === undefined, catalogPending: waitingForCatalog,
           recordedInputFacts: inputFactsExecution?.artifact !== undefined,
-          current: { scene: built, path }, live: lookupBackend !== undefined }
+          current: { graphId, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
         publishWorkflowScenes = () => {
@@ -7501,7 +7502,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const editorRow = editorNode?.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === editorTarget?.valueKey)
       const editorDriven = editorNode !== undefined && editorRow?.kind === 'widget' && rowIsDriven(editorNode.id, editorRow)
       if (widgetEditorAnchorAlive(ed, fieldNodes, tab.id, graphId, reg?.mergeableTypes, documentUnchanged) &&
-        !editorDriven && inRowValueKept(ed, tab.store.doc)) {
+        !editorDriven && inRowValueKept(ed, tab.store.doc) &&
+        (ed?.viewId !== 'core.multiSelect' || ed.tab.store === tab.store)) {
         // A workspace promotion replaces the Tab wrapper. Rebind in place so
         // the keyed editor keeps its draft and commits to the live store.
         ed!.tab = tab
@@ -8315,10 +8317,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // The Inputs panel's fields fold out on the panel; one wired outside the subgraph keeps its wired look.
       const panel = renderer.getScene().boundaryNodes.find((bnode) => bnode.side === 'inputs' && bnode.fields !== undefined)
       const panelFace = panel === undefined ? undefined : boundaryFieldNode(panel)
+      const drivenInputs = new Set(scene.links.flatMap((link) =>
+        link.drivesValue !== false && link.to.kind === 'port' ? [JSON.stringify([link.to.node, link.to.port])] : []))
       const editorWires: EditorWires = {
         wired: (nodeId, inputId) => nodeId === panelFace?.id ? Object.hasOwn(panel!.fields!.wired, inputId)
-          : companionInputs.get(nodeId)?.has(inputId) === true || scene.links.some((link) =>
-            link.drivesValue !== false && link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
+          : companionInputs.get(nodeId)?.has(inputId) === true || drivenInputs.has(JSON.stringify([nodeId, inputId])),
         carried: (nodeId, valueKey) => nodeId === panelFace?.id ? panel!.fields!.wired[valueKey]?.value : companionDisplays[nodeId]?.[valueKey]?.value,
       }
       refreshPresentationNodes()
@@ -8865,8 +8868,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
      */
     function editsInRow(tab: Tab, node: SceneNode, row: Extract<Hit, { kind: 'widget' }>['row']): boolean {
       if (renderer.getDesignTokens().widgetEditing !== 'in-row') return false
-      // The select view belongs to COMBO alone.
-      const choice = row.viewId === 'core.select'
+      const choice = row.viewId === 'core.select' || row.viewId === 'core.multiSelect'
       const file = row.viewId === 'core.asset' && assetQuickListAllowed(row.spec, fileRowLiteralType(row), registry()?.mergeableTypes)
       if (!['core.number', 'core.slider', 'core.line', 'core.color', 'core.integerColor', 'core.saveTarget', 'core.mount'].includes(row.viewId) && !choice && !file) return false
       if (widgetRegistry().kind(row.spec.widgetType) === undefined) return false
@@ -9056,6 +9058,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphId: currentGraphId(tab),
         nodeId: node.id,
         valueKey: row.valueKey,
+        ...(!driven && (row.viewId === 'core.select' || row.viewId === 'core.multiSelect') ? {
+          readout: { label: row.name ?? row.label,
+            value: storedValue === undefined ? stored : widgetValueText(widgetRegistry(), row.viewId, storedValue, row.spec) ?? stored,
+            choice: true },
+        } : {}),
         rect: { x: node.x + row.inset, y: node.y + row.y + inset, width: renderer.widgetContentWidth(node, row), height: row.height - inset * 2 },
         look: tokens.nodeLook,
         nodeTop: node.y,
@@ -9103,6 +9110,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!options.tooltipOnly) canvasEl.focus()
     }
 
+    openFocusedRow = (): void => {
+      const focus = rowFocus()
+      if (focus === undefined || focus.note !== undefined) return
+      const node = rowNodeOf(focus.nodeId)?.node
+      if (focus.button !== undefined) {
+        if (node === undefined || refuseFrozenEdit()) return
+        const place = buttonPlaceOf(activeTab()!, node.id, focus.button.id, false, focus.button.label)
+        if (buttonPresses.isBusy(place)) buttonPresses.cancel(place)
+        else if (buttonAvailabilityOf(place).enabled) void buttonPresses.press(place)
+        return
+      }
+      const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
+      if (node === undefined || row?.kind !== 'widget') { setRowFocus(undefined); return }
+      // A toggle and an editor's fold keep the focus, so another press turns them back.
+      if (row.viewId !== 'core.toggle' && IN_NODE_EDITORS[row.viewId] === undefined) setRowFocus(undefined)
+      openWidgetEditor(rowHit(node, row))
+    }
+
     // While a row has the focus, Tab moves on, Space and Enter act on the
     // row (a toggle flips, anything else opens), and Escape gives the focus
     // back to the canvas. Every other key does what it does on the canvas.
@@ -9134,19 +9159,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       } else if ((event.key === 'Enter' || event.key === ' ') && focus.note === undefined) {
         event.preventDefault()
         event.stopPropagation()
-        const node = rowNodeOf(focus.nodeId)?.node
-        if (focus.button !== undefined) {
-          if (event.repeat || node === undefined || refuseFrozenEdit()) return
-          const place = buttonPlaceOf(activeTab()!, node.id, focus.button.id, false, focus.button.label)
-          if (buttonPresses.isBusy(place)) buttonPresses.cancel(place)
-          else if (buttonAvailabilityOf(place).enabled) void buttonPresses.press(place)
-          return
-        }
-        const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
-        if (node === undefined || row?.kind !== 'widget') { setRowFocus(undefined); return }
-        // A toggle and an editor's fold keep the focus, so Enter turns them back.
-        if (row.viewId !== 'core.toggle' && IN_NODE_EDITORS[row.viewId] === undefined) setRowFocus(undefined)
-        openWidgetEditor(rowHit(node, row))
+        if (focus.button === undefined || !event.repeat) openFocusedRow()
       }
     }
     canvasEl.addEventListener('keydown', onRowFocusKey, true)
@@ -12059,7 +12072,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={rowFocus()}>
-        {(focus) => <RowFocusOverlay focus={focus()} viewport={editorViewport} boundary={canvasEl.parentElement!} onKeyDown={onRowFocusKey} onClose={(restoreFocus) => {
+        {(focus) => <RowFocusOverlay focus={focus()} viewport={editorViewport} boundary={canvasEl.parentElement!} onKeyDown={onRowFocusKey} onOpen={() => openFocusedRow()} onClose={(restoreFocus) => {
           setRowFocus(undefined)
           if (restoreFocus) canvasEl.focus()
         }} onRepresentation={(id) => {

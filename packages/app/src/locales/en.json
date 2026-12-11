@@ -156,6 +156,8 @@
   "fieldSide.rangeUnknown": "Showing Number until the range is known.",
   "choiceList.refreshing": "Refreshing options",
   "choiceList.refreshFailed": "Could not refresh options",
+  "choiceList.refreshRowPending": "Refreshing...",
+  "choiceList.refreshRowError": "Could not refresh",
   "choiceList.loadFailed": "Could not load options",
   "choiceList.refresh": "Refresh",
   "choiceList.empty": "No options available",

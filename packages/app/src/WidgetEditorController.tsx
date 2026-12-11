@@ -247,7 +247,7 @@ export interface WidgetEditorProps {
 export interface WidgetEditorImplementationProps {
   bindPopover: (el: HTMLDivElement) => void
   close: () => void
-  commitValue: (value: Json) => Promise<boolean>
+  commitValue: (value: Json, closeOnAccept?: boolean) => Promise<boolean>
   commitCommand: (invocation: CommandInvocation, closeOnAccept?: boolean) => Promise<boolean>
   commitPending: () => boolean
   commitError: () => string | undefined
@@ -392,21 +392,21 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
   }
 
   /** All expanded editors converge on the same undoable document command. */
-  const commitEditorValue = (value: Json): Promise<boolean> => {
+  const commitEditorValue = (value: Json, closeOnAccept = true): Promise<boolean> => {
     // Chrome fires blur when a focused field is detached, so an Escape-close
     // (or any unmount) would otherwise re-enter here and commit the discarded
     // text. Closed editors never commit.
     if (!live) return Promise.resolve(false)
     if (ed.target.kind === 'local') {
       ed.target.commit(value)
-      close()
+      if (closeOnAccept) close()
       return Promise.resolve(true)
     }
     if (wiredWrite !== undefined) {
       setCommitError(message('widgetEditor.writeWired', { row: wiredWrite }))
       return Promise.resolve(false)
     }
-    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value))
+    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value), closeOnAccept)
   }
 
   const clickAway = (): void => {

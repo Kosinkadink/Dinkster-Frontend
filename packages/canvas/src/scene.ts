@@ -107,6 +107,7 @@ import {
   type VirtualNodeRenderModel,
   type WidgetSpec,
   type WorkflowDocument,
+  noteWork,
 } from '@dinkster/core'
 import {
   connectedPortKey,
@@ -1060,6 +1061,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 }
 
 export function buildScene(input: BuildSceneInput, projectFrames = true): Scene {
+  noteWork('scenes')
   const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
   const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
     ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {

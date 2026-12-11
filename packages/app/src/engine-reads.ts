@@ -2,7 +2,7 @@ import type { DinksterConnection, LibraryProject } from '@dinkster/client'
 import { sharedPageRead } from '@dinkster/ui'
 
 type Entity = 'fetchRuntimeSettings' | 'fetchModelSettings' | 'fetchLibraryStorage' |
-  'fetchModelProvider' | 'fetchPrincipals' | 'fetchDelegations'
+  'fetchModelProvider' | 'fetchPrincipals' | 'fetchDelegations' | 'fetchModelLicenseSettings'
 
 /** A connection owns its project; principal changes and writes discard its prior authority. */
 export function engineRead<K extends Entity>(

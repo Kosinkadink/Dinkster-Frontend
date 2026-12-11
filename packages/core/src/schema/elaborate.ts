@@ -28,6 +28,8 @@ import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData, type WorkflowDocument } from '../format/document.js'
 import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
 import { activeLocale, t } from '../i18n/index.js'
+import { noteWork } from '../work-counts.js'
+import { oncePerGraph } from '../once-per-graph.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
@@ -114,12 +116,22 @@ export const EMPTY_CONNECTIVITY: Connectivity = {
  * Build per-node connectivity for a graph definition in one pass over links
  * and nets. Returns an accessor; nodes with no attachments share a constant.
  */
-export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connectivity {
+export const buildGraphConnectivity: (def: GraphDef) => (node: NodeId) => Connectivity = oncePerGraph(connectedPortsOf, connectivityOf)
+
+interface ConnectedPorts {
+  readonly inputs: ReadonlyMap<NodeId, ReadonlySet<string>>
+  readonly boundInputs: ReadonlyMap<NodeId, ReadonlySet<string>>
+  readonly outputs: ReadonlyMap<NodeId, ReadonlySet<string>>
+  readonly inputPorts: ReadonlyMap<NodeId, ReadonlySet<string>>
+}
+
+const producerKey = (kind: 'port' | 'tap', port: string): string => JSON.stringify([kind, port])
+
+function connectedPortsOf(def: GraphDef): ConnectedPorts {
   const inputs = new Map<NodeId, Set<string>>()
   const boundInputs = new Map<NodeId, Set<string>>()
   const outputs = new Map<NodeId, Set<string>>()
   const inputPorts = new Map<NodeId, Set<string>>()
-  const producerKey = (kind: 'port' | 'tap', port: string): string => JSON.stringify([kind, port])
   const add = (map: Map<NodeId, Set<string>>, node: NodeId, key: string): void => {
     let set = map.get(node)
     if (!set) map.set(node, (set = new Set()))
@@ -156,6 +168,10 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
     if (item.binds.kind === 'port') add(outputs, item.binds.node, producerKey('port', item.binds.port))
     else if (item.binds.kind === 'widgetTap') add(outputs, item.binds.node, producerKey('tap', item.binds.tap))
   }
+  return { inputs, boundInputs, outputs, inputPorts }
+}
+
+function connectivityOf({ inputs, boundInputs, outputs, inputPorts }: ConnectedPorts): (node: NodeId) => Connectivity {
   const cache = new Map<NodeId, Connectivity>()
   return (node) => {
     let c = cache.get(node)
@@ -1436,6 +1452,7 @@ export function elaborateInterface(
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
   if (comparingInterface) return elaborateUnremembered(schema, node, connectivity, options)
+  noteWork('interfaceRequests')
   if (interfaceMemory !== undefined) return interfaceMemory.evaluate(schema, node, connectivity, options)
   if (taskMemory === undefined) {
     const memory = taskMemory = new ElaborationMemory()
@@ -1457,6 +1474,7 @@ function elaborateUnremembered(
   // choice declared later. Such a read takes the key the previous pass
   // settled, and the passes repeat until every key read is the key settled,
   // so declaration order does not change the result.
+  if (!comparingInterface) noteWork('interfacesFromNothing')
   const first = settle(schema, node, connectivity, options)
   // A problem elaboration itself finds on a hidden row shows that row: once
   // more with it among the problem rows. Hidden rows are elaborated either

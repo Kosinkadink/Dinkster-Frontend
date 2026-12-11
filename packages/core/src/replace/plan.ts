@@ -805,7 +805,7 @@ function planReplacementForCase(
     }
   }
 
-  // First matching case wins; the final case is the universal fallback.
+  // First matching case wins; a guarded-only rule can leave the source unchanged.
   let matched: ReplacementCase | undefined = selectedCaseIndex === undefined ? undefined : rule.cases[selectedCaseIndex]
   let caseIndex = selectedCaseIndex ?? -1
   for (let i = 0; selectedCaseIndex === undefined && i < rule.cases.length; i++) {
@@ -816,8 +816,7 @@ function planReplacementForCase(
       break
     }
   }
-  if (!matched)
-    return { diagnostics: [diag('error', 'replace.case.none', `replace: no case of rule '${rule.from}' matched (missing fallback?)`)] }
+  if (!matched) return { diagnostics: [] }
 
   if (matched.indexedInputs !== undefined) {
     const chain = matched.indexedInputs

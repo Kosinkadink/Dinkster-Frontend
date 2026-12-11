@@ -57,7 +57,7 @@ import {
   type ToolboxLayout,
   type ToolboxRow,
 } from './toolbox.js'
-import { paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
+import { paintRepeatChoice, paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
 import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, previewKindLabel, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
 import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
@@ -6320,7 +6320,6 @@ export class CanvasRenderer {
     if (row.repeatPin !== undefined) {
       const direction = sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
       const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === direction)!
-      const paint = canvasPaintTokens.region
       const x = node.x + row.inset
       const width = row.width!
       const y = rowY + row.height / 2
@@ -6328,45 +6327,7 @@ export class CanvasRenderer {
       ctx.fillStyle = this.openRows[sceneNode.id] === row.valueKey ? t.colors.buttonFillPressed
         : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
       ctx.fillRect(x, rowY, width, row.height)
-      ctx.save()
-      ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
-      ctx.lineWidth = paint.glyphStroke
-      ctx.lineCap = 'butt'
-      const value = pin.repeatChoice!.value
-      const leftMany = value === 'element' || value === 'flatten' || value === 'last'
-      const rightMany = value === 'gather' || value === 'compact' || value === 'flatten'
-      const middle = x + width / 2
-      const line = (x1: number, y1: number, x2: number, y2: number): void => {
-        ctx.beginPath()
-        ctx.moveTo(x1, y1)
-        ctx.lineTo(x2, y2)
-        ctx.stroke()
-      }
-      if (value === 'broadcast') line(x + paint.markInset, y, x + width - paint.markInset, y)
-      else {
-        const gap = paint.markLineGap
-        line(middle, y - gap, middle, y + gap)
-        for (const side of ['left', 'right'] as const) {
-          const many = side === 'left' ? leftMany : rightMany
-          for (const level of many ? [-1, 0, 1] : [0]) {
-            ctx.save()
-            if (value === 'last' && side === 'left' && level < 1) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
-            if (value === 'compact' && side === 'right' && level === 0) ctx.setLineDash([paint.glyphStroke, paint.glyphStroke])
-            const edge = side === 'left' ? x + paint.markInset : x + width - paint.markInset
-            if (value === 'last' && side === 'left' && level === 1) {
-              ctx.beginPath()
-              ctx.moveTo(edge, y + gap)
-              ctx.lineTo(middle - paint.markInset, y + gap)
-              ctx.lineTo(middle - paint.markInset, y)
-              ctx.lineTo(middle, y)
-              ctx.stroke()
-            } else line(edge, y + level * gap, side === 'left' && value === 'last'
-              ? middle - paint.markInset : middle, y + level * gap)
-            ctx.restore()
-          }
-        }
-      }
-      ctx.restore()
+      paintRepeatChoice(ctx, pin.repeatChoice!.value, x, y, width, pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type))
       return
     }
     if (this.openRows[sceneNode.id] === row.valueKey) {

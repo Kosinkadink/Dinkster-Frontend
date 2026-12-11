@@ -7,17 +7,6 @@ export type ComboMenuEntry =
   | { readonly kind: 'option'; readonly option: ComboOption }
   | { readonly kind: 'folder'; readonly label: string; readonly path: readonly string[] }
 
-export type ComboHighlightSource = 'keyboard' | 'pointer' | 'programmatic'
-
-/**
- * Keep non-pointer highlight changes visible without letting hover-induced
- * layout changes create a mouseenter -> scroll -> mouseenter feedback loop.
- */
-export function scrollComboHighlightIntoView(root: ParentNode | undefined, source: ComboHighlightSource): void {
-  if (source === 'pointer') return
-  root?.querySelector<HTMLElement>('.combo-menu-entry.active')?.scrollIntoView({ block: 'nearest' })
-}
-
 /**
  * Combo filtering deliberately uses substring matching rather than the node
  * palette's fuzzy ranker. A combo is a finite value picker, so preserving the

@@ -98,6 +98,20 @@ describe('pollSupervisor', () => {
     expect(h.scheduled).toHaveLength(0)
   })
 
+  it('keeps a known supervisor through an HTTP outage while the WS stays connected', async () => {
+    const h = harness([
+      status('starting'),
+      { kind: 'unreachable', error: 'ECONNREFUSED' },
+      status('ready'),
+    ], { connected: () => true })
+    await flush()
+    await h.tick()
+    expect(h.set?.state).toBe('starting')
+    await h.tick()
+    expect(h.set?.state).toBe('ready')
+    expect(h.readyCalls).toBe(1)
+  })
+
   it('FR10 rejected probe is contained and the poll keeps running', async () => {
     const scheduled: { fn: () => void; ms: number }[] = []
     let probes = 0

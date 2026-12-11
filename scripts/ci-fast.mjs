@@ -48,6 +48,7 @@ for (const args of [
     'vitest',
     'run',
     'test/partial-execution.test.ts',
+    'test/size-counts.test.ts',
     'test/tab-persistence.test.ts',
   ],
 ]) {

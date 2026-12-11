@@ -1316,7 +1316,6 @@ export function BoundaryPanel(props: { app: AppState }) {
         <Show when={row().side === 'inputs'}>
           <Setting label={message('boundaryPanel.show')}>
             <ProductSelect
-              class="boundary-show-select"
               testId="boundary-show-select"
               ariaLabel={message('boundaryPanel.show')}
               options={show().choices}

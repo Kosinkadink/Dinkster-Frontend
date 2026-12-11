@@ -386,26 +386,6 @@
 }
 .collection-search-field .search-input-shell { width: 100%; min-width: 0; flex: 1; }
 
-.collection-filter {
-  min-width: 9rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
-  color: inherit;
-  padding: 0.4rem;
-}
-.collection-filter.product-select,
-.collection-source-select.product-select { min-height: 32px; }
-
-.collection-source-select {
-  min-width: 9rem;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--panel);
-  color: inherit;
-  padding: 0.4rem;
-}
-
 /* Breadcrumb path: separator-joined text segments, not pills. */
 .collection-folders {
   display: flex;

@@ -35,7 +35,7 @@ import { effectiveOccurrenceTopology, occurrenceMemberReferenced, type Effective
 import { occurrenceDynamicView, type ValueOwner } from '../compile/occurrence-view.js'
 import { occurrenceTypeSolver, solveOccurrenceTypes } from '../compile/occurrence-solve.js'
 import type { ControllerMode, GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
-import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, occurrenceKey, portAddressKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
+import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, occurrenceKey, portAddressKey, portRefKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
 import { boundaryItems, resolveDynamicAddress } from '../format/document.js'
@@ -880,10 +880,12 @@ function memberWired(view: View, group: string, member: string): boolean {
 }
 
 function definitionDriverOf(graph: GraphDef, node: string, port: string): { readonly id?: string; readonly from: LinkEndpoint } | undefined {
-  const link = Object.values(graph.links).find((link) => isPortEndpoint(link.to) && link.to.node === node && link.to.port === port)
+  const index = buildRerouteIndex(graph)
+  const key = portRefKey({ node: asNodeId(node), port: asPortId(port) })
+  const link = index.inputDriverOf.get(key)
   if (link !== undefined) return link
-  const net = Object.values(graph.nets).find((net) => net.sinks.some((sink) => sink.node === node && sink.port === port))
-  return net === undefined ? undefined : { from: net.source }
+  const source = index.netSourceOf.get(key)
+  return source === undefined ? undefined : { from: source }
 }
 
 function occurrenceDriverOf(doc: WorkflowDocument, target: StepPlace, port: string, host: ActionViewHost): { readonly chain: readonly EffectiveLink[]; readonly outside: boolean } {

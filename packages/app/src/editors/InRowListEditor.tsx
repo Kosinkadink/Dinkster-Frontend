@@ -1,6 +1,6 @@
 import { Show, createEffect, createMemo, createSignal, on, onCleanup, untrack, type Component } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { effectiveWidgetDefault, formatWidgetValue, type Json } from '@dinkster/core'
+import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, type Json } from '@dinkster/core'
 import type { MountSettings } from '@dinkster/client'
 import {
   createPageLoad,
@@ -15,7 +15,7 @@ import {
   type CanvasListStatus,
 } from '@dinkster/ui'
 import { comboOptions } from '../app-view-rows.js'
-import { comboMenuEntries, comboRenderWindow, type ComboOption } from '../combo-search.js'
+import { comboMenuEntries, comboRenderWindow, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
@@ -88,11 +88,17 @@ type Zone = { readonly kind: 'list' } | { readonly kind: 'action'; readonly id: 
  * on the row. A stored value missing from the options is kept and marked in
  * the side part, never added as an option.
  */
-export const InRowListImplementation: Component<WidgetEditorImplementationProps> = (props) => {
+export const InRowListImplementation: Component<WidgetEditorImplementationProps & { multiple?: boolean }> = (props) => {
   const host = props.editor
   const ed = host.ed
   const spec = ed.spec!
-  const inRow = ed.inRow!
+  const multi = props.multiple === true
+  const inRow: NonNullable<typeof ed.inRow> = ed.inRow ?? {
+    look: 'original',
+    get nodeTop() { return ed.rect.y },
+    get nodeBottom() { return ed.rect.y + ed.rect.height },
+    storedAtOpen: ed.initial ?? null,
+  }
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
   const mount = ed.viewId === 'core.mount'
@@ -117,7 +123,19 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   // A press's Pick brings its list's state with it; Try again asks the
   // press's lookup again, which opens the list anew with its answer.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
-  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props)
+  const [selectedValues, setSelectedValues] = createSignal<Json[]>(Array.isArray(ed.initial) ? ed.initial : [])
+  let selectionGeneration = 0
+  if (multi && ed.target.kind === 'input') {
+    const target = ed.target
+    onCleanup(ed.tab.store.document.subscribe((doc) => {
+      const value = doc.graphs[target.familyOwner?.graphId ?? ed.graphId]?.nodes[target.familyOwner?.nodeId ?? target.nodeId]
+        ?.values[target.familyOwner?.valueKey ?? target.valueKey] ?? effectiveWidgetDefault(spec)
+      const values = Array.isArray(value) ? value : []
+      if (!jsonSameValue(selectedValues(), values)) selectionGeneration++
+      setSelectedValues(values)
+    }))
+  }
+  const remote = spec.remote === undefined ? undefined : createRemoteCombo(props, multi, () => selectionGeneration)
   const lookup: RowListLookup | undefined = (remote === undefined ? undefined : {
     state: (): RowListLookupState => {
       const state = remote.remote()
@@ -154,9 +172,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (state.kind === 'paused') return state.options ?? []
     return []
   })
-  const isStored = (option: ComboOption): boolean => option.value === stored
+  const isStored = (option: ComboOption): boolean => multi
+    ? selectedValues().some((value) => jsonSameValue(value, option.value)) : option.value === stored
   const storedOption = (): ComboOption | undefined => options().find(isStored)
-  const missing = (): boolean => !mount && stored !== undefined && stored !== null && storedOption() === undefined &&
+  const missing = (): boolean => !mount && (multi
+    ? selectedValues().some((value) => !options().some((option) => jsonSameValue(option.value, value)))
+    : stored !== undefined && stored !== null && storedOption() === undefined) &&
     (lookupState() === undefined || ['ready', 'stale', 'paused'].includes(lookupState()!.kind))
 
   const [query, setQuery] = createSignal('')
@@ -183,22 +204,23 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     return entries()[index - (back() ? 1 : 0)]
   }
   setHighlight(savedIndex() ?? (count() > 0 ? 0 : undefined))
-  createEffect(on(options, () => {
-    if (highlightedValue === undefined) return
-    const found = entries().findIndex((entry) => entry.kind === 'option' && entry.option.value === highlightedValue)
-    setHighlight(found >= 0 ? found + (back() ? 1 : 0) : savedIndex() ?? (count() > 0 ? 0 : undefined))
-  }, { defer: true }))
-  // An answer that arrives after opening highlights the saved entry, or the first.
-  createEffect((previous: number | undefined) => {
+  createEffect(on([options, count], () => {
     const total = count()
-    if (previous === 0 && total > 0 && highlight() === undefined) setHighlight(savedIndex() ?? 0)
-    else if (highlight() !== undefined && highlight()! >= total) setHighlight(total > 0 ? total - 1 : undefined)
-    return total
-  }, count())
+    const found = highlightedValue === undefined ? -1
+      : entries().findIndex((entry) => entry.kind === 'option' && entry.option.value === highlightedValue)
+    setHighlight(found >= 0 ? found + (back() ? 1 : 0)
+      : total > 0 ? Math.min(highlight() ?? savedIndex() ?? 0, total - 1) : undefined)
+  }, { defer: true }))
   const [zone, setZone] = createSignal<Zone>({ kind: 'list' })
 
-  const window = createMemo(() => comboRenderWindow(count(), highlight() ?? 0), undefined, {
-    equals: (a, b) => a.start === b.start && a.end === b.end,
+  const window = createMemo<ComboRenderWindow, undefined>((previous) => {
+    const total = count()
+    const index = highlight() ?? 0
+    if (previous !== undefined && previous.end + previous.hiddenAfter === total &&
+      index >= previous.start && index < previous.end) return previous
+    return comboRenderWindow(total, index)
+  }, undefined, {
+    equals: (a, b) => a.start === b.start && a.end === b.end && a.hiddenAfter === b.hiddenAfter,
   })
   const duplicates = createMemo(() => {
     const seen = new Map<string, number>()
@@ -238,6 +260,15 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   }
   const store = (value: Json): void => {
     if (props.commitPending()) return
+    if (multi) {
+      void props.commitValue(value, false).then((accepted) => {
+        if (accepted && live && target.kind === 'local') {
+          selectionGeneration++
+          setSelectedValues(Array.isArray(value) ? value : [])
+        }
+      })
+      return
+    }
     if (value === stored) { props.close(); focusRow(); return }
     void props.commitValue(mount && value === '' ? null : value).then((closed) => {
       if (closed || !live) focusRow()
@@ -252,7 +283,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (entry === undefined) return
     if (entry.kind === 'back') openFolder(folder().slice(0, -1))
     else if (entry.kind === 'folder') openFolder(entry.path)
-    else store(entry.option.value)
+    else {
+      const value = entry.option.value
+      store(multi ? isStored(entry.option)
+        ? selectedValues().filter((item) => !jsonSameValue(item, value))
+        : [...selectedValues(), value] : value)
+    }
   }
 
   const [authoring, setAuthoring] = createSignal(false)
@@ -270,8 +306,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     // After a failure, Try again stands where Refresh stood.
     const tryAgain = (state?.kind === 'stale' || state?.kind === 'unavailable') && !state.refreshing
     if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain &&
-      (remote === undefined || spec.remote?.refreshButton === true && !refreshing()))
-      list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, disabled: refreshing(), onClick: () => lookup.refresh() })
+      !refreshing() && (remote === undefined || spec.remote?.refreshButton === true))
+      list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, onClick: () => lookup.refresh() })
     if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), icon: Pencil, onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
     return list
   })
@@ -467,7 +503,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: String(stored), unbounded: true }] : []),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
       // Shown only while the highlighted option is cut short, so the side part
       // keeps no empty room; known names reserve the widest of them meanwhile.
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
@@ -571,7 +607,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           savedLabel={message('fieldSide.fieldSaved')}
           earlierLabel={(count) => message('choiceList.earlier', { count })}
           moreLabel={(count) => message('choiceList.more', { count })}
-          placeholder={message('choiceList.filter')}
+          placeholder={multi ? formatWidgetValue(selectedValues(), spec) || message('choiceList.filter') : message('choiceList.filter')}
+          multiple={multi}
           options={shown}
           {...(highlight() === undefined || zone().kind !== 'list' ? {} : { highlight: highlight()! - window().start })}
           onHighlight={(index) => { setZone({ kind: 'list' }); setHighlight(index + window().start) }}
