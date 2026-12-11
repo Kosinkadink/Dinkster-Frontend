@@ -1,5 +1,6 @@
 import { createEffect, createSignal, For, on, onCleanup, onMount, Show } from 'solid-js'
 import { ProductShortcut } from './shortcut.js'
+import { ProductImage } from './image.js'
 import type { TooltipContent, VisibleTooltip } from './tooltip-controller.js'
 import { visibleAnchor } from './anchor-visibility.js'
 
@@ -136,7 +137,7 @@ export function ProductTooltip(props: { readonly tip: VisibleTooltip; readonly l
         </div>}</For>
         <Show when={displayed().note}>{(note) => <div class="app-tooltip-note">{note()}</div>}</Show>
         <Show when={props.tip.detailed}><For each={displayed().detail}>{(line) => <div class="app-tooltip-detail">{line}</div>}</For></Show>
-        <Show when={displayed().picture}>{(picture) => <img class="app-tooltip-picture" src={picture().src} width={picture().width} height={picture().height} alt="" />}</Show>
+        <Show when={displayed().picture}>{(picture) => <ProductImage place="tooltip" src={picture().src} width={picture().width} height={picture().height} alt="" loading="eager" draggable />}</Show>
       </div>
     </aside>
   )

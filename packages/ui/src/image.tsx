@@ -22,7 +22,9 @@ export function ProductImage(props: {
   readonly alt: string
   readonly render?: ((signal?: AbortSignal) => Promise<string>) | undefined
   readonly sourceKey?: string | undefined
-  readonly place?: 'collection' | 'preview' | 'run' | 'viewer'
+  readonly place?: 'collection' | 'preview' | 'run' | 'viewer' | 'tooltip'
+  readonly width?: number | undefined
+  readonly height?: number | undefined
   readonly fit?: boolean | undefined
   readonly checker?: boolean | undefined
   readonly placement?: { readonly width: string; readonly height: string; readonly left: string; readonly top: string } | undefined
@@ -84,10 +86,12 @@ export function ProductImage(props: {
     <span ref={host} class={props.place === undefined ? 'dinkster-result-picture' : 'collection-image'}>
       <Show when={!failed() && (props.src !== undefined || props.render !== undefined)} fallback={props.fallback === undefined ? <ProductImageUnavailable /> : props.fallback}>
         <Show when={props.src ?? rendered()} fallback={<span
-          class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : props.place === 'run' ? 'run-thumbnail' : ''}
+          class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : props.place === 'run' ? 'run-thumbnail' : props.place === 'tooltip' ? 'app-tooltip-picture' : ''}
           data-pending={props.place !== undefined} aria-hidden="true" />}>
           {(url) => <img
-            class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : props.place === 'run' ? 'run-thumbnail' : ''}
+            class={props.place === 'collection' ? 'collection-thumb' : props.place === 'preview' ? 'asset-preview' : props.place === 'run' ? 'run-thumbnail' : props.place === 'tooltip' ? 'app-tooltip-picture' : ''}
+            width={props.width}
+            height={props.height}
             ref={(image) => createEffect(() => {
               image.style.width = props.placement?.width ?? ''
               image.style.height = props.placement?.height ?? ''
@@ -96,7 +100,7 @@ export function ProductImage(props: {
             })}
             data-fit={props.fit === true ? 'true' : undefined}
             data-checker={props.checker === true ? 'true' : undefined}
-            data-pending={props.place !== undefined && props.place !== 'viewer' && loaded() !== url()}
+            data-pending={props.place !== undefined && props.place !== 'viewer' && props.place !== 'tooltip' && loaded() !== url()}
             data-ready={loaded() === url()}
             data-testid={props.place === 'run' ? 'run-thumbnail' : undefined}
             src={url()}
