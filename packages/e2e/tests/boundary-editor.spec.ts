@@ -72,7 +72,7 @@ async function openBoundaryWorkflow(page: Page, shared = false): Promise<void> {
         source: 'v3',
         isOutputNode: false,
         body: [
-          { kind: 'input', id: 'masks_m4', type: { kind: 'concrete', name: 'MASK' }, optional: true },
+          { kind: 'input', id: 'masks_m4', type: { kind: 'concrete', name: 'MASK' }, optional: true, onAbsent: 'fail' },
           { kind: 'input', id: 'masks_m7', type: { kind: 'concrete', name: 'MASK' }, optional: true },
           { kind: 'input', id: 'image_3', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
           { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'IMAGE' } },
@@ -629,7 +629,7 @@ test('region roles and continuation settings remain occurrence-owned', async ({ 
     }
   })
   await page.mouse.move(inputPin.x, inputPin.y)
-  await expect(page.getByTestId('app-tooltip')).toContainText('If absent:', { timeout: 1_500 })
+  await expect(page.getByTestId('app-tooltip')).toContainText('If this gets nothing, the run stops with an error.', { timeout: 1_500 })
   await capture(page, 'after-boundary-consumer-absence-explanation-wide')
   await widenRail(page)
   if (proofDir) {
