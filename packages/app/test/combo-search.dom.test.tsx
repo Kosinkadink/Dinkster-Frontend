@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppState, Tab } from '../src/app-state.js'
 import { COMBO_RENDER_CAP, comboMenuEntries, filterComboOptions } from '../src/combo-search.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { provideRowListLookups, type RowListLookupState } from '../src/editors/InRowListEditor.js'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { coreCommandRegistry, DocumentStore, elabInputsOf, elaborateInterface, loadDocument, type NodeSchema } from '@dinkster/core'
 
@@ -93,6 +94,53 @@ const editorState = (spec: WidgetEditorState['spec'], initial: WidgetEditorState
 })
 
 describe('combo search', () => {
+  it('stores each in-row multi-choice click, follows undo and refuses a late refresh replacement', async () => {
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'checked-choices', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Choices', nodes: { n0: { id: 'n0', type: 'Choices', values: { choice: ['Wood', 'Glass', 'Wood'] } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} } })
+    const store = new DocumentStore(loaded.document!, coreCommandRegistry())
+    const refresh = deferred<readonly string[]>()
+    const remoteChoices = vi.fn().mockResolvedValueOnce(['Wood', 'Glass', 'Metal']).mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce(['Metal', 'Glass', 'Wood'])
+    const scopedClient = { remoteChoices, remoteChoiceAuthority: () => 0 }
+    const mounted = mountEditor({ ...editorState({ widgetType: 'MULTI_COMBO', options: {},
+      remote: { route: '/api/choices/materials', refreshButton: true, controlAfterRefresh: 'first' } }, ['Wood', 'Glass', 'Wood']),
+      tab: { store } as unknown as Tab,
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: ['Wood', 'Glass', 'Wood'] },
+    }, { backendForTab: () => ({ scopedClient }), dispatchEditTo: (_tab: Tab, command: Parameters<DocumentStore['dispatch']>[0]) => store.dispatch(command) } as unknown as Partial<AppState>)
+    const values = () => store.doc.graphs['g0']!.nodes['n0']!.values['choice']
+    const pick = async (name: string) => {
+      const option = [...mounted.root.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === name)!
+      option.click()
+      await flushMicrotasks()
+    }
+    try {
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[role="listbox"]')?.getAttribute('aria-multiselectable')).toBe('true')
+      await pick('Wood')
+      expect(values()).toEqual(['Glass'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
+      await pick('Metal')
+      expect(values()).toEqual(['Glass', 'Metal'])
+      store.undo()
+      expect(values()).toEqual(['Glass'])
+      expect([...mounted.root.querySelectorAll('[role="option"][aria-selected="true"]')].map((option) => option.textContent)).toEqual(['Glass'])
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      await pick('Wood')
+      expect(values()).toEqual(['Glass', 'Wood'])
+      refresh.resolve(['Metal', 'Glass', 'Wood'])
+      await flushMicrotasks()
+      expect(values()).toEqual(['Glass', 'Wood'])
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      await flushMicrotasks()
+      expect(values()).toEqual(['Metal'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
+      mounted.clickAway()
+      expect(values()).toEqual(['Metal'])
+      expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
+    } finally { mounted.unmount() }
+  })
+
   it('keeps an open list on its row when the node moves', async () => {
     vi.useFakeTimers()
     const [rect, setRect] = createSignal({ x: 20, y: 20, width: 180, height: 24 })
@@ -132,8 +180,8 @@ describe('combo search', () => {
     await flushMicrotasks()
     expect(mounted.root.querySelector('input')).toBeNull()
     expect(mounted.root.querySelector('header')).toBeNull()
-    expect(optionLabels(mounted.root)).toEqual(['collect into a list', 'last value'])
-    const picker = mounted.root.querySelector<HTMLElement>('[data-testid="combo-dropdown"]')!
+    expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['collect into a list', 'last value'])
+    const picker = mounted.root.querySelector<HTMLElement>('[role="combobox"]')!
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flushMicrotasks()
@@ -647,6 +695,45 @@ describe('combo search', () => {
     expect(active?.textContent).toBe('match-b')
     expect(active?.getAttribute('aria-selected')).toBe('true')
     mounted.unmount()
+  })
+
+  it('declared choices offer Refresh only after an answer and retain Default through empty and failed answers', async () => {
+    const [state, setState] = createSignal<RowListLookupState>({ kind: 'loading' })
+    provideRowListLookups(() => ({ state, refresh: () => setState({ kind: 'loading' }) }))
+    const mounted = mountEditor({ ...editorState({ widgetType: 'COMBO', options: {}, default: 'fallback' }, 'saved'),
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'saved' },
+    })
+    try {
+      await flushMicrotasks()
+      const filter = mounted.root.querySelector('input')
+      expect(mounted.root.textContent).toContain('Loading options')
+      expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
+      setState({ kind: 'ready', options: [{ value: 'saved', label: 'Saved option' }], refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Saved option')
+      expect(mounted.root.querySelector('[data-action="refresh"]')?.textContent).toBe('Refresh')
+      setState({ kind: 'ready', options: [], refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.textContent).toContain('No options available')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-messages')?.textContent).toContain('Savedsaved')
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
+      setState({ kind: 'unavailable', reason: 'failed', refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[data-action="retry"]')?.textContent).toBe('Try again')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
+      expect(mounted.root.querySelector('input')).toBe(filter)
+      expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
+      mounted.root.querySelector<HTMLButtonElement>('.dinkster-canvas-side-link')!.click()
+      await flushMicrotasks()
+      expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), {
+        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: 'fallback' },
+      })
+    } finally {
+      mounted.unmount()
+      provideRowListLookups(undefined)
+    }
   })
 
   it('remote choices use the in-row loading, refresh and retry path without changing the saved value', async () => {

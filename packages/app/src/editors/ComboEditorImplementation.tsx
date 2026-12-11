@@ -1,21 +1,21 @@
-import type { Json, WidgetSpec } from '@dinkster/core'
-import { isComboValue } from '@dinkster/core'
+import type { Json, TypeExpr, WidgetSpec } from '@dinkster/core'
+import { isComboValue, semanticDesignTokens } from '@dinkster/core'
 import { defaultTokens, presentedType } from '@dinkster/canvas'
-import { createPageLoad, invalidatePageReads, retainedPageRead, ProductSearchTypeLabel, ProductScrollbar } from '@dinkster/ui'
+import { CanvasRowList, ProductRepeatChoiceLabel, createPageLoad, invalidatePageReads, retainedPageRead, ProductScrollbar } from '@dinkster/ui'
 import Check from 'lucide-solid/icons/check'
 import { CircleX, Pencil, RotateCw } from 'lucide-solid'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type Component, type JSX } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { comboOptions, remoteComboRefreshCanAdvance } from '../app-view-rows.js'
 import { clampComboHighlight, comboMenuEntries, comboRenderWindow, scrollComboHighlightIntoView, type ComboHighlightSource, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import { Icon } from '../Icon.js'
 import { useAppMessage } from '../locale.js'
 import { failureMessage } from '../request-failure.js'
-import { ProductActionFooter, ProductNotice } from '../ProductForm.js'
+import { ProductActionFooter } from '../ProductForm.js'
 import { ProductButton, ProductTextInput } from '../ProductControls.js'
 import { withMaterializeFrames, type WidgetEditorImplementationProps, type WidgetEditorProps, type WidgetEditorState } from '../WidgetEditorController.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
@@ -58,7 +58,7 @@ export function createRemoteCombo(props: WidgetEditorImplementationProps, multi 
             const currentGeneration = props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId)
             if (current === expected && currentGeneration === generation && (expectedDraft === undefined || expectedDraft === draftGeneration())) {
               const selected = control === 'first' ? result[0]! : result[result.length - 1]!
-              props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi)
+              props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi && ed.inRow === undefined)
             }
           } else if (refresh) return props.editor.app.completeComboRefresh(plan, result)
         },
@@ -155,16 +155,67 @@ export function createComboChoices(props: {
     })
   }
   if (spec.remote && props.loadOnMount !== false) load()
-  return { remote, availableOptions, load, loading: choices.loading }
+  return { remote, availableOptions, load, loading: choices.loading, pending: choices.pending }
 }
 
 export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
   const message = useAppMessage()
+  if (props.editor.ed.target.kind === 'input' && props.editor.ed.target.repeatPin !== undefined)
+    return <RepeatChoices {...props} side={props.editor.ed.target.repeatPin.side} type={props.editor.ed.target.repeatPin.type ?? { kind: 'wildcard' }} />
   return <ComboPicker {...props} state={props.editor.ed} multi={multi}
     bindClickAway={props.editor.bindClickAway}
     engineOffReason={() => props.editor.app.engineOffReason(props.editor.ed.tab, message)}
     renderOptionsEditor={(options, onReturn) => <ComboOptionsEditor {...props} options={options.map((option) => String(option.value))} onReturn={onReturn} />}
     createRemote={(generation) => createRemoteCombo(props, multi, generation)} />
+}
+
+function RepeatChoices(props: WidgetEditorImplementationProps & { readonly type: TypeExpr; readonly side: 'in' | 'out' }) {
+  const ed = props.editor.ed
+  const options = comboOptions(ed.spec!)
+  const [highlight, setHighlight] = createSignal(Math.max(0, options.findIndex((option) => option.value === ed.initial)))
+  const [width, setWidth] = createSignal(340)
+  const color = presentedType(defaultTokens, props.type).color
+  props.editor.bindClickAway?.(() => { if (props.commitPending()) return false; props.close(); return true })
+  onCleanup(() => props.editor.bindClickAway?.(undefined))
+  const pick = (index: number): void => {
+    if (props.commitPending()) return
+    const option = options[index]
+    if (option) void props.commitValue(option.value)
+  }
+  return <CanvasRowList rowWidth={width()} place="right" filter={false}
+    label={ed.label || props.side} inputLabel={ed.label || props.side} query="" onQuery={() => {}}
+    ref={(element) => {
+      element.classList.add('widget-in-row-field')
+      props.bindPopover(element)
+      onMount(() => {
+        const layer = element.closest<HTMLElement>('.widget-popover-layer')
+        const measure = (): void => {
+          const margin = semanticDesignTokens.space[4] * 2
+          const available = layer && layer.clientWidth > margin ? layer.clientWidth : window.innerWidth
+          setWidth(Math.min(340, Math.max(0, available - margin)))
+        }
+        const observer = new ResizeObserver(measure)
+        if (layer) observer.observe(layer)
+        window.addEventListener('resize', measure)
+        onCleanup(() => { observer.disconnect(); window.removeEventListener('resize', measure) })
+        measure()
+        element.querySelector<HTMLElement>('[role="combobox"]')?.focus()
+      })
+    }}
+    options={options.map((option) => ({ key: String(option.value), label: option.label, saved: option.value === ed.initial,
+      labelContent: <ProductRepeatChoiceLabel value={String(option.value)} label={option.label} color={color}
+        shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} /> }))}
+    highlight={highlight()} onHighlight={setHighlight} onPick={pick} frozen={props.commitPending()}
+    {...(props.commitError() === undefined ? {} : { status: { tone: 'error' as const, text: props.commitError()! } })}
+    onKeyDown={(event) => {
+      if (event.isComposing) return
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Home' || event.key === 'End') {
+        event.preventDefault()
+        setHighlight((current) => event.key === 'Home' ? 0 : event.key === 'End' ? options.length - 1
+          : Math.max(0, Math.min(options.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))))
+      } else if (event.key === 'Enter') { event.preventDefault(); pick(highlight()) }
+      else if (event.key === 'Escape' || event.key === 'Tab') { event.preventDefault(); props.close() }
+    }} />
 }
 
 /** Choice editing owns its draft without requiring a canvas tab. */
@@ -180,13 +231,6 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
   const multi = props.multi
   const spec = ed.spec!
   const remoteMulti = multi && spec.remote !== undefined
-  const repeat = ed.target.kind === 'input' && ed.target.repeatPin !== undefined
-  // A leaving value's choice shows the pin it gives: a list for collecting, one value for the last.
-  const leavingPin = (value: string | number | boolean): { readonly color: string; readonly shape: 'circle' | 'diamond' } | undefined => {
-    const pin = ed.target.kind === 'input' ? ed.target.repeatPin : undefined
-    if (pin?.side !== 'out' || pin.type === undefined) return undefined
-    return { color: presentedType(defaultTokens, pin.type).color, shape: value === 'last' ? 'circle' : 'diamond' }
-  }
   const message = useAppMessage()
   const [query, setQuery] = createSignal('')
   const [index, setIndex] = createSignal(0)
@@ -276,11 +320,10 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
   return <Show when={!authoring()} fallback={props.renderOptionsEditor?.(availableOptions(), (options) => {
     if (options !== undefined) setAuthoredOptions(options.map((value) => ({ value, label: value })))
     setAuthoring(false)
-  })}><div ref={(el) => { root = el; props.bindPopover(el); if (repeat) queueMicrotask(() => el.focus()) }} tabindex={repeat ? 0 : undefined} onKeyDown={repeat ? onKeyDown : undefined} class="widget-editor floating-surface widget-editor-popover combo-dropdown" classList={{ 'multi-combo-dropdown': multi }} data-testid={multi ? 'multi-combo-dropdown' : 'combo-dropdown'} data-repeat-choice={repeat ? '' : undefined} data-editor-target={ed.target.kind} data-remote={remote()?.state ?? 'static'} data-chip={multi ? spec.options['chip'] === true ? 'true' : spec.options['chip'] === false ? 'false' : 'absent' : undefined} data-editor-surface="popover" role="dialog" aria-label={message('choiceList.editLabel', { label: ed.label })} style={props.popoverStyle}>
-    <Show when={!repeat}><props.header /></Show>
-    <Show when={repeat && props.commitError()}>{(error) => <ProductNotice tone="error" testId="widget-commit-error">{error()}</ProductNotice>}</Show>
+  })}><div ref={(el) => { root = el; props.bindPopover(el) }} class="widget-editor floating-surface widget-editor-popover combo-dropdown" classList={{ 'multi-combo-dropdown': multi }} data-testid={multi ? 'multi-combo-dropdown' : 'combo-dropdown'} data-editor-target={ed.target.kind} data-remote={remote()?.state ?? 'static'} data-chip={multi ? spec.options['chip'] === true ? 'true' : spec.options['chip'] === false ? 'false' : 'absent' : undefined} data-editor-surface="popover" role="dialog" aria-label={message('choiceList.editLabel', { label: ed.label })} style={props.popoverStyle}>
+    <props.header />
     <Show when={multi}><div class="multi-combo-values" data-testid="multi-combo-values"><For each={values()} fallback={<span class="combo-status">{message('choiceList.noneSelected')}</span>}>{(value, valueIndex) => <button type="button" class="multi-combo-value" classList={{ chip: spec.options['chip'] === true }} data-testid="multi-combo-value" data-oov={oov(value)} aria-label={message('choiceList.remove', { label: label(value) })} onClick={() => mutateValues((current) => current.filter((_item, candidate) => candidate !== valueIndex()))}>{label(value)}</button>}</For></div><ProductScrollbar /></Show>
-    <Show when={!repeat}><ProductTextInput id={multi ? 'multi-combo-search-control' : 'combo-search-control'} aria-label={message('choiceList.search')} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : message('choiceList.searchPlaceholder')} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} /></Show>
+    <ProductTextInput id={multi ? 'multi-combo-search-control' : 'combo-search-control'} aria-label={message('choiceList.search')} spellcheck={false} data-testid={multi ? 'multi-combo-search' : 'combo-search'} placeholder={multi && typeof spec.options['placeholder'] === 'string' ? spec.options['placeholder'] : message('choiceList.searchPlaceholder')} ref={(el) => queueMicrotask(() => el.focus())} value={query()} onInput={(event) => { highlightSource = 'keyboard'; setQuery(event.currentTarget.value); setIndex(0) }} onKeyDown={onKeyDown} />
     <div class="combo-results" classList={{ 'combo-results-fixed': remoteMulti }}>
     <Show when={folder().length > 0}><div class="combo-folder-navigation" data-testid="combo-folder-navigation"><ProductButton size="compact" aria-label={message('choiceList.parent')} onMouseDown={(event) => event.preventDefault()} onClick={() => openFolder(folder().slice(0, -1))}><Icon icon={ChevronLeft} />{message('choiceList.back')}</ProductButton><span>{folder().join(' / ')}</span></div></Show>
     <Show when={!remoteMulti && remoteStatus()}>{(status) => <div class="combo-status" data-tone={retryRemote() && !refreshing() ? 'error' : 'busy'} role="status">{status()}</div>}</Show>
@@ -291,12 +334,10 @@ export function ComboPicker(props: Omit<WidgetEditorImplementationProps, 'editor
         <button type="button" class="combo-status combo-page" data-testid="combo-earlier" onMouseDown={(event) => event.preventDefault()} onClick={() => pageTo(window().start - 1)}>{message('choiceList.earlier', { count: window().hiddenBefore })}</button>
       </Show>
       <For each={renderedEntries} fallback={<Show when={!remoteStatus() && remote()?.state !== 'loading'}><div class="combo-status">{message(availableOptions().length === 0 ? 'choiceList.empty' : 'choiceList.noMatch')}</div></Show>}>
-        {(entry, row) => <button type="button" classList={{ 'combo-menu-entry': true, 'combo-folder': entry.kind === 'folder', 'combo-option': entry.kind === 'option', active: window().start + row() === index(), checked: repeat && entry.kind === 'option' && entry.option.value === ed.initial }} data-testid={multi ? entry.kind === 'folder' ? 'multi-combo-folder' : 'multi-combo-option' : entry.kind === 'folder' ? 'combo-folder' : 'combo-option'} role="option" aria-selected={entry.kind === 'option' && window().start + row() === index()} aria-label={entry.kind === 'folder' ? message('choiceList.openFolder', { label: entry.label }) : undefined} onMouseEnter={() => { highlightSource = 'pointer'; setIndex(window().start + row()) }} onMouseDown={(event) => event.preventDefault()} onClick={() => entry.kind === 'folder' ? openFolder(entry.path) : choose(entry.option)}>
-          <Show when={repeat}><span class="menu-check" aria-hidden="true" /></Show>
+        {(entry, row) => <button type="button" classList={{ 'combo-menu-entry': true, 'combo-folder': entry.kind === 'folder', 'combo-option': entry.kind === 'option', active: window().start + row() === index() }} data-testid={multi ? entry.kind === 'folder' ? 'multi-combo-folder' : 'multi-combo-option' : entry.kind === 'folder' ? 'combo-folder' : 'combo-option'} role="option" aria-selected={entry.kind === 'option' && window().start + row() === index()} aria-label={entry.kind === 'folder' ? message('choiceList.openFolder', { label: entry.label }) : undefined} onMouseEnter={() => { highlightSource = 'pointer'; setIndex(window().start + row()) }} onMouseDown={(event) => event.preventDefault()} onClick={() => entry.kind === 'folder' ? openFolder(entry.path) : choose(entry.option)}>
           {entry.kind === 'folder'
             ? <><Icon icon={Folder} /><span>{entry.label}</span><Icon icon={ChevronRight} /></>
-            : <span class="combo-option-copy"><Show when={leavingPin(entry.option.value)} fallback={<strong>{entry.option.label}</strong>}>{(pin) =>
-                <ProductSearchTypeLabel label={<strong>{entry.option.label}</strong>} direction="takes" color={pin().color} shape={pin().shape} />}</Show><Show when={entry.option.info !== undefined || (query().trim() !== '' && entry.option.folder !== undefined)}><span class="combo-option-info">{[query().trim() !== '' ? entry.option.folder : undefined, entry.option.info].filter(Boolean).join(' - ')}</span></Show></span>}
+            : <span class="combo-option-copy"><strong>{entry.option.label}</strong><Show when={entry.option.info !== undefined || (query().trim() !== '' && entry.option.folder !== undefined)}><span class="combo-option-info">{[query().trim() !== '' ? entry.option.folder : undefined, entry.option.info].filter(Boolean).join(' - ')}</span></Show></span>}
         </button>}
       </For>
       <Show when={window().hiddenAfter > 0}>

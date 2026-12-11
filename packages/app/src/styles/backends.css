@@ -1,8 +1,8 @@
 /* -- multi-backend chrome ------------------------------------------------ */
 
-.tab-target {
-  font-size: var(--dinkster-type-canvas-size);
-  margin-right: 8px;
+[data-select-context='tab-target'] {
+  width: auto;
+  margin-right: var(--dinkster-space-8);
 }
 
 .backend-group-title {
@@ -112,7 +112,7 @@
 .runtime-settings-editor .product-field { margin-top: var(--dinkster-space-4); }
 .runtime-settings-editor .product-field-control > input,
 .runtime-settings-editor .product-field-control > .product-number,
-.runtime-settings-editor .product-field-control > .product-select { width: 100%; }
+.runtime-settings-editor .product-field-control > .dinkster-select-trigger { width: 100%; }
 .runtime-settings-editor .product-form-add { margin-top: var(--dinkster-space-8); }
 
 .runtime-override-group { margin-top: var(--dinkster-space-8); padding-top: var(--dinkster-space-4); border-top: 1px dashed var(--dinkster-border-subtle); }

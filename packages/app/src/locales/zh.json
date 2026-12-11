@@ -156,6 +156,8 @@
   "fieldSide.rangeUnknown": "范围确定前显示为 Number。",
   "choiceList.refreshing": "正在刷新选项",
   "choiceList.refreshFailed": "无法刷新",
+  "choiceList.refreshRowPending": "正在刷新...",
+  "choiceList.refreshRowError": "无法刷新",
   "choiceList.loadFailed": "无法加载选项",
   "choiceList.refresh": "刷新",
   "choiceList.empty": "没有可用选项",

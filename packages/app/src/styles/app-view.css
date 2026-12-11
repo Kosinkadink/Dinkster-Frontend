@@ -120,7 +120,6 @@
   border-radius: var(--dinkster-radius-card);
 }
 .app-layout-item-toolbar { display: flex; align-items: center; justify-content: flex-end; gap: var(--dinkster-space-4); }
-.app-layout-role { margin-right: auto; }
 .app-layout-format-toolbar { display: flex; align-items: center; gap: var(--dinkster-space-4); }
 .app-layout-format-toolbar span { margin-left: var(--dinkster-space-4); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); }
 .app-layout-text-input { min-height: 92px; }
