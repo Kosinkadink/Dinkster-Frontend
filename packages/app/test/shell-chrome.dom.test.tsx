@@ -136,7 +136,7 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
     setViewMenuOpen(false)
   })
   const selectLens = vi.fn()
-  const setAllNetsDisplay = vi.fn((_mode: 'noodle' | 'tags' | 'guide') => ({
+  const setAllNetsDisplay = vi.fn((_mode: 'noodle' | 'tags') => ({
     ok: true as const, doc: {} as WorkflowDocument, forward: [], inverse: [], diagnostics: [],
   }))
   const dispose = render(() => (
@@ -266,8 +266,6 @@ describe('canvas view controls', () => {
       'canvas.viewControls.heading.namedNets': '[Benannte Netze]',
       'canvas.viewControls.heading.views': '[Editoransichten]',
       'canvas.viewControls.lens.tooltip': '[Diagrammdarstellung wahlen]',
-      'canvas.viewControls.namedNets.guides.description': '[Tags mit gestrichelten Leitkurven]',
-      'canvas.viewControls.namedNets.guides.label': '[Alle als Tags und Leitkurven]',
       'canvas.viewControls.namedNets.noodles.description': '[Alle Verbindungen als Kurven zeichnen]',
       'canvas.viewControls.namedNets.noodles.label': '[Alle als Kurven]',
       'canvas.viewControls.namedNets.tags.description': '[Nur Set/Get-Tags anzeigen]',
@@ -293,7 +291,7 @@ describe('canvas view controls', () => {
     expect(viewMenu.textContent).toContain('[Benannte Netze]')
     expect(viewMenu.textContent).toContain('[Alle als Kurven][Alle Verbindungen als Kurven zeichnen]')
     expect(viewMenu.textContent).toContain('[Alle als Tags][Nur Set/Get-Tags anzeigen]')
-    expect(viewMenu.textContent).toContain('[Alle als Tags und Leitkurven][Tags mit gestrichelten Leitkurven]')
+    expect(viewMenu.querySelector('[data-testid="net-display-all-guide"]')).toBeNull()
 
     setViewMenuOpen(false)
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('data-tooltip-label')).toBe('[Bearbeitungsansicht wahlen]')

@@ -243,7 +243,7 @@ export function wireLooksGallery(
       }],
     },
     {
-      caption: 'A named net shown as its tags with a guide line: the guide is solid, at the same width and casing.',
+      caption: 'A hidden named wire keeps its name at both ends, without a guide line.',
       scene: scene({
         ...pair(loadImage, 'IMAGE', blur, 'image', 0, false, '', 200, 90),
         extra: {
@@ -251,7 +251,7 @@ export function wireLooksGallery(
             net: { id: 'net', name: 'Reference image', source: { node: 'from', port: 'IMAGE' }, sinks: [{ node: 'to', port: 'image' }] },
           },
         },
-        extraView: { collapsedNets: ['net'], guideNets: ['net'] },
+        extraView: { collapsedNets: ['net'] },
       }),
     },
     {

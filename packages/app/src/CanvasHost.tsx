@@ -26,6 +26,7 @@ import {
   defaultTokens,
   presentedType,
   sceneEndId,
+  netNameRect,
   hitTest,
   hoveredNodeAt,
   InteractionController,
@@ -3345,7 +3346,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly tab: Tab
     readonly graphId: string
     readonly mode: 'create' | 'rename'
-    readonly title?: { readonly width: number; readonly height: number; readonly fontSize: number }
+    readonly title?: { readonly width: number; readonly height: number; readonly fontSize: number; readonly fitName: true; readonly nameAnchor?: 'source' | 'sink' }
     /** create: the output being promoted. */
     readonly source?: { readonly node: string; readonly port: string }
     /** rename: the net being renamed. */
@@ -3728,6 +3729,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly nodeSceneId?: string
     readonly groupSceneId?: string
     readonly netStubSceneId?: string | undefined
+    readonly netLinkSceneId?: string | undefined
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
     documentRevision: number
@@ -4993,6 +4995,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(target.kind === 'group' ? { groupSceneId: target.groupId } : {}),
         ...(target.kind === 'net' ? { netStubSceneId: menuScene.netStubs.find((stub) =>
           stub.netId === target.netId && stub.nodeId === target.nodeId && stub.role === target.role && stub.portId === target.portId)?.id } : {}),
+        ...(target.kind === 'link' && target.netId !== undefined ? { netLinkSceneId: target.linkId } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
         documentRevision: tab.store.revision,
       })
@@ -6417,10 +6420,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!tab || tab !== m.tab || typeof netId !== 'string') return
         const net = tab.store.doc.graphs[m.editGraphId]?.nets[netId]
         if (!net) return
-        const stub = renderer.getScene().netStubs.find((candidate) => candidate.id === m.netStubSceneId)
+        const scene = renderer.getScene()
+        const stub = scene.netStubs.find((candidate) => candidate.id === m.netStubSceneId)
+        const link = scene.links.find((candidate) => candidate.id === m.netLinkSceneId) ??
+          scene.links.find((candidate) => candidate.netId === netId && candidate.hidden !== true)
+        const anchor = stub ?? (link === undefined ? undefined : netNameRect(link)) ??
+          scene.netStubs.find((candidate) => candidate.netId === netId && candidate.role === 'source')
+        if (anchor === undefined) return
         setNetPrompt({
-          x: stub?.x ?? m.worldX, y: stub?.y ?? m.worldY,
-          ...(stub === undefined ? {} : { title: { width: stub.width, height: stub.height, fontSize: renderer.getDesignTokens().fontSize } }),
+          x: anchor.x, y: anchor.y,
+          title: { width: anchor.width, height: anchor.height, fontSize: renderer.getDesignTokens().fontSize, fitName: true,
+            ...('role' in anchor ? { nameAnchor: anchor.role } : {}) },
           tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name,
         })
       },

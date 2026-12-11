@@ -218,7 +218,6 @@ export function structuralGalleryScene(
           },
           groupSeq: 2,
           collapsedNets: ['net'],
-          guideNets: ['net'],
         },
         g1: {
           nodes: { inner: { position: { x: 350, y: 120 } }, edge: { position: { x: 350, y: 240 } } },

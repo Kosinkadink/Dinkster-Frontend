@@ -33,6 +33,7 @@ import {
   boundarySceneId,
   GROUP_HEADER_HEIGHT,
   moveFrameOrigin,
+  netNameRect,
   previewFoldedOf,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
@@ -3744,13 +3745,20 @@ export class CanvasRenderer {
         ctx.lineWidth = midpointHovered ? canvasPaintTokens.link.hoveredMidpointStroke : canvasPaintTokens.link.midpointStroke
         ctx.stroke()
       }
-      // Net noodles carry their name at the midpoint (legible from ~50% zoom).
+      // The canvas-colour backing keeps steep wires out of the name.
       if (link.netName !== undefined && contentDetail && wireProgress === 1) {
         ctx.font = `${t.fontSize}px ${t.fontFamily}`
+        const rect = netNameRect({ ...link, x1, y1, x2, y2 }, link.netNameSize ?? {
+          width: ctx.measureText(link.netName).width, height: t.fontSize,
+        })!
+        ctx.fillStyle = t.colors.canvasBackground
+        ctx.beginPath()
+        ctx.roundRect(rect.x, rect.y, rect.width, rect.height, canvasPaintTokens.link.nameRadius)
+        ctx.fill()
         ctx.textAlign = 'center'
-        ctx.textBaseline = 'bottom'
+        ctx.textBaseline = 'middle'
         ctx.fillStyle = t.colors.label
-        ctx.fillText(link.netName, (x1 + x2) / 2, (y1 + y2) / 2 - canvasPaintTokens.link.nameOffset)
+        ctx.fillText(link.netName, (x1 + x2) / 2, (y1 + y2) / 2)
         ctx.textAlign = 'left'
         ctx.textBaseline = 'alphabetic'
       }

@@ -577,6 +577,8 @@ export interface SceneLink {
   readonly diagnostics?: readonly Diagnostic[]
   /** The net's user-facing name (drawn as a midpoint label). */
   readonly netName?: string
+  /** Measured name geometry, shared by paint, hit testing and inline rename. */
+  readonly netNameSize?: { readonly width: number; readonly height: number }
   /**
    * Collapsed-net noodle: the connection is real and participates in every
    * connectivity decision (pin styling, widget suppression, gestures,
@@ -602,6 +604,13 @@ export interface SceneLink {
   readonly effectiveIdentity?: EffectiveLinkIdentity
   /** Every delivery represented by a coincident projected boundary alias. */
   readonly effectiveIdentities?: readonly EffectiveLinkIdentity[]
+}
+
+export function netNameRect(link: SceneLink, size = link.netNameSize): { x: number; y: number; width: number; height: number } | undefined {
+  if (size === undefined) return undefined
+  const width = size.width + canvasPaintTokens.link.namePaddingX * 2
+  const height = size.height + canvasPaintTokens.link.namePaddingY * 2
+  return { x: (link.x1 + link.x2 - width) / 2, y: (link.y1 + link.y2 - height) / 2, width, height }
 }
 
 export type OccurrenceLinkIntention =
@@ -2096,7 +2105,10 @@ function buildSceneWithPrimitives(
       } : {}),
       ...(c.diagnostics !== undefined && c.diagnostics.length > 0 ? { diagnostics: c.diagnostics } : {}),
       ...(c.netId !== undefined ? { netId: c.netId } : {}),
-      ...(c.netName !== undefined ? { netName: c.netName } : {}),
+      ...(c.netName !== undefined ? {
+        netName: c.netName,
+        netNameSize: { width: measure(c.netName, 'label'), height: input.tokens.fontSize },
+      } : {}),
       ...(c.hidden === true ? { hidden: true as const } : {}),
       ...(c.effectiveIdentity !== undefined ? { effectiveIdentity: c.effectiveIdentity } : {}),
     })

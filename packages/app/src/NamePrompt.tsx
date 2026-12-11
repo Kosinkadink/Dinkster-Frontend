@@ -20,7 +20,7 @@ export function NamePrompt(props: {
   x: number
   y: number
   /** Title geometry at normal zoom; pointer-anchored prompts omit it. */
-  title?: { readonly width: number; readonly height: number; readonly fontSize: number; readonly scale: number }
+  title?: { readonly width: number; readonly height: number; readonly fontSize: number; readonly scale: number; readonly fitName?: true; readonly nameAnchor?: 'source' | 'sink' }
   /** Popover testid; the input gets `${testid}-input`. */
   testid: string
   placeholder: string
@@ -32,6 +32,18 @@ export function NamePrompt(props: {
   onCleanup(() => { live = false })
   const [pending, setPending] = createSignal(false)
   const [refusal, setRefusal] = createSignal<string | undefined>(undefined)
+  const [nameWidth, setNameWidth] = createSignal(0)
+  const width = () => Math.max(props.title?.width ?? 0, nameWidth())
+  const scale = () => props.title?.fitName ? props.title.scale : Math.max(1, props.title?.scale ?? 1)
+  let nameContext: CanvasRenderingContext2D | null | undefined
+  const measureName = (input: HTMLInputElement): void => {
+    if (!props.title?.fitName) return
+    const context = nameContext ??= document.createElement('canvas').getContext('2d')
+    if (context === null) return
+    const style = getComputedStyle(input)
+    context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    setNameWidth(context.measureText(input.value).width + canvasPaintTokens.link.namePaddingX * 2)
+  }
   const commit = async (value: string): Promise<void> => {
     if (!live || pending()) return
     setPending(true)
@@ -46,14 +58,15 @@ export function NamePrompt(props: {
     }
   }
   return (
-    <div class="net-prompt" classList={{ 'canvas-title-prompt': props.title !== undefined }} data-testid={props.testid} aria-busy={pending()} style={{
-      left: `${props.x}px`, top: `${props.y}px`,
+    <div class="net-prompt" classList={{ 'canvas-title-prompt': props.title !== undefined, 'canvas-name-prompt': props.title?.fitName === true }} data-testid={props.testid} aria-busy={pending()} style={{
+      left: `${props.x + (props.title?.fitName ? (props.title.width - width()) * scale() *
+        (props.title.nameAnchor === 'source' ? 0 : props.title.nameAnchor === 'sink' ? 1 : 0.5) : 0)}px`, top: `${props.y}px`,
       ...(props.title === undefined ? {} : {
-        width: `${props.title.width}px`,
+        width: `${width()}px`,
         '--title-height': `${props.title.height}px`,
         '--dinkster-canvas-title-size': `${props.title.fontSize}px`,
-        '--dinkster-canvas-title-weight': canvasPaintTokens.type.semiboldWeight,
-        transform: `scale(${Math.max(1, props.title.scale)})`,
+        '--dinkster-canvas-title-weight': props.title.fitName ? 'normal' : canvasPaintTokens.type.semiboldWeight,
+        transform: `scale(${scale()})`,
       }),
     }}>
       <input
@@ -63,6 +76,7 @@ export function NamePrompt(props: {
         readOnly={pending()}
         aria-invalid={refusal() !== undefined}
         aria-describedby={refusal() === undefined ? undefined : `${props.testid}-refusal`}
+        onInput={(event) => measureName(event.currentTarget)}
         ref={(el) =>
           queueMicrotask(() => {
             if (!live) return

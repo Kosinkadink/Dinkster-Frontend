@@ -22,13 +22,13 @@ const errorsOf = (diags: readonly Diagnostic[]) => diags.filter((d) => d.severit
 describe('golden workflow fixtures', () => {
   it('opens saved named-net guides with wires hidden and preserves their connections', () => {
     const raw = loadFixture('minimal') as JsonObject
-    const graph = (raw['graphs'] as Record<string, JsonObject>)['g0']!
+    const graph = (raw['graphs'] as Record<string, Record<string, Json>>)['g0']!
     graph['nets'] = { signal: {
       id: 'signal', name: 'signal', source: { node: 'n0', port: 'out1' },
       sinks: [{ node: 'n1', port: 'clip' }],
     } }
     graph['links'] = {}
-    const view = ((raw['view'] as JsonObject)['graphs'] as Record<string, JsonObject>)['g0']!
+    const view = ((raw['view'] as JsonObject)['graphs'] as Record<string, Record<string, Json>>)['g0']!
     view['collapsedNets'] = ['signal']
     view['guideNets'] = ['signal']
     const result = loadDocument(raw)
