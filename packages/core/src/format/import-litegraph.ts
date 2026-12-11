@@ -63,6 +63,7 @@ import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
 import { createTransactionBuilder } from '../commands/contract.js'
+import type { HistorySnapshotRecord } from '../commands/store.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
@@ -177,6 +178,14 @@ export interface ImportLitegraphResult {
   readonly diagnostics: readonly Diagnostic[]
   /** Created replacements, for the host to place using rendered bodies and wires. */
   readonly helperGroups?: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[]
+  /** Successful direct translations, for the host's reversible adjustment notice. */
+  readonly replacements?: readonly {
+    readonly graphId: string
+    readonly nodeId: string
+    readonly nodeName: string
+    readonly warnings: readonly string[]
+    readonly record: HistorySnapshotRecord
+  }[]
 }
 
 /** Import-only interfaces never join the installed schema registry. */
@@ -837,6 +846,7 @@ function* importLitegraphSteps(
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
   const helperGroups: { graphId: string; nodeId: string; nodes: string[] }[] = []
+  const replacements: NonNullable<ImportLitegraphResult['replacements']>[number][] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
@@ -965,7 +975,11 @@ function* importLitegraphSteps(
           ...(record.version !== undefined ? { version: record.version } : {}),
         },
       })
-      document = tx.result().doc
+      const { doc, forward, inverse } = tx.result()
+      document = doc
+      replacements.push({ graphId, nodeId, record: { forward, inverse },
+        nodeName: translatedNode.title ?? resolveForImport(translatedNode.type)?.displayName ?? translatedNode.type,
+        warnings: planned.diagnostics.filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message) })
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
       helperGroups.push({ graphId, nodeId, nodes: (planned.plan.createdNodes ?? []).map((helper) => helper.nodeId) })
@@ -1003,7 +1017,7 @@ function* importLitegraphSteps(
   const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
   diagnostics.push(...invariants)
   if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
-  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups }
+  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups, replacements }
 }
 
 /**

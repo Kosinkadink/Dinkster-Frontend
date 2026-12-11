@@ -1,6 +1,73 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { expect, nativeTest as test, openRailPanel } from './fixtures.js'
+import { expect, nativeTest as test, mockProjectPacks, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
+
+test('reviews the same import note for installed and registry replacements without hiding Problems', async ({ page }, info) => {
+  let installed = true
+  const target = 'dinkster.text.reviewed'
+  const note = 'The legacy text setting was adjusted.'
+  const body = [{ kind: 'input', id: 'text', required: true,
+    type: { kind: 'concrete', types: ['STRING'] }, widget: { type: 'STRING', multiline: false } }]
+  const rule = { from: 'LegacyReviewedText', sourceBody: body, cases: [
+    { when: { kind: 'valueEquals', input: 'text', value: 'adjusted' }, warning: note,
+      to: target, inputs: { text: { kind: 'copy', input: 'text' } }, outputs: {} },
+    { to: target, inputs: { text: { kind: 'copy', input: 'text' } }, outputs: {} },
+  ] }
+  const schema = { schemaVersion: 2, displayName: 'Reviewed Text', body, replacements: [rule] }
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 503 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 2, nodes: installed ? { [target]: schema } : {},
+  } }))
+  await page.route('https://registry.dinkster.org/static/replacements/index.json', (route) => route.fulfill({ json: {
+    schemaVersion: 1, items: [{ from: rule.from, candidates: [{ pack: 'dinkster-review-example', version: '0.0.1', target, rule }] }],
+  } }))
+  await page.route('https://registry.dinkster.org/static/packs/*/*/schemas.json', (route) => route.fulfill({ json: {
+    packName: 'dinkster-review-example', version: '0.0.1', schemas: [{ nodeType: target, schemaWireVersion: 2, schema }],
+  } }))
+  await page.addInitScript(() => localStorage.clear())
+  for (const route of ['installed', 'registry'] as const) {
+    installed = route === 'installed'
+    await page.goto('/')
+    await waitForWorkspaceReady(page, installed ? 1 : 0)
+    await page.waitForFunction(() => window.__dinksterTest?.app.backends.get()[0]?.comfyTranslations.get().length === 1)
+    await page.evaluate(async () => {
+      await window.__dinksterTest!.app.openDocument({ nodes: [
+        { id: 1, type: 'LegacyReviewedText', pos: [40, 100], widgets_values: ['adjusted'] },
+        { id: 2, type: 'LegacyReviewedText', pos: [400, 100], widgets_values: ['unchanged'] },
+        { id: 3, type: 'UnknownImportExample', pos: [40, 350] },
+      ], links: [] }, 'Import note delivery')
+    })
+    if (!installed) await page.getByRole('button', { name: 'Close Project needs', exact: true }).click()
+    await openRailPanel(page, 'Problems')
+    const problems = page.getByTestId('problems-panel')
+    await expect(problems).not.toContainText('Loading problems...')
+    await page.screenshot({ path: info.outputPath(`${route}-problems.png`) })
+    expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().map((entry) => entry.message)))
+      .toEqual(expect.arrayContaining([expect.stringContaining('UnknownImportExample')]))
+    await expect(problems).not.toContainText('UnknownImportExample')
+    await expect(problems).not.toContainText(note)
+    if (!installed) await expect(problems.locator('[data-key="pack:dinkster-review-example"]')).toContainText('2 nodes')
+    expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code === 'replace.case.warning'))).toEqual([])
+    const notice = page.getByTestId('fixes-notice')
+    await notice.getByRole('button', { name: 'Review', exact: true }).click()
+    await expect(notice).toContainText(note)
+    expect((await notice.innerText()).split(note)).toHaveLength(2)
+    await page.screenshot({ path: info.outputPath(`${route}-review.png`) })
+    const converted = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+    expect(converted.graphs.g0!.nodes.n1).toMatchObject({ type: target, values: { text: 'adjusted' } })
+    expect(converted.graphs.g0!.nodes.n2).toMatchObject({ type: target, values: { text: 'unchanged' } })
+    await notice.getByRole('button', { name: 'Undo', exact: true }).click()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type)).toBe(rule.from)
+    await notice.getByRole('button', { name: 'Redo adjustments', exact: true }).click()
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(converted)
+    await notice.getByRole('button', { name: 'Dismiss', exact: true }).click()
+    await page.getByTestId('status-adjusted').getByRole('button').click()
+    await expect(notice).toContainText(note)
+  }
+})
 
 test('keeps installed conversions and editable missing-pack placeholders during a registry outage', async ({ page }) => {
   let reachable = false
@@ -23,7 +90,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   } }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.goto('/')
-  await page.waitForFunction(() => window.__dinksterTest?.app.backends.get()[0]?.registry.get() !== undefined)
+  await waitForWorkspaceReady(page, 1)
   const open = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.openDocument({ nodes: [

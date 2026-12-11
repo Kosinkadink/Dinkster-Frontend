@@ -56,6 +56,7 @@ import {
   initializeBoundaryViews,
   coreMenuContributions,
   createMenuRegistry,
+  createTransactionBuilder,
   createReplacementRegistry,
   createSearchRegistry,
   createSignal,
@@ -105,6 +106,7 @@ import {
   stampEnvironment,
   t,
   importLitegraphAsync,
+  type ImportLitegraphResult,
   type ComfyTranslation,
   isExecutionEvent,
   isIntegerWidgetValue,
@@ -9587,6 +9589,32 @@ export class AppState {
           : [...tabs, tab])
         this.activeTabId.set(tab.id)
       })
+      if (legacyLoaded?.replacements?.length) {
+        const replacements = legacyLoaded.replacements
+        const paths = firstOccurrencePaths(tab.store.doc)
+        const adjustments = new Map<string, Adjustment>()
+        for (const item of replacements) {
+          const key = JSON.stringify([item.graphId, item.nodeId])
+          const previous = adjustments.get(key)
+          const instancePath = paths.get(item.graphId)
+          adjustments.set(key, {
+            kind: 'replaced', graphId: item.graphId, nodeId: item.nodeId, node: item.nodeName, count: 1,
+            details: [...new Set([...previous?.details ?? [], ...item.warnings])],
+            ...(instancePath === undefined ? {} : { anchor: { occurrence: { instancePath, node: asNodeId(item.nodeId) } } }),
+          })
+        }
+        // Import finishes snapshots and helper placement after replacement. Record
+        // Undo against that final document so Redo restores the placed helpers.
+        const undo = createTransactionBuilder(tab.store.doc)
+        const inverse = [...replacements].reverse().flatMap((item) => item.record.inverse)
+        for (const op of replayHistoryOps(tab.store.doc, inverse).applied) {
+          if (op.op === 'remove') undo.remove(op.path)
+          else if (op.op === 'add' && typeof op.path.at(-1) === 'number') undo.insert(op.path, op.value)
+          else undo.set(op.path, op.value)
+        }
+        const record = undo.result()
+        this.reportAdjustments(tab, { forward: record.inverse, inverse: record.forward }, [...adjustments.values()])
+      }
       try {
         if (legacy) await new Promise<void>((resolve) => setTimeout(resolve, 0))
         if (this.disposed || this.liveTabContinuing(tab.store) === undefined) return tab
@@ -11048,10 +11076,7 @@ export class AppState {
   )
   private nextImportGeometry = 0
 
-  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<{
-    readonly document?: WorkflowDocument
-    readonly diagnostics: readonly Diagnostic[]
-  }> {
+  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<ImportLitegraphResult> {
     if (!registry) {
       return {
         diagnostics: [
@@ -11157,9 +11182,10 @@ export class AppState {
         this.importGeometryWorker.release(key)
       }
     }
-    const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }
+    const imported = { ...result, ...(importedDocument === undefined ? {} : { document: importedDocument }),
+      diagnostics: result.diagnostics.filter((entry) => entry.code !== 'replace.case.warning') }
     if (!unavailable) return imported
-    return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
+    return { ...imported, diagnostics: imported.diagnostics.map((entry) => entry.code === 'import.schema.missing'
       ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { ...entry.data, detail: entry.message } }
       : entry) }
   }
