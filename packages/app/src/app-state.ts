@@ -3951,6 +3951,7 @@ export class AppState {
     this.activeTabId.subscribe((activeId) => {
       this.rememberActiveDocument()
       this.workflowOpenIntent += 1
+      this.cancelPendingDocumentOpen?.()
       this.boardWorkflowJump.set(undefined)
       this.clearBoardWorkflowPresence()
       this.selectExtensionWorld()
@@ -4017,6 +4018,7 @@ export class AppState {
     if (this.disposed) return
     this.persistPendingEdits()
     this.disposed = true
+    this.cancelPendingDocumentOpen?.()
     for (const controller of this.projectNeedsChecks.values()) controller.abort()
     this.projectNeedsChecks.clear()
     this.flushPersistTabs(true)
@@ -4639,6 +4641,7 @@ export class AppState {
   }>()
   private readonly workflowAssetLocations = new WeakMap<DocumentSession, Map<string, AssetLocationHint>>()
   private workflowOpenIntent = 0
+  private cancelPendingDocumentOpen: (() => void) | undefined
 
   private readonly workflowModelChecks = new Map<DocumentSession, {
     readonly backend: Backend
@@ -6287,8 +6290,10 @@ export class AppState {
 
   /** Saved schemas can draw a workflow, but cannot settle a new engine-dependent derivation. */
   workflowCatalogPending(tab: Tab): boolean {
-    if (isReadOnlyTab(tab)) return false
-    const backend = this.backendForTab(tab)
+    return !isReadOnlyTab(tab) && this.backendCatalogPending(this.backendForTab(tab))
+  }
+
+  private backendCatalogPending(backend: Backend): boolean {
     const status = backend.schemaState.get().status
     const supervisor = backend.supervisor.get()
     return backend.registry.get() === undefined || status === 'loading' || status === 'waiting' ||
@@ -9306,7 +9311,7 @@ export class AppState {
    */
   async openDocument(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject): Promise<readonly Diagnostic[]> {
     const stillWanted = this.beginDocumentOpen()
-    const prepared = await this.prepareDocumentOpen(json, title, importVia, forkOnCollision, originalPrompt)
+    const prepared = await this.prepareDocumentOpen(json, title, importVia, forkOnCollision, originalPrompt, stillWanted)
     if (!prepared.ok) return prepared.diagnostics
     const backend = importVia ?? this.backends.get()[0]!
     const opened = await this.publishOpenedDocument(prepared, backend, stillWanted, null, false)
@@ -9339,6 +9344,7 @@ export class AppState {
   }
 
   beginDocumentOpen(): () => boolean {
+    this.cancelPendingDocumentOpen?.()
     const intent = ++this.workflowOpenIntent
     const tabs = this.tabs.get()
     const sessions = tabs.map((tab) => ({ tab, revision: tab.store.revision, document: tab.store.doc, target: this.backendForTab(tab) }))
@@ -9359,7 +9365,7 @@ export class AppState {
     forkOnCollision = false, originalPrompt?: JsonObject, target: Backend | null = backend,
   ): Promise<Tab | undefined> {
     if (this.disposed || !stillWanted()) return undefined
-    const prepared = await this.prepareDocumentOpen(json, title, backend, forkOnCollision, originalPrompt)
+    const prepared = await this.prepareDocumentOpen(json, title, backend, forkOnCollision, originalPrompt, stillWanted)
     if (!prepared.ok) throw new Error('invalid workflow document')
     return this.publishOpenedDocument(prepared, backend, stillWanted, target)
   }
@@ -9382,7 +9388,30 @@ export class AppState {
     return current && this.backendForTab(current) === destination ? current : undefined
   }
 
-  private async prepareDocumentOpen(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject): Promise<
+  private waitForImportCatalog(backend: Backend, stillWanted: () => boolean): Promise<boolean> {
+    return new Promise((resolve) => {
+      const subscriptions: (() => void)[] = []
+      const finish = (ready: boolean): void => {
+        subscriptions.forEach((unsubscribe) => unsubscribe())
+        if (this.cancelPendingDocumentOpen === cancel) this.cancelPendingDocumentOpen = undefined
+        resolve(ready)
+      }
+      const cancel = (): void => finish(false)
+      const check = (): void => {
+        if (this.disposed || !stillWanted() || !this.backends.get().includes(backend)) finish(false)
+        else if (!this.backendCatalogPending(backend)) finish(true)
+      }
+      this.cancelPendingDocumentOpen?.()
+      this.cancelPendingDocumentOpen = cancel
+      subscriptions.push(this.backendsTick.subscribe(check), this.backends.subscribe(check),
+        this.tabs.subscribe(check), this.tabTargets.subscribe(check),
+        ...this.tabs.get().map((tab) => tab.store.document.subscribe(check)))
+      check()
+    })
+  }
+
+  private async prepareDocumentOpen(json: unknown, title: string, importVia?: Backend, forkOnCollision = false, originalPrompt?: JsonObject,
+    stillWanted: () => boolean = () => !this.disposed): Promise<
     { readonly ok: false; readonly diagnostics: readonly Diagnostic[] } |
     { readonly ok: true; readonly document: WorkflowDocument; readonly publish: (target?: Backend, replaceFrozen?: Tab) => Promise<Tab> }> {
     const legacy = detectFormat(json) === 'litegraph-workflow'
@@ -9395,6 +9424,9 @@ export class AppState {
     const importBackend = legacy
       ? importVia ?? (active !== undefined ? this.backendForTab(active) : this.backends.get()[0])
       : undefined
+    if (importBackend && !await this.waitForImportCatalog(importBackend, stillWanted)) {
+      return { ok: false, diagnostics: [] }
+    }
     const importRegistry = importBackend?.registry.get()
     const legacyLoaded = legacy ? await this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get()) : undefined
     const loaded = legacyLoaded ?? loadDocument(json)
@@ -10646,7 +10678,7 @@ export class AppState {
       if (!record) return false
       const text = await backend.connection.fetchAssetText(record.digest)
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined) return false
-      const prepared = await this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend)
+      const prepared = await this.prepareDocumentOpen(JSON.parse(text) as unknown, record.name, backend, false, undefined, stillWanted)
       if (!prepared.ok) throw new Error('invalid workflow document')
       const sourceDigest = persistedWorkflowDigest(prepared.document)
       const tab = await this.publishOpenedDocument(prepared, backend, stillWanted, backend)
