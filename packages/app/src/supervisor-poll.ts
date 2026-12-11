@@ -6,11 +6,10 @@
  * - probe /supervisor/status;
  * - 'absent' (server answered, no supervisor - standalone dinkster-serve):
  *   clear and stop for good; the WS connection status is the whole truth.
- * - 'unreachable': nothing answered. While the WS is also down keep a slow
- *   probe going (a supervisor may be about to bind, and it answers from the
- *   first millisecond); once the WS is connected the server is evidently
- *   reachable without one, so stop rather than poll standalone servers
- *   forever.
+ * - 'unreachable': nothing answered. Keep probing a known supervisor even
+ *   while the WS stays connected; one failed HTTP read does not remove it.
+ *   Without a known supervisor, stop once the WS connects rather than poll
+ *   standalone servers forever.
  * - 'status': render it. Starting and composition poll quickly; stable ready,
  *   failed, and stopped states remain under low-cadence observation so an
  *   engine death after startup is surfaced without relying on its WebSocket.
@@ -62,7 +61,7 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
       // Probes return 'unreachable' for network failures, so rejection is an
       // unexpected error that must not wedge the loop or escape unhandled.
       if (cancelled) return
-      if (opts.connected()) {
+      if (opts.connected() && opts.get() === undefined) {
         opts.set(undefined)
         return
       }
@@ -75,7 +74,7 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
         opts.set(undefined)
         return
       case 'unreachable':
-        if (opts.connected()) {
+        if (opts.connected() && opts.get() === undefined) {
           opts.set(undefined)
           return
         }
