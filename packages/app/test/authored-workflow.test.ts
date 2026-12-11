@@ -530,7 +530,14 @@ describe('authored workflows on a native backend', () => {
       expect(tab.store.doc.graphs.g0!.nodes.n1!.values.file).toEqual(completion === 'accepted'
         ? { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath, size: asset.size, mediaType: asset.mediaType }
         : 'known.png')
-      if (completion === 'accepted') { expect(tab.store.undo()).toBe(true); expect(tab.store.doc).toEqual(original) }
+      if (completion === 'accepted') {
+        const notice = app.problems.get().find((entry) => entry.code === 'import.assets.autoResolved')!
+        expect(notice.message).toContain('known.png')
+        expect(notice.message).not.toContain('blake3:')
+        expect(notice.data?.digest).toBe(asset.digest)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(original)
+      }
     } else {
       expect(app.toastNotifications.get()).toEqual([])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(false)
