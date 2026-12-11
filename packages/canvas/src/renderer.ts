@@ -1144,6 +1144,8 @@ export class CanvasRenderer {
     }
     const { dragOffsets: _drag, resizePreview: _resize, groupDragOffset: _groupDrag,
       groupResizeGhost: _groupResize, ...rest } = overlay
+    // Retained drag tiles still contain the source geometry beneath the moving surface.
+    this.invalidateNodeTiles(this.dynamicOverlayIds(overlay))
     this.overlay = rest
     this.baseScene = scene
     this.replacePaintScene(scene)
@@ -2610,7 +2612,7 @@ export class CanvasRenderer {
       const nextNode = nextScene.nodes[index]!
       if (nextDynamicIds.has(nextNode.id) && prevDynamicIds.has(nextNode.id)) continue
       if (prevNode === nextNode) continue
-      const moved = Math.abs(nextNode.x - prevNode.x) > 1e-2 || Math.abs(nextNode.y - prevNode.y) > 1e-2
+      const moved = nextNode.x !== prevNode.x || nextNode.y !== prevNode.y
       if (moved || !sameNodeTilePaintWithoutPosition(prevNode, nextNode)) {
         if (!prevDynamicIds.has(prevNode.id)) prevInvalidateIds.add(prevNode.id)
         if (!nextDynamicIds.has(nextNode.id)) nextInvalidateIds.add(nextNode.id)
@@ -2646,10 +2648,10 @@ export class CanvasRenderer {
       if (wasDynamic && isDynamic) continue
       if (prevLink === nextLink && wasDynamic === isDynamic) continue
       const moved =
-        Math.abs(nextLink.x1 - prevLink.x1) > 1e-2 ||
-        Math.abs(nextLink.y1 - prevLink.y1) > 1e-2 ||
-        Math.abs(nextLink.x2 - prevLink.x2) > 1e-2 ||
-        Math.abs(nextLink.y2 - prevLink.y2) > 1e-2
+        nextLink.x1 !== prevLink.x1 ||
+        nextLink.y1 !== prevLink.y1 ||
+        nextLink.x2 !== prevLink.x2 ||
+        nextLink.y2 !== prevLink.y2
       if (wasDynamic !== isDynamic || moved || !sameLinkTilePaintWithoutPosition(prevLink, nextLink)) {
         if (!wasDynamic) {
           prevInvalidateIds.add(prevFromId)
