@@ -5796,16 +5796,20 @@ export class CanvasRenderer {
           const chain = shapeChainRect(l, row)
           if (chain !== undefined) {
             const color = row.shapeChain!.closed ? t.colors.widgetAffordanceActive : t.colors.label
+            const style = canvasPaintTokens.widget.shapeChain
             const cx = node.x + chain.x + chain.size / 2
+            const cy = node.y + chain.y + chain.size / 2
+            const top = cy - style.bracketHeight / 2
+            const bottom = cy + style.bracketHeight / 2
             ctx.strokeStyle = color
-            ctx.lineWidth = canvasPaintTokens.widget.opener.stroke
+            ctx.lineWidth = style.stroke
             ctx.beginPath()
-            ctx.moveTo(node.x + chain.edge, node.y + chain.top)
-            ctx.lineTo(cx, node.y + chain.top)
-            ctx.lineTo(cx, node.y + chain.y)
-            ctx.moveTo(cx, node.y + chain.y + chain.size)
-            ctx.lineTo(cx, node.y + chain.bottom)
-            ctx.lineTo(node.x + chain.edge, node.y + chain.bottom)
+            ctx.moveTo(cx - style.bracketWidth, top)
+            ctx.arcTo(cx, top, cx, cy - style.gap / 2, style.cornerRadius)
+            ctx.lineTo(cx, cy - style.gap / 2)
+            ctx.moveTo(cx, cy + style.gap / 2)
+            ctx.arcTo(cx, bottom, cx - style.bracketWidth, bottom, style.cornerRadius)
+            ctx.lineTo(cx - style.bracketWidth, bottom)
             ctx.stroke()
             paintToolboxIcon(ctx, row.shapeChain!.closed ? 'link' : 'unlink', node.x + chain.x, node.y + chain.y, chain.size, color)
           }

@@ -773,12 +773,12 @@ export function shapeChainRect(layout: NodeLayout, row: Extract<LayoutRow, { kin
   if (row.shapeChain === undefined) return undefined
   const peer = layout.rows.find((other) => other.kind === 'widget' && other.inputId === row.shapeChain!.peer)
   if (peer?.kind !== 'widget') return undefined
-  const size = canvasPaintTokens.widget.opener.iconSize
+  const size = canvasPaintTokens.widget.shapeChain.iconSize
   const reserve = canvasPaintTokens.widget.opener.trailingReserve
   const edge = row.inset + (row.width ?? layout.width - row.inset * 2)
   const top = row.y + row.height / 2
   const bottom = peer.y + peer.height / 2
-  return { peer, edge, top, bottom, x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size }
+  return { x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size }
 }
 
 /** Shared visible bounds for registry widget chrome and its overlay states. */

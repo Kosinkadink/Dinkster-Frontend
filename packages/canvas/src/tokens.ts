@@ -593,6 +593,7 @@ export const canvasPaintTokens = {
      * mode icon gap) after the kind icon: iconInset + iconSize + 8 - labelInset.
      */
     opener: { iconSize: 12, iconInset: 6, trailingInset: 8, iconReserve: 20, stroke: 1, strokeInset: 0.5, trailingReserve: 24 },
+    shapeChain: { iconSize: 15, bracketWidth: 7, bracketHeight: 32, cornerRadius: 5, gap: 20, stroke: 1.5 },
     /** The subgraph icon before the name of a field shown on the subgraph node without a wire; `size` is drawn. */
     subgraphMark: { size: 14, gap: canvasSemanticTokens.space[4] },
     readOnlyMark: { size: 14, gap: canvasSemanticTokens.space[4] },
