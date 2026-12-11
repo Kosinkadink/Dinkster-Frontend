@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
-import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductNotice } from '@dinkster/ui'
+import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
@@ -448,8 +448,8 @@ export function VideoPreview(props: {
               setDecodeFailed(true)
               props.onActiveChange?.(focused)
             }} />
-        <Show when={frame()}>{(url) => <img class="video-preview-frame" src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} />}</Show>
-        <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><img src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
+        <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
+        <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
