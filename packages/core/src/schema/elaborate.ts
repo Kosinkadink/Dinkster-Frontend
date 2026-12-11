@@ -3388,6 +3388,7 @@ function elaboratePass(
         },
         ...(scope.inMemberBox && scope.labelPrefix !== undefined ? { ownLabel: label } : {}),
         origin: { kind: 'selector', construct: path, ...(key !== undefined ? { selected: key } : {}) },
+        ...(answer(row.disabled, scope, 'boolean') === true ? { disabled: true as const } : {}),
         ...(key !== undefined ? { derivedValue: switched ? key === 'on' : key } : {}),
         ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
         ...(readingLookups?.size ? { lookupDependencies: [...readingLookups] } : {}),

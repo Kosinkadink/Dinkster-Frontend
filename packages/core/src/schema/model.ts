@@ -977,6 +977,7 @@ export interface ChoiceSpec {
   readonly displayName?: Formulated<string>
   readonly tooltip?: Formulated<string>
   readonly visible?: Formulated<boolean>
+  readonly disabled?: Formulated<boolean>
   readonly options: readonly OptionSpec[]
   /** Rows more than one option uses, declared once and named by `UseSpec`. */
   readonly shared: readonly BodyRow[]

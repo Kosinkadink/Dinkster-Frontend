@@ -1,4 +1,5 @@
 {
+  "numberWidget.keepShape": "Keep picture shape",
   "problemBox.replacementValuesDropped": "Some saved field values could not be carried over to the replacement. Check its values before running.",
   "problemBox.replacementControlDropped": "A field's automatic value setting could not be carried over to the replacement. Check the field before running.",
   "problemBox.replacementGroupDropped": "Some connections to the group's items could not be carried over to the replacement. Check its connections before running.",

@@ -1474,6 +1474,8 @@ export interface InteractionHost {
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
   /** Read an accepted value while the displayed occurrence is rebuilding. */
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
+  /** Which member of a pair the person edited last in this session. */
+  lastEditedPairField?(node: SceneNode, first: Extract<LayoutRow, { kind: 'widget' }>, second: Extract<LayoutRow, { kind: 'widget' }>): string | undefined
   /** Accepted section overrides can be newer than the displayed geometry. */
   sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   onSelectionChange?(
@@ -4382,8 +4384,31 @@ export class InteractionController {
     return undefined
   }
 
+  toggleShapePair(nodeId: string, inputId: string): void {
+    const scene = this.renderer.getScene()
+    const node = scene.nodes.find((node) => node.id === nodeId)
+    const first = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === inputId)
+    if (node === undefined || first?.kind !== 'widget' || first.shapeChain === undefined) return
+    const second = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === first.shapeChain!.peer)
+    if (second?.kind !== 'widget' || first.readOnly || second.readOnly || first.disabled || second.disabled || first.inert || second.inert) return
+    const a = this.numberRowValue({ node, row: first })
+    const b = this.numberRowValue({ node, row: second })
+    if (typeof a !== 'number' || typeof b !== 'number') return
+    const closed = (a === 0) !== (b === 0)
+    const known = (row: typeof first, fallback: number): number =>
+      typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : fallback
+    const last = this.host.lastEditedPairField?.(node, first, second)
+    const values = closed ? [a === 0 ? known(first, b) : a, b === 0 ? known(second, a) : b]
+      : (a !== 0 || b !== 0) && last === second.valueKey ? [0, b || known(second, Number(second.spec.default))]
+        : [a || known(first, Number(first.spec.default)), 0]
+    const p = rowValueCommand(first, scene.graphId, node.id, values[0]!).params as JsonObject
+    const q = rowValueCommand(second, scene.graphId, node.id, values[1]!).params as JsonObject
+    this.host.dispatch({ command: 'node.setValues', params: { graphId: p.graphId!, nodeId: p.nodeId!,
+      values: { [p.inputId as string]: p.value!, [q.inputId as string]: q.value! } } })
+  }
+
   /** The value a number row's stepper or drag starts from: stored, else declared, else intrinsic default. */
-  private numberRowValue(hit: Extract<Hit, { kind: 'widget' }>): IntegerWidgetValue | undefined {
+  private numberRowValue(hit: Pick<Extract<Hit, { kind: 'widget' }>, 'node' | 'row'>): IntegerWidgetValue | undefined {
     const row = hit.row
     // An automatic field steps and drags from the value it has in use.
     const current = this.host.storedWidgetValue?.(hit.node, row)
@@ -4408,6 +4433,7 @@ export class InteractionController {
    * not on a row a wire drives or that shows a derived value.
    */
   private numberDragStart(hit: Extract<Hit, { kind: 'widget' }>, pointerType: string): Extract<Gesture, { kind: 'number-drag' }> | undefined {
+    if (hit.shapeChain) return undefined
     if (this.renderer.getDesignTokens().widgetEditing !== 'in-row' || pointerType === 'touch') return undefined
     const row = hit.row
     if (row.viewId !== 'core.number' && row.viewId !== 'core.slider') return undefined
@@ -5079,6 +5105,10 @@ export class InteractionController {
         this.pushOverlay()
         if (!g.moved) {
           if (g.hit.row.inert) return
+          if (g.hit.shapeChain) {
+            this.toggleShapePair(g.hit.node.id, g.hit.row.inputId)
+            return
+          }
           // Boundary bindings on a DynamicCombo row forward the construct, not a
           // value: the row stays the occurrence-local editor (edits route to
           // the owning instance), so only real links make it inert.

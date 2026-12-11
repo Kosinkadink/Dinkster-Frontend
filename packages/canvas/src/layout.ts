@@ -253,6 +253,8 @@ export type LayoutRow = (
       readonly inset: number
       /** Explicit cell width for widgets sharing a horizontal line, or beside a remove cross. */
       readonly width?: number
+      /** The first of two declared number rows owns their shared chain. */
+      readonly shapeChain?: { readonly peer: string; readonly closed: boolean }
       /** An editor shown in the node is unfolded under this row (its caret points down). */
       readonly unfolded?: true
       /**
@@ -764,6 +766,19 @@ export function rowSideEdges(rows: readonly LayoutRow[], row: LayoutRow): { read
     left: !peers.some((other) => 'inset' in other && 'inset' in row && other.inset < row.inset),
     right: !peers.some((other) => 'inset' in other && 'inset' in row && other.inset > row.inset),
   }
+}
+
+/** The chain shares its geometry between painting and pointer targets. */
+export function shapeChainRect(layout: NodeLayout, row: Extract<LayoutRow, { kind: 'widget' }>) {
+  if (row.shapeChain === undefined) return undefined
+  const peer = layout.rows.find((other) => other.kind === 'widget' && other.inputId === row.shapeChain!.peer)
+  if (peer?.kind !== 'widget') return undefined
+  const size = canvasPaintTokens.widget.opener.iconSize
+  const reserve = canvasPaintTokens.widget.opener.trailingReserve
+  const edge = row.inset + (row.width ?? layout.width - row.inset * 2)
+  const top = row.y + row.height / 2
+  const bottom = peer.y + peer.height / 2
+  return { peer, edge, top, bottom, x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size }
 }
 
 /** Shared visible bounds for registry widget chrome and its overlay states. */
@@ -2613,6 +2628,22 @@ export function layoutNode(
       rows[index] = field
     }
   }
+  const pairedRows = new Map(rows.flatMap((row, index) => row.kind === 'widget' ? [[row.inputId, index] as const] : []))
+  for (const [index, row] of rows.entries()) {
+    if (row.kind !== 'widget' || row.spec.shapePair === undefined) continue
+    const peerIndex = pairedRows.get(row.spec.shapePair)
+    if (peerIndex === undefined || peerIndex <= index) continue
+    const peer = rows[peerIndex]!
+    if (peer.kind !== 'widget' || peer.spec.shapePair !== row.inputId || peer.y <= row.y ||
+      isConnected('in', row.inputId) || isConnected('in', peer.inputId) || row.inert || peer.inert) continue
+    const firstValue = node.values[row.valueKey] ?? row.spec.default
+    const secondValue = node.values[peer.valueKey] ?? peer.spec.default
+    const reserve = canvasPaintTokens.widget.opener.trailingReserve
+    rows[index] = { ...row, width: (row.width ?? width - row.inset * 2) - reserve,
+      shapeChain: { peer: peer.inputId, closed: (firstValue === 0) !== (secondValue === 0) } }
+    rows[peerIndex] = { ...peer, width: (peer.width ?? width - peer.inset * 2) - reserve }
+  }
+
   // An unfolded editor and its row are one box: the space takes the row's
   // place and width, so a member's grip and cross stay beside both.
   const editorRows = new Map<string, Extract<LayoutRow, { kind: 'widget' }>>()

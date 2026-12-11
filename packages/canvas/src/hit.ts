@@ -7,7 +7,7 @@
 import type { TypeExpr } from '@dinkster/core'
 import type { LayoutLine, LayoutRow, MemberGrip, MemberRemoval, PinLayout } from './layout.js'
 import { canvasPaintTokens, defaultTokens, type CanvasDetailLevel } from './tokens.js'
-import { noteLookupRetryRect } from './layout.js'
+import { noteLookupRetryRect, shapeChainRect } from './layout.js'
 import {
   boundaryFieldNode,
   frameContentOccludedAt,
@@ -87,6 +87,7 @@ export type Hit =
       /** Pointer offset from the row origin, used by compact controls. */
       readonly localX: number
       readonly localY: number
+      readonly shapeChain?: true
       /** Set for a field on a subgraph's Inputs panel; `node` is the panel's face (boundaryFieldNode). */
       readonly bnode?: SceneBoundaryNode
     }
@@ -465,6 +466,12 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
       const grip = gripAt(node, wx, wy)
       if (grip !== undefined) return { kind: 'grip', node, grip }
       for (const row of l.rows) {
+        const chain = row.kind === 'widget' ? shapeChainRect(l, row) : undefined
+        if (row.kind === 'widget' && chain !== undefined && wx >= node.x + chain.x && wx <= node.x + chain.x + chain.size &&
+          wy >= node.y + chain.y && wy <= node.y + chain.y + chain.size) return {
+          kind: 'widget', node, row, shapeChain: true, x: node.x + chain.x, y: node.y + chain.y,
+          width: chain.size, height: chain.size, localX: wx - node.x - chain.x, localY: wy - node.y - chain.y,
+        }
         if (row.kind === 'note' && row.lookup?.retry !== undefined) {
           const retry = noteLookupRetryRect(row, l.width)!
           if (wy >= node.y + retry.y && wy <= node.y + retry.y + retry.height && wx >= node.x + retry.x && wx <= node.x + retry.x + retry.width) {

@@ -31,6 +31,24 @@ it('keeps a declared shape pair closed when its auto side is edited, in one reve
     expect(changed.graphs['root']!.nodes['node']!.values).toEqual(expected)
     expect(applyOps(changed as unknown as Json, result.inverse)).toEqual(document)
   }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shape-pair-batch', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+      node: { id: 'node', type: schema.type, values: { wide: 512, tall: 0 } },
+    }, links: {}, nets: {}, reroutes: {} } }, view: { graphs: {} },
+  }).document!
+  const result = await workflowCommand({ document, schemas: new Map([[schema.type, schema]]),
+    typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+    locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [],
+    invocation: { command: 'batch', params: { invocations: [
+      { command: 'node.setValue', params: { graphId: 'root', nodeId: 'node', inputId: 'tall', value: 333 } },
+      { command: 'node.setValue', params: { graphId: 'root', nodeId: 'node', inputId: 'wide', value: 257 } },
+    ] } },
+  })
+  expect(result.ok).toBe(true)
+  if (!result.ok) throw new Error('The paired edits failed')
+  const changed = applyOps(document as unknown as Json, result.forward) as unknown as WorkflowDocument
+  expect(changed.graphs['root']!.nodes['node']!.values).toEqual({ wide: 257, tall: 0 })
+  expect(applyOps(changed as unknown as Json, result.inverse)).toEqual(document)
 })
 
 it('leaves execution corrections alone for view changes but checks value changes', async () => {

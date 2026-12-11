@@ -27,7 +27,7 @@ import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CON
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { NodePaintCache } from './node-paint-cache.js'
 import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -5793,6 +5793,22 @@ export class CanvasRenderer {
           }
         } else if (row.kind === 'widget') {
           this.drawFieldRow(ctx, sceneNode, node, row, panel?.fields?.wired[row.valueKey])
+          const chain = shapeChainRect(l, row)
+          if (chain !== undefined) {
+            const color = row.shapeChain!.closed ? t.colors.widgetAffordanceActive : t.colors.label
+            const cx = node.x + chain.x + chain.size / 2
+            ctx.strokeStyle = color
+            ctx.lineWidth = canvasPaintTokens.widget.opener.stroke
+            ctx.beginPath()
+            ctx.moveTo(node.x + chain.edge, node.y + chain.top)
+            ctx.lineTo(cx, node.y + chain.top)
+            ctx.lineTo(cx, node.y + chain.y)
+            ctx.moveTo(cx, node.y + chain.y + chain.size)
+            ctx.lineTo(cx, node.y + chain.bottom)
+            ctx.lineTo(node.x + chain.edge, node.y + chain.bottom)
+            ctx.stroke()
+            paintToolboxIcon(ctx, row.shapeChain!.closed ? 'link' : 'unlink', node.x + chain.x, node.y + chain.y, chain.size, color)
+          }
         }
         if (clip !== undefined) ctx.restore()
       }

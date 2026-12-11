@@ -2146,7 +2146,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'choice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'options', 'shared', 'leader', 'default', 'required', 'hidden', 'onEdit', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'options', 'shared', 'leader', 'default', 'required', 'hidden', 'disabled', 'onEdit', ...COMMON_FIELDS], where)
       const id = wireRowId(entry['id'], `${where}.id`)
       const shared = decodeRows(nodeType, entry['shared'] ?? [], `${where}.shared`, diags)
       const sharedScope = scopeRowsOf(shared)
@@ -2176,6 +2176,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         kind: 'choice',
         id,
         ...wireCommon(entry, where),
+        ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),
         options,
         shared,
         ...(entry['leader'] !== undefined ? { leader: wireString(entry['leader'], `${where}.leader`) } : {}),
