@@ -191,11 +191,9 @@ async function openNetWorkflow(page: Page): Promise<void> {
     )
   })
   await identityViewport(page)
-  // Let the initial scene rebuilds finish before tests start menu
-  // interactions (any rebuild closes an open context menu).
-  await page.evaluate(() => new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  }))
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'p0'),
+  )).toBe(true)
 }
 
 test.beforeEach(async ({ page }) => {
@@ -259,6 +257,7 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   ])
 
   // 3. Both sinks render as labeled noodles and authorable Get/Set views.
+  await expect.poll(async () => (await sceneShape(page)).netLinks).toHaveLength(2)
   let scene = await sceneShape(page)
   expect(scene.netLinks).toEqual([
     { id: 'net100:0', netName: 'latents' },
@@ -266,11 +265,14 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   ])
   expect(scene.stubs).toEqual(['sink:c1:latents', 'sink:c2:latents', 'source:p0:latents'])
 
+  await evidenceShot(page, 'named-wires-shown.png', 'issue-2419')
+
   // 4. Switch to Tags Only from a noodle's own context menu.
   await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
   await chooseNetDisplay(page, 'tags')
   doc = await activeDoc(page)
   expect(doc.view.graphs['g0']!.collapsedNets).toEqual(['net100'])
+  await expect.poll(async () => (await sceneShape(page)).netLinks.every((link) => link.hidden === true)).toBe(true)
   scene = await sceneShape(page)
   // Collapse hides the noodles but keeps the deliveries in the scene, so
   // pins and widgets still read connected.
@@ -285,15 +287,23 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   await menuItem(page, 'core.net.stubDisconnect').click()
   doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nets['net100']!.sinks).toEqual([{ node: 'c2', port: 'in0' }])
+  await expect.poll(async () => (await sceneShape(page)).stubs).toHaveLength(2)
   scene = await sceneShape(page)
   expect(scene.stubs).toEqual(['sink:c2:latents', 'source:p0:latents'])
 
   // 6. Rename from the source tag; the prompt pre-fills the current name.
+  await evidenceShot(page, 'named-wires-hidden.png', 'issue-2419')
+  const labelCenter = await stubPoint(page, 'p0')
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
   await menuItem(page, 'core.net.rename').click()
   const rename = page.getByTestId('net-prompt-input')
   await expect(rename).toBeVisible()
   await expect(rename).toHaveValue('latents')
+  const field = await rename.boundingBox()
+  expect(field).not.toBeNull()
+  expect(field!.x + field!.width / 2).toBeCloseTo(labelCenter.x, 0)
+  expect(field!.y + field!.height / 2).toBeCloseTo(labelCenter.y, 0)
+  await evidenceShot(page, 'named-wire-rename-in-place.png', 'issue-2419')
   await rename.fill('noise')
   await rename.press('Enter')
   doc = await activeDoc(page)
@@ -302,6 +312,7 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   // 7. Show the noodles again from a tag.
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
   await chooseNetDisplay(page, 'noodle')
+  await expect.poll(async () => (await sceneShape(page)).netLinks).toEqual([{ id: 'net100:0', netName: 'noise' }])
   scene = await sceneShape(page)
   expect(scene.stubs).toEqual(['sink:c2:noise', 'source:p0:noise'])
   expect(scene.netLinks).toEqual([{ id: 'net100:0', netName: 'noise' }])
