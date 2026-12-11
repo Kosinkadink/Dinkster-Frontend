@@ -574,7 +574,7 @@ describe('open-tab persistence', () => {
 
 
 
-  it('does not replay an older dirty window over an already committed document stage', () => {
+  it('keeps edits newer than a committed document stage and refuses older snapshots', () => {
     const canonical = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
       tabs: Array<{
         doc: { lineage: string; root: string; graphs: Record<string, { name: string }> }
@@ -604,6 +604,20 @@ describe('open-tab persistence', () => {
     const reopened = createEditableApp()
     const reopenedDocument = reopened.tabs.get().find((entry) => entry.id === lineage)!.store.doc
     expect(reopenedDocument.graphs[reopenedDocument.root]!.name).toBe('later edit')
+    restored.dispose()
+    reopened.dispose()
+
+    const newer = structuredClone(canonical)
+    newer.tabs[0]!.doc.graphs[tab.doc.root]!.name = 'edit after the committed stage'
+    newer.tabs[0]!.documentRevision = 5
+    newer.tabs[0]!.documentDirty = true
+    g.localStorage!.clear()
+    g.localStorage!.setItem(TABS_KEY, JSON.stringify(canonical))
+    g.localStorage!.setItem('dinkster.openTabsCandidate.newer-window', JSON.stringify(newer))
+    g.localStorage!.setItem(`dinkster.openTabsDocumentCandidate.${encodeURIComponent(lineage)}`,
+      JSON.stringify({ v: 1, stageId: 'later-stage', tab }))
+    const latest = createEditableApp().tabs.get().find((entry) => entry.id === lineage)!.store.doc
+    expect(latest.graphs[latest.root]!.name).toBe('edit after the committed stage')
   })
 
   it('keeps independently staged edits for different document lineages', () => {

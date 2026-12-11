@@ -2040,17 +2040,21 @@ function mergePersistedTabs(
     if (state.boardLayout && state.boardLayout.revision >= (boardLayout?.revision ?? -1)) boardLayout = state.boardLayout
   }
   const documents = new Map<string, PersistedTabs['tabs'][number]>()
+  const committedDocumentRevisions = new Map<string, number>()
+  const pendingDocumentRevisions = new Map<string, number>()
   const savedWorkflows = new Map<string, PersistedTabs['tabs'][number]>()
   const viewStates = new Map<string, TabViewState>()
   for (const state of membership === undefined ? states : [...states, membership]) for (const tab of state.tabs) {
     const id = persistedTabId(tab)
     if (!id) continue
+    if (state === states[0]) committedDocumentRevisions.set(id, tab.documentRevision ?? 0)
     if (tab.savedWorkflow !== undefined && (!savedWorkflows.has(id) ||
       (tab.savedWorkflowRevision ?? 0) >= (savedWorkflows.get(id)!.savedWorkflowRevision ?? 0))) savedWorkflows.set(id, tab)
     const mergedViewState = mergeTabViewStates(viewStates.get(id), tab.viewState)
     if (mergedViewState !== undefined) viewStates.set(id, mergedViewState)
     const current = documents.get(id)
     if (!current) {
+      if (tab.documentDirty === true) pendingDocumentRevisions.set(id, tab.documentRevision ?? 0)
       documents.set(id, committedPersistedTab(
         tab,
         (tab.documentRevision ?? 0) + (tab.documentDirty === true ? 1 : 0),
@@ -2061,9 +2065,11 @@ function mergePersistedTabs(
     const currentRevision = current.documentRevision ?? 0
     if (tab.documentDirty === true && persistenceJson(tab.doc) !== persistenceJson(current.doc)) {
       documents.set(id, committedPersistedTab(tab, currentRevision + 1))
+      pendingDocumentRevisions.set(id, incomingRevision)
     } else if (incomingRevision > currentRevision ||
       (incomingRevision === currentRevision && persistenceJson(tab.doc) === persistenceJson(current.doc))) {
       documents.set(id, committedPersistedTab(tab))
+      pendingDocumentRevisions.delete(id)
     }
   }
   const documentCandidateStages = { ...(states[0]?.documentCandidateStages ?? {}) }
@@ -2072,6 +2078,10 @@ function mergePersistedTabs(
     if (!id) continue
     const alreadyCommitted = documentCandidateStages[id] === candidate.stageId
     const current = documents.get(id)
+    // A pagehide edit based on the committed stage is newer than that stage.
+    // Replaying the stage is only needed for snapshots from an older base.
+    const committedRevision = committedDocumentRevisions.get(id)
+    if (alreadyCommitted && committedRevision !== undefined && (pendingDocumentRevisions.get(id) ?? -1) >= committedRevision) continue
     if (!workspace.tabs.some((tab) => persistedTabId(tab) === id)) {
       // A late Close-owned stage contributes its identity, never tab membership.
       if (!incorporatesClosedCandidate?.(candidate, workspace)) continue
@@ -4331,8 +4341,8 @@ export class AppState {
     const current = this.tabs.get()
     const active = this.activeTabId.get()
     const liveById = new Map(current.filter((tab) => !isReadOnlyTab(tab)).map((tab) => [tab.id, tab]))
-    const incoming = snapshot.tabs.filter((record) => !liveById.has(record.id)).map((record) => {
-      const recovery = this.workspaceRecoveryDocuments.get(record.id)
+    const incoming = snapshot.tabs.map((record) => {
+      const recovery = liveById.has(record.id) ? undefined : this.workspaceRecoveryDocuments.get(record.id)
       // Only enrich replay of the original creation record, not a later shared replacement.
       return recovery !== undefined && JSON.stringify(record.document) === JSON.stringify(recovery.initial)
         ? { ...record, document: recovery.document } : record
@@ -4352,7 +4362,7 @@ export class AppState {
     let publicationChangedTabs = false
     this.applyingWorkspaceTabs = true
     try {
-      for (const record of snapshot.tabs) {
+      for (const record of incoming) {
         let tab = liveById.get(record.id)
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
