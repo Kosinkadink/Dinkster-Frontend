@@ -5307,6 +5307,8 @@ export class AppState {
       const saved = tab && this.savedWorkflows.get(tab.id)
       if (tab && saved?.sourceDigest !== undefined && tab.store.doc === entry.doc) this.applySavedWorkflow(tab, saved)
     }
+    // After storage refuses a write, the next edit or save tries again; a timer would retry without end.
+    let refused = false
     commitPersistedTabs(state, this.workspaceActorId,
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
       (key, value, _documents) => {
@@ -5318,6 +5320,7 @@ export class AppState {
           if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
           return Promise.resolve(stored)
         } catch (error) {
+          refused = true
           if (!this.disposed && (error instanceof Error) &&
             (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
             this.reportProblems(this.recoveryStorageProblemsOwner, [diag(
@@ -5338,7 +5341,7 @@ export class AppState {
         if (live && (typeof Worker === 'undefined' || persistenceValuePrepared(live.store.doc)) &&
           persistenceJson(live.store.doc) === persistenceJson(tab.doc)) this.documentPersistenceDirty.delete(id)
       }
-      if (!this.disposed && this.tabs.get().some((tab) => this.documentPersistenceDirty.has(tab.id))) {
+      if (!refused && !this.disposed && this.tabs.get().some((tab) => this.documentPersistenceDirty.has(tab.id))) {
         this.schedulePersistTabs()
       }
     }, (retired, committed) => {
