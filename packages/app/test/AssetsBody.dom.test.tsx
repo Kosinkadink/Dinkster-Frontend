@@ -478,6 +478,7 @@ describe('Assets dock body', () => {
       .mockResolvedValueOnce([{ id: 'input', mode: 'read', state: 'scanning', entryCount: 4,
         scanProgress: { filesDone: 4, filesTotal: 10, bytesDone: 28, bytesTotal: 70, elapsedSeconds: 1 } }])
       .mockRejectedValueOnce(new Error('temporary mount listing failure'))
+      .mockResolvedValueOnce([{ id: 'input', mode: 'read', state: 'pending' }])
       .mockResolvedValue([{ id: 'input', mode: 'read', state: 'ready', entryCount: 10 }])
     const connection = stubConnection({ listMounts, assetUrl: () => '', listMountEntries: async () => ({ entries: [
       { virtualPath: 'mounts/input/indexed.bin', name: 'indexed.bin', size: 7, mediaType: 'application/octet-stream' },
@@ -491,6 +492,9 @@ describe('Assets dock body', () => {
       await vi.advanceTimersByTimeAsync(1000)
       expect(root.querySelector('[data-testid="assets-error"]')?.textContent).toContain('Could not load assets')
       expect(root.textContent).not.toContain('temporary mount listing failure')
+      expect(root.textContent).not.toContain('indexed.bin')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(root.textContent).toContain('Loading assets')
       expect(root.textContent).not.toContain('indexed.bin')
       await vi.advanceTimersByTimeAsync(1000)
       await vi.waitFor(() => expect(root.textContent).toContain('indexed.bin'))
