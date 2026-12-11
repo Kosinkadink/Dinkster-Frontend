@@ -1456,9 +1456,31 @@ export interface WireDropPin {
   readonly receiverInstancePath?: readonly string[]
 }
 
+export interface ReplacementSocket {
+  readonly node: string
+  readonly port: string
+  /** The answer also drops the binding the socket inherits from its enclosing graph. */
+  readonly replaceBinding: boolean
+}
+
+/** Sockets one legal-target scan could not decide without asking the host, and how to scan again. */
+interface UncheckedTargets {
+  readonly sockets: Map<string, Map<string, ReplacementSocket>>
+  /** Nodes that are never under the wire, so their sockets are asked when the wire first moves. */
+  readonly distant: Set<string>
+  readonly asking: Map<string, Promise<void>>
+  readonly scan: () => Set<string>
+}
+
 export interface InteractionHost {
   /** Resolve after the accepted picture is installed, or the command is refused. */
   dispatch(invocation: CommandInvocation, pin?: WireDropPin): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
+  /**
+   * Types these occupied sockets would take with their drivers removed, in the order asked;
+   * no answer when the picture asked about is no longer the one shown. Each can solve the
+   * graph again, so a wire drag asks only for the node under the wire.
+   */
+  replacementInputTypes?(scene: Scene, sockets: readonly ReplacementSocket[]): Promise<readonly (TypeExpr | undefined)[] | undefined>
   /** A lookup note's Try again: ask for its call again. Nothing is stored. */
   retryLookup?(node: SceneNode, call: LookupCallSpec): void
   /** Current wheel policy; omitted hosts retain cursor-anchored zoom. */
@@ -1752,7 +1774,7 @@ type Gesture =
         readonly item: string
         readonly prev: PortEndpointJson
       }
-      readonly dropTargets: ReadonlySet<string>
+      dropTargets: ReadonlySet<string>
       /** Per-layout auto-slot cache. Recomputed when the hovered SceneNode or field row changes. */
       bodyCandidateNode?: SceneNode | undefined
       bodyCandidateRow?: WidgetRow | undefined
@@ -1861,6 +1883,11 @@ export class InteractionController {
   private netViewSelection = new Set<string>()
   private selectionOwner: string | undefined
   private gesture: Gesture = { kind: 'idle' }
+  private readonly replacementAnswers = new WeakMap<Scene, Map<string, TypeExpr | undefined>>()
+  private readonly uncheckedTargets = new WeakMap<ReadonlySet<string>, UncheckedTargets>()
+  private readonly drivenInputs = new WeakMap<Scene, Set<string>>()
+  private unchecked: Pick<UncheckedTargets, 'sockets' | 'distant'> | undefined
+  private lastLinkMove: PointerEvent | undefined
   /** The pointer that owns the active gesture; all other pointers are ignored
    * until it completes or cancels. Set whenever pointer capture is taken. */
   private activePointerId: number | undefined
@@ -3641,6 +3668,10 @@ export class InteractionController {
    * real inputs; output boundaries may also land on widget-output taps.
    */
   private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes = false, freshConnect = false): Set<string> {
+    return this.scanTargets(() => this.innerPinTargetsNow(scene, type, direction, includeReroutes, freshConnect))
+  }
+
+  private innerPinTargetsNow(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes: boolean, freshConnect: boolean): Set<string> {
     const keys = new Set<string>()
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
@@ -3650,7 +3681,7 @@ export class InteractionController {
             : pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, type, variant.type))
           : linkTypesCompatible(scene, pin.type, type)
         if (!ok && freshConnect && direction === 'in' && pin.matchVariable !== undefined) {
-          const replacement = replacementInputType(node, pin.portId,
+          const replacement = this.replacementType(scene, node, pin.portId,
             this.enteredInputBinding(scene, node.id, pin.portId) !== undefined)
           ok = replacement !== undefined && linkTypesCompatible(scene, type, replacement, pin.acceptsList)
         }
@@ -4008,6 +4039,90 @@ export class InteractionController {
   }
 
   /**
+   * A scan leaves out sockets whose answer the host has not given yet; it
+   * records them so the wire can ask when it reaches their node.
+   */
+  private scanTargets(scan: () => Set<string>): Set<string> {
+    const outer = this.unchecked
+    const unchecked = { sockets: new Map<string, Map<string, ReplacementSocket>>(), distant: new Set<string>() }
+    this.unchecked = unchecked
+    try {
+      const keys = scan()
+      if (unchecked.sockets.size > 0) this.uncheckedTargets.set(keys, { ...unchecked, asking: new Map(), scan })
+      return keys
+    } finally {
+      this.unchecked = outer
+    }
+  }
+
+  private replacementType(scene: Scene, node: SceneNode, port: string, replaceBinding: boolean, distant = false): TypeExpr | undefined {
+    const local = replacementInputType(node, port, replaceBinding)
+    if (local !== undefined || this.host.replacementInputTypes === undefined) return local
+    const key = JSON.stringify([node.id, port, replaceBinding])
+    const answers = this.replacementAnswers.get(scene)
+    if (answers?.has(key)) return answers.get(key)
+    // An empty socket has no driver to remove, so its shown type is already the answer.
+    let driven = this.drivenInputs.get(scene)
+    if (driven === undefined) {
+      this.drivenInputs.set(scene, driven = new Set(scene.links.flatMap(({ to }) => to.kind === 'port' ? [JSON.stringify([to.node, to.port])] : [])))
+    }
+    if (this.unchecked !== undefined && (replaceBinding || driven.has(JSON.stringify([node.id, port])))) {
+      let sockets = this.unchecked.sockets.get(node.id)
+      if (sockets === undefined) this.unchecked.sockets.set(node.id, sockets = new Map())
+      sockets.set(key, { node: node.id, port, replaceBinding })
+      if (distant) this.unchecked.distant.add(node.id)
+    }
+    return undefined
+  }
+
+  /**
+   * Ask about the unchecked sockets of one node. Until the answer arrives
+   * they stay ordinary sockets; an answer that admits the wire adds them to
+   * the gesture's targets. Undefined when there is nothing left to ask.
+   */
+  private askReplacements(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, nodeId: string): Promise<void> | undefined {
+    const unchecked = this.uncheckedTargets.get(g.dropTargets)
+    const sockets = unchecked?.sockets.get(nodeId)
+    if (unchecked === undefined || sockets === undefined || this.host.replacementInputTypes === undefined) return undefined
+    const asking = unchecked.asking.get(nodeId)
+    if (asking !== undefined) return asking
+    const asked = [...sockets.values()]
+    const answer = this.host.replacementInputTypes(scene, asked).then((types) => {
+      unchecked.asking.delete(nodeId)
+      if (types === undefined || this.renderer.getScene() !== scene) return
+      let answers = this.replacementAnswers.get(scene)
+      if (answers === undefined) this.replacementAnswers.set(scene, answers = new Map())
+      asked.forEach((socket, index) => answers.set(JSON.stringify([socket.node, socket.port, socket.replaceBinding]), types[index]))
+      // An earlier answer may have replaced the targets this question started from.
+      const targets = g.dropTargets
+      if (this.uncheckedTargets.get(targets)?.asking !== unchecked.asking) return
+      const scanned = this.scanTargets(unchecked.scan)
+      const next = new Set([...targets, ...scanned])
+      const remaining = this.uncheckedTargets.get(scanned)
+      if (remaining !== undefined) this.uncheckedTargets.set(next, { ...remaining, asking: unchecked.asking })
+      for (const gesture of new Set([g, this.gesture])) {
+        if (gesture.kind !== 'link' || gesture.dropTargets !== targets) continue
+        gesture.dropTargets = next
+        gesture.bodyCandidateNode = undefined
+      }
+      if (this.gesture.kind === 'link' && this.gesture.dropTargets === next && this.lastLinkMove !== undefined) {
+        this.processPointerMove(this.lastLinkMove)
+      }
+    }, () => { unchecked.asking.delete(nodeId) })
+    unchecked.asking.set(nodeId, answer)
+    return answer
+  }
+
+  /** The node whose sockets a wire at this point could land on. */
+  private nodeUnderWire(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, w: { x: number; y: number }): string | undefined {
+    const hit = hitTest(scene, w.x, w.y, this.hitOptions({
+      widgetTaps: this.widgetTapHits(scene, g.dropTargets),
+      pinRevealed: this.pinRevealed(scene, g.dropTargets),
+    }))
+    return (hit.kind === 'pin' || hit.kind === 'widgetTap' ? hit.node : this.nodeOfBodyHit(hit))?.id ?? hoveredNodeAt(scene, w.x, w.y)?.id
+  }
+
+  /**
    * All legal drop targets for a link drag: pins of `direction` (excluding
    * `excludeNode`) type-compatible with `type`, plus reroute junctions.
    * Seeking 'in', a reroute accepts a new driver when its current effective
@@ -4029,6 +4144,22 @@ export class InteractionController {
     allowCarry = false,
     originEndpoint?: BoundaryEndpointJson,
     freshConnect = false,
+  ): Set<string> {
+    return this.scanTargets(() => this.compatibleTargetsNow(scene, type, direction, excludeNode, excludeReroute, acceptsList,
+      insideFrame, allowCarry, originEndpoint, freshConnect))
+  }
+
+  private compatibleTargetsNow(
+    scene: Scene,
+    type: TypeExpr,
+    direction: 'in' | 'out',
+    excludeNode: string,
+    excludeReroute: string | undefined,
+    acceptsList: boolean | string | undefined,
+    insideFrame: string | undefined,
+    allowCarry: boolean,
+    originEndpoint: BoundaryEndpointJson | undefined,
+    freshConnect: boolean,
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
@@ -4071,7 +4202,7 @@ export class InteractionController {
       if (pin.matchVariable === undefined) return false
       const inherited = freshConnect && origin?.source === undefined && target.source === undefined &&
         this.enteredInputBinding(scene, target.id, pin.portId) !== undefined
-      const replacement = replacementInputType(target, pin.portId, inherited)
+      const replacement = this.replacementType(scene, target, pin.portId, inherited, target.id === excludeNode)
       return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, list)
     }
     for (const node of scene.nodes) {
@@ -4121,7 +4252,7 @@ export class InteractionController {
         const inner = scene.nodes.find((node) => node.id === to.node && node.source?.frameId === frame.id)
         const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
         if (!inner || pin?.matchVariable === undefined) continue
-        const replacement = replacementInputType(inner, to.port, true)
+        const replacement = this.replacementType(scene, inner, to.port, true)
         if (replacement && linkTypesCompatible(scene, type, replacement, pin.acceptsList))
           keys.add(dropTargetKey(to.node, to.port, 'in'))
       }
@@ -4764,8 +4895,12 @@ export class InteractionController {
         }
         const w = this.renderer.toWorld(sx, sy)
         const scene = this.renderer.getScene()
+        this.lastLinkMove = e
+        const unchecked = this.uncheckedTargets.get(g.dropTargets)
+        for (const node of unchecked?.distant ?? []) void this.askReplacements(g, scene, node)
         // Fresh and moved wires reveal the field sockets under the pointer.
-        this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
+        const hovered = hoveredNodeAt(scene, w.x, w.y)?.id
+        this.setHover(undefined, hovered, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
         if (fanMove !== undefined) {
           // The cursor drags the shared source end; every sink stays fixed.
@@ -4790,6 +4925,10 @@ export class InteractionController {
           widgetTaps: this.widgetTapHits(scene, g.dropTargets),
           pinRevealed: this.pinRevealed(scene, g.dropTargets),
         })), g)
+        if (unchecked !== undefined) {
+          const under = (hit.kind === 'pin' || hit.kind === 'widgetTap' ? hit.node : this.nodeOfBodyHit(hit))?.id ?? hovered
+          if (under !== undefined) void this.askReplacements(g, scene, under)
+        }
         const wire = g
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }
         else if (hit.kind === 'pin' || hit.kind === 'widgetTap') this.showFoldedLine(hit)
@@ -5379,21 +5518,32 @@ export class InteractionController {
         return
       }
       case 'link': {
-        const allowEmptyMoveSourceDisconnect =
-          reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback'
-        const strictRejected = this.completeLink(g, scene, w, requireLegalLinkTarget, allowEmptyMoveSourceDisconnect) === false
-        if (strictRejected) {
-          this.pointerTrace.recordGesture(
-            g.kind,
-            'cancel',
-            reason === 'pointercancel-strict-commit'
-              ? 'pointercancel-cancel'
-              : 'lostpointercapture-cancel',
-          )
-        } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
-        this.idlePointer = { clientX, clientY }
-        this.refreshHover()
-        this.pushOverlay()
+        this.lastLinkMove = undefined
+        const finish = (): void => {
+          const allowEmptyMoveSourceDisconnect =
+            reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback'
+          const strictRejected = this.completeLink(g, scene, w, requireLegalLinkTarget, allowEmptyMoveSourceDisconnect) === false
+          if (strictRejected) {
+            this.pointerTrace.recordGesture(
+              g.kind,
+              'cancel',
+              reason === 'pointercancel-strict-commit'
+                ? 'pointercancel-cancel'
+                : 'lostpointercapture-cancel',
+            )
+          } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
+          this.idlePointer = { clientX, clientY }
+          this.refreshHover()
+          this.pushOverlay()
+        }
+        // A wire released on a socket that is still being asked about lands once the answer is in.
+        const under = this.uncheckedTargets.has(g.dropTargets) ? this.nodeUnderWire(g, scene, w) : undefined
+        const asking = under === undefined ? undefined : this.askReplacements(g, scene, under)
+        if (asking === undefined) finish()
+        else void asking.then(() => {
+          if (this.gesture.kind === 'idle' && this.renderer.getScene() === scene) finish()
+          else this.pointerTrace.recordGesture(g.kind, 'cancel', 'scene-replaced')
+        })
         return
       }
       case 'text-box-lines':

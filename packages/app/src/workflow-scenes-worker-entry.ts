@@ -3,7 +3,7 @@ import { WorkflowSceneSender } from './workflow-scene-transfer.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 import { registerCatalog } from '@dinkster/core'
-import { withReplacementInputTypes } from '@dinkster/canvas'
+import { replacementInputType, type ReplacementSocket } from '@dinkster/canvas'
 import english from './locales/en.json'
 import chinese from './locales/zh.json'
 
@@ -18,11 +18,28 @@ let cachedWidgetMeasureKey: string | undefined
 const WIDGET_MEASURE_METHODS = new Set(['widgetMeasure', 'representations', 'unavailable'])
 const snapshots = new WorkflowWorkerReceiver()
 let scenes = new WorkflowSceneSender()
-self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
+// The last pictures built here keep their type solver, so a socket's replacement type is
+// worked out when a wire asks for it and never for every socket ahead of time.
+let built: { readonly id: number; readonly result: ReturnType<typeof workflowScenes> } | undefined
+self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean; ask?: number;
+  question?: { readonly sockets: readonly ReplacementSocket[] } } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
+  if (data.ask !== undefined) {
+    let answer: unknown
+    try {
+      const nodes = built?.id === data.id ? built.result[0]?.scene.nodes : undefined
+      answer = nodes && data.question?.sockets.map((socket) => {
+        const node = nodes.find((candidate) => candidate.id === socket.node)
+        return node && replacementInputType(node, socket.port, socket.replaceBinding)
+      })
+    } catch { answer = undefined }
+    self.postMessage({ id: data.id, ask: data.ask, answer })
+    return
+  }
   try {
     if (data.releaseLineage !== undefined) {
       for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
       scenes = new WorkflowSceneSender()
+      built = undefined
       self.postMessage({ id: 0, reset: true })
       return
     }
@@ -64,11 +81,11 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
     }, task.facts)
-    const transferable = missing.size > 0 ? result : result.map((entry) => ({ ...entry, scene: withReplacementInputTypes(entry.scene) }))
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {
       pending.delete(data.id)
-      self.postMessage({ id: data.id, result: scenes.send(transferable), dependencies: [...requested.values()] })
+      built = { id: data.id, result }
+      self.postMessage({ id: data.id, result: scenes.send(result), dependencies: [...requested.values()] })
     }
   } catch (error) {
     scenes = new WorkflowSceneSender()

@@ -941,7 +941,7 @@ export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing:
 }
 
 const NODE_SKIP_PAINT_KEYS = new Set([
-  'x', 'y', 'elaborated', 'replacementInputTypes', 'replacementBindingInputTypes', 'fieldRows', 'source', 'frame',
+  'x', 'y', 'elaborated', 'fieldRows', 'source', 'frame',
 ])
 
 function sameNodeTilePaintWithoutPosition(a: SceneNode, b: SceneNode): boolean {

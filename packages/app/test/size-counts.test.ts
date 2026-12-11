@@ -5,7 +5,6 @@ import {
   syntheticWorkflow, typeAcceptanceFromDinksterWire,
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
-import { withReplacementInputTypes } from '@dinkster/canvas'
 import { scanWorkflowProblems } from '../src/workflow-problem-scan.js'
 import { workflowScenes, type WorkflowScenesInput } from '../src/workflow-scenes.js'
 
@@ -20,14 +19,18 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
 /**
  * The most each kind of work may be done after an edit to one node, whatever
  * the size of the workflow. An edit touches the node and its wired neighbours,
- * and each is asked for by the picture, its socket types and the problem scan.
+ * and each is asked for by the picture and the problem scan.
  * The picture reads wiring from three graphs it derives (the shown wires, the
  * wires as an occurrence sees them and the solver's) and the scan from a fourth.
  */
 const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, scenes: 1, nodeLayouts: 20 }
 
-/** Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here. */
-const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'typeSolves', 'wiringIndexes', 'nodeLayouts']
+/**
+ * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
+ * Only a workflow with subgraphs still solves types and builds wiring tables once per reader of each definition.
+ */
+const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'nodeLayouts']
+const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = [...OVER_LIMIT, 'typeSolves', 'wiringIndexes']
 
 function generated(nodes: number): WorkflowDocument {
   return loadDocument(syntheticWorkflow({ chains: nodes / 10, chainLength: 10, body: 'blur' })).document!
@@ -39,7 +42,7 @@ function imported(): WorkflowDocument {
     undefined, translations, schemas.values()).document!
 }
 
-/** What the background works out for one accepted document: the picture with its socket types, then the problem scan. */
+/** What the background works out for one accepted document: the picture, then the problem scan. */
 function serve(document: WorkflowDocument, memory: ElaborationMemory): { readonly counts: Readonly<WorkCounts>; readonly drawn: number; readonly unknown: number } {
   const input: WorkflowScenesInput = {
     document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
@@ -48,7 +51,7 @@ function serve(document: WorkflowDocument, memory: ElaborationMemory): { readonl
   const { result, counts } = countWork(() => {
     memory.activate(document, schemas)
     const scenes = workflowScenes(input, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined)
-      .map((entry) => withReplacementInputTypes(entry.scene))
+      .map((entry) => entry.scene)
     scanWorkflowProblems({ document, schemas, typeDisplayNames: undefined, typeAcceptance }, { lookupAnswers: () => undefined, fileFacts: () => undefined })
     return scenes
   })
@@ -79,16 +82,15 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
   return few ? all.slice(0, 2) : all
 }
 
-// Until socket types stop being worked out for every node of every picture, each picture of the
-// 2,000-node workflow takes seconds, so it gets the two edits that change what nodes accept.
+// Each picture of the 2,000-node workflow takes seconds, so it gets the two edits that change what nodes accept.
 // The imported workflow has ten nodes this catalog does not declare: four notes, which the app
 // draws itself, two LineArtPreprocessor from a pack no engine build serves, and four
 // VHS_VideoCombine, whose replacement is newer than the recorded catalog.
 describe.each([
-  ['generated, 100 nodes', () => generated(100), false, 0],
-  ['generated, 2,000 nodes', () => generated(2000), true, 0],
-  ['imported MiniMax H3 animation workflow', imported, false, 10],
-] as const)('work after an edit to one node: %s', (name, make, few, undeclared) => {
+  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT],
+  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
+  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
+] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
   let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts } | undefined
   const measured = (): NonNullable<typeof rows> => {
     if (rows !== undefined) return rows
@@ -112,7 +114,7 @@ describe.each([
   })
 
   for (const kind of Object.keys(LIMITS) as (keyof WorkCounts)[]) {
-    const check = OVER_LIMIT.includes(kind) ? it.fails : it
+    const check = over.includes(kind) ? it.fails : it
     check(`${kind} stays within ${LIMITS[kind]}`, { timeout: 120_000 }, () => {
       expect(measured().worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
     })
