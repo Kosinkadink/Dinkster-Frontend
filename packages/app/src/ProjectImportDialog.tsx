@@ -11,6 +11,7 @@ import { formatCollectionDate } from './collections.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
+import { engineProjectsRead } from './engine-reads.js'
 
 export interface ProjectImportKind {
   readonly title: string
@@ -21,19 +22,13 @@ export interface ProjectImportKind {
 }
 
 export function readImportProjects(connection: Pick<DinksterConnection, 'listProjects' | 'principalGeneration'>, currentProject: string, signal?: AbortSignal) {
+  const read = engineProjectsRead(connection)
   return retainedPageRead(connection, JSON.stringify(['import-projects', connection.principalGeneration.get(), currentProject]), async (): Promise<readonly LibraryProject[]> => {
-    const projects: LibraryProject[] = []
-    const cursors = new Set<string>()
-    let cursor: string | undefined
-    do {
-      const page = await connection.listProjects(cursor, signal)
-      signal?.throwIfAborted()
-      projects.push(...page.items.filter((project) => !project.deleted && project.id !== currentProject))
-      cursor = page.cursor ?? undefined
-      if (cursor !== undefined && cursors.has(cursor)) throw new Error('Project list did not advance')
-      if (cursor !== undefined) cursors.add(cursor)
-    } while (cursor !== undefined)
-    return projects.sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? '') || a.name.localeCompare(b.name))
+    signal?.throwIfAborted()
+    const projects = await read()
+    signal?.throwIfAborted()
+    return projects.filter((project) => !project.deleted && project.id !== currentProject)
+      .sort((a, b) => (b.lastOpenedAt ?? '').localeCompare(a.lastOpenedAt ?? '') || a.name.localeCompare(b.name))
   })
 }
 
@@ -59,17 +54,24 @@ export function ProjectImportDialog(props: {
     authority()
     setProjects(undefined); setSelected(''); setQuery(''); setAdded(new Set<string>()); setPending(new Set<string>()); setRefused(new Set<string>())
   })
-  const load = createMemo(() => {
+  const projectLoad = createMemo(() => {
     retry()
     const owner = authority()
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    const page = createPageLoad<readonly LibraryProject[]>()
+    const fresh = page.load(readImportProjects(owner.connection, owner.project, controller.signal))
+    return { page, fresh }
+  })
+  const load = createMemo(() => {
+    const owner = authority()
+    const { page: projectsPage, fresh: projectsFresh } = projectLoad()
     const { connection } = owner
     const requested = selected()
     const search = query()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    const projectsPage = createPageLoad<readonly LibraryProject[]>()
     const recordsPage = createPageLoad<readonly LibraryRecord[]>()
-    const projectsFresh = projectsPage.load(readImportProjects(connection, owner.project, controller.signal))
     const choose = (items: readonly LibraryProject[]) => items.some((item) => item.id === requested) ? requested : items[0]?.id ?? ''
     const startRecords = (project: string) => {
       const read = retainedPageRead(connection, JSON.stringify(['project-import-records', owner.principal, owner.project, project, owner.label, search]), async (): Promise<readonly LibraryRecord[]> => {

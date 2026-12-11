@@ -113,6 +113,7 @@ import {
   boundarySceneId,
   boundaryNodesInGroup,
   frameOccludedAt,
+  scenePaintOrder,
   nodesInGroup,
   groupsInGroup,
   groupItemGeometry,
@@ -4638,8 +4639,9 @@ export class InteractionController {
       w.x >= panel.x && w.x <= panel.x + panel.layout.width &&
       w.y >= panel.y && w.y <= panel.y + panel.layout.height)) {
       const tokens = this.renderer.getDesignTokens()
-      for (let i = scene.nodes.length - 1; i >= 0 && framePin === undefined; i--) {
-        const node = scene.nodes[i]!
+      const nodes = scenePaintOrder(scene).nodes
+      for (let i = nodes.length - 1; i >= 0 && framePin === undefined; i--) {
+        const node = nodes[i]!
         if (node.frame === undefined || frameOccludedAt(scene, node, w.x, w.y)) continue
         for (const pin of node.layout.pins) {
           if (pin.label === undefined) continue

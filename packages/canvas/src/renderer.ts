@@ -26,7 +26,7 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { NodePaintCache } from './node-paint-cache.js'
-import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -37,6 +37,7 @@ import {
   REROUTE_SOCKET_OFFSET,
   REROUTE_SOCKET_RADIUS,
   sceneEndId,
+  scenePaintOrder,
   structuralEqual,
   withPendingSceneEdits,
   type Scene,
@@ -3453,6 +3454,41 @@ export class CanvasRenderer {
     layer: 'all' | 'tile-merged' | 'static' | 'dynamic' = 'all',
     dynamicIds?: ReadonlySet<string>,
   ): void {
+    if (!scenePaintOrder(this.scene).hasFrames) {
+      this.drawGraphContents(ctx, view, scale, scene, layer, dynamicIds, undefined, () => {})
+      if (layer === 'all') this.drawTopGraphOverlays(ctx, scale)
+      return
+    }
+    const nodes = new Map(scene.nodes.map(node => [node.id, node]))
+    const owners = new Map(this.scene.nodes.map(node => [node.id, node.source?.frameId]))
+    const paint = (frameId?: string): void => {
+      const contents: Scene = {
+        ...scene,
+        nodes: this.scene.nodes.filter(node => node.source?.frameId === frameId &&
+          (nodes.has(node.id) || node.frame !== undefined)),
+        links: scene.links.filter(link => link.source?.frameId === frameId),
+        groups: scene.groups.filter(group => group.source?.frameId === frameId),
+        reroutes: scene.reroutes.filter(reroute => reroute.source?.frameId === frameId),
+        netStubs: scene.netStubs.filter(stub => owners.get(stub.nodeId) === frameId),
+        boundaryNodes: frameId === undefined ? scene.boundaryNodes : [],
+      }
+      this.drawGraphContents(ctx, view, scale, contents, layer, dynamicIds,
+        frameId === undefined ? undefined : nodes.get(frameId), paint)
+    }
+    paint()
+    if (layer === 'all') this.drawTopGraphOverlays(ctx, scale)
+  }
+
+  private drawGraphContents(
+    ctx: CanvasRenderingContext2D,
+    view: Readonly<{ x: number; y: number; w: number; h: number }>,
+    scale: number,
+    scene: Scene,
+    layer: 'all' | 'tile-merged' | 'static' | 'dynamic',
+    dynamicIds: ReadonlySet<string> | undefined,
+    frame: SceneNode | undefined,
+    paintFrame: (frameId: string) => void,
+  ): void {
     const t = this.tokens
     const detailLevel = this.getDetailLevel()
     const contentDetail = detailLevel !== 'overview'
@@ -3467,9 +3503,8 @@ export class CanvasRenderer {
       (link.source?.frameId !== undefined && isDynamic(link.source.frameId))
     const dynamicPass = layer === 'dynamic'
 
-    // Open bodies sit below their wires and children, like their parent canvas.
-    for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame === undefined) continue
+    // A frame and its contents occupy its ordinary node position in the parent.
+    for (const sceneNode of frame === undefined ? [] : [frame]) {
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3479,7 +3514,7 @@ export class CanvasRenderer {
     }
 
     // Groups draw first: rectangles UNDER links and nodes.
-    for (const group of this.scene.groups) {
+    for (const group of scene.groups) {
       const gOff = layer === 'static' ? undefined : this.overlay.groupDragOffset
       const groupMoving = isDynamic(group.id) || this.overlay.groupDragOffset?.groupId === group.id
       const receiving = this.overlay.receivingGroups?.has(group.id) === true
@@ -3694,7 +3729,7 @@ export class CanvasRenderer {
 
     // Reroute dots: over their noodles, under nodes. Colored by the traced
     // effective type so a whole chain reads as one wire.
-    for (const r of this.scene.reroutes) {
+    for (const r of scene.reroutes) {
       if (batchedOverviewReroutes.has(r.id)) continue
       const moving = isDynamic(r.id)
       if (layer === 'static' && moving) continue
@@ -3758,7 +3793,7 @@ export class CanvasRenderer {
     // Collapsed-net endpoint tags: a short lead from the pin plus a rounded
     // name tag. Same band as links (under nodes never matters: tags sit
     // outside node bounds by construction).
-    for (const stub of this.scene.netStubs) {
+    for (const stub of scene.netStubs) {
       const moving = isDynamic(stub.id) || isDynamic(stub.nodeId)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3830,7 +3865,7 @@ export class CanvasRenderer {
     // drawn over a background-colored casing so it stays readable across
     // ordinary noodles. Anchors reuse the tag positions and drag offsets
     // computed exactly like the tag loop above, so curves track moves.
-    const guideStubs = this.scene.netStubs.filter((stub) => stub.guide === true)
+    const guideStubs = scene.netStubs.filter((stub) => stub.guide === true)
     if (guideStubs.length > 0) {
       const anchorOf = (stub: SceneNetStub): { x: number; y: number } => {
         const bodyOffset = this.overlay.netViewSelection?.has(stub.id)
@@ -3876,9 +3911,8 @@ export class CanvasRenderer {
       ctx.restore()
     }
 
-    // Frame sockets and names stay under ordinary nodes, like the frame itself.
-    for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame === undefined) continue
+    // Wall sockets cover their internal wires, below the frame's child nodes.
+    for (const sceneNode of frame === undefined ? [] : [frame]) {
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3956,7 +3990,10 @@ export class CanvasRenderer {
     }
 
     for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame !== undefined) continue
+      if (sceneNode.frame !== undefined) {
+        paintFrame(sceneNode.id)
+        continue
+      }
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3991,7 +4028,7 @@ export class CanvasRenderer {
 
     // Boundary pseudo-nodes: drawn after regular nodes (they sit at the
     // periphery and must never be buried under a dragged-over node).
-    for (const bnode of this.scene.boundaryNodes) {
+    for (const bnode of scene.boundaryNodes) {
       const bId = boundarySceneId(bnode.side)
       const moving = isDynamic(bId)
       if (layer === 'static' && moving) continue
@@ -4011,10 +4048,6 @@ export class CanvasRenderer {
       ctx.translate(o.dx, o.dy)
       this.drawBadgeTabs(ctx, face, this.getNodeBadgeLayout(face))
       ctx.restore()
-    }
-
-    if (layer === 'all') {
-      this.drawTopGraphOverlays(ctx, scale)
     }
   }
 
@@ -7217,7 +7250,7 @@ export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly
         ctx.stroke()
       } else {
         ctx.clip()
-        ctx.drawImage(part.thumbnail, Math.round(left), top, size, size)
+        paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
       }
       ctx.restore()
       left += size + fileNameGap
