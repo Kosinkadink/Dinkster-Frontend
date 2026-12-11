@@ -15,7 +15,7 @@ import {
   type CanvasListStatus,
 } from '@dinkster/ui'
 import { comboOptions } from '../app-view-rows.js'
-import { comboMenuEntries, comboRenderWindow, type ComboOption } from '../combo-search.js'
+import { comboMenuEntries, comboRenderWindow, type ComboOption, type ComboRenderWindow } from '../combo-search.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { createRemoteCombo } from './ComboEditorImplementation.js'
 import { ComboOptionsEditor } from './ComboOptionsEditor.js'
@@ -204,22 +204,23 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     return entries()[index - (back() ? 1 : 0)]
   }
   setHighlight(savedIndex() ?? (count() > 0 ? 0 : undefined))
-  createEffect(on(options, () => {
-    if (highlightedValue === undefined) return
-    const found = entries().findIndex((entry) => entry.kind === 'option' && entry.option.value === highlightedValue)
-    setHighlight(found >= 0 ? found + (back() ? 1 : 0) : savedIndex() ?? (count() > 0 ? 0 : undefined))
-  }, { defer: true }))
-  // An answer that arrives after opening highlights the saved entry, or the first.
-  createEffect((previous: number | undefined) => {
+  createEffect(on([options, count], () => {
     const total = count()
-    if (previous === 0 && total > 0 && highlight() === undefined) setHighlight(savedIndex() ?? 0)
-    else if (highlight() !== undefined && highlight()! >= total) setHighlight(total > 0 ? total - 1 : undefined)
-    return total
-  }, count())
+    const found = highlightedValue === undefined ? -1
+      : entries().findIndex((entry) => entry.kind === 'option' && entry.option.value === highlightedValue)
+    setHighlight(found >= 0 ? found + (back() ? 1 : 0)
+      : total > 0 ? Math.min(highlight() ?? savedIndex() ?? 0, total - 1) : undefined)
+  }, { defer: true }))
   const [zone, setZone] = createSignal<Zone>({ kind: 'list' })
 
-  const window = createMemo(() => comboRenderWindow(count(), highlight() ?? 0), undefined, {
-    equals: (a, b) => a.start === b.start && a.end === b.end,
+  const window = createMemo<ComboRenderWindow, undefined>((previous) => {
+    const total = count()
+    const index = highlight() ?? 0
+    if (previous !== undefined && previous.end + previous.hiddenAfter === total &&
+      index >= previous.start && index < previous.end) return previous
+    return comboRenderWindow(total, index)
+  }, undefined, {
+    equals: (a, b) => a.start === b.start && a.end === b.end && a.hiddenAfter === b.hiddenAfter,
   })
   const duplicates = createMemo(() => {
     const seen = new Map<string, number>()
