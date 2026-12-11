@@ -190,8 +190,8 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
   const warning = panel.getByTestId('problem-box-line').filter({ hasText: 'Root output warning' })
   const global = panel.getByRole('group').filter({ hasText: 'Workflow-wide notice' })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
-  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
-  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'Inner rule failed in first' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'Inner rule failed in second' })
   for (const occurrence of [undefined, first, second]) {
     if (occurrence !== undefined) {
       await occurrence.click({ button: 'right' })
@@ -205,8 +205,10 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     await expect(global).toHaveCount(1)
     await expect(global.locator('strong')).toHaveText('Workflow')
     await expect(first).toContainText('Inner rule failed in first')
+    await expect(first).toContainText('in First detail')
     await expect(first).not.toContainText('Inner rule failed in second')
     await expect(second).toContainText('Inner rule failed in second')
+    await expect(second).toContainText('in Second detail')
     await expect(second).not.toContainText('Inner rule failed in first')
     const shared = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: '2 places' })
     await expect(shared).toContainText('Definition rule failed')
@@ -350,7 +352,7 @@ test('a link-only problem selects and centers the anchored link', async ({ page 
     }])
   })
   await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
-  await page.getByTestId('problems-panel').getByRole('group')
+  await page.getByTestId('problems-panel').getByRole('group', { name: 'Workflow', exact: true })
     .filter({ hasText: 'Target input: connected types do not match' }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-link-selection', '1')
   await expect.poll(() => page.evaluate(() => {
@@ -404,8 +406,8 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
 
   const panel = page.getByTestId('problems-panel')
   await panel.locator('[data-group="run"] summary').click()
-  const error = panel.getByRole('group', { name: 'Problem Source' })
-  const warning = panel.getByRole('group', { name: 'Problem Target' })
+  const error = panel.locator('[data-group="run"]').getByRole('group', { name: 'Problem Source' })
+  const warning = panel.locator('[data-group="run"]').getByRole('group', { name: 'Problem Target' })
   await expect(error).toContainText('A long selectable browser proof error message.')
   await expect(warning).toContainText('Warning with nested guidance.')
   // Codes, hints and tracebacks are for bug reports: Copy details carries them, the panel does not draw them.

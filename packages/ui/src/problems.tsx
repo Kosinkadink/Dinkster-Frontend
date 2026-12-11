@@ -37,6 +37,7 @@ export function ProductProblems(props: {
   readonly onAction: (block: ProductProblemBlock, line: ProblemBoxViewLine, action: string) => void
 }) {
   const blocks = createMemo(() => new Map(props.blocks.map((block) => [block.key, block])))
+  const groups = createMemo(() => new Map(props.groups?.map((group) => [group.key, group])))
   const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
   const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set())
   const groupOpen = (group: NonNullable<typeof props.groups>[number]) =>
@@ -129,15 +130,16 @@ export function ProductProblems(props: {
       <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>
     </div>}</Show>
     <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
-      <For each={props.groups}>{(group) => {
-        const members = () => props.blocks.filter((block) => block.group === group.key)
+      <For each={[...groups().keys()]}>{(key) => {
+        const group = () => groups().get(key)!
+        const members = () => props.blocks.filter((block) => block.group === key)
         let scroll!: HTMLDivElement
         return <Show when={members().length > 0}>
-          <div class="dinkster-problem-group" data-kind={group.kind} data-group={group.key}>
-            <ProductDisclosure open={groupOpen(group)} onToggle={(open) => {
-              setClosed((previous) => { const next = new Set(previous); if (open) next.delete(group.key); else next.add(group.key); return next })
-              if (open) setOpened((previous) => new Set([...previous, group.key]))
-            }} title={<><strong>{group.title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
+          <div class="dinkster-problem-group" data-kind={group().kind} data-group={key}>
+            <ProductDisclosure open={groupOpen(group())} onToggle={(open) => {
+              setClosed((previous) => { const next = new Set(previous); if (open) next.delete(key); else next.add(key); return next })
+              if (open) setOpened((previous) => new Set([...previous, key]))
+            }} title={<><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
               <div ref={scroll} class="dinkster-problem-group-list">{rows(() => members().map((block) => block.key))}</div>
               <ProductScrollbar target={() => scroll} />
             </ProductDisclosure>
