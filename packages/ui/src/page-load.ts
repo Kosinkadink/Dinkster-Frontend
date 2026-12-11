@@ -11,6 +11,7 @@ export interface PageReadKey {
 export type PageRead<T> = (() => Promise<T>) & {
   readonly retained?: PageReadKey
   readonly cacheable?: (value: T) => boolean
+  readonly complete?: (value: T) => boolean
 }
 
 const retained = new WeakMap<
@@ -104,11 +105,23 @@ export function retainedPageRead<T>(
 }
 
 /** Inspect a complete observation without starting its revalidation. */
-export function retainedPageValue<T>(read: PageRead<T>): T | undefined {
+export function retainedPageValue<T>(
+  read: PageRead<T> | { readonly retained: PageReadKey },
+): T | undefined {
   const key = read.retained
   return key === undefined
     ? undefined
     : (retained.get(key.owner)?.get(key.key)?.answer?.value as T | undefined)
+}
+
+/** Publish a complete derived answer through the same cache as asynchronous reads. */
+export function retainPageValue<T>(key: PageReadKey, value: T): void {
+  let values = retained.get(key.owner)
+  if (!values) retained.set(key.owner, (values = new Map()))
+  let entry = values.get(key.key)
+  if (!entry) values.set(key.key, (entry = { request: {} }))
+  entry.answer = { value: keepEqual(entry.answer?.value, value) }
+  entry.retainOnFailure = true
 }
 
 /** Share decoded entity answers and concurrent reads, without grouping their consumers. */
@@ -116,35 +129,58 @@ export function sharedPageRead<T>(
   owner: object,
   key: string,
   read: () => Promise<T>,
+  complete?: (value: T) => boolean,
 ): PageRead<T> & { readonly retained: PageReadKey } {
-  return retainedPageRead(owner, key, () => {
-    let values = retained.get(owner)
-    if (!values) retained.set(owner, (values = new Map()))
-    let entry = values.get(key)
-    if (!entry) values.set(key, (entry = { request: {} }))
-    entry.retainOnFailure = true
-    if (entry.pending) return entry.pending as Promise<T>
-    const current = entry
-    const pending = read()
-    void pending.then(
-      (value) => {
-        if (retained.get(owner)?.get(key) === current)
-          current.answer = { value: keepEqual(current.answer?.value, value) }
-        if (current.pending === pending) delete current.pending
-      },
-      () => {
-        if (current.pending === pending) delete current.pending
-      },
-    )
-    current.pending = pending
-    return pending
-  })
+  return Object.assign(
+    retainedPageRead(owner, key, () => {
+      let values = retained.get(owner)
+      if (!values) retained.set(owner, (values = new Map()))
+      let entry = values.get(key)
+      if (!entry) values.set(key, (entry = { request: {} }))
+      entry.retainOnFailure = true
+      if (entry.pending) return entry.pending as Promise<T>
+      const current = entry
+      const pending = read()
+      void pending.then(
+        (value) => {
+          if (
+            retained.get(owner)?.get(key) === current &&
+            complete?.(value) !== false
+          )
+            retainPageValue({ owner, key }, value)
+          if (current.pending === pending) delete current.pending
+        },
+        () => {
+          if (current.pending === pending) delete current.pending
+        },
+      )
+      current.pending = pending
+      return pending
+    }),
+    complete === undefined ? {} : { complete },
+  )
 }
 
-/** Writes discard prior observations, including any reads still in flight. */
-export function invalidatePageReads(owner: object): void {
-  for (const entry of retained.get(owner)?.values() ?? []) entry.request = {}
+/** Retire in-flight reads; same-scope refreshes can keep completed display answers. */
+export function invalidatePageReads(
+  owner: object,
+  retainAnswers = false,
+): void {
+  const answers = new Map<
+    string,
+    { answer: { value: unknown }; request: object; retainOnFailure: true }
+  >()
+  for (const [key, entry] of retained.get(owner) ?? []) {
+    entry.request = {}
+    if (retainAnswers && entry.answer !== undefined)
+      answers.set(key, {
+        answer: entry.answer,
+        request: {},
+        retainOnFailure: true,
+      })
+  }
   retained.delete(owner)
+  if (answers.size > 0) retained.set(owner, answers)
 }
 
 export class PageLoadError extends Error {
@@ -246,6 +282,8 @@ export function createPageLoad<T>(initial?: T) {
       failure = error instanceof Error ? error : new Error(String(error))
     }
     if (current !== generation) return
+    // An incomplete observation is not a replacement for the same-scope answer.
+    if (next && read.complete?.(next.value) === false) return
     clearTimeout(loadingTimer)
     if (shownAt !== undefined) {
       const remaining = LOADING_MINIMUM_MS - (performance.now() - shownAt)

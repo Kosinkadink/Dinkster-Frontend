@@ -86,6 +86,11 @@ it('publishes usage before details and limits, keeps it after their failure and 
     expect(root.querySelector('.dinkster-resource-card')).toBe(card)
     expect(root.textContent).toContain('9.3 of 11.2 GB')
     expect(root.textContent).not.toContain('Loading resources...')
+    vi.spyOn(connection, 'fetchMemoryStatus').mockImplementation(() => new Promise(() => {}))
+    ;(connection.status as ReturnType<typeof coreSignal<ConnectionStatus>>).set('disconnected')
+    await flush()
+    expect(root.textContent).toContain('9.3 of 11.2 GB')
+    expect(root.textContent).toContain('Flux model')
   } finally { unmount() }
 })
 

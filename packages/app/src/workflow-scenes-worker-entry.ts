@@ -76,3 +76,4 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }
 }
+self.postMessage({ ready: true })

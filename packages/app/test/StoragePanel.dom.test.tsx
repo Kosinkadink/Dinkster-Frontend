@@ -359,8 +359,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
     throw new Error(`Unexpected request: ${url}`)
   }
   vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => fetchFn(String(url), init))
-  const status = createCoreSignal<'connected' | 'reconnecting'>('connected')
-  Object.assign(selected.connection, { status })
+  const status = selected.connection.status as ReturnType<typeof createCoreSignal<'connected' | 'reconnecting'>>
+  status.set('connected')
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <StoragePanel app={app} focusBackend={{ id: selected.id }} activeBackend={() => active} onOpenAssets={() => {}} onOpenModels={() => {}} />, root)
   disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
@@ -370,6 +370,10 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   expect(action()).toBeNull()
   selected.supervisor.set({ protocol: 1, state: 'ready' })
   expect(action()?.textContent).toBe('Restart engine')
+  status.set('reconnecting')
+  expect(root.querySelector('[data-model-location="empty"]')?.textContent).toContain('0 files')
+  expect(root.textContent).not.toContain('Engine is not connected')
+  status.set('connected')
   const dialog = () => document.querySelector('dialog')
   const dialogButton = (label: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
   for (const work of ['queued', 'running']) {

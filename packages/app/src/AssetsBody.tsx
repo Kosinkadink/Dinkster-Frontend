@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type MountSettings } from '@dinkster/client'
 import { formatNumber, type CollectionEntry, type CollectionSource, type MessageParams, type ReadonlySignal } from '@dinkster/core'
-import { createPageLoad, retainedPageRead, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
+import { createPageLoad, sharedPageRead, type PageLoadError, ProductButton as ProductFilledButton, ProductLoading, ProductNotice, ProductPanelMessage, ProductProgress } from '@dinkster/ui'
 import Folder from 'lucide-solid/icons/folder'
 import FolderOpen from 'lucide-solid/icons/folder-open'
 import Info from 'lucide-solid/icons/info'
@@ -101,13 +101,13 @@ export function AssetsBody(props: {
     let timer: ReturnType<typeof setTimeout> | undefined
     let generation = 0
     let scanning = false
-    if (untrack(() => discovery.value()) === undefined) resetDiscoveryGate()
+    resetDiscoveryGate()
     const discover = async (): Promise<void> => {
       const request = ++generation
       if (timer !== undefined) clearTimeout(timer)
       try {
         const hadMounts = untrack(() => discovery.value()) !== undefined
-        await discovery.load(retainedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
+        await discovery.load(sharedPageRead(connection, JSON.stringify(['asset-mounts', principal]), async () => {
           try { return await connection.fetchMountSettings() }
           catch (reason) {
             throw pageLoadFailure(
@@ -116,15 +116,17 @@ export function AssetsBody(props: {
               message('request.access.assets'),
             )
           }
+        }, (answer) => {
+          scanning = answer.mounts.some((mount) => !mount.kind?.startsWith('model/')
+            && (mount.state === 'pending' || mount.state === 'scanning'))
+          return !scanning
         }))
         if (!active || request !== generation) return
-        scanning = discovery.value()?.mounts.some((mount) => !mount.kind?.startsWith('model/')
-          && (mount.state === 'pending' || mount.state === 'scanning')) ?? scanning
         if (scanning) {
           timer = setTimeout(() => { void discover() }, 1000)
         }
       } finally {
-        finishDiscovery()
+        if (active && request === generation && !discovery.pending()) finishDiscovery()
       }
     }
     const unsubscribe = connection.onEvent((event) => {
@@ -137,6 +139,7 @@ export function AssetsBody(props: {
     void discover()
     onCleanup(() => {
       active = false
+      finishDiscovery()
       unsubscribe(); unsubscribeMounts(); unsubscribeLibrary()
       if (timer !== undefined) clearTimeout(timer)
     })
@@ -171,8 +174,8 @@ export function AssetsBody(props: {
       const source = assetCollectionSource(adapter, { assetUrl })
       return {
         ...source,
+        get ready() { return discoveryGate },
         page: async (request) => {
-          await discoveryGate
           if (discoveryError() && mounts().length === 0) return { items: [], owner }
           return { ...await source.page(request), owner }
         },

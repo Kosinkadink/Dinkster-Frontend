@@ -20,7 +20,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -81,6 +81,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const names = useAppNames()
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
+  const diagnosticsLoading = useSignal(props.app.solveDiagnosticsLoading)
   const runRequest = useSignal(props.app.runProblems)
   const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
   const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
@@ -415,6 +416,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
+      <Show when={!diagnosticsLoading()} fallback={<ProductLoading label={message('problems.loading')} />}>
       <ProductProblems label={message('shell.panel.problems.title')}
         emptyLabel={message('problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
@@ -529,6 +531,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             </Show>
           </ProductActionFooter>
         </section>
+      </Show>
       </Show>
     </section>
   )

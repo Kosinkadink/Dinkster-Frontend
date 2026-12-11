@@ -146,12 +146,13 @@ describe('pollSupervisor', () => {
     ])
     await flush()
     expect(h.set?.progress).toEqual({ done: 2, total: 5, phase: 'packs' })
-    expect(h.readyCalls).toBe(1)
+    expect(h.readyCalls).toBe(0)
     await h.tick()
     expect(h.set?.progress).toEqual({ done: 4, total: 5 })
-    expect(h.readyCalls).toBe(1) // still the same ready, not a new transition
+    expect(h.readyCalls).toBe(0)
     await h.tick()
     expect(h.set?.progress).toBeUndefined()
+    expect(h.readyCalls).toBe(1)
     expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
     const first = h.set
     await h.tick()

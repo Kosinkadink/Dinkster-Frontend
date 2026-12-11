@@ -5,7 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
-import { BlueprintIcon, invalidatePageReads } from '@dinkster/ui'
+import { BlueprintIcon, invalidatePageReads, retainedPageValue, sharedPageRead } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
@@ -3371,6 +3371,7 @@ export class AppState {
    * the condition holds and vanish when the document stops exhibiting it.
    */
   readonly solveDiagnostics: Signal<readonly Diagnostic[]> = createSignal<readonly Diagnostic[]>([])
+  readonly solveDiagnosticsLoading = createSignal(false)
   /** Problems-to-canvas handoff; CanvasHost revalidates the anchor before acting. */
   readonly diagnosticFocus: Signal<DiagnosticFocusRequest | undefined> = createSignal<DiagnosticFocusRequest | undefined>(undefined)
   readonly logs: Signal<readonly AppLogEntry[]> = createSignal<readonly AppLogEntry[]>([])
@@ -4651,6 +4652,7 @@ export class AppState {
       if (saved) this.applySavedWorkflow(replacement, saved)
     } catch (error) {
       session?.close()
+      if (signal.aborted) return
       this.reportProblems(tab.id, [diag(
         'error',
         'command',
@@ -4751,7 +4753,7 @@ export class AppState {
     const signature = JSON.stringify(occurrences)
     const status = backend.connection.status.get()
     const previous = this.workflowModelChecks.get(tab.store)
-    if (previous?.backend === backend && previous.registry === registry &&
+    if (previous?.backend === backend && !previous.controller.signal.aborted && previous.registry === registry &&
         previous.signature === signature && previous.status === status) {
       previous.document = document
       previous.models = models
@@ -4791,13 +4793,11 @@ export class AppState {
         item.name === entry.data['name'] && item.kind === entry.data['kind'] &&
         JSON.stringify(item.instancePath) === JSON.stringify(entry.anchor?.occurrence?.instancePath)))])
     if (backend.protocol !== 'dinkster' || wanted.length === 0) return
-    const unchecked = (): void => publish([...invalid, diag('warning', 'validation', 'model.availability.unchecked',
-      t('modelPresence.unchecked', { backend: backend.label }))])
-    if (status !== 'connected') return unchecked()
-    const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
-    void backend.connection.checkModelPresence(wanted.map(({ name, kind }) => ({ name, kind })), signal).then((rows) => {
-      if (!isCurrent()) return
-      if (signal.aborted) return unchecked()
+    const requirements = wanted.map(({ name, kind }) => ({ name, kind }))
+    const read = sharedPageRead(backend.connection,
+      JSON.stringify(['model-presence', backend.connection.principalGeneration.get(), requirements]),
+      () => backend.connection.checkModelPresence(requirements, AbortSignal.timeout(5000)))
+    const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
       publish([...invalid, ...rows.flatMap((row, index) => {
         if (row.status === 'local') return []
         const locations = row.status === 'folder-disabled' ? row.disabledLocations : []
@@ -4806,6 +4806,20 @@ export class AppState {
           ? t('modelPresence.moreFolders', { folder, count: locations.length - 1 }) : folder },
           row.status === 'missing' && row.plannable)]
       })])
+    }
+    const retained = retainedPageValue(read)
+    if (retained !== undefined) publishRows(retained)
+    const unchecked = (): void => {
+      if (retained !== undefined) return
+      publish([...invalid, diag('warning', 'validation', 'model.availability.unchecked',
+        t('modelPresence.unchecked', { backend: backend.label }))])
+    }
+    if (status !== 'connected') return
+    const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
+    void read().then((rows) => {
+      if (!isCurrent()) return
+      if (signal.aborted) return unchecked()
+      publishRows(rows)
     }).catch(unchecked)
   }
 
@@ -4848,13 +4862,44 @@ export class AppState {
   missingRunAssets(tab: Tab): { readonly files: number; readonly models: number; readonly diagnostics: readonly Diagnostic[] } {
     const check = this.workflowAssetChecks.get(tab.store)
     const backend = this.backendForTab(tab)
-    if (isReadOnlyTab(tab) || check?.backend !== backend || check.registry !== this.registryForTab(tab) || check.generation !== backend.lookupGeneration.get() ||
-      !sameExecutionDocument(check.document, tab.store.doc)) return { files: 0, models: 0, diagnostics: [] }
-    const result = this.previewComparisonCompile(tab)
-    const included = result?.ok ? new Set(Object.values(result.artifact.provenance.toSource)) : undefined
+    if (isReadOnlyTab(tab) || check?.backend !== backend) return { files: 0, models: 0, diagnostics: [] }
+    const currentResult = this.previewComparisonCompile(tab)
+    const cached = this.comparisonCompiles.get(tab)
+    const held = cached?.connection === backend.id ? cached : undefined
+    const result = currentResult ?? held?.result
+    if (result === undefined) return { files: 0, models: 0, diagnostics: [] }
+    const observations = currentResult === undefined && held ? [check.document, held.document] : [check.document]
+    const unchangedBinding = (graph: string, node: string, input: string, path: readonly string[] = []): boolean => observations.every((document) => {
+      const current = tab.store.doc
+      if (current.root !== document.root) return false
+      const before = document.graphs[graph]
+      const after = current.graphs[graph]
+      const oldNode = before?.nodes[node]
+      const newNode = after?.nodes[node]
+      if (!oldNode || !newNode || oldNode.type !== newNode.type || oldNode.mode !== newNode.mode ||
+          oldNode.dynamic !== newNode.dynamic || oldNode.values[input] !== newNode.values[input] ||
+          before?.links !== after?.links || before?.nets !== after?.nets || before?.boundary !== after?.boundary) return false
+      let parent: string = current.root
+      for (const instance of path) {
+        const oldGraph = document.graphs[parent]
+        const newGraph = current.graphs[parent]
+        if (oldGraph?.links !== newGraph?.links || oldGraph?.nets !== newGraph?.nets ||
+            oldGraph?.boundary !== newGraph?.boundary) return false
+        const oldParent = oldGraph?.nodes[instance]
+        const newParent = newGraph?.nodes[instance]
+        if (!oldParent || !newParent || oldParent.type !== newParent.type || oldParent.mode !== newParent.mode ||
+            oldParent.values !== newParent.values || oldParent.dynamic !== newParent.dynamic) return false
+        const child = subgraphDefIdOf(newParent.type)
+        if (child === undefined) return false
+        parent = child
+      }
+      return parent === graph
+    })
+    const included = result.ok ? new Set(Object.values(result.artifact.provenance.toSource)) : undefined
     const wanted = (nodeId: string, path?: readonly string[]): boolean => path !== undefined &&
       (included ?? check.wiredOccurrences).has(occurrenceKey({ instancePath: path.map(asNodeId), node: asNodeId(nodeId) }))
-    const diagnostics: Diagnostic[] = check.unresolvedFiles.filter((field) => wanted(field.node, field.instancePath)).map((field) => {
+    const diagnostics: Diagnostic[] = check.unresolvedFiles.filter((field) => wanted(field.node, field.instancePath) &&
+      unchangedBinding(field.graph, field.node, field.input, field.instancePath)).map((field) => {
       const name = field.name.split(/[\\/]/).filter(Boolean).at(-1) ?? field.name
       return diag('warning', 'schema', 'widget.ASSET.unresolvedImport', `${name} could not be found. Click to choose a file.`, {
         refs: [{ graphId: field.graph, nodeId: field.node, valueKey: field.input, direction: 'input' }],
@@ -4865,7 +4910,9 @@ export class AppState {
     for (const problem of this.problems.get()) {
       if (problem.owner !== tab.id || (problem.code !== 'model.availability.missing' && problem.code !== 'asset.availability.missing')) continue
       const ref = problem.refs?.[0]
-      if (ref?.graphId !== undefined && ref.nodeId !== undefined && wanted(ref.nodeId, problem.anchor?.occurrence?.instancePath ?? (ref.graphId === tab.store.doc.root ? [] : undefined))) diagnostics.push(problem)
+      if (ref?.graphId !== undefined && ref.nodeId !== undefined && ref.valueKey !== undefined &&
+          unchangedBinding(ref.graphId, ref.nodeId, ref.valueKey, problem.anchor?.occurrence?.instancePath) &&
+          wanted(ref.nodeId, problem.anchor?.occurrence?.instancePath ?? (ref.graphId === tab.store.doc.root ? [] : undefined))) diagnostics.push(problem)
     }
     const files = new Set<string>(), models = new Set<string>()
     for (const problem of diagnostics) {
@@ -4977,7 +5024,7 @@ export class AppState {
     const generation = backend.lookupGeneration.get()
     const status = backend.connection.status.get()
     const previous = this.workflowAssetChecks.get(tab.store)
-    if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
+    if (previous?.backend === backend && !previous.controller.signal.aborted && previous.registry === registry && previous.generation === generation &&
         previous.status === status && sameExecutionDocument(previous.document, document)) {
       previous.document = document
       const modelCheck = this.workflowModelChecks.get(tab.store)
@@ -5000,7 +5047,7 @@ export class AppState {
     const wiredOccurrences = snapshot.result.wiredOccurrences
     this.refreshWorkflowModels(tab, models)
     const signature = JSON.stringify([occurrences, models, unresolvedFiles, [...wiredOccurrences]])
-    if (previous?.backend === backend && previous.registry === registry && previous.generation === generation &&
+    if (previous?.backend === backend && !previous.controller.signal.aborted && previous.registry === registry && previous.generation === generation &&
         previous.signature === signature && previous.status === status) {
       previous.document = document
       this.refreshWorkflowFileFacts(tab, occurrences)
@@ -5017,16 +5064,15 @@ export class AppState {
       if (!isCurrent()) return
       this.refreshWorkflowFileFacts(tab, occurrences, diagnostics)
     }
-    publish([])
-    if (backend.protocol !== 'dinkster' || occurrences.length === 0) return check.completion
-    const unchecked = (): void => publish([diag('warning', 'validation', 'asset.availability.unchecked',
-      `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
-    if (status !== 'connected') return check.completion
-    const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
-    const observation = backend.connection.checkAssetAvailability(occurrences.map(({ asset }) => asset.digest), {
-      scope: 'local', signal,
-    }).then(async (rows) => {
-      if (signal.aborted) return unchecked()
+    if (backend.protocol !== 'dinkster' || occurrences.length === 0) {
+      publish([])
+      return check.completion
+    }
+    const digests = [...new Set(occurrences.map(({ asset }) => asset.digest))].sort()
+    const read = sharedPageRead(backend.connection,
+      JSON.stringify(['asset-presence', backend.connection.principalGeneration.get(), 'local', digests]),
+      () => backend.connection.checkAssetAvailability(digests, { scope: 'local', signal: AbortSignal.timeout(5000) }))
+    const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
       const missing = new Set(rows.filter((row) => row.status === 'missing').map((row) => row.digest))
       publish(occurrences.filter(({ asset }) => missing.has(asset.digest)).map((occurrence) => {
         const { graph, node, input, index, asset } = occurrence
@@ -5045,7 +5091,21 @@ export class AppState {
               ...(hint ? { lastKnownMachine: hint.machine, lastKnownPaths: [...hint.paths] } : {}) },
           })
       }))
+    }
+    const retained = retainedPageValue(read)
+    if (retained !== undefined) publishRows(retained)
+    else publish([])
+    const unchecked = (): void => {
+      if (retained !== undefined) return
+      publish([diag('warning', 'validation', 'asset.availability.unchecked',
+        `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
+    }
+    if (status !== 'connected') return check.completion
+    const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
+    const observation = read().then(async (rows) => {
       if (!isCurrent()) return
+      if (signal.aborted) return unchecked()
+      publishRows(rows)
       const availableDigests = [...new Set(rows.filter((row) => row.status === 'available').map((row) => row.digest))]
       if (availableDigests.length === 0) return
       const recordLocations = (digest: string, paths: readonly string[]) => {
@@ -5855,7 +5915,7 @@ export class AppState {
           this.projectNeedsChecks.get(nativeBackend)?.abort()
           this.clearProjectNeedsFailure(nativeBackend)
         }
-        fileFacts.reset(status === 'connected')
+        fileFacts.reset(status === 'connected', true)
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
         if (status === 'connected') {
@@ -5877,9 +5937,11 @@ export class AppState {
       )
       const disposePrincipal = connection.principalGeneration.subscribe((generation) => {
         principalGeneration = generation
+        invalidatePageReads(connection)
         this.releaseModelDownloads(nativeBackend)
         this.schemaRequests.delete(nativeBackend)
         handleStatusChange('disconnected')
+        fileFacts.reset(false)
         for (const held of [registry, base.keptRegistry]) {
           const previous = held.get()
           if (previous === undefined) continue
@@ -5891,10 +5953,14 @@ export class AppState {
         base.invalidateRemoteChoices()
         for (const tab of this.tabs.get()) {
           if (this.backendForTab(tab) !== nativeBackend) continue
+          this.comparisonCompiles.delete(tab)
+          this.availabilityPreviews.delete(tab)
           this.workflowAssetChecks.get(tab.store)?.controller.abort()
           this.workflowAssetChecks.delete(tab.store)
           this.workflowModelChecks.get(tab.store)?.controller.abort()
           this.workflowModelChecks.delete(tab.store)
+          this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id ||
+            (!problem.code.startsWith('asset.availability.') && !problem.code.startsWith('model.availability.'))))
         }
       })
       const disposeUploadPolicy = connection.uploadPolicyGeneration.subscribe(() => {
@@ -5905,24 +5971,26 @@ export class AppState {
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       const invalidateFiles = (additionsOnly = false): void => {
         if (additionsOnly) fileFacts.retryUnknown()
-        else fileFacts.reset()
+        else fileFacts.reset(undefined, true)
         if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
           if (isReadOnlyTab(tab) || this.backendForTab(tab) !== nativeBackend) continue
           this.workflowAssetChecks.get(tab.store)?.controller.abort()
-          this.workflowAssetChecks.delete(tab.store)
           this.workflowModelChecks.get(tab.store)?.controller.abort()
-          this.workflowModelChecks.delete(tab.store)
         }
         this.backendsTick.update((value) => value + 1)
       }
-      const disposeLookupFiles = connection.onMountsChanged(() => {
-        invalidatePageReads(connection)
+      const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
+        if (progressOnly) {
+          fileFacts.retryUnknown()
+          return
+        }
+        invalidatePageReads(connection, true)
         invalidateFiles()
       })
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
-        invalidatePageReads(connection)
+        invalidatePageReads(connection, true)
         if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
       })
       let catalogPrefix = this.settings.get<string>('search.registryUrl')
@@ -6275,6 +6343,16 @@ export class AppState {
   /** The kept node table the canvas draws from while `registryForTab` has none. */
   keptRegistryForTab(tab: Tab): SchemaRegistry | undefined {
     return isReadOnlyTab(tab) ? undefined : this.backendForTab(tab).keptRegistry.get()
+  }
+
+  /** Saved schemas can draw a workflow, but cannot settle a new engine-dependent derivation. */
+  workflowCatalogPending(tab: Tab): boolean {
+    if (isReadOnlyTab(tab)) return false
+    const backend = this.backendForTab(tab)
+    const status = backend.schemaState.get().status
+    const supervisor = backend.supervisor.get()
+    return backend.registry.get() === undefined || status === 'loading' || status === 'waiting' ||
+      supervisor?.state === 'starting' || supervisor?.progress !== undefined || backend.composition.get() !== undefined
   }
 
   /** Why what the engine answers is off for this tab: no engine is open, or its real node table has not arrived. */
@@ -11520,6 +11598,10 @@ export class AppState {
       connected: () => backend.connection.status.get() === 'connected',
       get: () => backend.supervisor.get(),
       set: (status) => backend.supervisor.set(status),
+      retryReady: () => {
+        const state = backend.schemaState.get()
+        return state.status === 'error' && state.reason === 'unanswered'
+      },
       onReady: () => {
         // The 503 gate or a library pause may have deferred schema loading;
         // the engine answering healthy without a pause retries it.
@@ -11557,12 +11639,12 @@ export class AppState {
   }
 
   /** Held media facts; reading never starts a request or decodes a picture. */
-  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
+  inputFactsForTab(tab: Tab, graphId: string, nodeId: string, path: string, display = false): ReturnType<NonNullable<ElaborateOptions['inputFacts']>> {
     const graph = tab.store.doc.graphs[graphId]
-    const resolve = this.registryForTab(tab)?.resolve
+    const resolve = (this.registryForTab(tab) ?? (display ? this.keptRegistryForTab(tab) : undefined))?.resolve
     if (!graph || !resolve) return undefined
     const backend = this.backendForTab(tab)
-    const chosen = videoInputFacts(graph, resolve, backend.fileFacts.read, nodeId, path)
+    const chosen = videoInputFacts(graph, resolve, display ? backend.fileFacts.displayRead : backend.fileFacts.read, nodeId, path)
     return this.recordedInputFactsForTab(tab, graphId, nodeId, path, chosen)
   }
 
@@ -11760,7 +11842,7 @@ export class AppState {
   /** Paint edits first; comparison-only diagnostics and previews wait for a pause. */
   previewComparisonCompile(tab: Tab): CompileResult | undefined {
     const registry = this.registryForTab(tab)
-    if (!registry || this.disposed) return undefined
+    if (!registry || this.disposed || this.workflowCatalogPending(tab)) return undefined
     const extensions = this.extensionRevision.get()
     const backend = this.backendForTab(tab)
     const connection = backend.id
@@ -11824,7 +11906,7 @@ export class AppState {
 
   compileTabCached(tab: Tab): CompileResult | undefined {
     const registry = this.registryForTab(tab)
-    if (!registry) return undefined
+    if (!registry || this.workflowCatalogPending(tab)) return undefined
     const extensions = this.extensionRevision.get()
     const cached = this.comparisonCompiles.get(tab)
     const connection = this.backendForTab(tab).id
@@ -11954,6 +12036,7 @@ export class AppState {
     }, () => { if (!this.disposed) this.selectionScopesChanged.update((version) => version + 1) }, { executionOnly: true })
 
   private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
+    if (this.workflowCatalogPending(tab)) return undefined
     const input = this.compileInputForTab(tab, { kind: 'full' })
     const registry = this.registryForTab(tab)
     if (!input || !registry) return undefined
@@ -13210,7 +13293,7 @@ export class AppState {
     if (this.disposed || isReadOnlyTab(tab)) return // read-only views never queue
     this.queueRefusal.set(undefined)
     const recovery = this.backendForTab(tab).id === 'local' ? this.homeRecovery?.state() : undefined
-    if (recovery === 'restarting' || recovery === 'failed') {
+    if (recovery !== undefined && recovery !== 'ready') {
       this.refuseQueue(tab, [diag('error', 'validation', 'submit.homeUnavailable',
         t(recovery === 'restarting' ? 'shell.run.restarting' : 'shell.run.notAnswering'))])
       return

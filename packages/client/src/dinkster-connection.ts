@@ -2281,7 +2281,7 @@ export class DinksterConnection {
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
   private readonly runtimeLicenseReviews = new Map<string, (event: DinksterRawJson) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
-  private readonly mountListeners = new Set<() => void>()
+  private readonly mountListeners = new Set<(progressOnly?: boolean) => void>()
   private readonly modelDownloadListeners = new Set<() => void>()
   private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
   private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
@@ -2329,8 +2329,10 @@ export class DinksterConnection {
   private principalRevision: string | undefined
   private principalRequests = new AbortController()
   private accountRequestGeneration = 0
+  private readonly memoryReads = new Map<boolean, { principal: AbortSignal; promise: Promise<MemoryStatus> }>()
   private readonly mountErrors = createSignal<string | undefined>(undefined)
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors
+  private readonly folderReads = new Map<string, { readonly controller: AbortController; readonly promise: Promise<unknown> }>()
   private mountRequestGeneration = 0
   private newestMountFetch: { generation: number; promise: Promise<MountSettings> } | undefined
   private mountSettingsInFlight: {
@@ -2404,7 +2406,10 @@ export class DinksterConnection {
       onResumed: () => { for (const listener of [...this.resumedListeners]) listener() },
     })
     this.status = this.socket.status
-    this.status.subscribe(() => { this.valuesClient = undefined })
+    this.status.subscribe(() => {
+      this.valuesClient = undefined
+      this.invalidateMountSettings()
+    })
   }
 
   /** Subscribe to normalized events. Returns unsubscribe. */
@@ -2452,8 +2457,8 @@ export class DinksterConnection {
     return () => this.memoryListeners.delete(listener)
   }
 
-  /** Mount or library-authority changes invalidate storage snapshots without carrying host paths. */
-  onMountsChanged(listener: () => void): () => void {
+  /** Progress refreshes storage displays without retiring reads or changing authority. */
+  onMountsChanged(listener: (progressOnly?: boolean) => void): () => void {
     this.mountListeners.add(listener)
     return () => this.mountListeners.delete(listener)
   }
@@ -2469,6 +2474,23 @@ export class DinksterConnection {
     this.mountSettingsCache = undefined
     this.mountSettingsInFlight = undefined
     this.mountLocationsRead = undefined
+    for (const read of this.folderReads.values()) read.controller.abort()
+    this.folderReads.clear()
+  }
+
+  private readFolderMetadata<T>(key: string, read: (signal: AbortSignal) => Promise<T>, fresh = false): Promise<T> {
+    const previous = this.folderReads.get(key)
+    if (previous && !fresh) return previous.promise as Promise<T>
+    previous?.controller.abort()
+    const controller = new AbortController()
+    const promise = requestWithDeadline(read, undefined, AbortSignal.any([this.principalRequests.signal, controller.signal]))
+    const current = { controller, promise }
+    this.folderReads.set(key, current)
+    const settle = (): void => {
+      if (this.folderReads.get(key) === current) this.folderReads.delete(key)
+    }
+    void promise.then(settle, settle)
+    return promise
   }
 
   /** Change kinds carry no record identities; missing kinds require a full refresh. */
@@ -2490,15 +2512,17 @@ export class DinksterConnection {
   private emitRaw(raw: DinksterRawMessage, live: boolean): void {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
       if (raw.type === 'mounts_changed') {
-        this.invalidateMountSettings()
-        for (const listener of [...this.mountListeners]) listener()
+        const progressOnly = raw['progressOnly'] === true
+        if (progressOnly) this.mountSettingsCache = undefined
+        else this.invalidateMountSettings()
+        for (const listener of [...this.mountListeners]) listener(progressOnly)
       } else {
         const kinds = raw['kinds']
         const checked = Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind): kind is string => typeof kind === 'string')
           ? kinds : undefined
         if (classifyLibraryChange(checked) === 'authority') {
           this.invalidateMountSettings()
-          for (const listener of [...this.mountListeners]) listener()
+          for (const listener of [...this.mountListeners]) listener(false)
         }
         for (const listener of [...this.libraryListeners]) listener(checked)
       }
@@ -2677,6 +2701,9 @@ export class DinksterConnection {
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
     }
+    // A partial catalog cannot establish that a node is missing. The composition
+    // event retries this read; all consumers keep the last complete table meanwhile.
+    if (payload.composing === true) throw new EngineNotReadyError('starting')
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
       try {
@@ -2725,13 +2752,11 @@ export class DinksterConnection {
       this.schemaBody = body
       this.decodedSchemas = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
-      if (payload.composing !== true) {
-        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
-        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
-          ? { ...payload, dinkster: { ...persistentHeader,
-              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
-          : payload)
-      }
+      const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+      this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+        ? { ...payload, dinkster: { ...persistentHeader,
+            uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+        : payload)
     }
     return registry
   }
@@ -2999,11 +3024,21 @@ export class DinksterConnection {
 
   /** Read memory telemetry. Item-level consumer details are opt-in. */
   async fetchMemoryStatus(details = false): Promise<MemoryStatus> {
-    const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`)
-    if (!res.ok) throw await requestFailure(res)
-    const status = decodeMemoryStatus(await res.json())
-    if (status === undefined) throw new Error('GET /memory/status: malformed response')
-    return status
+    const principal = this.principalRequests.signal
+    const pending = this.memoryReads.get(details)
+    if (pending?.principal === principal) return pending.promise
+    const promise = requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`, { signal })
+      if (!res.ok) throw await requestFailure(res)
+      const status = decodeMemoryStatus(await res.json())
+      if (status === undefined) throw new Error('GET /memory/status: malformed response')
+      return status
+    }, undefined, principal)
+    this.memoryReads.set(details, { principal, promise })
+    try { return await promise }
+    finally {
+      if (this.memoryReads.get(details)?.promise === promise) this.memoryReads.delete(details)
+    }
   }
 
   async resetMemoryPeak(device: string): Promise<void> {
@@ -4360,7 +4395,7 @@ export class DinksterConnection {
   }
 
   async fetchModelSettings(): Promise<ModelSettingsState> {
-    return requestWithDeadline(async (signal) => {
+    return this.readFolderMetadata('model-settings', async (signal) => {
       const query = new URLSearchParams({ project: this.project ?? 'default' })
       const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, { signal, cache: 'no-store' })
       if (!res.ok) throw await requestFailure(res)
@@ -4448,7 +4483,7 @@ export class DinksterConnection {
       }
     }
     const generation = ++this.mountRequestGeneration
-    const rawPromise = requestWithDeadline((signal) => this.readMountSettings(signal))
+    const rawPromise = this.readFolderMetadata('mount-settings', (signal) => this.readMountSettings(signal), true)
     this.newestMountFetch = { generation, promise: rawPromise }
     // Every consumer must see the newest snapshot, including callers whose
     // earlier response arrives after another consumer has refreshed mounts.
@@ -4471,7 +4506,9 @@ export class DinksterConnection {
         } catch (error) {
           principal.throwIfAborted()
           if (newest().generation === current.generation) {
-            this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+            if (!(error instanceof DOMException && error.name === 'AbortError')) {
+              this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+            }
             throw error
           }
         } finally {
@@ -4609,11 +4646,13 @@ export class DinksterConnection {
   }
 
   async folderRemovals(id?: string): Promise<{ readonly folders: readonly FolderRemovalPreview[]; readonly revision: number }> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store' })
-    if (!res.ok) throw await requestFailure(res)
-    const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
-    if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
-    return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
+    return this.readFolderMetadata(`folder-removals:${id ?? ''}`, async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store', signal })
+      if (!res.ok) throw await requestFailure(res)
+      const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
+      if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
+      return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
+    })
   }
 
   async deleteFolder(id: string, revision: number, confirmation?: string): Promise<FolderDeletion> {
@@ -4644,7 +4683,7 @@ export class DinksterConnection {
     if (previous?.key === key && (previous.settledAt === undefined || Date.now() - previous.settledAt < 5_000)) return previous.promise
     const read = {
       key, settledAt: undefined as number | undefined,
-      promise: requestWithDeadline((signal) => this.readMountLocations(signal), undefined, this.principalRequests.signal),
+      promise: this.readFolderMetadata('mount-locations', (signal) => this.readMountLocations(signal), true),
     }
     this.mountLocationsRead = read
     void read.promise.then(() => { read.settledAt = Date.now() }, () => {

@@ -102,20 +102,26 @@ it('keeps Problems current when held lookup answers change without a workflow ed
   }
 })
 
-it('keeps Run available as supervisor status arrives and the engine stops and recovers', async () => {
+it('restores Run only after both the supervisor and catalog recover', async () => {
   const { app, backend, root } = await fixture(true)
   try {
     const queue = () => root.querySelector<HTMLButtonElement>('[data-testid="queue-button"]')
     expect(queue()?.disabled).toBe(false)
+    backend.schemaState.set({ status: 'loading' })
     backend.supervisor.set({ protocol: 1, state: 'ready' })
     await vi.waitFor(() => expect(root.querySelector('[data-testid="engine-run-control"]')).not.toBeNull())
+    expect(queue()).toBeNull()
+    backend.schemaState.set({ status: 'ready' })
     expect(queue()?.disabled).toBe(false)
     backend.supervisor.set({ protocol: 1, state: 'stopped' })
     expect(root.querySelector('[data-testid="engine-start"]')?.textContent).toBe('Start engine')
     expect(queue()).toBeNull()
+    backend.schemaState.set({ status: 'loading' })
     backend.supervisor.set({ protocol: 1, state: 'starting' })
-    expect(root.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting engine')
+    expect(root.querySelector('[data-testid="engine-run-control"]')?.textContent).toContain('Starting')
     backend.supervisor.set({ protocol: 1, state: 'ready' })
+    expect(queue()).toBeNull()
+    backend.schemaState.set({ status: 'ready' })
     expect(queue()?.disabled).toBe(false)
     backend.supervisor.set(undefined)
     expect(root.querySelector('[data-testid="engine-run-control"]')).toBeNull()

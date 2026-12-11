@@ -101,7 +101,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -2173,8 +2173,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // unfocused split sibling keeps its own rail without clobbering the
   // Problems panel.
   const [instanceDiagnostics, setInstanceDiagnostics] = createSolidSignal<readonly Diagnostic[]>([])
+  const [diagnosticsKnown, setDiagnosticsKnown] = createSolidSignal(false)
 
   const activeTab = (): Tab | undefined => tabs().find((t) => t.id === activeTabId())
+  const diagnosticsKey = (tab: Tab) => {
+    const backend = props.app.backendForTab(tab)
+    return { owner: tab.store, key: JSON.stringify(['scene-diagnostics', backend.id,
+      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0, locale().tag]) }
+  }
+  let diagnosticsScope: ReturnType<typeof diagnosticsKey> | undefined
+  createEffect(() => {
+    backendsTick(); tabTargets(); locale()
+    const tab = activeTab()
+    const key = tab === undefined ? undefined : diagnosticsKey(tab)
+    if (key?.owner === diagnosticsScope?.owner && key?.key === diagnosticsScope?.key) return
+    diagnosticsScope = key
+    const held = key === undefined ? undefined : retainedPageValue<{
+      readonly document: WorkflowDocument; readonly diagnostics: readonly Diagnostic[]
+    }>({ retained: key })
+    const current = held !== undefined && tab !== undefined && sameExecutionDocument(held.document, tab.store.doc)
+    batch(() => {
+      setInstanceDiagnostics(current ? held.diagnostics : [])
+      setDiagnosticsKnown(current)
+    })
+  })
 
   const showGestureRefusal = (diagnostics: readonly Diagnostic[], wire?: {
     readonly input: NonNullable<ReturnType<typeof gestureRefusal>>['input']
@@ -2321,10 +2343,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     backendsTick()
     tabTargets()
     const tab = activeTab()
-    // Frozen views use their recorded catalog; a refused request keeps the saved table.
+    // A saved table can draw the editable workflow while the live catalog loads.
     return tab !== undefined && !isReadOnlyTab(tab) && (
       [...pendingImports()].some((store) => props.app.liveTabContinuing(store) === tab) ||
-      registry() === undefined && !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status))
+      registry() === undefined && keptRegistry() === undefined &&
+        !['error', 'waiting'].includes(props.app.backendForTab(tab).schemaState.get().status))
   })
   const widgetRegistry = createMemo(() => {
     registry()
@@ -2801,7 +2824,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const [linkConfirm, setLinkConfirm] = createSolidSignal<{ place: ButtonPlace; url: string; answer: (open: boolean) => void }>()
   const [buttonHover, setButtonHover] = createSolidSignal<{ place: ButtonPlace; box: ButtonBox }>()
   const [sceneVersion, setSceneVersion] = createSolidSignal(0)
-  const [sceneOpening, setSceneOpening] = createSolidSignal(false)
   let assetFieldTargetCurrent = (_editor: WidgetEditorState): boolean => false
   const assetFieldImports = createAssetFieldImports(props.app, (ed) => assetFieldTargetCurrent(ed))
   onCleanup(() => assetFieldImports.dispose())
@@ -7139,7 +7161,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       lookupTick()
       const lookupGeneration = lookupBackend?.lookupGeneration.get() ?? 0
       const lookupAnswers = lookups === undefined ? undefined : lookupAnswersOf(lookups)
-      const fileFacts = lookupBackend?.fileFacts.read
+      const fileFacts = lookupBackend?.fileFacts.displayRead
       const currentExtensionRevision = props.app.extensionRevision.get()
       const previousBuild = sceneBuildContext
       const keptRows = keptNumberRows()
@@ -7222,7 +7244,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(countFallback === undefined ? {} : { listCountFallback: countFallback }),
           ...(countEstimates === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) =>
             countEstimates[occurrenceKey({ instancePath, node })]?.[port] }),
-          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId) }),
+          ...(lookupBackend === undefined ? {} : { inputFacts: (nodeId: string, inputId: string) => props.app.inputFactsForTab(tab, graphId, nodeId, inputId, true) }),
           graphId,
           resolve,
           schemasPending: reg === undefined,
@@ -7421,11 +7443,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setSceneVersion((version) => version + 1)
         }
         presentedDocument = doc
-        setSceneOpening(scene.nodes.length === 0 && scene.boundaryNodes.length === 0 &&
-          (Object.keys(doc.graphs[graphId]?.nodes ?? {}).length > 0 || doc.graphs[graphId]?.boundary !== undefined))
         return
       }
-      setSceneOpening(false)
       displayedScenePending = false
       presentedDocument = doc
       if (sceneBuildInput !== undefined) {
@@ -7464,7 +7483,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
         publishWorkflowScenes = () => {
-          if (signature !== String(workflowSceneGeneration)) return
+          if (workflowSceneNonCurrent !== state) return
           const snapshot = workflowSceneWorker.snapshot('workflow', input, signature, read)
           if (snapshot.pending || snapshot.result === undefined || activeTab() !== tab ||
               !sameExecutionDocument(tab.store.doc, doc)) return
@@ -7777,24 +7796,26 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return out
     }
 
-    let previousSceneDiagnosticsKey = '[]'
     function refreshSceneDiagnostics(tab: Tab): boolean {
-      if (displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return false
+      if (workflowSceneOwner !== tab.id || displayedScenePending || workflowSceneNonCurrent?.ready === false ||
+          props.app.workflowCatalogPending(tab)) return false
       const reg = props.app.registryForTab(tab)
       const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
         const schema = reg?.resolve(node.type)
         return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
       }))
       const availabilityDiags = isReadOnlyTab(tab) || !hasResidentMetadata
-        ? [] : props.app.previewAvailabilityDiagnostics(tab) ?? []
+        ? [] : props.app.previewAvailabilityDiagnostics(tab)
+      if (availabilityDiags === undefined) return false
       const managed = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab)
       const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path, managed)), ...availabilityDiags, ...lastRunAutomatic]
-      const nextKey = canonicalJson(diagnostics)
-      if (nextKey === previousSceneDiagnosticsKey) return false
-      previousSceneDiagnosticsKey = nextKey
-      setInstanceDiagnostics(diagnostics)
-      if (hostFocused()) props.app.solveDiagnostics.set(diagnostics)
-      return true
+      retainPageValue(diagnosticsKey(tab), { document: tab.store.doc, diagnostics })
+      const changed = canonicalJson(untrack(instanceDiagnostics)) !== canonicalJson(diagnostics)
+      batch(() => {
+        if (changed) setInstanceDiagnostics(diagnostics)
+        setDiagnosticsKnown(true)
+      })
+      return changed
     }
 
     function diagnosticsForScene(tab: Tab, scene: Scene, instancePath: readonly string[], managed: readonly Diagnostic[]): readonly Diagnostic[] {
@@ -7868,7 +7889,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
         if (held('skip_missing') === true || (incoming?.has('skip_missing') && held('skip_missing') === undefined)) return []
         const count = held('pick.count') ?? (incoming?.has('pick.count') ? undefined : 1)
-        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch')?.frames
+        const size = props.app.inputFactsForTab(tab, scene.graphId, node.id, 'batch', true)?.frames
         if (typeof count !== 'number' || size === undefined || count <= size) return []
         const text = message('assets.batch.tooManyItems', { count, size })
         return [diag('error', 'validation', 'image.batch.count', `${layout.title}: ${text}`, {
@@ -7884,7 +7905,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
     }
 
-    createEffect(on(comparisonCompilesChanged, () => {
+    createEffect(on(() => [comparisonCompilesChanged(), backendsTick()], () => {
       const tab = activeTab()
       if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
@@ -10301,6 +10322,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           props.app.canvasSelection.set(instanceSelection)
           props.app.selectionTick.update((v) => v + 1)
           props.app.solveDiagnostics.set(instanceDiagnostics())
+          props.app.solveDiagnosticsLoading.set(!diagnosticsKnown())
         })
       } else if (props.app.canvasBridge.get() === bridge) {
         untrack(() => {
@@ -10311,8 +10333,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // this clear covers focus moving to a non-graph editor, whose
           // Problems view must not show another pane's canvas diagnostics.
           props.app.solveDiagnostics.set([])
+          props.app.solveDiagnosticsLoading.set(false)
         })
       }
+    })
+    createEffect(() => {
+      const diagnostics = instanceDiagnostics()
+      const loading = !diagnosticsKnown()
+      if (hostFocused()) untrack(() => {
+        props.app.solveDiagnostics.set(diagnostics)
+        props.app.solveDiagnosticsLoading.set(loading)
+      })
     })
     commitArmedPlacement = (event) => {
       const placement = armedPlacement
@@ -10357,6 +10388,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         props.app.canvasBridge.set(undefined)
         props.app.canvasSelection.set(EMPTY_CANVAS_SELECTION)
         props.app.solveDiagnostics.set([])
+        props.app.solveDiagnosticsLoading.set(false)
       }
       lifecycleSelectNodes = undefined
       clearArmedPlacement()
@@ -10561,9 +10593,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         data-reroute-selection={rerouteSelectionSize()}
         data-group-selection={groupSelectionSize()}
       />
-      <Show when={sceneOpening()}>
-        <ProductCanvasHint testId="canvas-opening" hint={message('canvas.opening', { name: activeTab()?.title ?? '' })} or="" />
-      </Show>
       <Show when={canvasListsShown()}>
         <CanvasSemanticNavigator
           owner={semanticScene().owner}
@@ -11058,8 +11087,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
           const schema = node && props.app.registryForTab(at.tab)?.resolve(node.type)
           const inputs = schema && node ? elabInputsOf(elaborateInterface(schema, node, undefined, {
-            fileFacts: props.app.backendForTab(at.tab).fileFacts.read,
-            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path),
+            fileFacts: props.app.backendForTab(at.tab).fileFacts.displayRead,
+            inputFacts: (path) => props.app.inputFactsForTab(at.tab, at.target.graphId, at.target.nodeId, path, true),
           })) : []
           const edit = videoFramesEdit({
             params: at.current.field.spec.options,
