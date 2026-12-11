@@ -261,7 +261,7 @@ export function nodeResizeHandle(
  */
 export function previewEdgeShown(node: SceneNode): boolean {
   const l = node.layout
-  if (l.minimized === true) return false
+  if (l.minimized === true || node.audioPreview === true) return false
   return l.preview !== undefined ? l.preview.compact !== true : l.textOutput !== undefined && l.textOutput.folded !== true
 }
 

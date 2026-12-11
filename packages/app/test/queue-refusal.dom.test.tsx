@@ -141,13 +141,17 @@ it('shows recovery storage errors until dismissed or saved without losing the ed
     } })).ok).toBe(true)
     const write = localStorage.setItem.bind(localStorage)
     let blocked = true
-    vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
       if (blocked && key.startsWith('dinkster.openTabs')) throw new DOMException('Storage full', 'QuotaExceededError')
       write(key, value)
     })
     const banner = () => root.querySelector('[data-testid="recovery-storage-error"]')
     app.flushPersistTabs(true)
     await vi.waitFor(() => expect(banner()?.querySelector('[role="alert"]') ?? null).not.toBeNull())
+    // A refused write waits for the next edit or save; it is not tried again on a timer.
+    const refused = writes.mock.calls.length
+    await new Promise((resolve) => setTimeout(resolve, 1300))
+    expect(writes.mock.calls.length).toBe(refused)
     expect(banner()!.textContent).toContain('Keep this window open and export your workflow')
     expect(localStorage.getItem('dinkster.openTabs')).toBe(original)
     expect(tab.store.doc.graphs.g0!.nodes.n0!.title).toBe('Keep my unsaved edit')

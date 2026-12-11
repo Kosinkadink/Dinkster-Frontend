@@ -5,10 +5,10 @@
  * switches, json, a list of those, or the facts of a kind with no picture.
  */
 
-import { typeIdDisplayLabel, type NodePreview, type NodeValueContent, type NodeValueRegion } from '@dinkster/canvas'
+import { previewKindLabel, type NodePreview, type NodeValueContent, type NodeValueRegion } from '@dinkster/canvas'
 import { inputsOf, outputsOf, parseListTypeId, t, type Json, type NodeSchema, type TypeDisplayNames } from '@dinkster/core'
 import type { DinksterValuesClient, ValueDescriptor, ValueQuery } from '@dinkster/client'
-import { imageBatchCount, type ListNesting } from './peek-preview.js'
+import { emptyMediaKind, imageBatchCount, type ListNesting } from './peek-preview.js'
 
 /** The open-typed preview output that marks a node drawing any kind. */
 export function anyKindPreviewOutput(schema: NodeSchema | undefined): string | undefined {
@@ -51,7 +51,8 @@ const silentAudio = (typeId: string, meta: Readonly<Record<string, unknown>> | u
 export const drawnAsMedia = (
   typeId: string,
   value: { readonly length?: number | undefined; readonly meta?: Readonly<Record<string, unknown>> | undefined } = {},
-): boolean => MEDIA.test(baseTypeOf(typeId)) && value.length !== 0 && !silentAudio(typeId, value.meta)
+): boolean => MEDIA.test(baseTypeOf(typeId)) && value.length !== 0 &&
+  emptyMediaKind({ typeId, ...value }) === undefined && !silentAudio(typeId, value.meta)
 
 const SCALAR_NOUN: Readonly<Record<string, string>> = {
   STRING: 'text',
@@ -68,17 +69,6 @@ const MEDIA_NOUN: Readonly<Record<string, string>> = {
   VIDEO: 'video',
 }
 const JSON_TYPES = new Set(['DICT', 'ARRAY', 'json'])
-
-/**
- * A kind's name as pins show it: its registered display name, or else its id
- * read the way a pin reads an unlabelled id ("LATENT" -> "latent").
- */
-const kindName = (typeId: string, names: TypeDisplayNames | undefined): string => {
-  const inner = parseListTypeId(typeId)
-  if (inner !== undefined) return `list<${kindName(inner, names)}>`
-  const label = typeIdDisplayLabel(typeId, names)
-  return label === typeId ? typeId.replaceAll('_', ' ').toLowerCase() : label
-}
 
 const characters = (text: string): number => [...text].length
 const scalarText = (value: unknown): string =>
@@ -124,18 +114,23 @@ export function valueViewOf(
   full: { readonly text?: string; readonly json?: unknown } = {},
 ): ValueView {
   const { typeId } = descriptor
+  const emptyKind = emptyMediaKind(descriptor)
+  if (emptyKind !== undefined) return {
+    content: { kind: 'message', message: t('preview.value.nothing'), empty: true },
+    caption: emptyKind === 'video' ? t('inNodeTrim.frames', { value: '0' }) : counted(`preview.value.count.${emptyKind}`, 0),
+  }
   const listInner = parseListTypeId(typeId)
   if (listInner !== undefined) {
     const count = descriptor.length ?? descriptor.elements?.length ?? 0
     const noun = SCALAR_NOUN[listInner] ?? MEDIA_NOUN[listInner]
     const caption = noun === undefined
-      ? t('preview.value.listOf', { count, amount: String(count), kind: kindName(listInner, names) })
+      ? t('preview.value.listOf', { count, amount: String(count), kind: previewKindLabel(listInner, names) })
       : counted(`preview.value.listOf.${noun}`, count)
     if (count === 0) return { content: { kind: 'message', message: t('preview.value.nothing'), empty: true }, caption }
     if (SCALAR_NOUN[listInner] !== undefined && descriptor.elements !== undefined) {
       return { content: { kind: 'lines', lines: descriptor.elements.map((element) => scalarText(element.value)) }, caption }
     }
-    return { content: { kind: 'facts', rows: [[t('preview.value.kind'), kindName(typeId, names)]], message: t('preview.value.noPicture') }, caption }
+    return { content: { kind: 'facts', rows: [[t('preview.value.kind'), previewKindLabel(typeId, names)]], message: t('preview.value.noPicture') }, caption }
   }
   if (typeId === 'STRING' || typeId === 'COMBO') {
     const text = full.text ?? (typeof descriptor.value === 'string' ? descriptor.value : '')
@@ -149,7 +144,7 @@ export function valueViewOf(
     const empty = full.json === null || (typeof full.json === 'object' && Object.keys(full.json as object).length === 0)
     return { content: empty ? { kind: 'message', message: t('preview.value.nothing'), empty: true } : { kind: 'json', json: full.json }, caption: t('preview.value.json') }
   }
-  const label = kindName(typeId, names)
+  const label = previewKindLabel(typeId, names)
   const rows: (readonly [string, string])[] = [[t('preview.value.kind'), label]]
   for (const [key, value] of Object.entries(descriptor.meta ?? {})) {
     // Which pack made the value is bookkeeping, not a fact about it.
@@ -353,5 +348,5 @@ async function backgroundPictures(values: DinksterValuesClient, query: ValueQuer
 
 /** The message shown before there is a value: nothing wired, or a run is needed. */
 export function waitingValuePreview(wired: boolean): NodePreview {
-  return { kind: 'value', value: { kind: 'message', message: t(wired ? 'preview.value.run' : 'preview.value.connect') } }
+  return { status: 'loading', statusMessage: t(wired ? 'preview.value.run' : 'preview.value.connect') }
 }

@@ -1042,6 +1042,12 @@ export interface DescribedSpec {
   readonly visibleWhen?: readonly ScopedVisibility[]
 }
 
+/** Position only; the preview's value decides whether it is a row or a section. */
+export interface PreviewSpec {
+  readonly kind: 'preview'
+  readonly id: string
+}
+
 export type BodyRow =
   | InputSpec
   | OutputSpec
@@ -1055,6 +1061,7 @@ export type BodyRow =
   | ChoiceSpec
   | TypeChoiceSpec
   | DescribedSpec
+  | PreviewSpec
 
 /** The rows of one scope with the rows of its sections and lines in their place. */
 export function scopeRowsOf(rows: readonly OptionRow[]): readonly OptionRow[] {

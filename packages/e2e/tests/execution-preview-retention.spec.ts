@@ -164,15 +164,14 @@ test('canvas: executed image returns after the disjoint partial run COMPLETES', 
   await expect.poll(() => widgetsPreview(page), { timeout: 5_000 }).toBe(true)
 })
 
-test('canvas: executed image survives while a WHOLE run is queued and has not re-reported the node', async ({ page }) => {
-  mkdirSync(proofDir, { recursive: true })
+test('canvas: executed image survives while a WHOLE run is queued and has not re-reported the node', async ({ page }, testInfo) => {
   await completeRunA(page, true)
   await expect.poll(() => widgetsPreview(page)).toBe(true)
-  await page.screenshot({ path: `${proofDir}/1-completed-run-a.png` })
+  await page.screenshot({ path: testInfo.outputPath('completed-run.png') })
 
   await startWholeB(page)
-  await page.waitForTimeout(500)
-  await page.screenshot({ path: `${proofDir}/2-whole-run-b-in-flight.png` })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['widgets']?.dimmed)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('next-run-in-flight.png') })
   expect(await widgetsPreview(page), 'preview from run A should remain visible while whole run B is in flight').toBe(true)
 })
 

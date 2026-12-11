@@ -660,7 +660,7 @@ export const lineKeyOf = (item: ElaboratedItem): string | undefined =>
   item.kind === 'input' ? item.spec.id
     : item.kind === 'note' || item.kind === 'button' ? `${item.kind}:${item.id}` : undefined
 
-export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor
+export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor | { readonly kind: 'preview'; readonly id: string; readonly boxes?: readonly string[] }
 
 /** A value read by another occurrence, with the lookup calls needed to know it. */
 export interface ElaboratedFormulaValue {
@@ -2810,6 +2810,9 @@ function elaboratePass(
     if (hides) hid = true
     const scope = hides && !heldUnder(row, framed.prefix) ? { ...framed, hidden: true } : framed
     switch (row.kind) {
+      case 'preview':
+        if (!scope.hidden && !scope.dormant) push({ kind: 'preview', id: row.id })
+        return
       case 'input':
         emitInput(row, scope.prefix + row.id, scope)
         return

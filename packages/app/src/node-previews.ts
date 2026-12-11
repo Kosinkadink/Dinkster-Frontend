@@ -12,6 +12,7 @@ import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePrevi
 import type { DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
 import {
   parseListTypeId,
+  typeExprFromTypeId,
   type CompanionSourceMap,
   type Json,
   type ElaborateOptions,
@@ -27,7 +28,7 @@ import {
 } from '@dinkster/core'
 import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type RecordedTextOutput } from './data-lens.js'
 import { isModel3dMime } from './model3d-mime.js'
-import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
+import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { videoInspectionFor } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
@@ -132,7 +133,8 @@ export interface PreviewSource {
   /** Exact runtime occurrence selected for a frame or recorded output. */
   readonly runtimeId?: string | undefined
   readonly declaredIntent?: true
-  readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d'
+  readonly typeId?: string | undefined
+  readonly mediaKind?: 'image' | 'video' | 'audio' | 'model3d' | undefined
   readonly output?: { readonly index: number; readonly count: number }
   readonly download?: NodePreview['download']
   /** Exact schema output the imagery is attributed to, where known. */
@@ -595,6 +597,11 @@ export function deriveNodePreviewSurface(args: {
     }
   }
   const selected = args.selectedAsset
+  if (selected !== undefined && source?.runtimeId !== undefined && !args.frozen &&
+      exec?.status !== 'queued' && exec?.status !== 'running' && args.exactProducer?.(source.runtimeId) === false) {
+    source = undefined
+    executedOutput = undefined
+  }
   const representedOutputId = selected?.outputId
   if (selected !== undefined && representedOutputId !== undefined && (source === undefined || retainedSource)) {
     const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits)
@@ -675,6 +682,7 @@ export function deriveNodePreviewSurface(args: {
           : listPage !== undefined ? { ...shown, ...listPage } : shown
     : {
         status: args.loader.unavailable?.(source) === true ? 'unavailable' as const : 'loading' as const,
+        ...(source.typeId === undefined ? {} : { typeId: source.typeId }),
         ...(source.mediaKind === undefined ? {} : { kind: source.mediaKind }),
         ...(source.output === undefined ? {} : { count: source.output.count, index: source.output.index }),
         ...(selectedAsset === undefined ? {} : { count: selectedAsset.count }),
@@ -699,7 +707,8 @@ export function deriveNodePreviewSurface(args: {
     ? { ...preview, state: 'cached' as const }
     : preview
   return {
-    preview: retainedPreview,
+    preview: retainedPreview.state === 'cached' && (exec?.status === 'queued' || exec?.status === 'running')
+      ? { ...retainedPreview, dimmed: true } : retainedPreview,
     source,
     ...(refusal === undefined ? {} : { refusal }),
     ...(executedOutput === undefined ? {} : { executedOutput }),
@@ -737,6 +746,7 @@ export function createPreviewLoader(deps: {
   const imageBatches = new Map<string, ExecutedImageBatch>()
   const listShapes = new Map<string, { readonly count: number; readonly starts?: readonly number[] }>()
   const imageRefusals = new Map<string, string>()
+  const peekTypes = new Map<string, string>()
   const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
   const file3dResources = new WeakMap<NodePreview, () => void>()
@@ -1217,6 +1227,12 @@ export function createPreviewLoader(deps: {
       const key = `${baseKey}:batch:${batchIndex}`
       const declaredIntent = candidates.some((candidate) => candidate.declaredIntent === true)
       if (peekMisses.has(key) && !declaredIntent && !imageBatches.has(baseKey) && !imageRefusals.has(baseKey)) return undefined
+      const batch = imageBatches.get(baseKey)
+      const initialType = batch?.imageAt(Math.max(0, Math.min(batchIndex, batch.count - 1))).descriptor?.typeId ?? candidates.map((candidate) => {
+        const descriptor = exec.nodes?.[candidate.node]?.outputs?.[candidate.output] ?? exec.outputs?.[candidate.node]?.[candidate.output]
+        return typeof descriptor === 'object' && descriptor !== null && 'typeId' in descriptor && typeof descriptor.typeId === 'string'
+          ? descriptor.typeId : undefined
+      }).find((typeId) => typeId !== undefined)
       return {
         key,
         cancellationKey: baseKey,
@@ -1232,10 +1248,13 @@ export function createPreviewLoader(deps: {
         get listCount() { return listShapes.get(baseKey)?.count },
         get listStarts() { return listShapes.get(baseKey)?.starts },
         get refusal() { return imageRefusals.get(baseKey) },
+        get typeId() { return peekTypes.get(key) ?? initialType },
         ...(declaredIntent ? { declaredIntent: true as const } : {}),
-        ...(candidates.find((candidate) => candidate.mediaKind !== undefined)?.mediaKind !== undefined
-          ? { mediaKind: candidates.find((candidate) => candidate.mediaKind !== undefined)!.mediaKind }
-          : {}),
+        get mediaKind() {
+          const typeId = peekTypes.get(key) ?? initialType
+          return typeId === undefined ? candidates.find((candidate) => candidate.mediaKind !== undefined)?.mediaKind
+            : mediaKindOfType(typeExprFromTypeId(typeId))
+        },
         // fetchPeekRendition throws with `transient` set: definitive misses
         // get negative-cached by resolve(); a transport hiccup stays
         // retryable.
@@ -1246,11 +1265,21 @@ export function createPreviewLoader(deps: {
             const result = await image.load!(signal ?? new AbortController().signal)
             signal?.throwIfAborted()
             if (!result.available) throw Object.assign(new Error(`Image preview unavailable. ${result.error}`), { negativeCache: [400, 404, 406, 410].includes(result.status) })
-            const preview = await decodeRendition({ ...result, node: image.runtimeId, output: image.outputId, count: known.count })
+            const typeId = image.descriptor?.typeId
+            const preview = { ...await decodeRendition({ ...result, node: image.runtimeId, output: image.outputId, count: known.count }),
+              ...(typeId === undefined ? {} : { typeId }) }
             peekAttribution.set(preview, { runtimeId: image.runtimeId, outputId: image.outputId })
             return preview
           }
-          const result = await fetchPeekRendition(values, exec.ref.prompt, candidates, deps.validateMediaRendition, { batchIndex, ...(signal === undefined ? {} : { signal }) }).catch((error: unknown) => {
+          const result = await fetchPeekRendition(values, exec.ref.prompt, candidates, deps.validateMediaRendition, {
+            batchIndex, ...(signal === undefined ? {} : { signal }),
+            onType: (typeId) => {
+              if (disposed || signal?.aborted || peekTypes.get(key) === typeId) return
+              if (peekTypes.size >= PREVIEW_CACHE_MAX) peekTypes.delete(peekTypes.keys().next().value!)
+              peekTypes.set(key, typeId)
+              deps.onDecoded()
+            },
+          }).catch((error: unknown) => {
             const notKept = error instanceof Error && 'notKept' in error && error.notKept === true &&
               candidates.every((candidate) => /\[\d+\]\//.test(candidate.node))
             if ((error instanceof ImageBatchUnsupportedError || notKept) && !disposed && !signal?.aborted) {
@@ -1263,6 +1292,10 @@ export function createPreviewLoader(deps: {
           })
           if (typeof result === 'string') {
             return { kind: 'video', status: 'unavailable', statusMessage: `Video unavailable: ${result}` }
+          }
+          if (result.empty !== undefined) {
+            const view = valueViewOf(result.empty, undefined)
+            return { kind: 'value', typeId: result.empty.typeId, value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
           }
           if (result.file3d !== undefined) {
             const read = deps.readFile3dAsset
@@ -1338,7 +1371,8 @@ export function createPreviewLoader(deps: {
           }
           const videoInspection = await videoInspectionFor(result, values, candidates, deps.validateMediaRendition, signal)
           signal?.throwIfAborted()
-          const preview = await decodeRendition(result)
+          const typeId = peekTypes.get(key)
+          const preview = { ...await decodeRendition(result), ...(typeId === undefined ? {} : { typeId }) }
           if (videoInspection === undefined && result.video === undefined && batch === undefined && (result.count ?? 0) > 1 && !disposed) {
             if (listShapes.size >= PREVIEW_CACHE_MAX) listShapes.delete(listShapes.keys().next().value!)
             listShapes.set(baseKey, { count: result.count!, ...(result.nesting === undefined ? {} : { starts: result.nesting.starts }) })
@@ -1474,6 +1508,7 @@ export function createPreviewLoader(deps: {
       imageBatches.clear()
       listShapes.clear()
       imageRefusals.clear()
+      peekTypes.clear()
       for (const old of cache.values()) release(old)
       cache.clear()
       cacheWeight = 0

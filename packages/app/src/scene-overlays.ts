@@ -1527,7 +1527,8 @@ export function deriveSceneOverlays(args: {
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
-    if (anyKindInput !== undefined && surface.preview === undefined) {
+    if (anyKindInput !== undefined && (surface.preview === undefined ||
+        surface.preview.state === 'cached' && !args.frozen && exec?.status !== 'queued' && exec?.status !== 'running')) {
       // Before a value arrives the node says what is missing, or shows what
       // is already known from the workflow itself.
       const regions = args.def === undefined || args.resolveSchema === undefined || !mirrorsOn || args.frozen ? undefined
@@ -1536,8 +1537,10 @@ export function deriveSceneOverlays(args: {
         ? heldRegionsPreview(regions, regionsBackground(args.def!, n.id, args.resolveSchema!, args.previewRendererFor, args.loader))
         : estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
       const wired = scene.links.some((link) => link.to.kind === 'port' && link.to.node === n.id && link.to.port === anyKindInput)
-      previews[n.id] = known ?? waitingValuePreview(wired)
-      continue
+      if (known !== undefined || surface.preview === undefined) {
+        previews[n.id] = known ?? waitingValuePreview(wired)
+        continue
+      }
     }
     // A refused output's caption row says why the preview is unavailable.
     if (surface.preview !== undefined) {

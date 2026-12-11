@@ -160,8 +160,8 @@ export const canvasPaintTokens = {
     textOutputMaxRows: 6,
     /** Rows an open text result shows at least. */
     textOutputMinRows: 2,
-    /** Waveform, two transport rows and padding, without the caption. */
-    audioPreview: { minWidth: 240, minHeight: 126 },
+    /** The existing player bar and padding, without the caption. */
+    audioPreview: { minWidth: 240, minHeight: 32 },
     /** Matches an open frame editor's width, including its option box and node padding. */
     videoPreview: { minWidth: 296 },
     /**
@@ -1250,6 +1250,20 @@ export const typeIdDisplayLabel = (typeId: string, names?: TypeDisplayNames): st
   const streamInner = parseStreamTypeId(typeId)
   if (streamInner !== undefined) return `stream<${typeIdDisplayLabel(streamInner, names)}>`
   return typeAtomDisplayLabel(typeId, names)
+}
+
+const PREVIEW_KIND_WORDS: Readonly<Record<string, string>> = {
+  IMAGE: 'image', MASK: 'mask', VIDEO: 'video', AUDIO: 'audio',
+  INT: 'number', FLOAT: 'number', STRING: 'text', COMBO: 'text', BOOLEAN: 'yes/no',
+}
+
+/** Plain kind words shared by preview headings and value rows. */
+export const previewKindLabel = (typeId: string, names?: TypeDisplayNames): string => {
+  const inner = parseListTypeId(typeId)
+  if (inner !== undefined) return `list<${previewKindLabel(inner, names)}>`
+  if (Object.hasOwn(PREVIEW_KIND_WORDS, typeId)) return PREVIEW_KIND_WORDS[typeId]!
+  const label = typeIdDisplayLabel(typeId, names)
+  return label === typeId ? typeId.replaceAll('_', ' ').toLowerCase() : label
 }
 
 /** Stable fallback color for unlisted data types. */
