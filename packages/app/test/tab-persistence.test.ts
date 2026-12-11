@@ -108,6 +108,7 @@ describe('open-tab persistence', () => {
     vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
       throw new DOMException('Disk quota exceeded', 'QuotaExceededError')
     })
+    const empty = await restored.createWorkflow()
     const current = restored.tabs.get().find((entry) => entry.id === tab.id)!
     expect((await restored.dispatchTo(current, { command: 'node.setTitle', params: {
       graphId: current.store.doc.root, nodeId: 'n0', title: 'Refused edit',
@@ -120,6 +121,8 @@ describe('open-tab persistence', () => {
     editableApps.push(older)
     expect(older.tabs.get().find((entry) => entry.id === tab.id)?.store.doc).toEqual(expected)
     expect(older.problems.get().some((problem) => problem.code === 'workspace.recovery.restored')).toBe(true)
+    expect(older.problems.get().filter((problem) => problem.code === 'workspace.recovery.restored')
+      .map((problem) => problem.message).join(' ')).not.toContain(empty.title)
   })
 
   it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
@@ -611,13 +614,19 @@ describe('open-tab persistence', () => {
     newer.tabs[0]!.doc.graphs[tab.doc.root]!.name = 'edit after the committed stage'
     newer.tabs[0]!.documentRevision = 5
     newer.tabs[0]!.documentDirty = true
-    g.localStorage!.clear()
-    g.localStorage!.setItem(TABS_KEY, JSON.stringify(canonical))
-    g.localStorage!.setItem('dinkster.openTabsCandidate.newer-window', JSON.stringify(newer))
-    g.localStorage!.setItem(`dinkster.openTabsDocumentCandidate.${encodeURIComponent(lineage)}`,
-      JSON.stringify({ v: 1, stageId: 'later-stage', tab }))
-    const latest = createEditableApp().tabs.get().find((entry) => entry.id === lineage)!.store.doc
-    expect(latest.graphs[latest.root]!.name).toBe('edit after the committed stage')
+    for (const snapshots of [[newer], [older, newer], [newer, older]]) {
+      g.localStorage!.clear()
+      g.localStorage!.setItem(TABS_KEY, JSON.stringify(canonical))
+      for (const [index, snapshot] of snapshots.entries()) {
+        g.localStorage!.setItem(`dinkster.openTabsCandidate.window-${index}`, JSON.stringify(snapshot))
+      }
+      g.localStorage!.setItem(`dinkster.openTabsDocumentCandidate.${encodeURIComponent(lineage)}`,
+        JSON.stringify({ v: 1, stageId: 'later-stage', tab }))
+      const recovered = createEditableApp()
+      const latest = recovered.tabs.get().find((entry) => entry.id === lineage)!.store.doc
+      expect(latest.graphs[latest.root]!.name).toBe('edit after the committed stage')
+      recovered.dispose()
+    }
   })
 
   it('keeps independently staged edits for different document lineages', () => {

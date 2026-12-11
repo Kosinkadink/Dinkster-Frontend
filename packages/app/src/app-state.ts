@@ -2063,6 +2063,8 @@ function mergePersistedTabs(
     }
     const incomingRevision = tab.documentRevision ?? 0
     const currentRevision = current.documentRevision ?? 0
+    // Storage enumeration order does not make an older dirty snapshot newer.
+    if (tab.documentDirty === true && incomingRevision < (pendingDocumentRevisions.get(id) ?? -1)) continue
     if (tab.documentDirty === true && persistenceJson(tab.doc) !== persistenceJson(current.doc)) {
       documents.set(id, committedPersistedTab(tab, currentRevision + 1))
       pendingDocumentRevisions.set(id, incomingRevision)
@@ -5364,7 +5366,10 @@ export class AppState {
         try {
           const storage = recoveryStorage(tabsKey())
           if (!storage) throw new Error('Workflow recovery storage is unavailable')
-          const checkpoint = value === state ? beginRecoveryCheckpoint(storage, key, state.tabs.map((tab) => ({
+          const checkpoint = value === state ? beginRecoveryCheckpoint(storage, key, state.tabs.filter((tab) =>
+            tab.savedWorkflow?.recordId !== undefined || tab.library !== undefined ||
+            Object.values((tab.doc as WorkflowDocument).graphs).some((graph) => Object.keys(graph.nodes).length > 0),
+          ).map((tab) => ({
             id: persistedTabId(tab)!, title: tab.title, digest: persistedWorkflowDigest(tab.doc as WorkflowDocument),
           }))) : undefined
           const completeImport = !state?.tabs.some((tab) => tab.importPending)
