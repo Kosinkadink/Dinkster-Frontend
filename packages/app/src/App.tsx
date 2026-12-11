@@ -90,7 +90,7 @@ import { ProjectsDialog } from './ProjectsDialog.js'
 import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
-  isNativeProjectBackend,
+  isProjectBackend,
   type DesktopPanelPlacement,
   type DesktopWindowContext,
   type DesktopWindowLayout,
@@ -616,7 +616,7 @@ export function App(props: {
   const projectNeedsReview = useSignal(app.projectNeedsReview)
   createEffect(() => {
     const review = projectNeedsReview()
-    if (review?.requested !== undefined && review.changes.length > 0 && isNativeProjectBackend(review.backend.baseUrl, review.project.id)) {
+    if (review?.requested !== undefined && review.changes.length > 0 && isProjectBackend(review.backend.baseUrl, review.project.id)) {
       setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
     }
   })
@@ -2100,11 +2100,15 @@ export function App(props: {
     return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
-    const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
+    const review = projectNeedsReview()
+    const projectPacks = review !== undefined && isProjectBackend(review.backend.baseUrl, review.project.id) ? review.changes : []
+    const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info' &&
+      !(diagnostic.code === 'project.needs' && projectPacks.length > 0))
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
       : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
-    const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
+    const missingPackCount = new Set([...importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack),
+      ...projectPacks.map((change) => change.pack)]).size
     if (lines.length === 0 && missingPackCount === 0) return undefined
     const severity = lines.some((line) => line.kind === 'error')
       ? 'error'
@@ -3885,7 +3889,7 @@ export function App(props: {
       <Show when={searchOpen()}><UniversalSearch app={app} /></Show>
       <Show when={nodeInstallRequest()} keyed>{(request) => <NodeInstallPrompt app={app} request={request} />}</Show>
       <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) =>
-        <Show when={review.changes.length === 0 || !isNativeProjectBackend(review.backend.baseUrl, review.project.id)}>
+        <Show when={review.changes.length === 0 || !isProjectBackend(review.backend.baseUrl, review.project.id)}>
           <ProjectNeedsPrompt app={app} review={review} />
         </Show>
       }</Show>
