@@ -6357,7 +6357,23 @@ export class AppState {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return false
     const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values(), tab.store.allocationActor)
-    return invocation !== undefined && (await this.dispatchEditInBackground(tab, invocation)).ok
+    if (invocation === undefined || !(await this.dispatchEditInBackground(tab, invocation)).ok) return false
+    if (this.tabs.get().includes(tab)) this.reportReplacementNotes(tab, items.map((item) => ({ ...item,
+      warnings: item.hops.flatMap(({ diagnostics }) => diagnostics
+        .filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message)),
+    })))
+    return true
+  }
+
+  private reportReplacementNotes(tab: Tab, items: readonly Pick<WorkflowReplacements['items'][number], 'graphId' | 'nodeId' | 'warnings'>[]): void {
+    const notes = items.flatMap(({ graphId, nodeId, warnings }) => warnings.map((message) =>
+      diag('warning', 'import', 'replace.case.warning', message, { refs: [{ graphId, nodeId }] })))
+    if (notes.length === 0) return
+    // Identical notes on different nodes each need their own Problems entry.
+    const existing = this.problems.get().filter((entry) => entry.owner === tab.id)
+    this.replaceProblems(tab.id, [...existing, ...notes.filter((note) => !existing.some((entry) =>
+      entry.origin === note.origin && entry.code === note.code && entry.message === note.message &&
+      entry.refs?.[0]?.graphId === note.refs?.[0]?.graphId && entry.refs?.[0]?.nodeId === note.refs?.[0]?.nodeId))])
   }
 
   readonly problemFixes = new ProblemFixes(this)
@@ -6965,6 +6981,7 @@ export class AppState {
         }
         if (outcome !== undefined && !outcome.ok) this.reportProblems(tab.id, outcome.diagnostics)
         if (!outcome?.ok || !this.tabs.get().includes(tab) || tab.store !== store) return
+        this.reportReplacementNotes(tab, items)
         // Retire successful recoveries before Undo can restore their old types.
         for (const item of items) deferred.nodes.delete(JSON.stringify([item.graphId, item.nodeId]))
         // A shared definition has one line; it goes to its first reachable
