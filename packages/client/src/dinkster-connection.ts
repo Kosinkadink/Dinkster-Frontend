@@ -5594,8 +5594,12 @@ async function rejectionDetails(
     payload = undefined
   }
   if (res.status === 409 && payload?.['error'] === 'model-license-required' && Array.isArray(payload['models'])) {
-    return { diagnostics: [diag('error', 'validation', 'submit.modelLicenseRequired',
-      "Model license refused by this instance's rules")] }
+    return { diagnostics: payload['models'].map((raw) => {
+      const decision = decodeModelLicenseDecision(raw)
+      const category = { commercial: 'Commercial use allowed', 'non-commercial': 'Non-commercial only', unknown: 'Unknown' }[decision.category]
+      return diag('error', 'validation', 'submit.modelLicenseRequired',
+        `${decision.name ?? 'This model'} cannot be used. Its license is ${category}, which is set to Refuse in Model license rules.`)
+    }) }
   }
   const assetsMissing = res.status === 409 ? parseAssetsMissingRejection(payload) : undefined
   if (assetsMissing !== undefined && assetsMissing.assets.length > 0) {

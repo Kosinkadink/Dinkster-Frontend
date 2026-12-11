@@ -8394,7 +8394,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           Number.isFinite(content.height) && (content.height ?? 0) > 0
           ? `${Math.round(content.width!)} x ${Math.round(content.height!)}`
           : undefined
-        const state = content?.state === 'cached' ? 'last resolved' : content?.state === 'estimate' ? '\u2248 before running' : undefined
+        const state = content?.state === 'cached' ? 'from earlier' : content?.state === 'estimate' ? '\u2248 before running' : undefined
         // Saving outputs use their declared fps; Preview keeps its non-run frame_rate.
         const rateInput = output?.playable !== true || node.elaborated === undefined || reg?.resolve(node.node.type)?.isOutputNode !== true
           ? undefined : elabInputsOf(node.elaborated).find((input) => valueKeyOf(input).split('.').at(-1) === 'fps')
@@ -10743,7 +10743,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 })()}
                 autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
                 heading={{
-                  state: currentItem().media.state === 'cached' ? 'last resolved' : currentItem().media.state === 'estimate' ? '\u2248 before running' : undefined,
+                  state: currentItem().media.state === 'cached' ? 'from earlier' : currentItem().media.state === 'estimate' ? '\u2248 before running' : undefined,
                   count: (currentItem().media.count ?? 0) > 1 ? `${(currentItem().media.index ?? 0) + 1}/${currentItem().media.count}` : undefined,
                 }}
                 pointer={previewPointer()}
@@ -10786,7 +10786,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ownerId={id}
               content={item()!.value.value}
               caption={item()!.value.caption}
-              state={item()!.value.state === 'cached' ? 'last resolved' : item()!.value.state === 'estimate' ? '\u2248 before running' : undefined}
+              state={item()!.value.state === 'cached' ? 'from earlier' : item()!.value.state === 'estimate' ? '\u2248 before running' : undefined}
               rect={projected()!}
               scale={editorViewport().scale * item()!.paintScale}
               opacity={item()!.opacity}

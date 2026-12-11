@@ -5906,7 +5906,7 @@ export class CanvasRenderer {
         // The approx prefix keeps a mirror-computed estimate distinguishable
         // from real imagery even without color.
         const stateLabel = preview.state === 'cached'
-          ? 'last resolved'
+          ? 'from earlier'
           : preview.state === 'estimate' ? '\u2248 before running' : undefined
         const countLabel = (preview.count ?? 0) > 1
           ? `${(preview.index ?? 0) + 1}/${preview.count}`
