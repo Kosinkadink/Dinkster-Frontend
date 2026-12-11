@@ -126,7 +126,7 @@ export function AssetsBody(props: {
           timer = setTimeout(() => { void discover() }, 1000)
         }
       } finally {
-        if (active && request === generation && !discovery.pending()) finishDiscovery()
+        if (active && request === generation && !discovery.pending() && discovery.value() !== undefined) finishDiscovery()
       }
     }
     const unsubscribe = connection.onEvent((event) => {
