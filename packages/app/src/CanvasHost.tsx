@@ -10098,6 +10098,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // scoped to the graph currently rendered; anything else is unknowable
     // geometry and stays undefined. Only the focused split group's canvas
     // owns the app-level bridge; an unfocused sibling never publishes.
+    const acceptedScene = (document: WorkflowDocument, graphId: string): Scene | undefined => {
+      const tab = activeTab()
+      if (tab === undefined || displayedScenePending || sceneBuildContext?.sourceDocument !== document || scene.graphId !== graphId ||
+          sceneBuildContext.key !== `${tab.id}:${graphId}` || sceneBuildContext.pathKey !== (viewInstancePath(tab) ?? []).join('/') ||
+          sceneBuildContext.registry !== (registry() ?? keptRegistry()) || sceneBuildContext.locale !== locale().tag ||
+          sceneBuildContext.extensionRevision !== props.app.extensionRevision.get()) return undefined
+      return scene
+    }
     const bridge: CanvasBridge = {
       selectedNodes: () => [...controller.getSelection()],
       frameWork: () => renderer.getFrameWork(),
@@ -10107,18 +10115,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         return group ? nodesInGroup(scene, group) : undefined
       },
       groupGeometry: (document, graphId) => {
-        if (displayedScenePending || sceneBuildContext?.sourceDocument !== document || scene.graphId !== graphId ||
-            scene.nodes.some((node) => node.frame !== undefined)) return undefined
-        return groupItemGeometry(scene)
+        const current = acceptedScene(document, graphId)
+        return current === undefined ? undefined : groupItemGeometry(current)
       },
-      acceptedScene: (document, graphId) => {
-        const tab = activeTab()
-        if (tab === undefined || displayedScenePending || sceneBuildContext?.sourceDocument !== document || scene.graphId !== graphId ||
-            sceneBuildContext.key !== `${tab.id}:${graphId}` || sceneBuildContext.pathKey !== (viewInstancePath(tab) ?? []).join('/') ||
-            sceneBuildContext.registry !== (registry() ?? keptRegistry()) || sceneBuildContext.locale !== locale().tag ||
-            sceneBuildContext.extensionRevision !== props.app.extensionRevision.get()) return undefined
-        return scene
-      },
+      acceptedScene,
       deleteSelection,
       selectAll: () => controller.selectAll(),
       setSelectedMode: (mode) => {

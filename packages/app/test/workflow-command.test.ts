@@ -54,18 +54,24 @@ it('reports a refused drop when moving a frame into another use would make it re
   }))
 })
 
-it('uses measured drop bounds only while the edit preserves the node size', async () => {
+it.each([false, true])('uses measured drop bounds only while the edit preserves the node size (open frame: %s)', async (openFrame) => {
   const schema: NodeSchema = { type: 'plain', displayName: 'Plain', category: 'test', source: 'v3', isOutputNode: false, body: [] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'geometry-control', root: 'root',
     graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
       node: { id: 'node', type: 'plain', values: {} },
-    }, links: {}, nets: {}, reroutes: {} } },
-    view: { graphs: { root: { nodes: { node: { position: { x: 600, y: 10 }, size: { width: 150, height: 100 } } },
+      ...(openFrame ? { box: { id: 'box', type: '#body', values: {} } } : {}),
+    }, links: {}, nets: {}, reroutes: {} },
+    ...(openFrame ? { body: { id: 'body', name: 'Body', nextOrdinal: 1,
+      nodes: { inner: { id: 'inner', type: 'plain', values: {} } }, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } } } : {}),
+    },
+    view: { graphs: { root: { nodes: { node: { position: { x: 600, y: 10 }, size: { width: 150, height: 100 } },
+      ...(openFrame ? { box: { position: { x: 1100, y: 0 }, frame: { open: true, width: 400, height: 400 } } } : {}),
+    },
       groups: { grp0: { id: 'grp0', title: 'Region', bounds: { x: 0, y: 0, width: 400, height: 400 } } },
       groupMembership: { nodes: {}, reroutes: {}, groups: {}, boundary: {} },
-    } } },
+    }, ...(openFrame ? { body: { nodes: { inner: { position: { x: 30, y: 40 } } } } } : {}) } },
   }).document!
-  const source = buildScene({ document, graphId: 'root', resolve: () => schema, tokens: defaultTokens,
+  const source = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens,
     measure: (text) => text.length * 7, widgetMeasure: () => undefined })
   const move: CommandInvocation = { command: 'node.move', params: { graphId: 'root', positions: { node: { x: 30, y: 50 } } } }
   const input: WorkflowCommandInput = { document, schemas: new Map([[schema.type, schema]]),
