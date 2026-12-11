@@ -6,7 +6,7 @@
  * as wide as its longest line up to a limit, where its lines wrap; the caller
  * places it and sets the limit.
  */
-import { createEffect, For, onCleanup, onMount, Show } from 'solid-js'
+import { createEffect, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import CircleX from 'lucide-solid/icons/circle-x'
 import Info from 'lucide-solid/icons/info'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
@@ -145,6 +145,7 @@ function measureActions(): void {
 /** The same problem sentence and actions in a node box or a Problems block. */
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
+  readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
   readonly onAction?: ((line: ProblemBoxViewLine, action: string) => void) | undefined
@@ -206,6 +207,7 @@ export function ProblemLines(props: {
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
             <p ref={text} class="problem-box-text">
+              {props.leading?.()}
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText
                   parts={[typeof name() === 'string' ? { kind: 'input', text: name() as string } : name() as MessageName]} /></span>{' '}</>}
