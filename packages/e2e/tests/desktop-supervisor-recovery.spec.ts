@@ -1,6 +1,36 @@
 import { expect, test } from '../visual.js'
 import { evidencePath } from './evidence-output.js'
 
+test('first-run setup shows its complete form without an inner scroll box', async ({ page }, testInfo) => {
+  await page.route('**/supervisor/**', (route) => {
+    const path = new URL(route.request().url()).pathname
+    if (path === '/supervisor/status') return route.fulfill({ json: { protocol: 1, role: 'home', state: 'stopped', installations: 0 } })
+    if (path === '/supervisor/installations') return route.fulfill({ json: { installations: [] } })
+    if (path === '/supervisor/folders/places') return route.fulfill({ json: { places: [] } })
+    if (path === '/supervisor/setup') return route.fulfill({ json: {
+      plan: {
+        id: 'setup', root: '/installs/nightly', channel: 'nightly', variant: 'cpu',
+        buildLabel: 'CPU only', buildReason: 'Works on this computer', engineRelease: '1.0', baseId: 'base',
+        detectedCards: [], choices: [], gpus: [], graphicsVendor: null,
+        downloadBytes: 3.4e9, runtimeDownloadBytes: null, freeBytes: 182e9, refusal: null,
+        buildDetails: { python: '3.12', pytorch: '2.9', graphicsLibrary: null, dinkster: '1.0' },
+      }, activeJob: null,
+    } })
+    return route.fulfill({ json: { activeJob: null } })
+  })
+  await page.route('**/api/**', (route) => route.fulfill({ json: { items: [], cursor: null } }))
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.goto('/')
+    const firstRun = page.getByTestId('projects-first-run')
+    const start = firstRun.getByRole('button', { name: 'Set up', exact: true })
+    await expect(start).toBeInViewport()
+    await expect(firstRun.getByText('Details', { exact: true })).toBeInViewport()
+    expect(await firstRun.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: testInfo.outputPath(`setup-complete-${width}.png`) })
+  }
+})
+
 test('a sandbox refusal opens its installation without changing settings and hides navigation when unavailable', async ({ page }) => {
   const root = '/installs/Nightly'
   const reason = { code: 'sandbox-unavailable', detail: 'bubblewrap is missing' }
