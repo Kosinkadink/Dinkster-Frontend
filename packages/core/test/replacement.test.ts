@@ -1,6 +1,6 @@
 /**
  * Deprecation + replacement engine tests. The contract under test:
- * - rules are validated DATA; the last case must be unconditional
+ * - rules are validated DATA; unmatched guards keep the source unchanged
  * - registry layers rules schema > pack > core, appending within a layer
  * - guards read document state only (values, links, net sinks)
  * - planning is pure; errors mean NO plan, warnings mean review-required
@@ -2020,6 +2020,43 @@ describe('scanReplacements', () => {
     for (const r of rules) expect(reg.register('core', r)).toEqual([])
     return reg
   }
+
+  it.each(['unmatched', 'matched', 'fallback', 'later-rule'] as const)(
+    'keeps unmatched source nodes available to Problems while retaining conversion: %s', (mode) => {
+      const target = schemaOf('Current', [widgetInput('amount')])
+      const resolver = (type: string) => type === target.type ? target : undefined
+      const fallback = { to: 'Current', inputs: { amount: { kind: 'value' as const, input: 'amount' } } }
+      const guarded = { ...fallback, when: { kind: 'valueEquals' as const, input: 'amount', value: 7 } }
+      const rule: ReplacementRule = { from: 'Retired', migration: { historicalInputs: ['amount'] },
+        cases: mode === 'fallback' ? [guarded, fallback] : [guarded] }
+      const source = { nodes: [{ id: 1, type: 'Retired', widgets_values: [mode === 'matched' ? 7 : 19] }], links: [] }
+      const imported = importLitegraph(source, resolver, undefined, [{ schema: target, rule }])
+      expect(imported.document).toBeDefined()
+      let loaded = imported.document!
+      if (mode === 'later-rule') {
+        const registry = registryWith(rule, { ...rule, cases: [fallback] })
+        const items = scanReplacements(loaded, registry, resolver)
+        const store = new DocumentStore(loaded, coreCommandRegistry())
+        expect(store.dispatch(replacementInvocation(items, loaded, resolver)!).ok).toBe(true)
+        loaded = store.doc
+      }
+      const sourceNode = loaded.graphs.g0!.nodes.n1!
+      if (mode === 'unmatched') {
+        expect(sourceNode.type).toBe('Retired')
+        expect(sourceNode.values).toEqual({ amount: 19 })
+        expect(scanReplacements(loaded, registryWith(rule), resolver)).toEqual([])
+      } else {
+        expect(sourceNode.type).toBe('Current')
+        expect(sourceNode.values).toEqual({ amount: mode === 'matched' ? 7 : 19 })
+      }
+      const result = compile({ document: loaded, revision: 1, resolve: resolver, scope: { kind: 'full' },
+        connection: 'guarded' as never, schemaHash: 'guarded' })
+      expect(result.ok).toBe(mode !== 'unmatched')
+      if (!result.ok) expect(result.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'compile.schema.unknown', data: { nodeType: 'Retired' } }),
+      ]))
+    },
+  )
 
   it('upgrades every saved Make of the signed interface once, preserving wires and undo', () => {
     const make: NodeSchema = { ...schemaOf('settings.make', [
