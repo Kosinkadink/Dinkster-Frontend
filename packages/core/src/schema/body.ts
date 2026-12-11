@@ -529,6 +529,7 @@ export function checkBody(
     if (binding.members && groups !== 1) throw new Error(`mirror alias '${alias}' must collect exactly one group`)
   }
   let boxes = 0
+  let preview = false
   const box = (depth: number, what: string): void => {
     boxes += 1
     if (boxes > MAX_BODY_BOXES) throw new Error(`a body holds at most ${MAX_BODY_BOXES} boxes`)
@@ -567,6 +568,10 @@ export function checkBody(
       }
     }
     for (const row of rows) {
+      if (row.kind === 'preview') {
+        if (depth !== 0 || preview) throw new Error('a body may place one Preview, at the top level')
+        preview = true
+      }
       if (row.kind === 'use') {
         const target = shared.get(row.id)
         if (target === undefined) throw new Error(`Use ${where}${row.id}: names no shared row of its choice`)

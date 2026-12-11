@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -26,8 +26,8 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { NodePaintCache } from './node-paint-cache.js'
-import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
+import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
@@ -59,7 +59,7 @@ import {
 } from './toolbox.js'
 import { paintRepeatChoice, paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
-import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
+import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, previewKindLabel, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
 import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { foldChanged, foldForPaint, type FoldPaint } from './motion.js'
 
@@ -2097,6 +2097,21 @@ export class CanvasRenderer {
     return CanvasRenderer.outputTextLineCount(layout, text, this.canvas, this.tokens)
   }
 
+  private static valueRowText(preview: NodePreview | undefined, layout: NodeLayout, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): string | undefined {
+    const value = preview?.value
+    if (value?.kind === 'message' && value.empty === true) return value.message
+    if (value?.kind === 'lines' && value.lines.length === 1) return value.lines[0]
+    if (value?.kind === 'text' && CanvasRenderer.outputTextLineCount(layout, value.text, canvas, tokens) === 1) return value.text
+    return undefined
+  }
+
+  private static previewTitleSuffix(node: SceneNode, preview: NodePreview | undefined, tokens: DesignTokens): string {
+    const typeId = node.previewType === undefined ? undefined : canonicalTypeIdOf(node.previewType)
+    const kind = typeId === undefined ? undefined : previewKindLabel(typeId, tokens.typeDisplayNames)
+    return [node.layout.titleSuffix, preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : kind]
+      .filter((part) => part !== undefined && part !== '').join(' ')
+  }
+
   private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): number {
     const maxWidth = Math.max(0, layout.width - tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
     const canonical = text.replace(/\r\n?/g, '\n').split('\n')
@@ -2162,6 +2177,7 @@ export class CanvasRenderer {
     caption: {
       readonly arrow?: 'open' | 'folded' | undefined
       readonly label: string
+      readonly icon?: 'image' | 'film' | 'audio-lines' | undefined
       readonly detail: string
       readonly detailColor: string
       readonly detailFont: string
@@ -2186,6 +2202,10 @@ export class CanvasRenderer {
       ctx.fillStyle = ink
       paintDisclosureArrow(ctx, x + arrowWidth / 2, cy, caption.arrow === 'open')
       x += arrowWidth + paint.gap
+    }
+    if (caption.icon !== undefined) {
+      paintToolboxIcon(ctx, caption.icon, x, cy - t.fontSize / 2, t.fontSize, caption.detailColor)
+      x += t.fontSize + paint.gap
     }
     const right = rect.x + rect.width - paint.padRight
     ctx.font = `${t.fontSize}px ${t.fontFamily}`
@@ -2225,15 +2245,36 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
+    const context = canvas?.getContext('2d')
     let nodes = scene.nodes.map((node) => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
+      if (context != null) {
+        const suffix = CanvasRenderer.previewTitleSuffix(node, preview, baseTokens)
+        const titleWidth = measureWidth(context, node.layout.title,
+          `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`) +
+          measureWidth(context, suffix === '' ? '' : ` ${suffix}`, `${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`)
+        const words = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) ?? preview?.statusMessage
+        const caption = canvasPaintTokens.preview.caption
+        const rowWidth = words === undefined ? 0 : measureWidth(context, words,
+          `${Math.max(canvasPaintTokens.type.smallMinSize, baseTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${baseTokens.fontFamily}`) +
+          baseTokens.padX * 2 + caption.padLeft + caption.padRight + baseTokens.fontSize + caption.gap * 2 +
+          canvasPaintTokens.lensAffordance.previewSize + canvasPaintTokens.lensAffordance.previewInset
+        const minWidth = Math.max(node.layout.minWidth, titleWidth + TITLE_START + baseTokens.padX + canvasPaintTokens.node.titleWidthPadding, rowWidth)
+        node = { ...node, layout: { ...projectNodeLayoutWidth(node.layout, Math.max(node.layout.width, minWidth)), minWidth } }
+      }
       const outputText = outputTexts[node.id] ?? (node.textResultRow === true ? { text: '' } : undefined)
       const audio = preview?.kind === 'audio' || node.audioPreview === true ? canvasPaintTokens.node.audioPreview : undefined
-      const tokens = audio === undefined ? baseTokens : { ...baseTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+      const firstPicture = node.layout.sizeOverride === undefined && (preview?.width ?? 0) > 0 && (preview?.height ?? 0) > 0 &&
+        (preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)
+      const tokens = audio !== undefined
+        ? { ...baseTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+        : firstPicture ? { ...baseTokens, previewDefaultHeight: Math.min(baseTokens.previewDefaultHeight,
+            Math.max(baseTokens.previewMinHeight, (node.layout.width - baseTokens.padX * 2) * preview!.height! / preview!.width!)) }
+          : baseTokens
       if (node.layout.minimized === true) {
         const content = minimizedStripContent(preview, outputText)
         return content === 'picture'
@@ -2243,7 +2284,8 @@ export class CanvasRenderer {
             : node
       }
       // Only the caption row: before a picture, while it loads or failed, and folded.
-      const panel = preview !== undefined && previewHasPanel(preview) && !folded
+      const valueRow = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) !== undefined
+      const panel = (audio !== undefined || preview !== undefined && previewHasPanel(preview)) && !folded && !valueRow
       let baseLayout = node.previewCapable === true || (preview !== undefined && !panel)
         ? withCompactPreviewRegion(node.layout, tokens)
         : node.layout
@@ -2255,14 +2297,20 @@ export class CanvasRenderer {
         let layout = withPreviewRegion(baseLayout, tokens)
         if (audio !== undefined) {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
-          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
+          const height = audio.minHeight + tokens.previewCaptionHeight
+          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth,
+            height: layout.height - layout.preview!.height + height, preview: { ...layout.preview!, height } }
         }
         return { ...node, layout }
       }
-      if (preview !== undefined && folded && previewHasPanel(preview)) {
+      if ((audio !== undefined || preview !== undefined && previewHasPanel(preview)) && folded && !valueRow) {
         return { ...node, layout: withFoldedPreviewRegion(baseLayout, baseTokens) }
       }
       if (preview === undefined && outputText !== undefined) {
+        if (node.textResultRow === true || (outputText.summary !== true && outputText.unknown !== true &&
+            CanvasRenderer.outputTextLineCount(node.layout, outputText.text, canvas, baseTokens) === 1)) {
+          return { ...node, layout: withCompactPreviewRegion(node.layout, baseTokens) }
+        }
         // The text result takes the place of the caption row a node that
         // can preview reserves before its first picture.
         const previous = outputText.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
@@ -2281,6 +2329,7 @@ export class CanvasRenderer {
       }
       return baseLayout === node.layout ? node : { ...node, layout: baseLayout }
     })
+    nodes = nodes.map((node) => ({ ...node, layout: positionDeclaredPreview(node.layout, baseTokens) }))
     for (const frame of nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)) {
       const children = nodes.filter((node) => node.source?.frameId === frame.id)
       const padding = frame.frame!.padding!
@@ -2360,10 +2409,13 @@ export class CanvasRenderer {
     }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
+    const layouts = new Map(this.baseScene.nodes.map((node) => [node.id, node.layout]))
     const regionSignature = (map: PreviewMap): string => [
       ...Object.keys(map).sort().map((id) => {
         const preview = map[id]!
-        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}`
+        const layout = layouts.get(id)
+        const row = layout !== undefined && CanvasRenderer.valueRowText(preview, layout, this.canvas, this.tokens) !== undefined
+        return `${id}:${row ? 'row' : previewHasPanel(preview) ? 'panel' : 'caption'}`
       }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)
@@ -5017,10 +5069,11 @@ export class CanvasRenderer {
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
     const title = this.paintedTitle(sceneNode)
+    const preview = this.previews[sceneNode.id]
     // The declared suffix first, then an extension's; neither while the title is being renamed.
     const suffix = this.renamingNode === sceneNode.id
       ? undefined
-      : [l.titleSuffix, decoration?.titleSuffix].filter((part) => part !== undefined && part !== '').join(' ') || undefined
+      : [CanvasRenderer.previewTitleSuffix(sceneNode, preview, t), decoration?.titleSuffix].filter((part) => part !== undefined && part !== '').join(' ') || undefined
     const progress = this.nodeStates[sceneNode.id]
     // Local alias with the drag offset applied; everything below reads node.x/y.
     const node = dx === 0 && dy === 0 ? sceneNode : { ...sceneNode, x: sceneNode.x + dx, y: sceneNode.y + dy }
@@ -5754,7 +5807,15 @@ export class CanvasRenderer {
 
     if (panel !== undefined) return
 
-    const preview = this.previews[node.id]
+    const preview = this.previews[node.id] ?? (node.audioPreview === true ? { kind: 'audio' as const } : undefined)
+    let previewType = preview?.typeId === undefined ? sceneNode.previewType : typeExprFromTypeId(preview.typeId)
+    while (previewType?.kind === 'list' || previewType?.kind === 'asset' || previewType?.kind === 'stream') previewType = previewType.element
+    const previewKind = previewType === undefined || canonicalTypeIdOf(previewType) === undefined
+      ? undefined : presentedType(t, previewType)
+    const iconType = typeDisplayAliases[previewKind?.canonicalName ?? ''] ?? previewKind?.canonicalName
+    const previewIcon = iconType === 'VIDEO' ? 'film'
+      : iconType === 'IMAGE' || iconType === 'MASK' ? 'image'
+        : iconType === 'AUDIO' ? 'audio-lines' : undefined
     const outputText = this.outputTexts[node.id]
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
@@ -5768,6 +5829,7 @@ export class CanvasRenderer {
       }
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
+      const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
       const statusLabel = preview.statusMessage ?? (preview.reservePanel === true && preview.status === undefined
         ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
         : preview.status === 'failed' ? 'failed'
@@ -5802,8 +5864,11 @@ export class CanvasRenderer {
           const animated = preview.animation !== undefined && !this.reducedMotion
             ? animationFrameAt(preview.animation, this.animationTimeMs)
             : undefined
+          ctx.save()
+          if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
-        } else if (preview.status !== undefined && contentDetail) {
+          ctx.restore()
+        } else if (preview.status !== undefined && contentDetail && !(node.audioPreview === true && preview.status === 'loading')) {
           // A page of a list output that is loading or failed.
           ctx.fillStyle = t.colors.label
           ctx.font = `${t.fontSize}px ${t.fontFamily}`
@@ -5839,19 +5904,27 @@ export class CanvasRenderer {
         const lens = canvasPaintTokens.lensAffordance
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
-          label: panel !== undefined && this.previewHeadingControls[node.id] === false ? '' : 'Preview',
+          label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
+            : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
+          icon: panel === undefined && !folded ? previewIcon : undefined,
           detail: preview.statusCaption !== undefined ? preview.statusCaption
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
             ? [stateLabel, countLabel, preview.caption ?? dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
-            : statusLabel,
-          detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : t.colors.valueMark,
+            : rowText ?? statusLabel,
+          detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
           hovered: captionHovered && (panel !== undefined || folded),
         })
       }
+    } else if (outputText !== undefined && l.preview?.compact === true && contentDetail) {
+      this.paintPreviewCaption(ctx, {
+        x: node.x + l.preview.x, y: node.y + l.preview.y, width: l.preview.width, height: l.preview.height,
+      }, { label: '=', detail: outputText.unknown === true || outputText.text === '' ? 'nothing yet' : outputText.text,
+        detailColor: outputText.stale === true ? t.colors.companionUnproven : t.colors.companionValue,
+        detailFont: `${t.fontSize}px ${t.fontFamily}`, hovered: false })
     } else if (outputText !== undefined && l.textOutput !== undefined) {
       const rect = {
         x: node.x + l.textOutput.x,
@@ -5964,7 +6037,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: previewKind === undefined ? 'Preview' : previewIcon === undefined ? '=' : '', icon: previewIcon, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'nothing yet', detailColor: previewKind?.color ?? t.colors.valueMark, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it

@@ -630,6 +630,7 @@ interface DinksterTestBridge {
       count?: number
       index?: number
       state?: 'cached' | 'estimate'
+      dimmed?: boolean
     }>>
     /** Install decoded previews directly (perf workloads bypass the loader). */
     setNodePreviews(

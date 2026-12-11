@@ -445,6 +445,8 @@ export interface SceneNode {
   readonly fieldRows?: readonly LayoutRow[]
   /** Schema declares live previews or an output intended for preview. */
   readonly previewCapable?: true
+  /** Resolved output kind, including a Preview node's connected type. */
+  readonly previewType?: TypeExpr
   /** A declared body editor is the open node's preview. */
   readonly previewInBody?: true
   /** False forbids a separate Preview region, including minimized result strips. */
@@ -1707,6 +1709,10 @@ function buildSceneWithPrimitives(
     const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
       .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
       .map((item) => item.spec)
+    const previewOutput = previewOutputs.find((output) => output.type.kind === 'variable') ??
+      (previewOutputs.length === 1 ? previewOutputs[0] : undefined)
+    const previewType = previewOutput === undefined ? undefined
+      : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -1719,14 +1725,15 @@ function buildSceneWithPrimitives(
       ...(schema !== undefined && hasPreviewSurface(schema)
         ? { previewCapable: true as const }
         : {}),
+      ...(previewType === undefined ? {} : { previewType }),
       ...(schema?.previewSection === false ? { previewSection: false as const } : {}),
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
         : {}),
-      ...(previewOutputs.length > 0 && previewOutputs.every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
+      ...(canonicalTypeIdOf(previewType ?? { kind: 'wildcard' }) === 'AUDIO'
         ? { audioPreview: true as const }
         : {}),
-      ...(previewOutputs.some((output) => canonicalTypeIdOf(output.type) === 'VIDEO')
+      ...(canonicalTypeIdOf(previewType ?? { kind: 'wildcard' }) === 'VIDEO'
         ? { videoPreview: true as const }
         : {}),
       ...(previewOutputs.some((output) => output.type.kind === 'concrete' && output.type.name === 'STRING')

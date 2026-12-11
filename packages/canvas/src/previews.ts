@@ -78,6 +78,8 @@ export interface NodeValueRegion {
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {
   readonly kind?: 'image' | 'video' | 'audio' | 'model3d' | 'value'
+  /** The displayed output's kind, including media represented by an empty value row. */
+  readonly typeId?: string
   /** What a `value` preview holds; the host draws it. */
   readonly value?: NodeValueContent
   /** The facts line on the caption row, in place of the picture's size. */
@@ -135,6 +137,8 @@ export interface NodePreview {
   readonly savedCaptionHeight?: number
   /** The host draws this picture's stepping, Download and Open in its caption row. */
   readonly captionControls?: true
+  /** A previous value remains visible while its replacement is running. */
+  readonly dimmed?: true
   /** Recipe-proven imagery retained from an older run, or a locally
    * computed mirror estimate standing in until real output arrives. */
   readonly state?: 'cached' | 'estimate'
