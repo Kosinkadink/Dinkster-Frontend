@@ -1,6 +1,8 @@
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import { ProductButton, ProductSegmented } from './controls.js'
+import { ProductDisclosure } from './account.js'
+import { ProductScrollbar } from './scroll.js'
 import { ProductContextMenu } from './menu.js'
 import { ProblemLines, type ProblemBoxViewLine } from './problem-box.js'
 import { ProductPanelMessage } from './messages.js'
@@ -9,6 +11,7 @@ import { messagePlainText, type MessageParts } from '@dinkster/core'
 
 export interface ProductProblemBlock {
   readonly key: string
+  readonly group?: string
   /** The node's name; a subgraph node is named as a subgraph. */
   readonly title: string | MessageParts
   /** Where the node is, such as its subgraph; its marked names are drawn as names. */
@@ -17,7 +20,7 @@ export interface ProductProblemBlock {
   readonly lines: readonly ProblemBoxViewLine[]
 }
 
-/** Node-sized problem groups use exactly the lines drawn in the node's box. */
+/** A node keeps its attribution and actions when its lines fold into a problem group. */
 export function ProductProblems(props: {
   readonly label: string
   readonly scope: 'workflow' | 'selection'
@@ -27,6 +30,7 @@ export function ProductProblems(props: {
   readonly showOnCanvasLabel: string
   readonly copyDetailsLabel: string
   readonly blocks: readonly ProductProblemBlock[]
+  readonly groups?: readonly { readonly key: string; readonly title: string; readonly kind?: 'error' | 'warning'; readonly open?: boolean }[]
   readonly reveal?: { readonly key: string; readonly lineKey: string } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly fixAll?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly run: () => void } | undefined
@@ -36,6 +40,11 @@ export function ProductProblems(props: {
   readonly onAction: (block: ProductProblemBlock, line: ProblemBoxViewLine, action: string) => void
 }) {
   const blocks = createMemo(() => new Map(props.blocks.map((block) => [block.key, block])))
+  const [closed, setClosed] = createSignal<ReadonlySet<string>>(new Set())
+  const [opened, setOpened] = createSignal<ReadonlySet<string>>(new Set())
+  const groupOpen = (group: NonNullable<typeof props.groups>[number]) =>
+    props.reveal !== undefined && blocks().get(props.reveal.key)?.group === group.key ||
+    (group.open !== false || opened().has(group.key)) && !closed().has(group.key)
   const cards = new Map<Element, { visible: (value: boolean) => void; size: (height: number) => void }>()
   let visibility: IntersectionObserver | undefined
   let sizes: ResizeObserver | undefined
@@ -63,16 +72,7 @@ export function ProductProblems(props: {
     for (const card of cards.keys()) { visibility.observe(card); sizes.observe(card) }
   })
   onCleanup(() => { visibility?.disconnect(); sizes?.disconnect() })
-  return <div ref={panel} class="dinkster-problems">
-    <div class="dinkster-problems-toolbar">
-      <ProductSegmented label={props.label} value={props.scope} options={[
-        { value: 'workflow', label: props.workflowLabel },
-        { value: 'selection', label: props.selectionLabel },
-      ]} onChange={(value) => props.onScopeChange(value as 'workflow' | 'selection')} />
-      <Show when={props.fixAll}>{(action) => <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
-    </div>
-    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
-      <For each={props.blocks.map((block) => block.key)}>{(key) => {
+  const rows = (keys: () => readonly string[]) => <For each={keys()}>{(key) => {
         const block = () => blocks().get(key)!
         const [visible, setVisible] = createSignal(typeof window === 'undefined')
         const [focused, setFocused] = createSignal(false)
@@ -81,7 +81,7 @@ export function ProductProblems(props: {
         let card!: HTMLDivElement
         createEffect(() => {
           card.style.height = shown() ? '' : height() === undefined
-            ? `calc(var(--dinkster-control-compact-height) * ${block().lines.length + 1})` : `${height()}px`
+            ? `calc(var(--dinkster-control-compact-height) * ${block().lines.length})` : `${height()}px`
         })
         onMount(() => {
           cards.set(card, { visible: setVisible, size: (height) => { if (shown()) setHeight(height) } })
@@ -117,12 +117,40 @@ export function ProductProblems(props: {
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <div class="dinkster-problem-block-heading"><strong><ProductMessageText parts={block().title} /></strong><Show when={block().context}>{(context) => <span><ProductMessageText parts={context()} /></span>}</Show><Show when={block().detail}>{(detail) => <span>{detail()}</span>}</Show></div>
-            <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
+            <ProblemLines lines={block().lines} leading={() => <>
+              <strong><ProductMessageText parts={block().title} /></strong>{' '}
+              <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
+              <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
+            </>} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
           </ProductContextMenu></Show>
         </div>
       }}</For>
+  return <div ref={panel} class="dinkster-problems">
+    <div class="dinkster-problems-toolbar">
+      <ProductSegmented label={props.label} value={props.scope} options={[
+        { value: 'workflow', label: props.workflowLabel },
+        { value: 'selection', label: props.selectionLabel },
+      ]} onChange={(value) => props.onScopeChange(value as 'workflow' | 'selection')} />
+      <Show when={props.fixAll}>{(action) => <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
+    </div>
+    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
+      <For each={props.groups}>{(group) => {
+        const members = () => props.blocks.filter((block) => block.group === group.key)
+        let scroll!: HTMLDivElement
+        return <Show when={members().length > 0}>
+          <div class="dinkster-problem-group" data-kind={group.kind} data-group={group.key}>
+            <ProductDisclosure open={groupOpen(group)} onToggle={(open) => {
+              setClosed((previous) => { const next = new Set(previous); if (open) next.delete(group.key); else next.add(group.key); return next })
+              if (open) setOpened((previous) => new Set([...previous, group.key]))
+            }} title={<><strong>{group.title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
+              <div ref={scroll} class="dinkster-problem-group-list">{rows(() => members().map((block) => block.key))}</div>
+              <ProductScrollbar target={() => scroll} />
+            </ProductDisclosure>
+          </div>
+        </Show>
+      }}</For>
+      {rows(() => props.blocks.filter((block) => block.group === undefined).map((block) => block.key))}
     </Show>
   </div>
 }

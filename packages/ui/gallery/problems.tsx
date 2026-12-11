@@ -38,7 +38,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     message: 'Checking which node packs this project needs', actions: [],
   }] }] : props.state === 'empty' ? [] : (props.state === 'many' ? many() : examples())
     .filter((block) => scope() === 'workflow' || block.key === 'sampler')
-    .map((block) => ({ ...block, lines: block.lines.filter((line) => !fixed().has(line.key)) }))
+    .map((block) => ({ ...block, group: 'stops', lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)
     .sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
   const fixAll = () => blocks().length > 0 && blocks().every((block) => block.lines.every((line) => line.actions.length > 0))
@@ -49,6 +49,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   return <><figure class="dinkster-canvas-example dinkster-problems-gallery" data-width={props.width} data-state={props.state} data-testid={`problems-${props.state}-${props.width}`}>
     <ProductProblems label="Problems scope" scope={scope()} workflowLabel="Workflow" selectionLabel="Selection"
       emptyLabel={scope() === 'workflow' ? 'No problems in this workflow' : 'No problems in the selection'}
+      groups={[{ key: 'stops', title: 'Stops Run', kind: 'error' }]}
       showOnCanvasLabel="Show on canvas" copyDetailsLabel="Copy details" blocks={blocks()} fixAll={fixAll()}
       onScopeChange={setScope} onActivate={(block) => setLastAction(`Showing ${block.title}`)}
       onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${block.title}`) }}
@@ -56,7 +57,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix. Selection shows only Sampler.'
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
-        : props.state === 'many' ? '86 node cards with wrapping lines. Scroll to reach later problems.'
+        : props.state === 'many' ? '86 problem lines. Scroll inside the group to reach later problems.'
         : props.state === 'checking' ? 'A working line keeps its place without offering another action.' : 'No problems in either scope.'}
       <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
     </figcaption>
