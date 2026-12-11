@@ -949,7 +949,7 @@
   "modelSettings.staleEdit": "编辑期间此位置已更改。请刷新文件夹，重新打开编辑后再保存。",
   "modelSettings.description": "所有项目共享的模型文件夹。ComfyUI 模型文件夹可直接使用，并可保持只读。",
   "modelLicenses.title": "模型许可规则",
-  "modelLicenses.description": "实例级规则适用于模型下载和运行。工作流不能放宽这些规则。",
+  "modelLicenses.description": "这些规则适用于此处的每次模型下载和运行。工作流不能放宽这些规则。",
   "modelLicenses.category.commercial": "允许商业使用",
   "modelLicenses.category.non-commercial": "仅限非商业使用",
   "modelLicenses.category.unknown": "未知",
