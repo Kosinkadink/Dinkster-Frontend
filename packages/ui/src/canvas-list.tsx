@@ -12,13 +12,15 @@ import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
-import { canvasPaintTokens } from '@dinkster/canvas'
+import { canvasPaintTokens, paintRepeatChoice } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
 import { ProductButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
+import { ProductSearchTypeLabel } from './search.js'
 import {
+  CanvasRowFrame,
   CanvasRowField,
   canvasSideLayout,
   canvasSideText,
@@ -74,6 +76,7 @@ export interface CanvasListOption {
   /** Unique among the entries; names the entry's element. */
   readonly key: string
   readonly label: string
+  readonly labelContent?: JSX.Element
   /** Quiet text following the name, without changing its strength. */
   readonly suffix?: string
   /** A second line, such as the folder or information of a matching leaf. */
@@ -84,6 +87,32 @@ export interface CanvasListOption {
   readonly saved?: boolean
   /** An unavailable entry stays visible but cannot be picked. */
   readonly disabled?: boolean
+}
+
+/** Repeat choices use the same fork drawing as the pin's wall button. */
+export function ProductRepeatChoiceLabel(props: {
+  value: string
+  label: string
+  color: string
+  shape: 'circle' | 'diamond'
+}) {
+  const paint = (mark: HTMLCanvasElement) => createEffect(() => {
+    const width = canvasPaintTokens.region.wallWidth
+    const height = canvasPaintTokens.region.markHeight
+    const ratio = globalThis.devicePixelRatio || 1
+    mark.width = width * ratio
+    mark.height = height * ratio
+    mark.style.width = `${width}px`
+    mark.style.height = `${height}px`
+    const context = mark.getContext('2d')
+    if (!context) return
+    context.scale(ratio, ratio)
+    paintRepeatChoice(context, props.value, 0, height / 2, width, props.color)
+  })
+  return <span class="dinkster-repeat-choice-label">
+    <canvas ref={paint} class="dinkster-repeat-choice-mark" aria-hidden="true" />
+    <ProductSearchTypeLabel label={props.label} direction="takes" color={props.color} shape={props.shape} />
+  </span>
 }
 
 /** A small filled action at the foot of a list or on its status line. */
@@ -246,6 +275,8 @@ export function CanvasRowList(
     look?: 'original' | 'flat-title'
     zoomed?: boolean
     label: string
+    /** Small fixed choice lists have a heading without a filter. */
+    filter?: boolean
     query: string
     onQuery: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
@@ -285,7 +316,7 @@ export function CanvasRowList(
 ) {
   const listboxId = createUniqueId()
   const optionId = (index: number) => `${listboxId}-${index}`
-  let input: HTMLInputElement | undefined
+  let input: HTMLElement | undefined
   let root: HTMLDivElement | undefined
   let heading!: HTMLSpanElement
   let body!: HTMLDivElement
@@ -443,7 +474,7 @@ export function CanvasRowList(
                 <ChevronLeft class="dinkster-canvas-list-glyph" aria-hidden="true" />
               </Show>
               <span class="dinkster-canvas-list-copy">
-                <span class="dinkster-canvas-list-label">{option.label}<Show when={option.suffix}>{(suffix) => <span class="dinkster-canvas-list-detail"> {suffix()}</span>}</Show></span>
+                <span class="dinkster-canvas-list-label">{option.labelContent ?? option.label}<Show when={option.suffix}>{(suffix) => <span class="dinkster-canvas-list-detail"> {suffix()}</span>}</Show></span>
                 <Show when={option.detail}>
                   <span class="dinkster-canvas-list-detail">{option.detail}</span>
                 </Show>
@@ -472,6 +503,16 @@ export function CanvasRowList(
     </div>
     <ProductScrollbar target={() => body} />
   </>) as JSX.Element
+  if (props.filter === false) return <CanvasRowFrame
+    rowWidth={props.rowWidth} place={props.place} panel={listBody}
+    panelPlace={props.listPlace ?? 'below'}
+    {...(props.listMaxHeight === undefined ? {} : { panelMaxHeight: props.listMaxHeight })}
+    ref={(element) => { root = element; props.ref?.(element) }}>
+    <span ref={(element) => { input = element }} class="dinkster-canvas-field-label"
+      tabindex="0" role="combobox" aria-expanded="true" aria-controls={listboxId}
+      aria-label={props.inputLabel} aria-readonly="true"
+      onKeyDown={(event) => { pointer.keyboard(); props.onKeyDown?.(event) }}>{props.label}</span>
+  </CanvasRowFrame>
   return (
     <CanvasRowField
       rowWidth={props.rowWidth}
