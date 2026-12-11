@@ -5730,6 +5730,7 @@ export class AppState {
       // server life a committed fetch was issued under, and while freshGen
       // lags the gate is bypassed so no ping is swallowed by a stale epoch.
       let refreshing: Promise<void> | undefined
+      let refreshPending = false
       let connectedOnce = false
       let publishedBase: SchemaRegistry | undefined
       let publishedRegistry: SchemaRegistry | undefined
@@ -5770,13 +5771,17 @@ export class AppState {
       }
       refreshDiagnostics = () => requestCurrentDiagnostics(staleGen)
       const startRefresh = (why: string): Promise<void> => {
-        if (refreshing) return refreshing
+        if (refreshing) {
+          refreshPending = true
+          return refreshing
+        }
         let request: object
         const current = (): boolean =>
           !this.disposed && this.backends.get().includes(nativeBackend) &&
           this.schemaRequests.get(nativeBackend) === request
         const run = async (): Promise<number> => {
           for (;;) {
+            refreshPending = false
             const goal = targetEpoch
             const gen = staleGen // a fetch issued now observes this server life
             attemptGen = gen
@@ -5853,6 +5858,12 @@ export class AppState {
             }
             if (!current()) return
             if (e instanceof EngineNotReadyError || isLibraryPauseError(e)) {
+              // A ready notification can arrive before an older partial read
+              // settles. Consume that notification once instead of losing it.
+              if (refreshPending) {
+                startRefresh('readiness notification')
+                return
+              }
               // Supervisor-managed restart or library pause: the poll narrates
               // the wait, and the ready transition refetches once healthy.
               base.schemaState.set({ status: 'waiting' })
