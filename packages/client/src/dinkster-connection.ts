@@ -2600,9 +2600,13 @@ export class DinksterConnection {
         signal.throwIfAborted()
         this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
         clearTimeout(this.localUploadTimer)
+        // Renewal keeps the limits already shown, so only a failed renewal is a policy change.
         this.localUploadTimer = setTimeout(() => {
-          this.localUploadCapability = undefined
-          this.uploadPolicyChanges.update((value) => value + 1)
+          void this.proveLocalUpload().then(() => {
+            if (this.localUploadCapability === undefined && !lifetime.aborted) {
+              this.uploadPolicyChanges.update((value) => value + 1)
+            }
+          })
         }, Math.max(1, lease.expiresIn - 30) * 1000)
       } catch {
         // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
