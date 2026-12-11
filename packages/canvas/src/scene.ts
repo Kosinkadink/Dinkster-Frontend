@@ -166,26 +166,13 @@ export function moveFrameOrigin(frame: NonNullable<SceneNode['frame']>, dx: numb
   return moved
 }
 
-/** The socket stays occupied, but its current driver does not constrain the replacement wire. */
+/**
+ * The socket stays occupied, but its current driver does not constrain the replacement wire.
+ * Answered only where the scene was built: each answer can solve the graph again, so nothing
+ * works these out ahead of the wire that needs one.
+ */
 export function replacementInputType(node: SceneNode, port: string, replaceBinding = false): TypeExpr | undefined {
-  return (replaceBinding ? node.replacementBindingInputTypes : node.replacementInputTypes)?.[port] ??
-    (node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding))
-}
-
-/** Materialize lazy replacement answers before a worker's scene crosses structured clone. */
-export function withReplacementInputTypes(scene: Scene): Scene {
-  return { ...scene, nodes: scene.nodes.map((node) => ({ ...node,
-    replacementInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
-      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
-      const type = replacementInputType(node, pin.portId)
-      return type === undefined ? [] : [[pin.portId, type]]
-    })),
-    replacementBindingInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
-      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
-      const type = replacementInputType(node, pin.portId, true)
-      return type === undefined ? [] : [[pin.portId, type]]
-    })),
-  })) }
+  return node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding)
 }
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
@@ -435,8 +422,6 @@ export interface SceneNode {
   readonly virtual?: VirtualNodeRenderModel
   /** Full effective interface, including inputs hidden by presentation state. */
   readonly elaborated?: ElaboratedInterface
-  readonly replacementInputTypes?: Readonly<Record<string, TypeExpr>>
-  readonly replacementBindingInputTypes?: Readonly<Record<string, TypeExpr>>
   /**
    * Every field row of a minimized node or of a node with a folded section,
    * laid out open with its sections unfolded, so a problem on a field the

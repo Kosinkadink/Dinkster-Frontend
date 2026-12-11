@@ -64,6 +64,7 @@ import {
   withPreviewRegion,
   type NodeLayout,
   projectNodeLayoutWidth,
+  type ReplacementSocket,
   type Scene,
   type SceneLinkEnd,
   type SceneNetStub,
@@ -5006,6 +5007,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
 
     let hoveredToolboxButtonId: string | undefined
+    let displayedSceneTypes: ((sockets: readonly ReplacementSocket[]) => Promise<readonly (TypeExpr | undefined)[] | undefined>) | undefined
     function refreshToolboxScopeHighlight(): void {
       const hit = renderer.getToolboxLayout()?.buttons.find((entry) => entry.button.id === hoveredToolboxButtonId)
       const tab = activeTab()
@@ -5183,6 +5185,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       },
       wheelNavigationMode: () => props.app.settings.get<WheelNavigationMode>('canvas.scrollBehavior'),
       smoothWheelZoom: () => props.app.settings.get<boolean>('canvas.smoothWheelZoom'),
+      replacementInputTypes: (_scene, sockets) => displayedSceneTypes?.(sockets) ?? Promise.resolve(undefined),
       retryLookup: (node, call) => {
         const tab = activeTab()
         if (tab === undefined || isReadOnlyTab(tab)) return
@@ -7123,6 +7126,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     let recordedScene: { readonly source: Scene; readonly records: ExecutionState['automaticValues'];
       readonly artifact: ExecutionState['artifact']; readonly pathKey: string; readonly result: Scene } | undefined
     let displayedScenePending = false
+    displayedSceneTypes = (sockets) => displayedSceneWorker.ask('displayed', { sockets }) as ReturnType<NonNullable<typeof displayedSceneTypes>>
     onCleanup(() => { workflowSceneWorker.dispose(); displayedSceneWorker.dispose() })
 
     // Scene: rebuilt when the tab, graph stack, document, or schemas change.

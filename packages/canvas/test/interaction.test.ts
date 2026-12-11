@@ -17,8 +17,8 @@ import { InteractionController, commandForScene, connectivityRangeSelection, res
 import { subgraphMarkRect } from '../src/registry-painter.js'
 import { hitTestBoundaryPin, PIN_HIT_RADIUS } from '../src/hit.js'
 import { BOUNDARY_ADD_SLOT, layoutNode, memberAt, sectionSubgraphMarkRect, type LayoutRow } from '../src/layout.js'
-import { CanvasRenderer, previewSurfaceAffordanceRect, widgetRowAffordanceRect, type RendererLensCapabilities } from '../src/renderer.js'
-import { buildScene, groupItemGeometry, nodesInGroup, REROUTE_SOCKET_OFFSET, scenesEqual, type Scene, type SceneNode } from '../src/scene.js'
+import { CanvasRenderer, dropTargetKey, previewSurfaceAffordanceRect, widgetRowAffordanceRect, type RendererLensCapabilities } from '../src/renderer.js'
+import { buildScene, groupItemGeometry, nodesInGroup, replacementInputType, REROUTE_SOCKET_OFFSET, scenesEqual, type Scene, type SceneNode } from '../src/scene.js'
 import { layoutNodeBadges, SUBGRAPH_BADGE } from '../src/badges.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import type { ToolboxLayout } from '../src/toolbox.js'
@@ -8927,4 +8927,72 @@ describe("a group's add row", () => {
     harness.fire('pointerup', 250, 120)
     expect(harness.dispatched).toHaveLength(count)
   })
+})
+
+it('asks what an occupied socket could take only when the wire reaches its node, and lands a wire released before the answer', async () => {
+  const image = { kind: 'concrete', name: 'IMAGE' } as const
+  const latent = { kind: 'concrete', name: 'LATENT' } as const
+  const variable = { kind: 'variable', templateId: 'T' } as const
+  const schemas: Record<string, NodeSchema> = {
+    Source: { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'image', type: image }, { kind: 'output', id: 'latent', type: latent }] },
+    Gate: { type: 'Gate', displayName: 'Gate', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: variable, optional: false }, { kind: 'output', id: 'value', type: variable }] },
+  }
+  const resolve = (type: string) => schemas[type]
+  const gates = ['near', 'far']
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'asked-sockets', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+      source: { id: 'source', type: 'Source', values: {} },
+      ...Object.fromEntries(gates.map((id) => [id, { id, type: 'Gate', values: {} }])),
+    }, links: Object.fromEntries(gates.map((id) => [`to-${id}`, { id: `to-${id}`, from: { node: 'source', port: 'image' }, to: { node: id, port: 'value' } }])),
+    nets: {}, reroutes: {} },
+  }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } },
+    near: { position: { x: 400, y: 0 } }, far: { position: { x: 400, y: 300 } } } } } } }).document!
+  for (const releaseEarly of [false, true]) {
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined, () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    // The page holds a copy from the background, which cannot answer by itself.
+    const scene = structuredClone(built)
+    const asked: string[][] = []
+    const answers: (() => void)[] = []
+    const harness = interactionHarness(scene, {
+      dispatch: (invocation) => store.dispatch(invocation),
+      replacementInputTypes: (_scene, sockets) => new Promise((settle) => {
+        asked.push(sockets.map((socket) => `${socket.node}.${socket.port}`))
+        answers.push(() => settle(sockets.map((socket) =>
+          replacementInputType(built.nodes.find((node) => node.id === socket.node)!, socket.port, socket.replaceBinding))))
+      }),
+    })
+    const source = scene.nodes.find((node) => node.id === 'source')!
+    const near = scene.nodes.find((node) => node.id === 'near')!
+    const far = scene.nodes.find((node) => node.id === 'far')!
+    const from = source.layout.pins.find((pin) => pin.portId === 'latent')!
+    const to = near.layout.pins.find((pin) => pin.direction === 'in')!
+    const targets = () => (harness.overlays.at(-1) as { dropTargets?: ReadonlySet<string> }).dropTargets
+    const key = dropTargetKey('near', 'value', 'in')
+    harness.fire('pointerdown', source.x + source.layout.width, source.y + from.y)
+    harness.fire('pointermove', 250, 500)
+    expect(asked).toEqual([])
+    // Two nodes are asked about before either answer arrives; both answers count.
+    harness.fire('pointermove', far.x, far.y + to.y)
+    harness.fire('pointermove', near.x, near.y + to.y)
+    expect(asked).toEqual([['far.value'], ['near.value']])
+    expect(targets()?.has(key)).toBe(false)
+    if (releaseEarly) harness.fire('pointerup', near.x, near.y + to.y)
+    expect(store.doc).toEqual(document)
+    for (const answer of answers) answer()
+    await new Promise((settled) => setTimeout(settled, 0))
+    if (!releaseEarly) {
+      expect(targets()?.has(key)).toBe(true)
+      harness.fire('pointermove', 250, 500)
+      expect([...targets()!].sort()).toEqual([dropTargetKey('far', 'value', 'in'), key].sort())
+      harness.fire('pointermove', near.x, near.y + to.y)
+      harness.fire('pointerup', near.x, near.y + to.y)
+    }
+    expect(asked).toHaveLength(2)
+    expect(Object.values(store.doc.graphs.root!.links).find((link) => 'port' in link.to && link.to.node === 'near')?.from).toEqual({ node: 'source', port: 'latent' })
+    harness.controller.dispose()
+  }
 })

@@ -8267,8 +8267,7 @@ export class AppState {
         graphId: stack.at(-1) ?? document.root, path,
         // Drop routing reads pins and geometry, not retained interface or preview metadata.
         ...(dropScene === undefined ? {} : { dropScene: { ...dropScene, nodes: dropScene.nodes.map(({
-          elaborated: _elaborated, fieldRows: _fieldRows, replacementInputTypes: _replacementInputTypes,
-          replacementBindingInputTypes: _replacementBindingInputTypes, virtual: _virtual, ...node
+          elaborated: _elaborated, fieldRows: _fieldRows, virtual: _virtual, ...node
         }) => node) } }),
         ...(groupGeometry === undefined ? {} : { groupGeometry }),
         diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
