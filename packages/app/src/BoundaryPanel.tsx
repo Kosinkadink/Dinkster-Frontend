@@ -735,7 +735,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   })
 
   /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
-  const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
+  const run = async (invocation: { command: string; params: JsonObject }, key: string, removed?: string): Promise<boolean> => {
     const ctx = context()
     if (!ctx || editingDisabled()) return false
     const owner = lifetime
@@ -751,6 +751,19 @@ export function BoundaryPanel(props: { app: AppState }) {
         showUnusedPinNotices(props.app, ctx.tab, before, outcome.doc, path)
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
+      if (outcome.ok && removed !== undefined && store.doc === outcome.doc) {
+        const tab = ctx.tab
+        const revision = store.revision
+        finishRemove()
+        const id = props.app.showTransientStatus(removed, {
+          tone: 'info',
+          action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
+            if (activeTab() === tab && tab.execution === undefined && tab.store === store && store.revision === revision)
+              store.undo()
+            props.app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+          } },
+        })
+      }
       return outcome.ok
     } finally {
       if (pending() === request) setPending(undefined)
@@ -824,28 +837,10 @@ export function BoundaryPanel(props: { app: AppState }) {
     props.app.boundaryRemoval.set(undefined)
   }
 
-  const removeWithNotice = async (invocation: { command: string; params: JsonObject }, key: string, text: string): Promise<void> => {
-    const ctx = context()
-    if (!ctx) return
-    const tab = ctx.tab
-    const store = tab.store
-    if (!await run(invocation, key)) return
-    const revision = store.revision
-    finishRemove()
-    const id = props.app.showTransientStatus(text, {
-      tone: 'info',
-      action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
-        if (activeTab() === tab && tab.execution === undefined && tab.store === store && store.revision === revision)
-          store.undo()
-        props.app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
-      } },
-    })
-  }
-
   const remove = async (row: Row): Promise<void> => {
     const ctx = context()
     if (!ctx) return
-    await removeWithNotice({
+    await run({
       command: 'boundary.unbind',
       params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, removeItem: true },
     }, rowKey(row), message('boundaryPanel.removed', { count: usedIn() }))
@@ -854,7 +849,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   const hideButton = async (id: string): Promise<void> => {
     const ctx = context()
     if (!ctx) return
-    await removeWithNotice({ command: 'boundary.hideButton', params: { graphId: ctx.def.id, itemId: id } },
+    await run({ command: 'boundary.hideButton', params: { graphId: ctx.def.id, itemId: id } },
       `button:${id}`, message('boundaryPanel.button.hidden', { name: buttonName(id) }))
   }
 
@@ -873,7 +868,7 @@ export function BoundaryPanel(props: { app: AppState }) {
     const count = usedIn()
     const pins = disconnectedCount()
     if (pins === 0) return
-    await removeWithNotice({ command: 'batch', params: { invocations: [
+    await run({ command: 'batch', params: { invocations: [
       ...props.app.boundaryFrameCommands(ctx.tab, ctx.def.id),
       { command: 'boundary.removeDisconnected', params: { graphId: ctx.def.id } },
     ] as unknown as Json[] } }, 'removeDisconnected', message(count > 1 ? 'boundaryPanel.disconnectedRemovedIn' : 'boundaryPanel.disconnectedRemoved', { pins, count }))
