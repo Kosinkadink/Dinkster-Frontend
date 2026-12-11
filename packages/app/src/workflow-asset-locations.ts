@@ -1,13 +1,13 @@
 import { asNodeId, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, effectiveWidgetDefault, elabInputsOf, elaborateInterface, isAssetWidgetInput, occurrenceDynamicView, occurrenceKey, readWhenUnset, subgraphDefIdOf, valueKeyOf, type AssetRef, type ElaborateOptions, type Json, type LinkId, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
-import type { NodeSchema } from '@dinkster/core'
-import { lookupArgsJson } from '@dinkster/client'
-import type { ViewRead } from './workflow-view-worker.js'
+import type { LookupAnswerState, NodeSchema } from '@dinkster/core'
+import { lookupArgsJson, type LookupEntry } from '@dinkster/client'
 
 export interface WorkflowDependenciesInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+  readonly lookupEntries: ReadonlyMap<string, LookupEntry>
 }
 
 export interface WorkflowDependencies {
@@ -18,13 +18,12 @@ export interface WorkflowDependencies {
 }
 
 /** Requirement traversal is separate from the host's availability requests. */
-export function workflowDependencies(input: WorkflowDependenciesInput, read?: (query: ViewRead) => unknown): WorkflowDependencies {
+export function workflowDependencies(input: WorkflowDependenciesInput): WorkflowDependencies {
   const resolve = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const named = workflowNamedAssetOccurrences(input.document, resolve, (lookup, args) =>
-    read?.({ key: lookupArgsJson([lookup, args], true),
-      method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ElaborateOptions['lookupAnswers']>>)
+    input.lookupEntries.get(lookupArgsJson([lookup, args])) as LookupAnswerState | undefined)
   return {
     assets: workflowAssetOccurrences(input.document, resolve),
     models: named.filter((field) => field.kind.startsWith('model/')),

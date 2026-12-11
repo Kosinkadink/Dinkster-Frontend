@@ -6,6 +6,104 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('a value preview follows every drag and resize frame, including release', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'preview-attachment', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{
+      type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: true,
+      body: [
+        { kind: 'input', id: 'input', type: { kind: 'variable', templateId: 'shown' } },
+        { kind: 'output', id: 'output', type: { kind: 'variable', templateId: 'shown' }, preview: true },
+      ],
+    }])
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-attachment', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Root', nodes: { preview: { id: 'preview', type: 'preview', values: {} } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+      view: { graphs: { g0: { nodes: { preview: { position: { x: 120, y: 100 } } } } } },
+    }, 'Preview attachment')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  const preview = page.locator('.node-value-overlay[data-node-id="preview"]')
+  await expect(preview).toBeVisible()
+  await waitForProductFonts(page)
+  for (const resize of [false, true]) {
+    const point = await page.evaluate((resize) => {
+      const r = window.__dinksterTest!.renderer!, n = r.getScene().nodes[0]!, vp = r.getViewport()
+      const c = document.querySelector('canvas.graph-canvas')!.getBoundingClientRect()
+      return { x: c.left + vp.x + (n.x + (resize ? n.layout.width : n.layout.width / 2)) * vp.scale,
+        y: c.top + vp.y + (n.y + (resize ? n.layout.height : 12)) * vp.scale,
+        initial: resize ? n.layout.width : n.x }
+    }, resize)
+    await page.evaluate(({ point, resize }) => {
+      const target = document.querySelector('.node-value-overlay[data-node-id="preview"]')!
+      const initial = target.getBoundingClientRect()
+      const probe = document.createElement('div')
+      probe.setAttribute('data-testid', 'attachment-probe')
+      probe.style.cssText = 'position:fixed;width:1px;height:1px;pointer-events:none;opacity:0'
+      probe.dataset.frames = '0'; probe.dataset.error = '0'
+      document.body.append(probe)
+      let dx = 0, dy = 0, moving = false, flip = false
+      const down = () => { moving = true }
+      const up = () => { moving = false }
+      const move = (event: PointerEvent) => {
+        if (moving) { dx = event.clientX - point.x; dy = event.clientY - point.y }
+      }
+      window.addEventListener('pointerdown', down)
+      window.addEventListener('pointermove', move)
+      window.addEventListener('pointerup', up)
+      const observer = new ResizeObserver(() => {
+        if (probe.dataset.stop === 'true') return
+        const actual = target.getBoundingClientRect()
+        const expected = resize
+          ? [initial.x, initial.y, initial.width + dx, initial.height + dy]
+          : [initial.x + dx, initial.y + dy, initial.width, initial.height]
+        const error = Math.max(...[actual.x, actual.y, actual.width, actual.height].map((value, i) => Math.abs(value - expected[i]!)))
+        probe.dataset.error = String(Math.max(Number(probe.dataset.error), Math.round(error)))
+        probe.dataset.frames = String(Number(probe.dataset.frames) + 1)
+      })
+      observer.observe(probe)
+      const tick = () => {
+        if (probe.dataset.stop === 'true') {
+          observer.disconnect()
+          window.removeEventListener('pointerdown', down)
+          window.removeEventListener('pointermove', move)
+          window.removeEventListener('pointerup', up)
+          probe.remove()
+          return
+        }
+        flip = !flip; probe.style.width = flip ? '2px' : '1px'
+        requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }, { point, resize })
+    await page.mouse.move(point.x, point.y)
+    await page.mouse.down()
+    for (let step = 1; step <= 8; step++) {
+      await page.mouse.move(point.x + step * 9, point.y + step * 6)
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    }
+    await page.mouse.up()
+    await expect.poll(() => page.evaluate((resize) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes[0]!
+      return resize ? node.layout.width : node.x
+    }, resize)).toBe(resize ? Math.round(point.initial + 72) : point.initial + 72)
+    const probe = page.getByTestId('attachment-probe')
+    expect(Number(await probe.getAttribute('data-frames'))).toBeGreaterThan(8)
+    await expect(probe).toHaveAttribute('data-error', '0')
+    await probe.evaluate((element) => { (element as HTMLElement).dataset.stop = 'true' })
+    await expect(probe).toHaveCount(0)
+  }
+})
+
 catalogTest('empty Crop and Trim picture spaces keep their height across populated documents', async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.routeWebSocket('**/api/events?*', () => {})
@@ -929,41 +1027,36 @@ catalogTest('socketless native color keeps its editor and neighboring input sock
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((inputId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    const viewport = window.__dinksterTest!.renderer!.getViewport()
-    return {
-      x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
-      y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
-    }
-  }, inputId)
+  return nodeRowPoint(page, 'widgets', inputId)
 }
 
 async function nodeRowPoint(page: Page, nodeId: string, inputId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate(({ nodeId, inputId }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ nodeId, inputId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
-  }, { nodeId, inputId })
+  }, { nodeId, inputId }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function nodeHeaderPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
-  return page.evaluate((nodeId) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)!
+  const point = await page.waitForFunction((nodeId) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === nodeId)
+    if (node === undefined) return undefined
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const viewport = window.__dinksterTest!.renderer!.getViewport()
     return {
       x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
       y: rect.top + (node.y + 12) * viewport.scale + viewport.y,
     }
-  }, nodeId)
+  }, nodeId, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 async function toolboxButtonPoint(page: Page, buttonId: string): Promise<{ x: number; y: number }> {
@@ -993,9 +1086,10 @@ async function openEditor(page: Page, inputId: string) {
 }
 
 async function stepperPoint(page: Page, inputId: string, side: 'left' | 'right') {
-  return page.evaluate(({ inputId, side }) => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')!
-    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!
+  const point = await page.waitForFunction(({ inputId, side }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'widgets')
+    const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)
+    if (node === undefined || row === undefined) return undefined
     const inset = row.inset!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
@@ -1003,7 +1097,8 @@ async function stepperPoint(page: Page, inputId: string, side: 'left' | 'right')
       x: rect.left + node.x + (side === 'left' ? inset + 6 : node.layout.width - inset - 6),
       y: rect.top + node.y + row.y + row.height / 2,
     }
-  }, { inputId, side })
+  }, { inputId, side }, { timeout: 5000 })
+  return (await point.jsonValue())!
 }
 
 test.beforeEach(async ({ page, widgetDocument }) => {

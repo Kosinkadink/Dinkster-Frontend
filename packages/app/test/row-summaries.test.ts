@@ -114,7 +114,7 @@ describe('closed file rows', () => {
     const value = [image('a.png'), { ...(image('sound.wav') as Record<string, Json>), mediaType: 'audio/wav' }, image('clip.webm')]
     const spec = specOf('ASSET')
     const painted = fakeCtx()
-    const bitmap = {} as CanvasImageSource
+    const bitmap = { width: 32, height: 32 } as ImageBitmap
     painter({ ctx: painted.ctx, row: rowOf(spec), value, x: 0, y: 0, width: 600,
       rowHeight: 24, connected: wired, tokens: defaultTokens,
       editorSummary: { thumbnails: [bitmap, undefined, bitmap] },
@@ -183,8 +183,8 @@ describe('closed file rows', () => {
   })
 
   it('fits each thumbnail with its name, reserves pending pictures, and drops pictures for count-only summaries', () => {
-    const first = {} as CanvasImageSource
-    const second = {} as CanvasImageSource
+    const first = { width: 320, height: 80 } as ImageBitmap
+    const second = { width: 80, height: 320 } as ImageBitmap
     const value = [image('a.png'), image('b.png', 'b'), image('c.png', 'c'), image('d.png', 'd')]
     const spec = specOf('ASSET')
     const render = (width: number, thumbnails: NonNullable<WidgetPaintArgs['editorSummary']>, companion?: WidgetPaintArgs['companion']) => {
@@ -244,8 +244,8 @@ describe('a closed row shows its stored value for each retained kind', () => {
     ['BOUNDING_BOX below zero', specOf('BOUNDING_BOX'), { x: -4, y: 0, width: 8, height: 8 }, 'Invalid value'],
     ['IMAGECOMPARE', specOf('IMAGECOMPARE'), null, 'Comparison'],
     ['CAMERA_ANGLE_VIEW', specOf('CAMERA_ANGLE_VIEW'), 'front', 'Open camera angle'],
-    ['SAVE_TARGET default', specOf('SAVE_TARGET'), null, 'Default output'],
-    ['SAVE_TARGET', specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'session/frame' }, 'renders/session/frame'],
+    ['SAVE_TARGET default', specOf('SAVE_TARGET'), null, 'Loading folders...'],
+    ['SAVE_TARGET', specOf('SAVE_TARGET'), { mount: 'renders', prefix: 'session/frame' }, 'Loading folders.../session/frame'],
     ['COLOR', specOf('COLOR'), '#32e6c5', '#32e6c5'],
   ] as const)('%s', (_name, spec, value, expected) => {
     expect(paintRow(spec, value as Json, 600).text).toBe(expected)
@@ -420,13 +420,13 @@ describe('pointing at a row reads out its whole value without changing it', () =
     expect(readout(specOf('CAMERA_ANGLE_VIEW'), 'front')).toEqual([])
   })
 
-  it('reads the full save prefix and names a project-default target without inventing a mount', () => {
+  it('reads the full save prefix without exposing an unresolved mount id', () => {
     const spec = specOf('SAVE_TARGET', { suffix: '.png' })
     const naming = 'A number and .png are added to the name. Use / for a sub-folder.'
     expect(readout(spec, { mount: 'renders', prefix: 'a-long-session/nested/frame' }))
-      .toEqual(['renders/a-long-session/nested/frame', naming])
+      .toEqual(['place/a-long-session/nested/frame', naming])
     expect(readout(spec, { prefix: 'nested/frame' }))
-      .toEqual(['Project default/nested/frame', naming])
+      .toEqual(['place/nested/frame', naming])
   })
 
   it('reads the incoming value first and the stored one under it', () => {

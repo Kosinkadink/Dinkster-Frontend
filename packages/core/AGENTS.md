@@ -1,0 +1,3 @@
+# Interface performance
+
+- Rule: Call `elaborateInterface` for a node's worked-out interface; keep no map of its results outside that function's module. Why: each edit repeated the work over all nodes in three workers, costing 1.7 seconds of a 2-second scene calculation, while seven callers retained private copies ([measurement](https://github.com/Kosinkadink/comfy-vibe-station/issues/2320#issuecomment-7555312790)). Check: `scripts/check-per-node-memory.mjs` rejects private result maps and exporting the from-nothing implementation; test builds compare reused results with independent calculations. The real-workflow memory check covers 50 edits, closing the workflow and opening a second tab.

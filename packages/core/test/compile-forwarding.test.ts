@@ -200,7 +200,7 @@ describe('unavailable boundary routes', () => {
   ] }])
   const choiceResolve = (type: string) => type === 'Choice' ? choice : resolve(type)
 
-  it('refuses a used broken fan-out regardless of the inactive target position', () => {
+  it('keeps live pin fan-out targets without accepting broken constructs or duplicate bindings', () => {
     for (const kind of ['port', 'construct']) {
       const valid = { kind, node: 'valid', port: kind === 'port' ? 'in' : 'images' }
       const missing = { kind, node: 'gone', port: kind === 'port' ? 'in' : 'images' }
@@ -213,10 +213,16 @@ describe('unavailable boundary routes', () => {
         })
         const derived = documentResolver(doc, choiceResolve)('#sub')!
         const rows = elabInputsOf(elaborateInterface(derived, { values: {} }))
-        expect(rows[0]!.spec.unavailable?.code).toBe('boundary.danglingNode')
         const result = compile({ ...inputOf(doc), resolve: choiceResolve, graphFeatures: ['absentInput'] })
-        expect(result.ok).toBe(false)
-        expect(!result.ok && result.diagnostics.some((d) => d.severity === 'error' && d.code === 'boundary.danglingNode')).toBe(true)
+        if (kind === 'port') {
+          expect(rows[0]!.spec.unavailable).toBeUndefined()
+          if (!result.ok) throw new Error(JSON.stringify(result.diagnostics))
+          expect(result.artifact.prompt['sub.valid']!.inputs['in']).toEqual(['source', 0])
+        } else {
+          expect(rows[0]!.spec.unavailable?.code).toBe('boundary.danglingNode')
+          expect(result.ok).toBe(false)
+          expect(!result.ok && result.diagnostics.some((d) => d.severity === 'error' && d.code === 'boundary.danglingNode')).toBe(true)
+        }
       }
     }
     for (const kind of ['port', 'construct']) {

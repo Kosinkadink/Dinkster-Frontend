@@ -1423,16 +1423,14 @@ describe('Boundary sample acceptance compilation', () => {
     const broken: WorkflowDocument = { ...store.doc, graphs: { ...store.doc.graphs, detail } }
     const reopened = loadDocument(JSON.parse(JSON.stringify(broken)))
     expect(reopened.document, JSON.stringify(reopened.diagnostics)).toBeDefined()
-    expect(prompt(reopened.document!)['first.detail.sample']!.inputs.strength).toBe(0.3)
-    expect(prompt(broken)['first.detail.sample']!.inputs.strength).toBe(0.3)
+    expect(prompt(reopened.document!)['first.detail.sample']!.inputs.strength).toBe(0.2)
+    expect(prompt(broken)['first.detail.sample']!.inputs.strength).toBe(0.2)
+    expect(prompt(broken)['second.detail.sample']!.inputs.strength).toBe(0.8)
     expect(prompt(broken)['first.detail.sample']!.inputs.count).toBe(3)
     expect(prompt(broken)['second.detail.sample']!.inputs.count).toBe(2)
     const linked = structuredClone(broken)
     Object.assign(linked.graphs.root!.links, { bad: { id: 'bad', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: 'strength' } } })
-    const refused = compile({ document: linked, revision: 1, resolve: resolveBoundarySample,
-      scope: { kind: 'full' }, connection: asConnectionId('boundary-grid'), schemaHash: 'boundary-sample' })
-    expect(refused.ok).toBe(false)
-    expect(!refused.ok && refused.diagnostics.some((d) => d.code === 'boundary.danglingNode')).toBe(true)
+    expect(prompt(linked)['first.detail.sample']!.inputs.strength).toEqual(['imageA', 0])
   })
   const edit = (store: DocumentStore, command: string, params: Record<string, Json>) => {
     const before = store.doc
@@ -1451,7 +1449,10 @@ describe('Boundary sample acceptance compilation', () => {
     expect(store.doc).toEqual(after)
     const loaded = loadDocument(JSON.parse(JSON.stringify(after)))
     expect(loaded.diagnostics.filter((d) => d.severity === 'error')).toEqual([])
-    expect(prompt(loaded.document!)).toEqual(prompt(after))
+    const reloaded = prompt(loaded.document!)
+    const compiled = prompt(store.doc)
+    expect(reloaded).toEqual(compiled)
+    return compiled
   }
 
   it('boundary/row-flags carries leaf formulas, pinless unsent fields and port policies through renamed rows', () => {
@@ -2650,9 +2651,8 @@ describe('Boundary sample acceptance compilation', () => {
       expect(prompt(store.doc)[path]!.inputs['mode.text']).toBe(fallback)
       edit(store, 'node.setValue', { graphId: 'root', nodeId: 'first', inputId: caption, value: 'first caption' })
       edit(store, 'node.setValue', { graphId: 'root', nodeId: 'second', inputId: caption, value: 'sibling caption' })
-      edit(store, 'link.connect', { graphId: 'root', from: { node: 'first', port: 'output91' }, to: { node: 'sink', port: 'number' } })
+      const baseline = edit(store, 'link.connect', { graphId: 'root', from: { node: 'first', port: 'output91' }, to: { node: 'sink', port: 'number' } })
       const original = store.doc
-      const baseline = prompt(original)
       expect(baseline[path]!.inputs['mode.text']).toBe('first caption')
       expect(baseline[second]!.inputs['mode.text']).toBe('sibling caption')
       expect(baseline.sink!.inputs.number).toEqual([path, 6])
@@ -2710,25 +2710,20 @@ describe('Boundary sample acceptance compilation', () => {
             expect(compiled[otherExtra]).toEqual(fanned[otherExtra])
           }
         } else {
-          for (const nodeId of ['sample', 'extra']) edit(store, 'dynamic.selectOption', {
-            graphId: 'detail', nodeId, construct: 'mode', option: 'image',
-          })
-          const image = prompt(store.doc)
-          edit(store, 'link.connect', { graphId: 'root', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: picture } })
-          const linked = prompt(store.doc)
+          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'sample', construct: 'mode', option: 'image' })
+          const image = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'image' })
+          const linked = edit(store, 'link.connect', { graphId: 'root', from: { node: 'imageA', port: 'image' }, to: { node: 'first', port: picture } })
           for (const receiver of [path, extra]) expect(linked[receiver]).toEqual({
             ...image[receiver], inputs: { ...image[receiver]!.inputs, 'mode.picture': ['imageA', 0] },
           })
           expect(linked[second]).toEqual(image[second])
           expect(linked[otherExtra]).toEqual(image[otherExtra])
-          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'text' })
-          const inactive = prompt(store.doc)
+          const inactive = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'text' })
           expect(inactive[path]).toEqual(linked[path])
           expect(inactive[extra]).toEqual(privateExtra)
           expect(inactive[otherExtra]).toEqual(privateExtra)
           expect(inactive[second]).toEqual(linked[second])
-          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'sample', construct: 'mode', option: 'text' })
-          const bothInactive = prompt(store.doc)
+          const bothInactive = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'sample', construct: 'mode', option: 'text' })
           expect(bothInactive[path]).toEqual(baseline[path])
           expect(bothInactive[extra]).toEqual(privateExtra)
           const inactiveSchema = documentResolver(store.doc, resolveBoundarySample)(store.doc.graphs.root!.nodes.first!.type)!
@@ -2738,8 +2733,7 @@ describe('Boundary sample acceptance compilation', () => {
           expect(retained.spec).toMatchObject({ type: { kind: 'concrete', name: 'IMAGE' },
             unavailable: { code: 'boundary.branchInactive', inactive: true } })
           expect(retained.apiName).toBeUndefined()
-          edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'image' })
-          const secondaryActive = prompt(store.doc)
+          const secondaryActive = edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'image' })
           expect(secondaryActive[path]).toEqual(baseline[path])
           expect(secondaryActive[extra]).toEqual(linked[extra])
           expect(secondaryActive[second]).toEqual(baseline[second])
@@ -2754,9 +2748,8 @@ describe('Boundary sample acceptance compilation', () => {
           edit(store, 'dynamic.selectOption', { graphId: 'detail', nodeId: 'extra', construct: 'mode', option: 'text' })
         }
         const beforeUnbind = prompt(store.doc)
-        edit(store, 'boundary.unbind', { graphId: 'detail', side: 'inputs', itemId,
+        const unbound = edit(store, 'boundary.unbind', { graphId: 'detail', side: 'inputs', itemId,
           kind: 'port', node: 'extra', port: target })
-        const unbound = prompt(store.doc)
         expect(unbound[extra]).toEqual(privateExtra)
         expect(unbound[otherExtra]).toEqual(privateExtra)
         expect(unbound[path]).toEqual(beforeUnbind[path])

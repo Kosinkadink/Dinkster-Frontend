@@ -384,7 +384,9 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 // ---------------------------------------------------------------------------
 // Looking at a node
 
-export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'>
+export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'> & {
+  readonly occurrenceViewFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof occurrenceDynamicView>
+}
 
 interface View {
   readonly doc: WorkflowDocument
@@ -413,7 +415,8 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     body = child === undefined ? undefined : doc.graphs[child]
   }
   if (path.length > 0 && body?.id !== target.graphId) return undefined
-  const occurrence = path.length > 0 ? occurrenceDynamicView(doc, resolve, path) : undefined
+  const occurrence = path.length > 0 ? host.occurrenceViewFor?.(doc, path) ?? occurrenceDynamicView(doc, resolve, path, doc.root,
+    (graph, node, instancePath) => host.schemaOf(doc, graph, node, instancePath)) : undefined
   const node = stored && {
     ...stored,
     values: occurrence?.values.get(stored.id) ?? stored.values,
@@ -428,16 +431,21 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   })
   const inputs = new Set<string>()
   const outputs = new Set<string>()
+  const widgetTaps = new Set<string>()
   for (const link of [...(topology?.links ?? []), ...(topology?.projectedParentLinks ?? [])]) {
     for (const [end, ports] of [[link.to, inputs], [link.from, outputs]] as const) {
       if (end.graphId !== graph.id || JSON.stringify(end.instancePath) !== JSON.stringify(path)) continue
       if (isPortEndpoint(end.endpoint) && end.endpoint.node === node.id) ports.add(end.endpoint.port)
-      if (ports === outputs && isExactWidgetTapRef(end.endpoint) && end.endpoint.node === node.id) ports.add(end.endpoint.tap)
+      if (ports === outputs && isExactWidgetTapRef(end.endpoint) && end.endpoint.node === node.id) {
+        ports.add(end.endpoint.tap)
+        widgetTaps.add(end.endpoint.tap)
+      }
     }
   }
   const connectivity: Connectivity = topology === undefined ? base : {
     isInputConnected: (port) => [...inputs].some((input) => portAddressKey(input) === portAddressKey(port)),
     isOutputConnected: (port) => outputs.has(port),
+    isWidgetTapConnected: (port) => widgetTaps.has(port),
     inputPorts: () => [...inputs], outputPorts: () => [...outputs],
   }
   const incoming = (port: string, mode: 'value' | 'type', onRead?: (place: StepPlace, path: string) => void): Json | undefined => {

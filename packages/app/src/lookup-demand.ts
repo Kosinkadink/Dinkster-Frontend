@@ -3,7 +3,7 @@
  * backend's one lookup client, and which calls the nodes on screen ask for.
  * The client shares equal calls and keeps answers; this only decides demand.
  */
-import { lookupSitesOf, type AutomaticCall, type AutomaticValueRecord, type ElaborateOptions, type ElaboratedItem, type LookupAnswerState, type LookupCallSpec, type LookupFailure, type LookupSite } from '@dinkster/core'
+import { lookupAnswerFits, lookupSitesOf, type AutomaticCall, type AutomaticValueRecord, type ElaborateOptions, type ElaboratedItem, type LookupAnswerState, type LookupCallSpec, type LookupFailure, type LookupSite } from '@dinkster/core'
 import type { LookupClient } from '@dinkster/client'
 import { comboOptions } from './app-view-rows.js'
 import type { ComboOption } from './combo-search.js'
@@ -67,7 +67,7 @@ export class LookupDemand {
         if (entry !== undefined && entry.state !== 'loading' && !this.lookups.isOld(call)) return
         const controller = new AbortController()
         this.held.set(key, { call: callKey, controller })
-        this.lookups.request(call, { accept: site.accepts, signal: controller.signal }).then(
+        this.lookups.request(call, { accept: (answer) => lookupAnswerFits(site, answer), signal: controller.signal }).then(
           () => { if (this.held.get(key)?.controller === controller) this.held.delete(key) },
           () => { if (this.held.get(key)?.controller === controller) this.held.delete(key) },
         )

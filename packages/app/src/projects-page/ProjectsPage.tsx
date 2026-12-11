@@ -49,9 +49,11 @@ import {
   ProductField,
   ProductFieldError,
   ProductIcon,
+  ProductImage,
   ProductMenu,
   createPageLoad,
   retainedPageRead,
+  invalidatePageReads,
   ProductPageLoad,
   ProductPanelMessage,
   ProductPath,
@@ -81,6 +83,7 @@ import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../
 import { useSignal } from '../solid-adapter.js'
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
 import { readProjectInstallation } from '../shell-route.js'
+import { engineProjectsRead } from '../engine-reads.js'
 import '@dinkster/ui/styles.css'
 import './projects-page.css'
 import { byProjectTime, formatWhen, projectTime } from './project-facts.js'
@@ -240,20 +243,11 @@ export function processSource(connection: DinksterConnection = processConnection
         },
       }
     },
-    async listProjects() {
-      const projects: LibraryProject[] = []
-      let cursor: string | undefined
-      do {
-        const page = await connection.listProjects(cursor)
-        projects.push(...page.items)
-        cursor = page.cursor ?? undefined
-      } while (cursor !== undefined)
-      return projects
-    },
-    registerProject: (id, name, creation) => connection.registerProject(id, name, creation),
-    renameProject: (project, name) => connection.renameProject(project.id, name, project.revision),
+    listProjects: () => engineProjectsRead(connection)(),
+    registerProject: (id, name, creation) => connection.registerProject(id, name, creation).finally(() => invalidatePageReads(connection)),
+    renameProject: (project, name) => connection.renameProject(project.id, name, project.revision).finally(() => invalidatePageReads(connection)),
     projectRemoval: (project) => connection.projectRemoval(project.id),
-    deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders),
+    deleteProject: (project, folders) => connection.deleteProject(project.id, project.revision, folders).finally(() => invalidatePageReads(connection)),
     async projectInstallation(project) {
       return (await readProjectInstallation(project))?.root ?? null
     },
@@ -533,7 +527,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
           <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
-            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering' : 'shell.status.restarting')}</span>
+            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering'
+              : props.shell.recovery?.state() === 'restarting' ? 'shell.status.restarting' : 'shell.status.connection.reconnecting')}</span>
           </Show>
           <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause()}>{(pause) =>
             <span class="status-item" role="status" data-testid="library-pause-status">
@@ -1073,7 +1068,7 @@ export function ProjectsView(props: {
                         tooltip={missing() ? message('projects.outputs.missing') : availability() === undefined
                           ? availabilityPage.error() ? undefined : message('projects.facts.reading') : installation() ? undefined : unavailable()}
                         picture={availability() === 'available' && output.asset.mediaType.startsWith('image/') && !pictureFailed()
-                          ? <img src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" onError={() => setPictureFailed(true)} />
+                          ? <ProductImage src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" draggable onError={() => setPictureFailed(true)} />
                           : undefined}
                         empty={
                           <>

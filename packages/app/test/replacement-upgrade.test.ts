@@ -2,7 +2,7 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
@@ -30,7 +30,7 @@ const document = () => ({
       first: { id: 'first', type: 'Previous', values: { oldAmount: 11 } },
       second: { id: 'second', type: 'Previous', values: { oldAmount: 29 } },
     },
-    links: { lost: { id: 'lost', from: { node: 'first', port: 'discarded' }, to: { node: 'second', port: 'unmapped' } } },
+    links: { lost: { id: 'lost', from: { node: 'first', port: 'discarded' }, to: { node: 'second', port: 'font_color' } } },
   } },
   view: { graphs: { g0: { nodes: {
     first: { position: { x: 100, y: 100 } }, second: { position: { x: 450, y: 150 } },
@@ -45,7 +45,136 @@ function loadSchemas(app: AppState): void {
 describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
-  afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
+    const backend = app.backends.get()[0]!
+    const catalog = { ...payload, packs: {
+      previews: { version: '2', displayName: 'Previews' },
+    }, nodes: {
+      Preview: { pack: 'previews', body: [
+        { kind: 'input', id: 'input', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'input', id: 'background', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'output', id: 'output', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'state', id: 'frame_rate', type: { kind: 'concrete', types: ['FLOAT'] }, default: 24 },
+      ], replacements: [{ from: 'ComfyPreview', fromSignature: 'preview-v1', cases: [{ to: 'Preview',
+        inputs: { input: { kind: 'copy', input: 'amount' } }, outputs: { output: 'amount' },
+      }] }] },
+      Source: { body: [{ kind: 'output', id: 'value', type: { kind: 'concrete', types: ['INT'] } }] },
+    } }
+    backend.registry.set(buildDinksterRegistry(backend.id, catalog))
+    const complete = backend.registry.get()!
+    if (deferred === true) backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {} }))
+    if (deferred === 'pending' || deferred === 'preparation') vi.useFakeTimers()
+    if (deferred === 'pending') backend.schemaState.set({ status: 'loading' })
+    let release!: () => void
+    let started!: () => void
+    const blocked = new Promise<void>((resolve) => { started = resolve })
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const prepare = app.prepareEditInBackground.bind(app)
+    let held = false
+    if (deferred === 'preparation') vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+      const result = await prepare(...args)
+      if (!held && (args[1].command === 'node.replace' || args[1].command === 'batch')) {
+        held = true
+        started()
+        await gate
+      }
+      return result
+    })
+    const source = document()
+    const imported = { 'importer.comfyTranslation': { sourceClass: 'ComfyPreview', pack: 'previews' } }
+    const saved = { ...source, environment: { nodes: {
+      RetiredPreview: { signature: 'preview-v1' }, OtherRetiredPreview: { signature: 'different-preview' },
+    } }, graphs: { g0: { ...source.graphs.g0,
+      nodes: {
+        source: { id: 'source', type: 'Source', values: {} },
+        first: { id: 'first', type: 'RetiredPreview', title: 'My preview', values: { amount: 29 }, ext: imported },
+        second: { id: 'second', type: 'RetiredPreview', values: { amount: 71 } },
+        recorded: { id: 'recorded', type: 'RetiredPreview', values: { amount: 41 }, ext: {
+          'importer.inputs': { type: 'ComfyPreview', labels: { amount: 'amount' } },
+        } },
+        converted: { id: 'converted', type: 'RetiredPreview', values: { input: 53, background: 17, frame_rate: 12 }, ext: {
+          ...imported, 'importer.inputs': { type: 'RetiredPreview', labels: { input: 'input', background: 'background' } },
+        } },
+        older: { id: 'older', type: 'RetiredPreview', values: { amount: 67 }, ext: {
+          ...imported, 'importer.inputs': { type: 'RetiredPreview', labels: { amount: 'amount' } },
+        } },
+        guarded: { id: 'guarded', type: 'OtherRetiredPreview', values: { input: 83 }, ext: {
+          ...imported, 'importer.inputs': { type: 'OtherRetiredPreview', labels: { input: 'input' } },
+        } },
+        unavailable: { id: 'unavailable', type: 'MissingPreview', values: {}, ext: {
+          'importer.comfyTranslation': { sourceClass: 'UnknownPreview', pack: 'previews' },
+        } },
+      },
+      links: {
+        edited: { id: 'edited', from: { node: 'source', port: 'value' }, to: { node: 'first', port: 'amount' } },
+        convertedInput: { id: 'convertedInput', from: { node: 'source', port: 'value' }, to: { node: 'converted', port: 'input' } },
+        convertedOutput: { id: 'convertedOutput', from: { node: 'converted', port: 'output' }, to: { node: 'second', port: 'amount' } },
+        olderInput: { id: 'olderInput', from: { node: 'source', port: 'value' }, to: { node: 'older', port: 'amount' } },
+        olderOutput: { id: 'olderOutput', from: { node: 'older', port: 'amount' }, to: { node: 'unavailable', port: 'amount' } },
+      },
+      boundary: { body: [
+        { kind: 'input', id: 'background', binds: { kind: 'port', node: 'converted', port: 'background' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'converted', port: 'output' } },
+      ] },
+    } } }
+    const opened = app.openDocument(saved, 'Saved import')
+    if (deferred === 'preparation') {
+      await blocked
+      backend.schemaState.set({ status: 'loading' })
+      release()
+    }
+    expect(await opened).toEqual([])
+    const tab = app.activeTab()!
+    if (deferred === true) {
+      expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+      backend.registry.set(complete)
+    }
+    if (deferred === 'pending' || deferred === 'preparation') {
+      await vi.runAllTimersAsync()
+      expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+      expect(tab.store.dispatch({ command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 97,
+      } }).ok).toBe(true)
+      backend.schemaState.set({ status: 'ready' })
+      vi.useRealTimers()
+    }
+    await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
+    const graph = tab.store.doc.graphs.g0!
+    expect(graph.nodes.first).toMatchObject({ type: 'Preview', title: 'My preview',
+      values: { input: deferred === 'pending' || deferred === 'preparation' ? 97 : 29 } })
+    expect(graph.links.edited!.to).toEqual({ node: 'first', port: 'input' })
+    expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
+    expect(graph.nodes.second).toEqual(saved.graphs.g0.nodes.second)
+    expect(graph.nodes.recorded).toMatchObject({ type: 'Preview', values: { input: 41 } })
+    expect(graph.nodes.converted).toMatchObject({ type: 'Preview', values: { input: 53, background: 17, frame_rate: 12 } })
+    expect(graph.links.convertedInput).toEqual(saved.graphs.g0.links.convertedInput)
+    expect(graph.links.convertedOutput).toEqual(saved.graphs.g0.links.convertedOutput)
+    expect(graph.nodes.older).toMatchObject({ type: 'Preview', values: { input: 67 } })
+    expect(graph.links.olderInput!.to).toEqual({ node: 'older', port: 'input' })
+    expect(graph.links.olderOutput!.from).toEqual({ node: 'older', port: 'output' })
+    expect(graph.nodes.guarded).toEqual(saved.graphs.g0.nodes.guarded)
+    expect(graph.boundary).toEqual(saved.graphs.g0.boundary)
+    const registry = backend.registry.get()!
+    expect(resolveImportedNodePacks(tab.store.doc, registry.resolve, registry.packs)
+      .filter((node) => node.status === 'installable')).toEqual([])
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+    expect(tab.store.doc.graphs.g0!.links.edited!.to).toEqual({ node: 'first', port: 'amount' })
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Preview')
+    expect(tab.store.undo()).toBe(true)
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...catalog, epoch: 2, nodes: {
+      ...catalog.nodes,
+      OtherPreview: { body: [], replacements: [{ from: 'UnknownPreview', cases: [{ to: 'OtherPreview' }] }] },
+      NativePreview: { body: [], replacements: [{ from: 'RetiredPreview', cases: [{ to: 'NativePreview' }] }] },
+    } }))
+    await vi.waitFor(() => expect(tab.store.doc.graphs.g0!.nodes.unavailable!.type).toBe('OtherPreview'))
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+    expect(tab.store.doc.graphs.g0!.nodes.second).toEqual(saved.graphs.g0.nodes.second)
+    expect(tab.store.doc.graphs.g0!.nodes.converted).toEqual(saved.graphs.g0.nodes.converted)
+  })
 
   it.each([false, true])('imports dependent pass-through replacements together and restores their original wires with one undo, shared=%s', async (shared) => {
     const backend = app.backends.get()[0]!
@@ -254,7 +383,7 @@ describe('native open-time replacement', () => {
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
     expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
-      'Its wire from discarded was removed.', 'Its wire into unmapped was removed.',
+      'Its wire from discarded was removed.', 'Its wire into font color was removed.',
     ])
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('was removed')
     expect(tab.store.undo()).toBe(true)
@@ -474,26 +603,28 @@ describe('native open-time replacement', () => {
     let hold = true
     const gate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
       prepare(invocation, async (...args) => {
-        if (hold) { hold = false; began(); await blocked }
+        if (hold && invocation.historyGroup?.continuation === true) { hold = false; began(); await blocked }
         return evaluate(...args)
       }))
     const params = { graphId: 'g0', nodeId: 'first', inputId: 'unit', value: 'percent' }
     const first = app.dispatchEditInBackground(tab, { command: 'node.setValue', params })
+    let acceptedBeforeCorrection: CommandOutcome | undefined
+    void first.then((outcome) => { acceptedBeforeCorrection = outcome })
     expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('percent')
     params.value = 'pixels'
     const second = app.dispatchEditInBackground(tab, backToPixels)
     await started
     const submittedCompanions = [...app.editCompanions]
     app.editCompanions.clear()
-    expect(values()).toEqual(original)
-    expect(app.pendingEdits.get().get(tab.store)?.map((edit) => (edit.params as JsonObject).value)).toEqual(['percent', 'pixels'])
-    expect(app.pendingStoredValue(tab, 'g0', 'first', 'unit')).toBe('pixels')
+    expect((await second).ok).toBe(true)
+    expect(values()).toEqual({ ...original, unit: 'pixels' })
     release()
+    expect(acceptedBeforeCorrection?.ok).toBe(true)
     expect((await first).ok).toBe(true)
     expect((await second).ok).toBe(true)
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
     for (const companion of submittedCompanions) app.editCompanions.add(companion)
-    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     expect(tab.store.undo()).toBe(true)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     expect(tab.store.undo()).toBe(true)
@@ -503,9 +634,36 @@ describe('native open-time replacement', () => {
     const following = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
     expect((await refused).ok).toBe(false)
     expect((await following).ok).toBe(true)
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     gate.mockRestore()
 
+    app.commands.get('edit.undo')!.run()
+    expect(values()).toEqual(original)
+    let releaseCorrection!: () => void
+    let beganCorrection!: () => void
+    const blockedCorrection = new Promise<void>((resolve) => { releaseCorrection = resolve })
+    const startedCorrection = new Promise<void>((resolve) => { beganCorrection = resolve })
+    const correctionGate = vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
+      prepare(invocation, async (...args) => {
+        if (invocation.historyGroup?.continuation === true) { beganCorrection(); await blockedCorrection }
+        return evaluate(...args)
+      }))
+    const interrupted = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
+    await startedCorrection
+    let completed = false
+    const settled = app.settleWorkflow(tab).then(() => { completed = true })
+    expect((await interrupted).ok).toBe(true)
+    expect(completed).toBe(false)
+    expect(values()).toEqual({ ...original, unit: 'percent' })
+    app.commands.get('edit.undo')!.run()
+    expect(values()).toEqual(original)
+    releaseCorrection()
+    await settled
+    expect(values()).toEqual(original)
+    app.commands.get('edit.redo')!.run()
+    await vi.waitFor(() => expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 }))
+    correctionGate.mockRestore()
     app.commands.get('edit.undo')!.run()
     expect(values()).toEqual(original)
     let releaseUndo!: () => void
@@ -526,7 +684,6 @@ describe('native open-time replacement', () => {
     expect(redo.enabled!()).toBe(false)
     undo.run()
     expect(values()).toEqual(original)
-    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
     expect(undo.enabled!()).toBe(false)
     expect(redo.enabled!()).toBe(true)
     const companions = [...app.editCompanions]
@@ -542,7 +699,7 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual(original)
     releaseUndo()
     expect((await undone).ok).toBe(false)
-    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     expect(redo.enabled!()).toBe(false)
     undo.run()
@@ -565,7 +722,7 @@ describe('native open-time replacement', () => {
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 127, remembered: 120 })
     redo.run()
     redo.run()
-    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 307, remembered: 120 })
     expect(redo.enabled!()).toBe(false)
     undo.run()
@@ -579,7 +736,7 @@ describe('native open-time replacement', () => {
     expect(redo.enabled!()).toBe(true)
     redo.run()
     expect((await abandoned).ok).toBe(false)
-    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'pixels', amount: 120, offset: 187, remembered: 60 })
 
     const cancelled = app.dispatchEditInBackground(tab, { command: 'node.setValue', params: { ...params, value: 'percent' } })
@@ -591,7 +748,7 @@ describe('native open-time replacement', () => {
     for (const companion of companions) app.editCompanions.add(companion)
     expect(redo.enabled!()).toBe(true)
     redo.run()
-    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    await app.settleWorkflow(tab)
     expect(values()).toEqual({ unit: 'percent', amount: 60, offset: 307, remembered: 120 })
 
     const olderMove = app.dispatchEditInBackground(tab, { command: 'node.move', params: {
@@ -606,7 +763,7 @@ describe('native open-time replacement', () => {
     expect((await newerMove).ok).toBe(false)
     redo.run()
     expect(redo.enabled!()).toBe(false)
-    await vi.waitFor(() => expect(app.pendingEdits.get().has(tab.store)).toBe(false))
+    await app.settleWorkflow(tab)
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 333, y: 444 })
     expect(redo.enabled!()).toBe(false)
     undo.run()
@@ -730,6 +887,7 @@ describe('native open-time replacement', () => {
           expect(tab.store.doc).toEqual(before)
           release()
           outcome = await pending
+          await app.settleWorkflow(tab)
           gate.mockRestore()
           restoreNavigation(tab, ['g0'], [])
         } else outcome = await app.dispatchEditTo(tab, edit)
@@ -1425,15 +1583,32 @@ describe('native open-time replacement', () => {
   it('holds migrations only in opt-in review and applies through the existing command', async () => {
     loadSchemas(app)
     app.settings.set('execution.reviewUpgrades', true)
-    expect((await app.openDocument(document(), 'Review'))).toEqual([])
+    const source = document()
+    expect((await app.openDocument({ ...source, graphs: { g0: { ...source.graphs.g0, nodes: {
+      ...source.graphs.g0.nodes, unrelated: { id: 'unrelated', type: 'StillMissing', values: {} },
+    } } } }, 'Review'))).toEqual([])
     const tab = app.activeTab()!
+    const missing = () => app.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'schema.unresolvedType')
+      .map((problem) => problem.data?.['nodeType']).sort()
+    expect(missing()).toEqual(['Previous', 'StillMissing'])
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
     expect(app.adjustmentNotices.get().has(tab.id)).toBe(false)
     const items = app.scanTabReplacements(tab)
     expect(items).toHaveLength(2)
-    expect(await app.applyReplacements(tab, items), JSON.stringify({ items, problems: app.problems.get() })).toBe(true)
+    expect(await app.applyReplacements(tab, items.filter((item) => item.nodeId === 'first'))).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual({ amount: 11 })
+    expect(missing()).toEqual(['Previous', 'StillMissing'])
+    expect(await app.applyReplacements(tab, app.scanTabReplacements(tab))).toBe(true)
+    expect(missing()).toEqual(['StillMissing'])
     expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.second!.type).toBe('Previous')
+    expect(missing()).toEqual(['Previous', 'StillMissing'])
+    expect(tab.store.redo()).toBe(true)
+    expect(missing()).toEqual(['StillMissing'])
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
+    expect(missing()).toEqual(['Previous', 'StillMissing'])
     expect(tab.store.canUndo).toBe(false)
   })
 

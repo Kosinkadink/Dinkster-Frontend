@@ -21,9 +21,13 @@ const app = {
   tabs: createSignal<readonly Tab[]>([tab]), activeTabId: createSignal(tab.id), diagnosticFocus,
   problemReveal: createSignal(undefined),
   runProblems: createSignal(undefined),
+  solveDiagnosticsLoading: createSignal(false),
   workflowDependenciesChanged: createSignal(0),
   comparisonCompilesChanged: createSignal(0),
+  modelDownloadTasks: createSignal(new Map()),
+  projectNeedsReview: createSignal(undefined),
   activeTab: () => tab, registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
+  missingWorkflowModels: () => undefined,
 } as unknown as AppState
 
 describe('ProblemsPanel', () => {
@@ -45,7 +49,8 @@ describe('ProblemsPanel', () => {
       compatSkips={() => [{ packId: 'comfy', nodeId: 'CreateList', reason: 'Unsupported dynamic input' }]}
       packInferenceUnavailable={() => [{ pack: 'pack.degraded', reason, providers: [{ registry: 'sampler', id: 'euler' }] }]} />)
     const text = html.replace(/<[^>]*>/g, '')
-    expect(text).toContain('comfy: CreateList - Unsupported dynamic input')
+    expect(text).toContain('comfy: Unsupported dynamic input')
+    expect(text).not.toContain('CreateList')
     expect(text).toContain(reason)
     expect(text).not.toContain('pack.inferenceUnavailable')
     expect(text).not.toContain('pack.compatSkipped')

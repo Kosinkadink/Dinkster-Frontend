@@ -142,6 +142,8 @@ export function combineListCountFacts(facts: readonly (ListCountFact | undefined
 export interface SolveResult {
   /** Resolution of variable `templateId` as it occurs on node `node`. */
   resolutionOf(node: NodeId, templateId: string): VarResolution
+  /** Type after replacing this input's driver, while keeping its socket occupied. */
+  replacementInputTypeOf(node: NodeId, port: string, removeProjectedBinding?: boolean): TypeExpr | undefined
   /**
    * Display type of an elaborated port with solved variables substituted
    * (resolved -> concrete, ambiguous -> union, otherwise the declared
@@ -361,39 +363,21 @@ export function solveGraphTypes(
   resolve: SchemaResolver,
   options: SolveOptions = {},
 ): SolveResult {
-  const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
-  const sameNameRefusal = (expected: TypeExpr, actual: TypeExpr): string | undefined => {
-    const expectedIds = atomNamesOf(expected)
-    const actualIds = atomNamesOf(actual)
-    if (!expectedIds?.length || !actualIds?.length || words(expected, 'name') !== words(actual, 'name')) return undefined
-    const owners = typeListOwners([...expectedIds, ...actualIds], resolve.typeDisplayNames)
-    if (owners.size === 0) return undefined
-    const describe = (ids: readonly string[]) => ids.map((id) => `${words(typeExprFromTypeId(id))}${owners.has(id) ? ` from ${owners.get(id)}` : ''}`).join(' or ')
-    return `Expected ${describe(expectedIds)}; got ${describe(actualIds)}.`
-  }
-  const typeDescription = (...types: readonly TypeExpr[]): string =>
-    [...new Set(types.flatMap((type) => atomNamesOf(type) ?? []))].join(', ')
-  const diagnostics: Diagnostic[] = []
-  const linkVerdicts = new Map<LinkId, EdgeVerdict>()
-  const netSinkVerdicts = new Map<string, EdgeVerdict>()
-  const vars = new VarStore()
-  const typeAcceptance = resolve.typeAcceptance?.()
+  return solvePreparedGraphTypes(def, resolve, options, prepareGraphTypes(def, resolve, options))
+}
 
+function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: SolveOptions) {
   // -- 1. Elaborate every resolvable node once; index port types by flattened id.
   // Absence metadata rides along: which outputs may deliberately emit no
   // value, and which inputs declare on_absent='fail' - the edge walk below
   // warns where they meet (legal, but worth surfacing: solve.maybeAbsent).
   const connectivityOf = options.connectivityOf ?? buildGraphConnectivity(def)
-  const portTypes = new Map<NodeId, PortTypes>()
-  const declaredPortTypes = new Map<NodeId, PortTypes>()
-  const unselectedChoices = new Set<VarKey>()
-  const specializedSlots: {
-    node: NodeId
-    ref: PortRef
-    selectedType: TypeExpr
-    variants: readonly { readonly key: string; readonly type: TypeExpr }[]
+  const nodePorts: {
+    readonly node: NodeId
+    readonly inputs: ReadonlyMap<string, TypeExpr>
+    readonly outputs: ReadonlyMap<string, TypeExpr>
+    readonly slots: readonly ElaboratedInput[]
   }[] = []
-  const inactiveInputs = new Set<string>()
   const inactiveOutputs = new Set<string>()
   const optionalOutputs = new Map<NodeId, Set<string>>()
   const failInputs = new Map<NodeId, Set<string>>()
@@ -428,11 +412,7 @@ export function solveGraphTypes(
     })
     const inputs = new Map<string, TypeExpr>()
     const outputs = new Map<string, TypeExpr>()
-    const slotBindings: {
-      readonly templateId: string
-      readonly type: TypeExpr
-      readonly source: SlotBindingSource
-    }[] = []
+    const slots: ElaboratedInput[] = []
     const labels = new Map<string, string>()
     inputLabels.set(node.id, labels)
     if (schema.selector !== undefined) selectors.set(node.id, schema.selector)
@@ -451,36 +431,7 @@ export function solveGraphTypes(
         if (!listInputs) wholeListInputs.set(node.id, (listInputs = new Map()))
         listInputs.set(key, item.spec.acceptsList)
       }
-      const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
-      if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node.id, key)) &&
-          item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
-        unselectedChoices.add(varKeyOf(node.id, item.origin.typeTemplateId))
-        inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
-      } else if (selectedSlot?.selected !== undefined) {
-        const selected = selectedSlot.selected
-        const variant = selectedSlot.variants?.find(
-          (candidate) => candidate.key === selected,
-        )
-        if (variant) {
-          const ref = {
-            node: node.id,
-            port: asPortId(item.address.port),
-          }
-          specializedSlots.push({
-            node: node.id,
-            ref,
-            selectedType: variant.type,
-            variants: selectedSlot.variants!,
-          })
-          if (item.origin.kind === 'slot' && item.origin.typeTemplateId !== undefined) {
-            slotBindings.push({
-              templateId: item.origin.typeTemplateId,
-              type: variant.type,
-              source: { ref, variant: selected },
-            })
-          }
-        }
-      }
+      if (item.origin.kind === 'slot' || item.spec.sharedKind !== undefined) slots.push(item)
       if (effectiveAbsentPolicy(item.spec) === 'fail') {
         let set = failInputs.get(node.id)
         if (!set) failInputs.set(node.id, (set = new Set()))
@@ -506,31 +457,102 @@ export function solveGraphTypes(
         set.add(key)
       }
     }
+    nodePorts.push({ node: node.id, inputs, outputs, slots })
+  }
+  return { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
+    inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
+    nodeTitles, knownOutputs, selectors }
+}
+
+function solvePreparedGraphTypes(
+  def: GraphDef,
+  resolve: SchemaResolver,
+  options: SolveOptions,
+  prepared: ReturnType<typeof prepareGraphTypes>,
+): SolveResult {
+  const { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
+    inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
+    nodeTitles, knownOutputs, selectors } = prepared
+  const words = (type: TypeExpr, form?: 'value' | 'name' | 'plural' | 'one'): string => typeProblemWords(type, form, resolve.typeDisplayNames)
+  const sameNameRefusal = (expected: TypeExpr, actual: TypeExpr): string | undefined => {
+    const expectedIds = atomNamesOf(expected)
+    const actualIds = atomNamesOf(actual)
+    if (!expectedIds?.length || !actualIds?.length || words(expected, 'name') !== words(actual, 'name')) return undefined
+    const owners = typeListOwners([...expectedIds, ...actualIds], resolve.typeDisplayNames)
+    if (owners.size === 0) return undefined
+    const describe = (ids: readonly string[]) => ids.map((id) => `${words(typeExprFromTypeId(id))}${owners.has(id) ? ` from ${owners.get(id)}` : ''}`).join(' or ')
+    return `Expected ${describe(expectedIds)}; got ${describe(actualIds)}.`
+  }
+  const typeDescription = (...types: readonly TypeExpr[]): string =>
+    [...new Set(types.flatMap((type) => atomNamesOf(type) ?? []))].join(', ')
+  const diagnostics: Diagnostic[] = []
+  const linkVerdicts = new Map<LinkId, EdgeVerdict>()
+  const netSinkVerdicts = new Map<string, EdgeVerdict>()
+  const vars = new VarStore()
+  const typeAcceptance = resolve.typeAcceptance?.()
+  const portTypes = new Map<NodeId, PortTypes>()
+  const declaredPortTypes = new Map<NodeId, PortTypes>()
+  const unselectedChoices = new Set<VarKey>()
+  const specializedSlots: {
+    node: NodeId
+    ref: PortRef
+    selectedType: TypeExpr
+    variants: readonly { readonly key: string; readonly type: TypeExpr }[]
+  }[] = []
+  const inactiveInputs = new Set<string>()
+  for (const entry of nodePorts) {
+    const node = entry.node
+    const inputs = new Map(entry.inputs)
+    const outputs = new Map(entry.outputs)
+    const slotBindings: {
+      readonly templateId: string
+      readonly type: TypeExpr
+      readonly source: SlotBindingSource
+    }[] = []
+    for (const item of entry.slots) {
+      const key = item.address.port
+      const selectedSlot = item.spec.sharedKind ?? (item.origin.kind === 'slot' ? item.origin : undefined)
+      if (item.origin.kind === 'slot' && (item.origin.selected === undefined || options.unboundSlot?.(node, key)) &&
+          item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) {
+        unselectedChoices.add(varKeyOf(node, item.origin.typeTemplateId))
+        inputs.set(key, { kind: 'variable', templateId: item.origin.typeTemplateId, allowedTypes: item.origin.variants.map(({ type }) => type) })
+      } else if (selectedSlot?.selected !== undefined) {
+        const selected = selectedSlot.selected
+        const variant = selectedSlot.variants?.find((candidate) => candidate.key === selected)
+        if (variant) {
+          const ref = { node, port: asPortId(key) }
+          specializedSlots.push({ node, ref, selectedType: variant.type, variants: selectedSlot.variants! })
+          if (item.origin.kind === 'slot' && item.origin.typeTemplateId !== undefined) {
+            slotBindings.push({ templateId: item.origin.typeTemplateId, type: variant.type, source: { ref, variant: selected } })
+          }
+        }
+      }
+    }
     // Register every variable occurrence (including variables nested inside
     // list elements) so unlinked variables still answer resolutionOf, and
     // multi-declaration domains intersect up front.
     for (const type of [...inputs.values(), ...outputs.values()]) {
       for (const v of nestedVariablesOf(type)) {
-        vars.ensure(varKeyOf(node.id, v.templateId), v, { kind: 'node', node: node.id, templateId: v.templateId })
+        vars.ensure(varKeyOf(node, v.templateId), v, { kind: 'node', node, templateId: v.templateId })
       }
     }
     for (const binding of slotBindings) {
-      const key = varKeyOf(node.id, binding.templateId)
+      const key = varKeyOf(node, binding.templateId)
       // A count-bound output family may currently have zero members, leaving
       // no elaborated variable occurrence even though the slot still binds it.
       vars.ensure(key, { kind: 'variable', templateId: binding.templateId }, {
-        kind: 'node', node: node.id, templateId: binding.templateId,
+        kind: 'node', node, templateId: binding.templateId,
       })
       const typeId = canonicalTypeIdOf(binding.type)
       if (typeId !== undefined) vars.bind(key, typeId, binding.source)
     }
-    declaredPortTypes.set(node.id, { inputs: new Map(inputs), outputs: new Map(outputs) })
+    declaredPortTypes.set(node, { inputs: new Map(inputs), outputs: new Map(outputs) })
     if (slotBindings.length > 0) {
       const bindings = new Map(slotBindings.map(({ templateId, type }) => [templateId, type]))
       for (const [key, type] of inputs) inputs.set(key, substituteTypeBindings(type, bindings))
       for (const [key, type] of outputs) outputs.set(key, substituteTypeBindings(type, bindings))
     }
-    portTypes.set(node.id, { inputs, outputs })
+    portTypes.set(node, { inputs, outputs })
   }
 
   const rowLabel = (ref: PortRef, side: 'input' | 'output'): string | undefined => {
@@ -1705,8 +1727,40 @@ export function solveGraphTypes(
     }
   }
 
+  const replacementTypes = new Map<string, TypeExpr | undefined>()
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
+    replacementInputTypeOf: (node, port, removeProjectedBinding = false) => {
+      const displaced = (to: LinkData['to']) => isPortEndpoint(to) && to.node === node && to.port === port
+      const removesBinding = removeProjectedBinding && (options.projectedInputs?.some(({ to }) => displaced(to)) ?? false)
+      const key = JSON.stringify([node, port, removesBinding])
+      if (replacementTypes.has(key)) return replacementTypes.get(key)
+      const unbindsChoice = nodePorts.find((entry) => entry.node === node)?.slots.some((item) =>
+        item.address.port === port && item.origin.kind === 'slot' && item.origin.selected !== undefined &&
+        item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) ?? false
+      const declared = declaredPortTypes.get(node)?.inputs.get(port)
+      // A fixed declaration cannot change when its driver is removed. Inspect
+      // the declaration before selected-slot bindings substitute its variables.
+      if (!unbindsChoice && declared !== undefined && !hasVariable(declared)) return portTypeOf(node, 'input', port)
+      if (!removesBinding && !unbindsChoice &&
+          !Object.values(def.links).some((link) => displaced(link.to)) &&
+          !Object.values(def.nets).some((net) => net.sinks.some(displaced))) {
+        return portTypeOf(node, 'input', port)
+      }
+      // Replacing a driver changes constraints, not the elaborated sockets.
+      // Reuse this graph's declaration indexes, with independent solve state.
+      const next = solvePreparedGraphTypes({ ...def,
+        links: Object.fromEntries(Object.entries(def.links).filter(([, link]) => !displaced(link.to))),
+        nets: Object.fromEntries(Object.entries(def.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
+      }, resolve, { ...options,
+        ...(removesBinding && options.projectedInputs !== undefined
+          ? { projectedInputs: options.projectedInputs.filter(({ to }) => !displaced(to)) } : {}),
+        unboundSlot: (id, key) => id === node && key === port,
+      }, prepared)
+      const type = next.portTypeOf(node, 'input', port)
+      replacementTypes.set(key, type)
+      return type
+    },
     portTypeOf,
     incomingCardinalityOf,
     inputIsInactive: (node, port) => inactiveInputs.has(JSON.stringify([node, port])),

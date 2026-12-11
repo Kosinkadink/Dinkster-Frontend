@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { containRect } from '@dinkster/canvas'
 import { ProductIconButton } from './controls.js'
 import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
@@ -213,7 +214,7 @@ export function CanvasTrimStrip(props: {
       }}>
       <rect class="dinkster-trim-track" width={width()} height="30" />
       <For each={props.thumbnails}>{(src, index) => <image href={src} x={width() * index() / props.thumbnails!.length}
-        width={width() / props.thumbnails!.length} height="30" preserveAspectRatio="xMidYMid slice" />}</For>
+        width={width() / props.thumbnails!.length} height="30" preserveAspectRatio="xMidYMid meet" />}</For>
       <rect class="dinkster-trim-cut" width={position(props.start)} height="30" />
       <rect class="dinkster-trim-cut" x={position(props.end)} width={Math.max(0, width() - position(props.end))} height="30" />
       <Show when={props.startKnown !== false && props.endKnown !== false}>
@@ -236,6 +237,7 @@ export function CanvasTrimStrip(props: {
 /** Draws only the upstream kept pixels and frames, without creating a new file. */
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
+  fallbackSrc?: string | undefined
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
   checker?: boolean
@@ -248,6 +250,28 @@ export function CanvasMediaPicture(props: {
   let frame!: HTMLDivElement
   let currentFrame = 0
   const [media, setMedia] = createSignal<HTMLVideoElement | HTMLImageElement>()
+  const [playbackSrc, setPlaybackSrc] = createSignal(props.src)
+  let retry: () => boolean = () => false
+  createEffect(() => {
+    const source = props.src, fallback = props.video ? props.fallbackSrc : undefined
+    const controller = new AbortController()
+    let url: string | undefined, requested = false
+    setPlaybackSrc(source)
+    retry = () => {
+      if (!fallback || requested) return false
+      requested = true
+      void fetch(fallback, { signal: controller.signal }).then(async (response) => {
+        if (!response.ok) throw new Error('Video rendition unavailable')
+        const blob = await response.blob()
+        if (controller.signal.aborted) return
+        // The rendition endpoint has no byte ranges; a local blob permits seeking.
+        url = URL.createObjectURL(blob)
+        setPlaybackSrc(url)
+      }).catch(() => { if (!controller.signal.aborted) props.onError?.() })
+      return true
+    }
+    onCleanup(() => { controller.abort(); if (url) URL.revokeObjectURL(url) })
+  })
   const resize = () => {
     const parent = frame.parentElement
     if (!parent) return
@@ -272,16 +296,20 @@ export function CanvasMediaPicture(props: {
     canvas.getContext('2d')?.drawImage(element, box.x, box.y, box.width, box.height, 0, 0, canvas.width, canvas.height)
   }
   createEffect(() => {
-    const source = props.src, video = props.video
+    const source = playbackSrc(), video = props.video
     const element = video ? document.createElement('video') : new Image()
     setMedia(element)
     element.crossOrigin = 'anonymous'
+    const failed = () => { if (!retry()) props.onError?.() }
     if (element instanceof HTMLVideoElement) {
       element.muted = true; element.preload = 'auto'
-      element.onloadeddata = () => { element.currentTime = (props.frames?.[Math.floor(props.seek ?? props.start ?? 0)] ?? props.seek ?? props.start ?? 0) / (props.sourceFps ?? 1); draw() }
+      element.onloadeddata = () => {
+        if (!element.videoWidth || !element.videoHeight) { failed(); return }
+        element.currentTime = (props.frames?.[Math.floor(props.seek ?? props.start ?? 0)] ?? props.seek ?? props.start ?? 0) / (props.sourceFps ?? 1); draw()
+      }
       element.onseeked = draw
     } else element.onload = draw
-    element.onerror = () => props.onError?.()
+    element.onerror = failed
     element.src = source
     onCleanup(() => {
       if (element instanceof HTMLVideoElement) { element.pause(); element.removeAttribute('src'); element.load() }
@@ -290,7 +318,7 @@ export function CanvasMediaPicture(props: {
     })
   })
   createEffect(() => {
-    const src = props.src, frames = props.frames, box = props.sourceBox, rate = props.sourceFps ?? props.fps
+    const src = playbackSrc(), frames = props.frames, box = props.sourceBox, rate = props.sourceFps ?? props.fps
     const receive = props.onThumbnails
     if (!props.video || !receive || !rate) return
     const video = document.createElement('video'), thumb = document.createElement('canvas')
@@ -305,7 +333,10 @@ export function CanvasMediaPicture(props: {
     }
     video.onloadeddata = seek
     video.onseeked = () => {
-      thumb.getContext('2d')?.drawImage(video, box.x, box.y, box.width, box.height, 0, 0, 80, 45)
+      const context = thumb.getContext('2d')!
+      const fit = containRect({ x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
+      context.clearRect(0, 0, thumb.width, thumb.height)
+      context.drawImage(video, box.x, box.y, box.width, box.height, fit.x, fit.y, fit.width, fit.height)
       images.push(thumb.toDataURL('image/jpeg', 0.6))
       receive([...images])
       if (++index < 10) seek()

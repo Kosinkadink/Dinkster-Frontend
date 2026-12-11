@@ -47,18 +47,28 @@ describe('media before a run', () => {
       })
     expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([24, 16, 5, 24])
     expect(read().diagnostics).toEqual([])
-    const sceneValues = () => {
+    const sceneValues = (openFrame = false, recordedInputFacts = false) => {
       const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'media-facts',
-        root: 'g0', graphs: { g0: { ...graph, links: Object.fromEntries(Object.entries(graph.links)
-          .map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) } }, view: { graphs: {} } })
+        root: 'g0', graphs: { g0: { ...graph, nodes: { ...graph.nodes,
+          ...(openFrame ? { frame: { id: 'frame', type: '#body', values: {} } } : {}),
+        }, links: Object.fromEntries(Object.entries(graph.links)
+          .map(([id, link]) => [`wire-${id}`, { ...link, id: `wire-${id}` }])) },
+        ...(openFrame ? { body: { ...graph, id: 'body', nodes: { ...graph.nodes,
+          image: { ...graph.nodes['image'], values: { width: 71 } },
+        }, links: Object.fromEntries(Object.entries(graph.links)
+          .map(([id, link]) => [`body-wire-${id}`, { ...link, id: `body-wire-${id}` }])) } } : {}),
+        }, view: { graphs: openFrame ? { g0: { nodes: { frame: { position: { x: 0, y: 0 }, frame: { open: true } } } } } : {} } })
       expect(loaded.diagnostics).toEqual([])
       const scene = workflowScenes({ document: loaded.document!, schemas, typeDisplayNames: undefined, typeAcceptance: undefined,
         locale: 'en', seedControllerEnabled: false, schemasPending: false, live: true,
-        onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } })[0]!.scene
-      return elabInputsOf(scene.nodes.find(node => node.id === 'read')!.elaborated!)
+        recordedInputFacts, onlyCurrent: true, current: { graphId: 'g0', path: [], presentation: {} } },
+      query => query.method === 'input' ? { width: 91, height: 17, frames: 6, fps: 30 } : undefined)[0]!.scene
+      return elabInputsOf(scene.nodes.find(node => openFrame
+        ? node.source?.graphId === 'body' && node.source.nodeId === 'read' : node.id === 'read')!.elaborated!)
         .filter(row => row.automatic).map(row => row.automatic?.value)
     }
     expect(sceneValues()).toEqual([24, 16, 5, 24])
+    expect(sceneValues(true)).toEqual([71, 16, 5, 24])
     imageValues['width'] = 37
     expect(sceneValues()).toEqual([37, 16, 5, 24])
     imageValues['width'] = 0
@@ -101,6 +111,8 @@ describe('media before a run', () => {
     ] })
     expect(elabInputsOf(read()).filter(row => row.automatic).map(row => row.automatic?.value)).toEqual([null, null, null, 24])
     expect(read().diagnostics).toEqual([])
+    expect(sceneValues()).toEqual([null, null, null, 24])
+    expect(sceneValues(false, true)).toEqual([91, 17, 6, 30])
   })
 
   it('shows model fitting after selection, including custom odd multiples and too few frames', () => {
@@ -276,6 +288,8 @@ describe('media before a run', () => {
           { key: 'on', rows: [
             { kind: 'input', id: 'start', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 2 } },
             { kind: 'editor', id: 'window', widget: { widgetType: 'TEST_WINDOW', options: {}, reads: { video: 'file' }, writes: { start: 'start' } } },
+            { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
+            { kind: 'output', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' } },
           ] },
         ] },
         { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, represents: { input: 'file', rendition: 'video' } },
@@ -314,7 +328,18 @@ describe('media before a run', () => {
     try {
       expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
+      expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'load', outputId: 'video' })).toEqual({ asset, rendition: 'video',
+        edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
       expect(mediaBeforeRun(graph('off'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
+      const fromOutput = (frames: string, port: string) => ({ ...graph(frames), links: {
+        l: { ...graph(frames).links['l']!, from: { node: asNodeId('load'), port: asPortId(port) } },
+      } })
+      expect(mediaBeforeRun(fromOutput('on', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' }))
+        .toEqual({ asset, rendition: 'video', edits: [
+          { kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 },
+        ] })
+      expect(mediaBeforeRun(fromOutput('off', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
+      expect(mediaBeforeRun(fromOutput('on', 'frames.fps'), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
       // With nothing stored, the nested field reads its own default.
       const fresh = graph('on')
       delete (fresh.nodes['load']!.values as Record<string, unknown>)['frames.start']

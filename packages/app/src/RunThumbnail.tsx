@@ -11,7 +11,7 @@ import FileIcon from 'lucide-solid/icons/file'
 import FileText from 'lucide-solid/icons/file-text'
 import Film from 'lucide-solid/icons/film'
 import ImageIcon from 'lucide-solid/icons/image'
-import { ProductIcon, ProductImageUnavailable } from '@dinkster/ui'
+import { ProductIcon, ProductImage, ProductImageUnavailable } from '@dinkster/ui'
 import { ViewerImage } from './ExecutedImageViewer.js'
 import { executedFiles, executedImageInventory, executionThumbnail, type ExecutedImage } from './executed-image-inventory.js'
 import { isFile3dType } from './file3d-preview.js'
@@ -30,13 +30,14 @@ export function RunThumbnail(props: { readonly url: string; readonly mediaType: 
     setFailed(false)
     setReady(false)
   })
-  return <Show when={!failed()} fallback={<Show when={props.mediaType.startsWith('image/')}>
-    <span class="run-thumbnail"><ProductImageUnavailable /></span>
-  </Show>}>
-    <Show when={props.mediaType.startsWith('video/')} fallback={
-      <img class="run-thumbnail" data-testid="run-thumbnail" data-ready={ready()} src={props.url} alt=""
-        loading="lazy" decoding="async" onLoad={() => setReady(true)} onError={() => setFailed(true)} />
-    }>
+  return <Show when={props.mediaType.startsWith('video/')} fallback={
+    <ProductImage place="run" src={props.url} sourceKey={props.mediaType} alt="" draggable fallback={
+      props.mediaType.startsWith('image/')
+        ? <span class="run-thumbnail"><ProductImageUnavailable /></span>
+        : null
+    } />
+  }>
+    <Show when={!failed()}>
       <video class="run-thumbnail" data-testid="run-thumbnail" data-ready={ready()} src={props.url}
         aria-hidden="true" muted playsinline preload="auto"
         onLoadedData={() => setReady(true)} onError={() => setFailed(true)} />

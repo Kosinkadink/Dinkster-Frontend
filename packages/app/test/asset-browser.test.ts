@@ -73,6 +73,23 @@ it('renders model thumbnails from enrolled bytes and revokes the temporary sourc
 })
 
 describe('asset browser helpers', () => {
+  it('uploads to the project default while its folder listing is unanswered', async () => {
+    vi.stubGlobal('window', new EventTarget())
+    const file = new File([new Uint8Array(12)], 'chosen.mp4', { type: 'video/mp4' })
+    const asset = { digest: `blake3:${'d'.repeat(64)}`, name: file.name, mediaType: file.type,
+      size: file.size, virtualPath: 'project-input/chosen.mp4' }
+    const connection = new DinksterConnection({ id: asConnectionId('default-upload'), baseUrl: 'http://assets.test', clientId: 'test',
+      fetchFn: async (url) => new URL(url).pathname === '/api/mounts'
+        ? new Promise<Response>(() => {})
+        : Response.json({ kind: 'media/video', asset }),
+    })
+    await expect(importAssetFile(file, {
+      baseUrl: 'http://assets.test', connection, accept: ['video/*'], kind: 'media/video',
+      policy: assetUploadPolicy('media/video', undefined), destination: {},
+      current: () => true, signal: new AbortController().signal,
+    })).resolves.toEqual({ asset, existing: false })
+  })
+
   it('imports 3D files through classified admission with their own cap and inferred MIME type', async () => {
     vi.stubGlobal('window', new EventTarget())
     const limits = { generic: 16, 'media/model3d': 64 }

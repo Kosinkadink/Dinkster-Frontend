@@ -164,7 +164,7 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
     const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
     await expect(problem).toHaveCount(1)
     await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
-    await expect(page.locator('.dinkster-toast-message')).toHaveText('Cannot make that change: it is not supported here.')
+    await expect(page.locator('.dinkster-toast-message')).toHaveText('That change cannot be made here.')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.logs.get()
       .filter((entry) => entry.source === 'canvas' && entry.message.startsWith('asset.replacement.unavailable:'))
       .map((entry) => entry.message))).toEqual([expect.stringContaining('This stored asset has no editable ASSET row')])

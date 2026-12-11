@@ -2870,7 +2870,7 @@ describe('whole constructs shown on a subgraph node through two levels', () => {
     const enteredSecond2 = sceneOf(sample2Store.doc, resolveBoundarySample, 'portrait', ['second'])
     expect(deriveProblemProjection({
       document: sample2Store.doc, graphId: 'portrait', instancePath: ['first'], diagnostics: enteredFirst2.diagnostics,
-    }).nodes['detail']).toHaveLength(1)
+    }).nodes['detail']?.map((line) => line.row).sort()).toEqual(['layers', outputRowKey('outputs')].sort())
     expect(deriveProblemProjection({
       document: sample2Store.doc, graphId: 'portrait', instancePath: ['second'], diagnostics: enteredSecond2.diagnostics,
     }).nodes['detail']).toBeUndefined()

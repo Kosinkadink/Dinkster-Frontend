@@ -129,7 +129,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
   return diagnostics.filter((diagnostic) => {
     if (isObsoleteLayoutDiagnostic(diagnostic)) return false
     // Run snapshots retain missing-node warnings after Undo restores the node.
-    const source = diagnostic.code === 'boundary.danglingNode' ? diagnostic.data?.['boundarySource'] : undefined
+    const source = diagnostic.code === 'boundary.danglingNode' || diagnostic.code === 'compile.input.skipped'
+      ? diagnostic.data?.['boundarySource'] : undefined
     if (document !== undefined && source !== null && typeof source === 'object' && !Array.isArray(source) &&
       'graphId' in source && typeof source.graphId === 'string' && 'nodeId' in source && typeof source.nodeId === 'string' &&
       document.graphs[source.graphId]?.nodes[source.nodeId] !== undefined) return false
@@ -284,7 +285,8 @@ export type PortSideOf = (nodeId: string, port: string) => 'input' | 'output' | 
 function missingBoundarySource(diagnostic: Diagnostic): string | undefined {
   if (diagnostic.code !== 'boundary.danglingNode') return undefined
   const source = diagnostic.data?.['boundarySource'] as DiagnosticRef | undefined
-  return source?.graphId === undefined || source.nodeId === undefined ? undefined : JSON.stringify([source.graphId, source.nodeId])
+  return source?.graphId === undefined || source.nodeId === undefined ? undefined
+    : JSON.stringify([source.graphId, source.nodeId, source.portId, source.direction])
 }
 
 function missingBoundaryUsed(document: WorkflowDocument, diagnostic: Diagnostic, graphId: string, nodeId: string,
@@ -624,6 +626,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'occurrence.topology.endpointDirection': 'problemBox.wireEndUnavailable',
   'occurrence.topology.multipleDrivers': 'problemBox.inputManyWires',
   'compile.schema.unknown': 'problemBox.nodeNotInstalled',
+  'schema.unresolvedType': 'problemBox.nodeNotInstalled',
   'compile.link.danglingNode': 'problemBox.wireToMissingNode',
   'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
   'boundary.branchInactive': 'problemBox.boundaryOptionInactive',
@@ -1061,11 +1064,12 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
     }
     const merged = new Map<string, NodeProblemGroup & { lines: NodeProblemLine[] }>()
     for (const entries of findings.values()) {
-      entries.sort((a, b) => (a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0))
+      const missing = missingBoundarySource(entries[0]!.line.diagnostic) !== undefined
+      entries.sort((a, b) => ((a.group.instancePath?.length ?? 0) - (b.group.instancePath?.length ?? 0)) * (missing ? -1 : 1))
       const { group, line } = entries[0]!
       const paths = entries.map((entry) => [...(entry.group.instancePath ?? []), entry.group.nodeId])
-        .filter((path, index, all) => missingBoundarySource(line.diagnostic) === undefined || !all.some((parent, other) => other !== index && parent.length < path.length &&
-          parent.every((id, at) => id === path[at])))
+        .filter((path, index, all) => !missing || !all.some((child, other) => other !== index && child.length > path.length &&
+          path.every((id, at) => id === child[at])))
       const places = [...new Set(paths.map((path) => JSON.stringify(path)))].sort()
       const key = JSON.stringify([group.graphId, group.nodeId ?? group.key, places])
       const block = merged.get(key) ?? { ...group, key, ...(places.length > 1 ? { places: places.length } : {}), lines: [] }

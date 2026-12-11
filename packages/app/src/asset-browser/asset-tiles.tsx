@@ -8,7 +8,7 @@
 
 import { children, createEffect, createSignal, Match, onCleanup, Show, Switch, type JSX } from 'solid-js'
 import { formatByteSize, type CollectionEntry } from '@dinkster/core'
-import { LOADING_DELAY_MS } from '@dinkster/ui'
+import { LOADING_DELAY_MS, ProductImage } from '@dinkster/ui'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Box from 'lucide-solid/icons/box'
 import Check from 'lucide-solid/icons/check'
@@ -259,7 +259,6 @@ export function Waveform(props: { readonly peaks: readonly number[] | undefined;
 /** The picture of a file: the image, a first frame, a waveform, its first lines, or its kind's icon. */
 export function AssetPicture(props: { readonly entry: CollectionEntry; readonly preview: AssetPreview | undefined; readonly place: 'card' | 'row' }) {
   const family = () => assetFamilyOf(props.entry)
-  const [failed, setFailed] = createSignal<string>()
   const [placeholder, setPlaceholder] = createSignal(false)
   createEffect(() => {
     const pending = props.preview === undefined && !['model', 'latent', 'file'].includes(family())
@@ -270,8 +269,8 @@ export function AssetPicture(props: { readonly entry: CollectionEntry; readonly 
   })
   return <span class="asset-picture" data-family={family()} data-place={props.place} data-pending={!placeholder() ? '' : undefined} aria-hidden="true">
     <Switch fallback={<Show when={placeholder()}><Icon icon={ASSET_FAMILY_ICONS[family()]} /></Show>}>
-      <Match when={props.preview?.picture !== undefined && failed() !== props.preview?.picture ? props.preview?.picture : undefined}>
-        {(url) => <img src={url()} alt="" draggable={false} decoding="async" onError={() => setFailed(url())} />}
+      <Match when={props.preview?.picture}>
+        {(url) => <ProductImage src={url()} alt="" loading="eager" fallback={<Icon icon={ASSET_FAMILY_ICONS[family()]} />} />}
       </Match>
       <Match when={family() === 'audio' && placeholder()}>
         <Waveform peaks={props.preview?.peaks} bars={props.place === 'card' ? 32 : 14} />

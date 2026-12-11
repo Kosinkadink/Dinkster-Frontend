@@ -8,6 +8,7 @@ import { DinksterConnection, RequestFailure, subscribeRequestFailures, type Libr
 import '../src/locale.js'
 import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
 import { InstallationSandbox } from '../src/projects-page/InstallationSandbox.js'
+import { readImportProjects } from '../src/ProjectImportDialog.js'
 import {
   processSource,
   ProjectsPage,
@@ -1610,7 +1611,7 @@ it('removes a project permanently, selects the next one and offers no Restore', 
 
   data.projectRemoval = async (project) => ({ project, workflows: 12, boards: 2, history: 340, runs: 2, sessions: 1,
     folderRevision: 3, projectFoldersRevision: 8, folders: [
-      { id: 'input', path: '/valley/input', name: 'input', createdByProject: 'owner', writable: true, available: true, usedBy: [], files: 14, bytes: 96, canDelete: true },
+      { id: 'input', path: '/valley/input', name: 'Valley input', createdByProject: 'owner', writable: true, available: true, usedBy: [], files: 14, bytes: 96, canDelete: true },
       { id: 'shared', path: '/shared', name: 'Shared results', createdByProject: 'owner', writable: true, available: true,
         usedBy: [{ id: 'p-bookshop', name: 'Bookshop diorama' }], files: 20, bytes: 100, canDelete: false },
     ] })
@@ -1629,8 +1630,8 @@ it('removes a project permanently, selects the next one and offers no Restore', 
   const toggle = () => document.querySelector<HTMLButtonElement>('dialog [role="switch"]')!
   expect(toggle().getAttribute('aria-checked')).toBe('false')
   toggle().click()
-  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Inputs" and its 14 files')
-  expect(document.querySelector('dialog')?.textContent).toContain('"shared" is also used by "Bookshop diorama". It is kept.')
+  expect(document.querySelector('dialog')?.textContent).toContain('Its folder "Valley input" and its 14 files')
+  expect(document.querySelector('dialog')?.textContent).toContain('"Shared results" is also used by "Bookshop diorama". It is kept.')
   button('Cancel')!.click()
   await settle()
   await openDelete()
@@ -1740,6 +1741,50 @@ it('does not suggest opening a project to create workflows without an installati
   await settle()
   expect(document.body.textContent).toContain('No workflows yet')
   expect(document.body.textContent).not.toContain('Open the project to make one.')
+})
+
+it('shares paged project discovery without a dismissed importer cancelling another reader', async () => {
+  let release!: () => void
+  let held = new Promise<void>((resolve) => { release = resolve })
+  const requested: (string | null)[] = []
+  let current = project('current', 'Current', hoursAgo(1))
+  const older = project('older', 'Older', hoursAgo(4), hoursAgo(3))
+  const recent = project('recent', 'Recent', hoursAgo(5), hoursAgo(2))
+  const deleted = { ...project('deleted', 'Deleted', hoursAgo(6)), deleted: true }
+  const connection = new DinksterConnection({
+    id: asConnectionId('project-discovery'), baseUrl: 'http://test', clientId: 'project-discovery',
+    fetchFn: async (url, init) => {
+      if (init?.method === 'PATCH') {
+        current = { ...current, name: 'Renamed', revision: current.revision + 1 }
+        return Response.json({ project: current })
+      }
+      const cursor = new URL(url).searchParams.get('cursor')
+      const items = cursor === null ? [current, older] : [recent, deleted]
+      requested.push(cursor)
+      await held
+      init?.signal?.throwIfAborted()
+      return Response.json({ items, cursor: cursor === null ? 'next' : null })
+    },
+  })
+  const controller = new AbortController()
+  const dismissed = readImportProjects(connection, current.id, controller.signal)().catch((error: Error) => error)
+  const all = processSource(connection).listProjects()
+  const importing = readImportProjects(connection, current.id)()
+  controller.abort()
+  release()
+  expect(await dismissed).toMatchObject({ name: 'AbortError' })
+  expect((await all).map(({ id }) => id)).toEqual(['current', 'older', 'recent', 'deleted'])
+  expect((await importing).map(({ id }) => id)).toEqual(['recent', 'older'])
+  expect(requested).toEqual([null, 'next'])
+  await processSource(connection).listProjects()
+  expect(requested).toEqual([null, 'next', null, 'next'])
+  held = new Promise<void>((resolve) => { release = resolve })
+  const beforeRename = processSource(connection).listProjects()
+  await processSource(connection).renameProject(current, 'Renamed')
+  const afterRename = processSource(connection).listProjects()
+  release()
+  expect((await beforeRename)[0]?.name).toBe('Current')
+  expect((await afterRename)[0]?.name).toBe('Renamed')
 })
 
 it('shows unlabeled workflows across library pages without including tagged non-workflows', async () => {

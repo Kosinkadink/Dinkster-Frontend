@@ -15,14 +15,16 @@ const installations: Record<string, InstallationFrontend> = {
   '/developed': { wire: here, selected: 'folder', available: true },
   '/none': { wire: here + 1, selected: null, available: false },
 }
+const mountedShells: (() => void)[] = []
 
-function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void>> = new Map(), registrationStatus?: number) {
+function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: ReadonlyMap<string, () => Promise<void | Response>> = new Map(), registrationStatus?: number) {
   let status: HomeStatus = { ...home }
   const opened: unknown[] = []
   const recorded: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const path = String(input)
-    await reads.get(path)?.()
+    const response = await reads.get(path)?.()
+    if (response) return response
     if (path === '/supervisor/installations') {
       return Response.json({ installations: Object.entries(installations).map(([root, frontend]) => ({ root, frontend })) })
     }
@@ -82,6 +84,7 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
     }}
     navigate={(url) => navigated.push(url)}
   />, root)
+  mountedShells.push(dispose)
   return {
     root, editors, disposed, navigated, opened, recorded, dispose, gates, unnamed,
     get shell() { return shell },
@@ -99,6 +102,7 @@ describe('the one app shell', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }))
   })
   afterEach(() => {
+    for (const dispose of mountedShells.splice(0)) dispose()
     vi.unstubAllGlobals()
     document.body.replaceChildren()
   })
@@ -154,29 +158,41 @@ describe('the one app shell', () => {
   })
 
   it('reads frontend facts while the project binding is pending without showing an editor early', async () => {
+    vi.useFakeTimers()
     history.replaceState(null, '', '/?dinksterProject=film')
     let releaseBinding!: () => void
     let releaseFacts!: () => void
     let factsStarted = false
+    let composing = true
     const binding = new Promise<void>((resolve) => { releaseBinding = resolve })
     const facts = new Promise<void>((resolve) => { releaseFacts = resolve })
-    const view = mount({ role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }, new Map([
-      ['/supervisor/projects/film/installation', () => binding],
+    const view = mount({ role: 'home', state: 'ready', progress: { done: 21, total: 37 }, open: { root: '/same', engine: 'main' } }, new Map<string, () => Promise<void | Response>>([
+      ['/supervisor/projects/film/installation', async () => {
+        if (composing) return Response.json({ error: 'engine-not-ready' }, { status: 503 })
+        await binding
+      }],
       ['/supervisor/installations', () => { factsStarted = true; return facts }],
     ]))
     try {
-      await vi.waitFor(() => expect(factsStarted).toBe(true))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(factsStarted).toBe(true)
       releaseFacts()
       await facts
       expect(view.text('app-shell-editor')).toBe('')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(view.text('failed')).toBe('')
+      composing = false
+      view.become({ progress: undefined })
       releaseBinding()
-      await vi.waitFor(() => expect(view.text('app-shell-editor')).toContain('editor film'))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(view.text('app-shell-editor')).toContain('editor film')
       expect(view.opened).toEqual([])
       expect(view.navigated).toEqual([])
     } finally {
       releaseFacts()
       releaseBinding()
       view.dispose()
+      vi.useRealTimers()
     }
   })
 

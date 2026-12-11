@@ -144,6 +144,15 @@ export function StatusBar(props: {
     const tab = props.tab()
     return tab !== undefined && tab.readOnlyDocument === undefined && (tab.editorKind === GRAPH_EDITOR_KIND || tab.editorKind === APP_EDITOR_KIND)
   }
+  const enginePending = () => {
+    backendTick()
+    const tab = props.tab()
+    const backend = props.backend()
+    const state = backend.supervisor.get()?.state
+    return tab !== undefined && tab.execution === undefined && (
+      state === 'starting' || state === 'ready' && props.app.workflowCatalogPending(tab) ||
+      backend.id === 'local' && props.recovery !== undefined && props.recovery.state() !== 'ready')
+  }
   const run = createMemo(() => {
     executions()
     const tab = props.tab()
@@ -223,12 +232,12 @@ export function StatusBar(props: {
           data-state={connection()} data-recovery={props.backend().id === 'local' && props.recovery?.state() !== 'ready' ? props.recovery?.state() : undefined}
           aria-label={connectionLabel()} data-tooltip-label={connectionLabel()} onClick={() => props.openPanel('backends')}>
           <span class="status-connection-dot" aria-hidden="true" /><span class="status-connection-name">{backendName()}</span>
-          <Show when={libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
+          <Show when={!enginePending() && libraryPause() === undefined && (!props.recovery || props.recovery.state() === 'ready' || props.backend().id !== 'local') && (props.setupStatus?.() !== undefined || connection() !== 'connected')}><span>{connectionWords()}</span></Show>
         </ProductButton>
-        <Show when={(props.backend().id === 'local' && props.recovery && props.recovery.state() !== 'ready') || libraryPause() !== undefined}>
+        <Show when={libraryPause() !== undefined}>
           <span class="status-item" role="status" data-testid={libraryPause() !== undefined ? 'library-pause-status' : undefined}>{connectionWords()}</span>
         </Show>
-        <Show when={workflowTab()}>
+        <Show when={workflowTab() && (!enginePending() || busy() || props.tab()?.execution !== undefined)}>
           <ProductButton variant="ghost" size="compact" class="status-item status-run" data-testid="status-run"
             aria-label={runLabel()} data-tooltip-label={runLabel()} onClick={props.openRuns}>
             <Show when={props.tab()?.execution !== undefined}><Icon icon={Snowflake} /><span>{message(run().frozen !== undefined && !busy() && runWords() !== '' ? 'shell.status.frozenEnded' : 'shell.status.frozen')}</span></Show>
@@ -253,16 +262,14 @@ export function StatusBar(props: {
           <Icon icon={Download} /><span class="status-background-description">{allTasks().length === 1 ? allTasks()[0]!.text : message('shell.status.tasks', { count: allTasks().length })}</span>
           <span class="status-background-count" aria-hidden="true">{allTasks().length}</span>
         </ProductButton></Show>
-        <Show when={props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status !== 'ready'}>
-          <Show when={props.backend().schemaState.get().status === 'error'} fallback={<span class="status-catalog">{message('shell.status.loadingSchemas')}</span>}>
-            <ProductButton variant="ghost" size="compact" class="status-item status-catalog" data-testid="status-catalog"
-              onClick={() => props.openPanel('backends')}>{message('shell.status.nodesNotLoaded')}</ProductButton>
-          </Show>
+        <Show when={(backendTick(), props.setupStatus?.() === undefined && !['no-engine', 'starting', 'failed'].includes(connection()) && props.backend().connection.status.get() === 'connected' && props.backend().schemaState.get().status === 'error')}>
+          <ProductButton variant="ghost" size="compact" class="status-item status-catalog" data-testid="status-catalog"
+            onClick={() => props.openPanel('backends')}>{message('shell.status.nodesNotLoaded')}</ProductButton>
         </Show>
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">
           <Show when={props.context()}>{(context) => <span data-testid="status-workflow-context">{context()}</span>}</Show>
-          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus /></Show>
+          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus frameWork={() => props.app.canvasBridge.get()?.frameWork?.()} /></Show>
         </span>
         <Show when={props.backend()} keyed>{(backend) => <MemoryItem backend={backend} connected={() => connection() === 'connected'} open={() => props.openPanel('memory')} />}</Show>
       </div>

@@ -210,7 +210,7 @@ export function splitPreviewRect(
 /** True when both preview dimensions are finite and positive. Decoded image
  * metadata is external data: NaN passes every `<= 0` guard and would poison
  * rect geometry (and through it scene visual bounds). */
-const usableDims = (p: NodePreview): boolean =>
+const usableDims = (p: Pick<NodePreview, 'width' | 'height'>): boolean =>
   Number.isFinite(p.width) && (p.width ?? 0) > 0 && Number.isFinite(p.height) && (p.height ?? 0) > 0
 
 /**
@@ -235,7 +235,7 @@ export function animationFrameAt(
 /** Contain-fit placement of the source image inside the panel rect. The
  * source scales up as well as down so a low-resolution preview fills the
  * panel instead of floating at its native size. */
-export function containRect(rect: PreviewRect, preview: NodePreview): PreviewRect {
+export function containRect(rect: PreviewRect, preview: Pick<NodePreview, 'width' | 'height'>): PreviewRect {
   if (!usableDims(preview)) return rect
   const width = preview.width!
   const height = preview.height!
@@ -243,6 +243,20 @@ export function containRect(rect: PreviewRect, preview: NodePreview): PreviewRec
   const w = width * scale
   const h = height * scale
   return { x: rect.x + (rect.width - w) / 2, y: rect.y + (rect.height - h) / 2, width: w, height: h }
+}
+
+/** Fit decoded file pixels, not an image element's CSS layout dimensions. */
+export function paintContainedImage(ctx: CanvasRenderingContext2D, image: CanvasImageSource, rect: PreviewRect): void {
+  const dimensions = 'naturalWidth' in image
+    ? { width: image.naturalWidth, height: image.naturalHeight }
+    : 'videoWidth' in image
+      ? { width: image.videoWidth, height: image.videoHeight }
+      : 'displayWidth' in image
+        ? { width: image.displayWidth, height: image.displayHeight }
+        : { width: typeof image.width === 'number' ? image.width : image.width.baseVal.value,
+            height: typeof image.height === 'number' ? image.height : image.height.baseVal.value }
+  const fit = containRect(rect, dimensions)
+  ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
 }
 
 /** Fit the drawing without changing the search preview's surrounding text. */

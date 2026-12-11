@@ -17,6 +17,9 @@ async function identityViewport(page: Page): Promise<void> {
 
 /** Page coordinates of a node's header center (assumes identity viewport). */
 async function headerPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === nodeId),
+  nodeId, { timeout: 5000 })
   return page.evaluate((nodeId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()

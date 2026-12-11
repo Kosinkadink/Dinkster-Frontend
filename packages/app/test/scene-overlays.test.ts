@@ -6,8 +6,11 @@ import { ExecutionStore } from '@dinkster/client'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { receiveWorkflowScenes, WorkflowSceneSender } from '../src/workflow-scene-transfer.js'
+import type { WorkflowScenes } from '../src/workflow-scenes.js'
 import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 import { deriveProblemProjection, executionProblemDiagnostics } from '../src/problem-display.js'
+import { executionAtIterations } from '../src/region-iteration.js'
 import type { PreviewLoader, PreviewSource } from '../src/node-previews.js'
 import { boundarySample, resolveBoundarySample } from '../../core/test/fixtures/boundary-sample.js'
 import '../src/locale.js'
@@ -338,6 +341,15 @@ describe('represented output previews', () => {
     expect(model.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(model.previewSources['loader']?.outputId).toBe('image')
     expect(model.selectedInputPreviews['loader']).toBeUndefined()
+    const pending = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), pending: true }),
+    })
+    expect(pending.previewSources['loader']).toBeUndefined()
+    expect(pending.selectedInputPreviews['loader']).toBeUndefined()
+    const ready = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), pending: false }),
+    })
+    expect(ready.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
   })
 
   it('falls back to the unattributed selected-input preview when mirrors are disabled', () => {
@@ -382,8 +394,6 @@ describe('selected image asset overlay', () => {
     })
     expect(output.previews.n1).toBe(decoded)
     expect(output.selectedInputPreviews).toEqual({})
-    expect(inputAssetSource).toHaveBeenCalledTimes(1)
-    expect(inputAssetSource).toHaveBeenCalledWith(digest, 'image/png', 'image')
   })
 
   it('reports decoded and unavailable selected-input state without changing the painted preview', () => {
@@ -438,8 +448,6 @@ describe('selected image asset overlay', () => {
     })
     expect(ready.previews.video).toEqual({ ...decoded, count: 1 })
     expect(ready.selectedInputPreviews).toEqual({})
-    expect(previewRendererFor).toHaveBeenCalledWith('video/webm')
-    expect(inputAssetSource).toHaveBeenCalledWith(videoDigest, 'video/webm', 'video')
   })
 })
 
@@ -640,9 +648,10 @@ describe('recorded text output overlay', () => {
         ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('loop') }, plannerAvailable: false } } : {}),
         tokens: defaultTokens, measure: (text) => text.length * 6,
         widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
-      const output = (run = execution, frozen = true, exact = true) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
+      const output = (run = execution, frozen = true, exact = true, iterationSelections?: Record<string, number>) => deriveSceneOverlays({ ...base, scene: viewed, exec: run, doc,
         graphId: entered ? 'body' : 'root', def: doc.graphs[entered ? 'body' : 'root'],
         instancePath: entered ? ['loop'] : [], resolveSchema: resolve, frozen,
+        ...(iterationSelections === undefined ? {} : { iterationSelections }),
         exactProducer: (id) => exact && (id === 'loop.math' || id === 'loop.text') })
       const id = (name: string) => viewed.nodes.find((node) => entered ? node.id === name
         : node.source?.nodeId === name && node.source.instancePath[0] === 'loop')!.id
@@ -658,6 +667,15 @@ describe('recorded text output overlay', () => {
       expect(output(completed).outputTexts[id('math')]?.text).toBe('99')
       expect(output(completed).outputTexts[id('text')]?.text).toBe('unfinished')
       expect(output({ ...execution, nodes: {} }).outputTexts[id('text')]).toBeUndefined()
+      const withHistory = exec({ ...completed, status: 'completed', activities: [2, 10, 11].map((round) => ({
+        kind: 'lazy_demand', nodeId: `loop[${round}]/math`, round: 1, status: 'ready',
+        requestedInputs: [], newInputs: [], demandedInputs: ['a'], producerNodes: [],
+      })) })
+      for (const [round, expected] of [[2, '17'], [10, '41'], [11, '99']] as const) {
+        const selections = { loop: round }
+        const selected = executionAtIterations(withHistory, selections)
+        expect(output(selected, false, true, selections).outputTexts[id('math')]?.text).toBe(expected)
+      }
     }
   })
 
@@ -2555,6 +2573,81 @@ describe('last run automatic warnings', () => {
 })
 
 describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
+  it('keeps unchanged painted nodes and applies scene updates after a superseded reply', () => {
+    const document = boundarySample(1)
+    const original: WorkflowScenes = [{ path: [], scene: buildScene({ document, graphId: document.root,
+      resolve: documentResolver(document, resolveBoundarySample), tokens: defaultTokens,
+      measure: (text) => text.length * 6, widgetMeasure: () => undefined }) }]
+    const input = { document, schemas: new Map<string, NodeSchema>() }
+    const posted: { id: number }[] = []
+    class FakeWorker {
+      private readonly sender = new WorkflowSceneSender()
+      onmessage: ((event: MessageEvent) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      postMessage(message: { id: number }): void { posted.push(message) }
+      terminate(): void {}
+      reply(id: number, result: WorkflowScenes): void {
+        this.onmessage?.({ data: { id, result: structuredClone(this.sender.send(result)) } } as MessageEvent)
+      }
+    }
+    const previousWorker = globalThis.Worker
+    ;(globalThis as { Worker?: unknown }).Worker = FakeWorker
+    let port!: FakeWorker
+    const worker = new WorkflowViewWorker(() => (port = new FakeWorker()) as unknown as Worker, () => original, () => {},
+      { immediate: true, receiveResult: receiveWorkflowScenes })
+    try {
+      worker.snapshot('shown', input, '1')
+      port.onmessage?.({ data: { ready: true } } as MessageEvent)
+      port.reply(posted.at(-1)!.id, original)
+      const before = worker.snapshot('shown', input, '1').result!
+      expect(before).toEqual(structuredClone(original))
+
+      const moved: WorkflowScenes = [{ ...original[0]!, scene: { ...original[0]!.scene,
+        nodes: original[0]!.scene.nodes.map((node, index) => index === 0 ? { ...node, x: node.x + 91 } : node) } }]
+      worker.snapshot('shown', input, '2')
+      port!.reply(posted.at(-1)!.id, moved)
+      worker.snapshot('shown', input, '3')
+      const reordered: WorkflowScenes = [{ ...moved[0]!, scene: { ...moved[0]!.scene,
+        nodes: [moved[0]!.scene.nodes[1]!, moved[0]!.scene.nodes[0]!] } }]
+      port.reply(posted.at(-1)!.id, reordered)
+      const after = worker.snapshot('shown', input, '3').result!
+      expect(after).toEqual(structuredClone(reordered))
+      expect(after[0]!.scene.nodes[0]).toBe(before[0]!.scene.nodes[1])
+      expect(after[0]!.scene.nodes[1]!.x).toBe(before[0]!.scene.nodes[0]!.x + 91)
+
+      worker.snapshot('shown', input, '4')
+      port.reply(posted.at(-1)!.id, structuredClone(reordered))
+      expect(worker.snapshot('shown', input, '4').result).toBe(after)
+      worker.snapshot('shown', input, '5')
+      port.reply(posted.at(-1)!.id, [])
+      expect(worker.snapshot('shown', input, '5').result).toEqual([])
+
+      const nested: WorkflowScenes = [original[0]!, { ...original[0]!, path: ['nested'] }]
+      worker.snapshot('shown', input, '6')
+      port.reply(posted.at(-1)!.id, nested)
+      const both = worker.snapshot('shown', input, '6').result!
+      worker.snapshot('shown', input, '7')
+      port.reply(posted.at(-1)!.id, [nested[1]!, nested[0]!])
+      const swapped = worker.snapshot('shown', input, '7').result!
+      expect(swapped).toEqual(structuredClone([nested[1]!, nested[0]!]))
+      expect(swapped[0]).toBe(both[1])
+      expect(swapped[1]).toBe(both[0])
+
+      worker.snapshot('shown', input, '8')
+      const obsoletePort = port!
+      const superseded = posted.at(-1)!.id
+      worker.snapshot('shown', input, '9')
+      obsoletePort.reply(superseded, moved)
+      expect(worker.snapshot('shown', input, '9').result).toBe(swapped)
+      port!.onmessage?.({ data: { ready: true } } as MessageEvent)
+      port!.reply(posted.at(-1)!.id, reordered)
+      expect(worker.snapshot('shown', input, '9').result).toEqual(structuredClone(reordered))
+    } finally {
+      worker.dispose()
+      ;(globalThis as { Worker?: unknown }).Worker = previousWorker
+    }
+  })
+
   it('retains per-lineage documents and unchanged input references across interleaved tab updates', () => {
     const sender = new WorkflowWorkerSender()
     const receiver = new WorkflowWorkerReceiver()
@@ -2590,6 +2683,13 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     expect(messages[2]!.input).toEqual({})
     expect(messages[2]!.removedInputKeys).toEqual(['extra'])
     expect(receiver.receive(messages[2]!)).toEqual({ document: docA2, schemas, typeAcceptance: acceptance })
+
+    sender.release(port, docA2.lineage)
+    receiver.release(docA2.lineage)
+    sender.send(port, 4, { document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
+    expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docB1, schemas, typeAcceptance: acceptance, extra: 'still open' })
+    sender.send(port, 5, { document: docA1, schemas, typeAcceptance: acceptance })
+    expect(receiver.receive(messages.at(-1)!)).toEqual({ document: docA1, schemas, typeAcceptance: acceptance })
   })
 
   it('waits for the catalog and interrupts obsolete views without losing other pending results', async () => {
@@ -2602,6 +2702,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       requests: { id: number; document: { value: WorkflowDocument }; schemas: ReadonlyMap<string, NodeSchema> }[] = []
       postMessage(message: ViewWorker['requests'][number]): void { this.requests.push(message) }
       terminate(): void { this.stopped = true }
+      ready(): void { this.onmessage?.({ data: { ready: true } } as MessageEvent) }
       finish(): void {
         for (const request of this.requests) this.onmessage?.({ data: {
           id: request.id, result: request.document.value.lineage,
@@ -2625,14 +2726,16 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       const other = view.snapshot('other', { ...input, document: otherDocument }, '1')
       const latest = { ...input, document: { ...document, lineage: asLineageId('latest') } }
       const replacement = view.snapshot('shown', latest, '2')
-      expect(workers[0]!.stopped).toBe(true)
+      expect(workers).toHaveLength(1)
+      expect(workers[0]!.stopped).toBe(false)
+      workers[0]!.ready()
       workers[0]!.finish()
-      workers[1]!.finish()
       await Promise.all([first.completion, other.completion, replacement.completion])
       expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
       expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
       const superseded = view.snapshot('shown', input, '3')
       const reused = view.snapshot('shown', latest, '2')
+      expect(workers[0]!.stopped).toBe(true)
       expect(reused).toMatchObject({ pending: false, result: 'latest' })
       await Promise.all([superseded.completion, reused.completion])
     } finally {
@@ -2659,13 +2762,15 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     try {
       const input = { document: boundarySample(1), schemas: new Map<string, NodeSchema>() }
       const deferred = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'bg', () => {})
-      const immediate = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'fg', () => {}, { immediate: true })
+      const port = new FakeWorker()
+      const immediate = new WorkflowViewWorker(() => port as unknown as Worker, () => 'fg', () => {}, { immediate: true })
 
       deferred.snapshot('bg', input, '1')
       expect(posted).toHaveLength(0)
       expect(frames).toHaveLength(1)
 
       immediate.snapshot('fg', input, '1')
+      port.onmessage?.({ data: { ready: true } } as MessageEvent)
       expect(posted).toHaveLength(1)
       expect(frames).toHaveLength(1)
 

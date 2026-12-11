@@ -292,18 +292,14 @@ export function projectConstructs(
       projectedConstructs.push({ target, schema, binding, itemId: item.id })
     }
   }
-  const interfaces = new Map<NodeId, ReturnType<typeof elaborateInterface>>()
   for (const { target, schema, binding, itemId } of projectedConstructs) {
-    let shown = interfaces.get(target.id)
-    if (shown === undefined) {
-      const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
-      shown = elaborateInterface(schema, {
-        values: values.get(target.id) ?? target.values,
-        ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
-        ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
-      })
-      interfaces.set(target.id, shown)
-    }
+    const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
+    const shown = elaborateInterface(schema, {
+      id: target.id,
+      values: values.get(target.id) ?? target.values,
+      ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
+      ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
+    })
     for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
       const outer = outerConstructAddress(child, binding, itemId, key, resolveNode)
       if (outer !== undefined) own(target, key, outer)

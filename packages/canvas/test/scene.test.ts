@@ -289,6 +289,72 @@ it('keeps inactive wall connections dimmed and warns only the wired use until Un
   expect(build().diagnostics.some((diagnostic) => diagnostic.code === 'boundary.outputUnbound')).toBe(false)
 })
 
+it('keeps a shared input live after one nested destination is deleted', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,
+    body: [{ kind: 'input', id: 'value', type: image, optional: true }, { kind: 'output', id: 'value', type: image }] }
+  const match: TypeExpr = { kind: 'variable', templateId: 'T', allowedTypes: [image, { kind: 'concrete', name: 'MASK' }] }
+  const constrained: NodeSchema = { ...schema, type: 'Constrained', body: [
+    { kind: 'input', id: 'value', type: match, optional: true }, { kind: 'output', id: 'value', type: match },
+  ] }
+  const resolve = (type: string) => type === schema.type ? schema : type === constrained.type ? constrained : undefined
+  for (const removedGraph of ['inner', 'outer']) for (const deadFirst of [true, false]) {
+    const targets = ['any', 'plain'].map((node) => ({ kind: 'port' as const, node, port: 'value' }))
+    if (!deadFirst) targets.reverse()
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shared-live-target', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Pass', values: {} }, use: { id: 'use', type: '#outer', values: {} },
+        sink: { id: 'sink', type: 'Pass', values: {} },
+      }, links: {
+        feed: { id: 'feed', from: { node: 'source', port: 'value' }, to: { node: 'use', port: 'image' } },
+        result: { id: 'result', from: { node: 'use', port: 'result' }, to: { node: 'sink', port: 'value' } },
+      } },
+      outer: { id: 'outer', name: 'Outer', keepUnusedPins: true, nextOrdinal: 1, nets: {}, reroutes: {}, links: {}, nodes: {
+        any: { id: 'any', type: '#inner', title: 'Any', values: {} }, plain: { id: 'plain', type: 'Constrained', values: {} },
+      }, boundary: { body: [
+        { kind: 'input', id: 'image', binds: targets[0], alsoBinds: [targets[1]] },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'any', port: 'result' } },
+      ] } },
+      inner: { id: 'inner', name: 'Any', keepUnusedPins: true, nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+        nodes: { leaf: { id: 'leaf', type: 'Pass', values: {} } }, boundary: { body: [
+          { kind: 'input', id: 'value', binds: { kind: 'port', node: 'leaf', port: 'value' } },
+          { kind: 'output', id: 'result', binds: { kind: 'port', node: 'leaf', port: 'value' } },
+        ] } },
+    }, view: { graphs: {} } })
+    if (!loaded.document) throw new Error(JSON.stringify(loaded.diagnostics))
+    const document = loaded.document
+    const store = new DocumentStore(document, coreCommandRegistry())
+    const build = (entered = false) => buildScene({ document: store.doc, graphId: entered ? 'outer' : 'root',
+      resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure, widgetMeasure,
+      ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('use') }, plannerAvailable: true } } : {}),
+    })
+    const before = build()
+    expect(store.dispatch({ command: 'node.remove', params: { graphId: removedGraph, nodeIds: [removedGraph === 'inner' ? 'leaf' : 'any'] } }).ok).toBe(true)
+    const after = build()
+    const feed = after.links.find((link) => link.id === 'feed')!
+    expect(feed).toBeDefined()
+    expect(feed.dimmed).not.toBe(true)
+    expect(after.nodes.find((node) => node.id === 'use')!.layout.pins.find((pin) => pin.portId === 'image')!.kept).toBeUndefined()
+    const entered = build(true)
+    const live = entered.links.find((link) => link.to.kind === 'port' && link.to.node === 'plain')!
+    expect(live).toBeDefined()
+    expect(live.dimmed).not.toBe(true)
+    expect(entered.boundaryNodes.find((node) => node.side === 'inputs')!.layout.pins.find((pin) => pin.portId === 'image')!.type).toEqual(image)
+    if (removedGraph === 'inner') expect(entered.links.find((link) => link.to.kind === 'port' && link.to.node === 'any')).toMatchObject({ dimmed: true })
+    const compiled = compile({ document: store.doc, revision: 1, resolve,
+      connection: asConnectionId('shared-live-target'), schemaHash: 'shared-live-target', scope: { kind: 'full' }, graphFeatures: ['absentInput'] })
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics))
+    expect(compiled.artifact.prompt['use.plain']!.inputs['value']).toEqual(['source', 0])
+    expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+    expect(store.undo()).toBe(true)
+    expect(store.doc.graphs).toEqual(document.graphs)
+    expect(build().links).toEqual(before.links)
+    expect(store.redo()).toBe(true)
+    expect(build().links).toEqual(after.links)
+  }
+})
+
 it('resets a live wall input after its retained output loses the inside path', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
@@ -1590,6 +1656,21 @@ describe('buildScene', () => {
     const updatedStubs = updateSceneNodePositions(withStubs, previous, current, 'g0')!.netStubs
     expect(updatedStubs[0]).toMatchObject({ pinX: 67, pinY: 151, x: 87, y: 171 })
     expect(updatedStubs[1]).toMatchObject({ pinX: 67, pinY: 151, x: 30, y: 40 })
+
+    const grouped = { ...previous, view: { ...previous.view, graphs: { ...previous.view.graphs, g0: {
+      ...previousGraph, groups: { region: { id: 'region', title: 'Region', bounds: { x: 100, y: 200, width: 600, height: 900 } } },
+    } } } } as WorkflowDocument
+    const joined = { ...grouped, view: { ...grouped.view, graphs: { ...grouped.view.graphs, g0: {
+      ...grouped.view.graphs.g0!, nodes: current.view.graphs.g0!.nodes,
+      groupMembership: { nodes: { n0: 'region' }, reroutes: {}, groups: {}, boundary: {} },
+    } } } } as WorkflowDocument
+    const groupedScene = buildScene({ ...input, document: grouped })
+    const joinedScene = updateSceneNodePositions(groupedScene, grouped, joined, 'g0')
+    expect(joinedScene).toEqual(buildScene({ ...input, document: joined }))
+    const { groupMembership: _membership, ...unjoinedView } = joined.view.graphs.g0!
+    const unjoined = { ...joined, view: { ...joined.view, graphs: { ...joined.view.graphs, g0: unjoinedView } } }
+    expect(updateSceneNodePositions(joinedScene!, joined, unjoined, 'g0'))
+      .toEqual(buildScene({ ...input, document: unjoined }))
   })
 
   it('declines position reuse when scene-building document inputs change', () => {

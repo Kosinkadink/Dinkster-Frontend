@@ -671,9 +671,9 @@ describe('registry painter label/value split', () => {
       })
       return { images: painted.images, value: painted.textCalls.find((call) => call.align === 'right')?.text ?? '' }
     }
-    const picture = {} as CanvasImageSource
+    const picture = { naturalWidth: 320, naturalHeight: 80, width: 32, height: 32 } as HTMLImageElement
     const { iconInset, iconSize } = canvasPaintTokens.widget.opener
-    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2, width: iconSize, height: iconSize }], value: name })
+    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2 + iconSize * 3 / 8, width: iconSize, height: iconSize / 4 }], value: name })
     // A picture still loading keeps the type icon and reserves nothing beside the name.
     expect(paintWith(null, 400)).toEqual({ images: [], value: name })
     // Too narrow for both ends of the name, its beginning stays.
@@ -721,12 +721,12 @@ describe('registry painter label/value split', () => {
     expect(named.fill).toBe(defaultTokens.colors.value)
     expect(named.font).not.toContain('italic')
     expect(paintSummary(undefined).texts.some((text) => text.startsWith('3D'))).toBe(true)
-    // A thumbnail is drawn just before the text, at its token size.
-    const thumbnail = {} as CanvasImageSource
+    // A tall thumbnail keeps its aspect ratio inside the square beside the text.
+    const thumbnail = { width: 80, height: 320 } as ImageBitmap
     const withPicture = paintSummary({ text: 'No model', thumbnail })
     const call = withPicture.textCalls.find((text) => text.text.startsWith('No'))!
     const { size, gap } = canvasPaintTokens.widget.valueThumbnail
-    expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size), y: (24 - size) / 2, width: size, height: size }])
+    expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size) + size * 3 / 8, y: (24 - size) / 2, width: size / 4, height: size }])
     expect(paintSummary({ text: 'No model', placeholder: true }).images).toEqual([])
   })
 

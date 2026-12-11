@@ -17,6 +17,7 @@ import { fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth,
 import { canvasPaintTokens } from './tokens.js'
 import { paintSeedModeIcon, paintToolboxIcon } from './icons.js'
 import type { ToolboxButton } from './toolbox.js'
+import { paintContainedImage } from './previews.js'
 
 const paint = canvasPaintTokens.widget
 const TEXT_PAD = paint.textPadding
@@ -356,7 +357,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         ctx.beginPath()
         ctx.roundRect(x + iconInset, top, iconSize, iconSize, paint.valueThumbnail.radius)
         ctx.clip()
-        ctx.drawImage(ownPicture, x + iconInset, top, iconSize, iconSize)
+        paintContainedImage(ctx, ownPicture, { x: x + iconInset, y: top, width: iconSize, height: iconSize })
         ctx.restore()
       } else {
         paintToolboxIcon(ctx, openerIcon, x + paint.opener.iconInset,
@@ -698,7 +699,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
                 ctx.beginPath()
                 ctx.roundRect(left, top, size, size, radius)
                 ctx.clip()
-                ctx.drawImage(thumbnail, left, top, size, size)
+                paintContainedImage(ctx, thumbnail, { x: left, y: top, width: size, height: size })
                 ctx.restore()
               }
               if (swatch !== undefined) {

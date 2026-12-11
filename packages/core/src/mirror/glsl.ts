@@ -131,17 +131,12 @@ export function deriveGlslMirrorBindings(
   const bindings = new Map<string, GlslMirrorBinding>()
   let index: ReturnType<typeof buildRerouteIndex> | undefined
   let connectivity: ReturnType<typeof buildGraphConnectivity> | undefined
-  const elaborated = new Map<string, ElaboratedInterface>()
   const elaborationOf = (nodeId: string): ElaboratedInterface | undefined => {
-    const cached = elaborated.get(nodeId)
-    if (cached) return cached
     const node = def.nodes[nodeId]
     const schema = node ? resolveSchema(node.type) : undefined
     if (!node || !schema) return undefined
     connectivity ??= buildGraphConnectivity(def)
-    const elab = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
-    elaborated.set(nodeId, elab)
-    return elab
+    return elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
   }
   const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
     const elab = elaborationOf(nodeId)

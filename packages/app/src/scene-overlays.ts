@@ -40,6 +40,7 @@ import {
   type Scene,
 } from '@dinkster/canvas'
 import {
+  allRowsOf,
   analyzeSelectionExecution,
   asNodeId,
   asPortId,
@@ -89,6 +90,7 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
+import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
@@ -700,8 +702,23 @@ export function representedPreviewAssetForNode(
   node: Scene['nodes'][number],
   schema: NodeSchema,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
+  graph?: GraphDef,
+  resolveSchema?: (type: string) => NodeSchema | undefined,
+  mediaOutputs?: ReadonlyMap<string, MediaBeforeRun>,
 ): SelectedPreviewAsset | undefined {
   if (node.layout === undefined) return undefined
+  if (graph !== undefined && resolveSchema !== undefined && node.elaborated !== undefined) {
+    for (const output of elabOutputsOf(node.elaborated)) {
+      if (output.spec.preview !== true) continue
+      const media = mediaOutputs === undefined
+        ? mediaBeforeRun(graph, resolveSchema, { nodeId: node.id, outputId: output.address.port })
+        : mediaOutputs.get(output.address.port)
+      if (media === undefined || media.edits.length === 0) continue
+      const selected = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json },
+        [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+      if (selected !== undefined) return { ...selected, edits: media.edits, outputId: output.address.port }
+    }
+  }
   for (const output of outputsOf(schema)) {
     const represents = output.represents
     if (!supportsOutputRepresentation(represents)) continue
@@ -734,7 +751,14 @@ export function chosenUpstreamAsset(
   resolveSchema: (nodeType: string) => NodeSchema | undefined,
   previewRendererFor: WidgetRegistry['previewRendererFor'],
   tapValueOf?: CompanionTapValueResolver,
+  knownMedia?: { readonly input?: MediaBeforeRun },
 ): SelectedPreviewAsset | undefined {
+  const media = knownMedia === undefined ? mediaBeforeRun(def, resolveSchema, { nodeId, inputId }) : knownMedia.input
+  if (media !== undefined) {
+    const selected = selectedPreviewAssetForRows({ asset: media.asset as unknown as Json },
+      [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+    if (selected !== undefined) return { ...selected, ...(media.edits.length === 0 ? {} : { edits: media.edits }) }
+  }
   const arriving = companionSourceOf(def, { node: asNodeId(nodeId), tap: asPortId(inputId) }, undefined, tapValueOf, resolveSchema)
   if (arriving?.kind !== 'producer') return undefined
   const producer = def.nodes[arriving.node]
@@ -746,7 +770,9 @@ export function chosenUpstreamAsset(
   const chosen = companionSourceOf(def, { node: producer.id, tap: asPortId(represents.input) }, undefined, tapValueOf, resolveSchema)
   if (chosen?.kind !== 'literal') return undefined
   const value = parseTypedLiteralWire(chosen.value)?.value ?? chosen.value
-  return selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+  const selected = selectedPreviewAssetForRows({ asset: value }, [{ widgetType: 'ASSET', valueKey: 'asset' }], previewRendererFor)
+  // Unknown picture edits must not fall back to the original file.
+  return selected?.mediaKind === 'image' || selected?.mediaKind === 'video' ? undefined : selected
 }
 
 /**
@@ -768,6 +794,7 @@ export function drawnUpstreamRegions(
   const producer = def.nodes[arriving.node]
   const schema = producer === undefined ? undefined : resolveSchema(producer.type)
   if (producer === undefined || schema === undefined) return undefined
+  if (!allRowsOf(schema.body).some(row => row.kind === 'output' && row.represents?.rendition === 'regions')) return undefined
   const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(def)(producer.id), { promoteGhosts: false, nodeId: producer.id })
   const represents = elabOutputsOf(elaborated).find((output) => output.spec.id === arriving.output)?.spec.represents
   const record = represents?.rendition === 'regions' ? producer.values[represents.input] : undefined
@@ -1198,8 +1225,9 @@ export function deriveSceneOverlays(args: {
         new Map(node.layout.rows.flatMap((row) => row.kind === 'widget' && row.automatic !== undefined
           ? [[row.valueKey, row.automatic.value] as const] : [])),
       ])) : undefined,
+      mirrorPreviews: args.mirrorPreviews === true,
     })
-    return { pending: false, sources: evaluated.sources }
+    return { pending: false, sources: evaluated.sources, ...(evaluated.media === undefined ? {} : { media: evaluated.media }) }
   }
 
   // Companion (propagated) values: every link/net-driven widget row displays
@@ -1387,15 +1415,21 @@ export function deriveSceneOverlays(args: {
   const executedImages: Record<string, ExecutedImagePreview> = {}
   const selectedInputPreviews: Record<string, SelectedInputPreview> = {}
   const outputTexts: Record<string, NodeOutputText> = {}
+  // Activity history can name unselected rounds; preview records are already filtered.
+  const previewRecordIds = exec === undefined ? [] : new Set([
+    ...Object.keys(exec.nodes),
+    ...Object.keys(exec.outputs),
+    ...Object.keys(exec.previews),
+    ...exec.artifacts.map((artifact) => artifact.nodeId),
+  ])
   const previewOccurrences = new Map<string, NonNullable<typeof occ>>()
-  if (occ !== undefined) previewOccurrences.set(JSON.stringify(instancePath), occ)
   const previewRuntimeIds = (node: Scene['nodes'][number], own: boolean, id = node.source?.nodeId ?? node.id): readonly string[] => {
     const path = node.source?.instancePath ?? instancePath
     if (path === undefined || exec === undefined) return []
     const key = JSON.stringify(path)
     let view = previewOccurrences.get(key)
     if (view === undefined) {
-      view = occurrencesForView({ instancePath: path, runtimeIds: Object.keys(exec.nodes), toSource: executionToSource })
+      view = occurrencesForView({ instancePath: path, runtimeIds: previewRecordIds, toSource: executionToSource })
       previewOccurrences.set(key, view)
     }
     const ids = own ? view.own.get(id) ?? [] : runtimeIdsFor(view, id)
@@ -1433,6 +1467,7 @@ export function deriveSceneOverlays(args: {
     const source = executionToSource[runtimeId.replace(/\[\d+\]/g, '')]
     return source !== undefined && args.exactProducer?.(source) === true
   }
+  const noMedia: { outputs: ReadonlyMap<string, MediaBeforeRun>; input?: MediaBeforeRun } = { outputs: new Map() }
   for (const n of scene.nodes) {
     const iteration = exec === undefined || args.iterationSelections === undefined || exec.status === 'queued' || exec.status === 'running'
       ? undefined : iterationForView(exec, n.source?.instancePath ?? instancePath ?? [], args.iterationSelections)
@@ -1465,10 +1500,11 @@ export function deriveSceneOverlays(args: {
     }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
+    const media = viewedSnapshot.media?.get(n.id) ?? noMedia
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
-      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
+      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, args.def, args.resolveSchema, media.outputs) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
         ? undefined
-        : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor))
+        : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor, undefined, media))
       : undefined
     const surface = deriveNodePreviewSurface({
       nodeId: n.id,
@@ -1484,7 +1520,8 @@ export function deriveSceneOverlays(args: {
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
-      selectedAsset: representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
+      selectedAsset: mirrorsOn && viewedSnapshot.pending ? undefined
+        : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
       loader: args.loader,
       ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,

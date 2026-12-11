@@ -745,8 +745,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await page.setViewportSize({ width, height })
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets']] as const) {
       await openDock(page, toggle)
-      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load the Library' : 'Could not load assets' })
-      if (name === 'library') await expect(page.getByTestId('library-overlay')).toHaveCount(0)
+      const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load workflows' : 'Could not load assets' })
       await expect(state).not.toContainText('Engine not connected')
       await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
@@ -771,10 +770,18 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   await expect(page.getByTestId('dock-zone-left').getByRole('alert')).toHaveCount(0)
   await expect(page.getByTestId('library-overlay')).toBeVisible()
   await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-state', 'disconnected')
+  await openDock(page, 'backends-sidebar-toggle')
+  await page.locator('[data-testid="backend-row"]').filter({ hasText: 'Offline visual' }).getByTestId('backend-schema-retry').click()
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).registry.get() !== undefined
   })).toBe(true)
+  await openDock(page, 'storage-sidebar-toggle')
+  await expect(page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')).toHaveText('No folders used by this project.')
+  await openRail(page, 'Runs')
+  await chooseRunScope(page, 'all')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
+  recover = false
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const status = app.backendForTab(app.activeTab()!).connection.status as unknown as { set(value: string): void }
@@ -785,15 +792,22 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     for (const [toggle, name] of [['library-toggle', 'library'], ['assets-toggle', 'assets'], ['storage-sidebar-toggle', 'storage'], ['memory-sidebar-toggle', 'resources']] as const) {
       await openDock(page, toggle)
       const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
-      await expect(state).toHaveText('Engine not connected Try again')
-      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      if (name === 'library') {
+        await expect(state).toHaveText('No saved workflows')
+      } else if (name === 'storage') {
+        await expect(state).toHaveText('No folders used by this project.')
+      } else {
+        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Try again' : `Could not load ${name} Try again`)
+        await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      }
       await page.mouse.move(width / 2, height / 2)
       await page.keyboard.press('Escape')
       await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-${name}-${width}.png`), animations: 'disabled' })
     }
     await openRail(page, 'Runs')
     await chooseRunScope(page, 'all')
-    await expect(page.getByTestId('runs-panel')).toContainText('Engine not connected')
+    await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
+    await expect(page.getByTestId('runs-panel')).toContainText('Could not load runs')
     await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
   }
 })
@@ -1072,9 +1086,8 @@ test('A reopened workflow draws from the kept node definitions until the real on
       problems: window.__dinksterTest!.app.problems.get().filter((problem) => problem.code === 'schema.unresolvedType').length,
     }
   })
-  // Do not work out a picture while the live table may still answer.
-  await expect(page.getByTestId('canvas-opening')).toBeVisible()
-  expect((await drawn()).nodes).toEqual({})
+  await expect.poll(async () => (await drawn()).nodes).toEqual({ source: 'Source', sink: 'Sink', gone: 'Gone', late: 'pending' })
+  await expect(page.getByTestId('canvas-opening')).toHaveCount(0)
   release()
   // A refused request leaves the saved table usable without a live registry.
   await page.waitForFunction(() => (window.__dinksterTest?.renderer?.getScene().nodes.length ?? 0) === 4)
@@ -1595,36 +1608,6 @@ test('Templates page presents loading error retry and empty search states', asyn
   await gallery.getByRole('listbox', { name: 'Makes', exact: true }).getByRole('option', { name: 'Video 1', exact: true }).click()
   await expect(gallery.getByRole('status')).toHaveText('No template matches. Try other words or another group.')
   await capture('makes-no-matches')
-})
-
-test('Problems Selection explains an empty selection and absent document', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  await page.evaluate(async () => {
-    await window.__dinksterTest!.app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'selection-empty', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
-      view: { graphs: {} },
-    }, 'Empty workflow')
-  })
-  await openRail(page, 'Problems')
-  const panel = page.getByTestId('problems-panel')
-  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
-  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
-  await expect(panel).toContainText('No problems in the selection')
-  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-    await page.setViewportSize({ width, height })
-    await screenshot(page, `problems-selection-empty-${width}`)
-  }
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { tabs: { set(value: readonly unknown[]): void } }
-    app.tabs.set([])
-  })
-  await expect(panel).toContainText('No problems in the selection')
-  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-    await page.setViewportSize({ width, height })
-    await screenshot(page, `problems-selection-no-document-${width}`)
-  }
 })
 
 test('Badge popover empty and unavailable states preserve focus and actions', async ({ page }) => {

@@ -29,7 +29,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
-import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImage, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId, scopedStorageKey } from './projects.js'
 import { failureMessage } from './request-failure.js'
@@ -91,7 +91,7 @@ export function ViewerImage(props: {
   /** Draws the transparency checker behind the picture. */
   readonly checker?: boolean
   /** The picture's size and position, where the viewer places it. */
-  readonly placement?: JSX.CSSProperties | undefined
+  readonly placement?: { readonly width: string; readonly height: string; readonly left: string; readonly top: string } | undefined
   readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
@@ -139,7 +139,8 @@ export function ViewerImage(props: {
   return <>
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
-      <img src={url()} alt={props.alt} classList={{ fit: props.fit === true, 'dinkster-transparency-checker': props.checker === true }} style={props.placement}
+      <ProductImage place="viewer" src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
+        loading="eager" draggable fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
@@ -462,12 +463,13 @@ function PicturePane(props: {
     const scale = props.zoom !== 'fit' ? props.zoom : fitScale(box(), natural)
     return { width: natural.width * scale, height: natural.height * scale }
   }
-  const placement = (image: ExecutedImage): JSX.CSSProperties | undefined => {
+  const placement = (image: ExecutedImage) => {
     const size = drawnSize(image)
     return size && {
       width: `${size.width}px`,
       height: `${size.height}px`,
-      transform: `translate(-50%, -50%) translate(${props.pan.x}px, ${props.pan.y}px)`,
+      left: `calc(50% + ${props.pan.x}px)`,
+      top: `calc(50% + ${props.pan.y}px)`,
     }
   }
   /**

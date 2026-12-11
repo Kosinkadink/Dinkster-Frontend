@@ -1290,6 +1290,50 @@ describe('type choice MatchType binding', () => {
     expect(JSON.stringify(imageDriven)).toBe(before)
   })
 
+  it('replaces a driver without re-elaborating sockets or changing other type constraints', () => {
+    for (const driver of ['link', 'net', 'projected'] as const) {
+      for (const consumer of [false, true]) {
+        const def = defOf({
+          nodes: { src: { type: 'ImageSrc' }, matched: matched('image'),
+            peer: matched('mask'), sink: { type: 'ImageSink' }, free: { type: 'Pickle' } },
+          links: {
+            fixed: { from: ['src', 'out'], to: ['sink', 'in'] },
+            ...(driver === 'link' ? { incoming: { from: ['src', 'out'] as [string, string], to: ['matched', 'source'] as [string, string] } } : {}),
+            ...(consumer ? { outgoing: { from: ['matched', 'out'] as [string, string], to: ['sink', 'in'] as [string, string] } } : {}),
+            ...(consumer ? { freeOutgoing: { from: ['free', 'out'] as [string, string], to: ['sink', 'in'] as [string, string] } } : {}),
+          },
+          nets: driver === 'net' ? { images: { source: ['src', 'out'], sinks: [['matched', 'source']] } } : {},
+        })
+        const visits = { node: 0, port: 0, constraint: 0 }
+        const solved = solveGraphTypes(def, resolve, {
+          onWork: (kind) => visits[kind]++,
+          ...(driver === 'projected' ? { projectedInputs: [{
+            type: { kind: 'concrete' as const, name: 'IMAGE' }, to: { node: n('matched'), port: asPortId('source') },
+          }] } : {}),
+        })
+        const before = { ...visits }
+        expect(solved.replacementInputTypeOf(n('sink'), 'in')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+        expect(solved.replacementInputTypeOf(n('free'), 'in')).toEqual(
+          consumer ? { kind: 'concrete', name: 'IMAGE' } : T('T', ['IMAGE', 'LATENT']))
+        expect(visits.constraint).toBe(before.constraint)
+        if (driver === 'projected') {
+          expect(solved.replacementInputTypeOf(n('matched'), 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+        }
+        const expected = consumer ? { kind: 'concrete', name: 'IMAGE' } : T('T', ['IMAGE', 'MASK'])
+        expect(solved.replacementInputTypeOf(n('matched'), 'source', true)).toEqual(expected)
+        expect(solved.replacementInputTypeOf(n('peer'), 'source', true)).toEqual(T('T', ['IMAGE', 'MASK']))
+        const constraints = visits.constraint
+        expect(solved.replacementInputTypeOf(n('matched'), 'source', true)).toEqual(expected)
+        if (driver !== 'projected') expect(solved.replacementInputTypeOf(n('matched'), 'source')).toEqual(expected)
+        expect(visits.constraint).toBe(constraints)
+        expect(solved.portTypeOf(n('matched'), 'input', 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
+        expect(solved.portTypeOf(n('peer'), 'output', 'out')).toEqual({ kind: 'concrete', name: 'MASK' })
+        expect(visits.node).toBe(before.node)
+        expect(visits.port).toBe(before.port)
+      }
+    }
+  })
+
   it('blames downstream links that conflict with the selected type', () => {
     const def = defOf({
       nodes: { matched: matched('image'), sink: { type: 'LatentSink' } },

@@ -184,7 +184,7 @@ describe('ExecutedImageViewer', () => {
     expect(Number.parseFloat(picture().style.width)).toBeCloseTo(1600 * scale, 3)
     // The point under the pointer, 200px right of and 200px above the middle, stays under it.
     const shift = 200 * (1 - Math.exp(0.3))
-    const [x, y] = [...picture().style.transform.matchAll(/translate\((-?[\d.]+)px, (-?[\d.]+)px\)/g)][0]!.slice(1).map(Number)
+    const [x, y] = [picture().style.left, picture().style.top].map(value => Number(value.match(/(-?[\d.]+)px/)?.[1]))
     expect(x).toBeCloseTo(shift, 3)
     expect(y).toBeCloseTo(-shift, 3)
     expect(viewer.root.querySelector('[data-testid="output-viewer-image"]')?.getAttribute('data-scale')).toBe(String(Math.round(scale * 100)))
@@ -193,9 +193,9 @@ describe('ExecutedImageViewer', () => {
     const b = viewer.root.querySelectorAll<HTMLImageElement>('.viewer-side img')[1]!
     Object.defineProperties(b, { naturalWidth: { value: 1600 }, naturalHeight: { value: 1200 } })
     b.dispatchEvent(new Event('load'))
-    const transforms = [...viewer.root.querySelectorAll<HTMLImageElement>('.viewer-side img')].map((image) => image.style.transform)
-    expect(transforms).toHaveLength(2)
-    expect(transforms[1]).toBe(transforms[0])
+    const positions = [...viewer.root.querySelectorAll<HTMLImageElement>('.viewer-side img')].map((image) => [image.style.left, image.style.top])
+    expect(positions).toHaveLength(2)
+    expect(positions[1]).toEqual(positions[0])
     viewer.dispose()
   })
 
@@ -422,4 +422,3 @@ describe('ViewerImage', () => {
     dispose()
   })
 })
-

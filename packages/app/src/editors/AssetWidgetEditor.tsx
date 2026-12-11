@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanel, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanel, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -309,10 +309,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const replaceAssetPreview = (preview: AssetPreview, ownedUrl?: string): void => {
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = ownedUrl
-    setAssetPreviewFailed(false)
-    setAssetPreviewReason(undefined)
-    setAssetPreviewDims(undefined)
-    setAssetPreview(preview)
+    batch(() => {
+      setAssetPreviewFailed(false)
+      setAssetPreviewReason(undefined)
+      setAssetPreviewDims(undefined)
+      setAssetPreview(preview)
+    })
   }
   /** Drop the staged preview: cancels any in-flight preview fetch and
    * releases the owned object URL. */
@@ -613,7 +615,11 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }
 
   const assetUrl = (digest: string): string => props.backend().connection.assetUrl(digest)
-  const placeLabel = (id: string): string => id === 'all-mounts' ? message('assets.place.all') : assetPlaceLabel(id.replace(/^mount:/, ''), message)
+  const placeLabel = (id: string): string => {
+    if (id === 'all-mounts') return message('assets.place.all')
+    const mountId = id.replace(/^mount:/, '')
+    return assetPlaceLabel(mountId, message, mounts().find((mount) => mount.id === mountId)?.name)
+  }
   // The picker is the common collection surface in pick mode: mount
   // adapters wrap into CollectionSources (asset items ride as opaque entry
   // refs), and the widget's MIME accept + semantic kind become the pick
@@ -624,6 +630,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const connection = props.backend().connection
     const fixedKind = assetBrowseKind()
     const ids = adapters.map((adapter) => adapter.id.slice('mount:'.length))
+    const names = Object.fromEntries(ids.map((id) => [id, placeLabel(id)]))
     let matches: Promise<readonly CollectionEntry[]> | undefined
     const exactMatches = () => matches ??= unresolvedAsset === undefined ? Promise.resolve([])
       : connection.guessAssets([unresolvedAsset]).then((results) => results.flatMap((result) => result.candidates.flatMap((candidate) => {
@@ -631,12 +638,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         const mount = candidate.mountId
         if (ref === undefined || mount === undefined || !ids.includes(mount) ||
           candidate.name !== unresolvedAssetBasename(unresolvedAsset)) return []
-        const entry = assetEntryOf(normalizeMountEntry(`mount:${mount}`, mount, { ...ref,
+        const entry = assetEntryOf(normalizeMountEntry(`mount:${mount}`, placeLabel(mount), { ...ref,
           ...(candidate.kind === undefined ? {} : { kind: candidate.kind }),
         }), assetUrl)
         return assetEntryPickable(assetAccept(), fixedKind)(entry) ? [entry] : []
       }))).catch(() => [])
-    return [mountAssetSource(connection, ids), ...ids.map((id) => mountAssetSource(connection, id, { folders: true }))].map((adapter) => {
+    return [mountAssetSource(connection, ids, { names }), ...ids.map((id) => mountAssetSource(connection, id, { folders: true, names }))].map((adapter) => {
       const source = assetCollectionSource(adapter, { assetUrl, ...(fixedKind !== undefined ? { fixedKind } : {}) })
       return {
         ...source,
@@ -717,14 +724,14 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     return assetEntryOf(item ?? {
       id: ref.digest, name: ref.name, mediaType: ref.mediaType, size: ref.size, digest: ref.digest, virtualPath: ref.virtualPath,
       ...(kind === undefined ? {} : { kind }),
-      source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: mount },
+      source: mount === undefined ? { id: 'all-assets', label: message('assets.source.all') } : { id: `mount:${mount}`, label: placeLabel(mount) },
     }, assetUrl)
   }
   /** Where a picked file is, in words: "Imports" or "Inputs / faces". */
   const pickedPlace = (ref: AssetRef): string | undefined => {
     const parts = /^mounts\/([^/]+)\/(.*)$/u.exec(ref.virtualPath)
     if (parts === null) return undefined
-    return [assetPlaceLabel(parts[1]!, message), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
+    return [placeLabel(parts[1]!), ...parts[2]!.split('/').slice(0, -1)].join(' / ')
   }
   /** Where a picked model is, using the readable model folder name once known (never the raw mount ID). */
   const pickedModelPlace = (ref: AssetRef): string | undefined => {
@@ -906,7 +913,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <PreviewDownload class="" download={preview()} label={message('assets.chooser.openImage')} />
             </div>
           }>
-            <img class="asset-preview" src={preview().src} alt={message('assets.preview.alt', { name: preview().name })}
+            <ProductImage place="preview" src={preview().src} alt={message('assets.preview.alt', { name: preview().name })} loading="eager" draggable
               onError={() => setAssetPreviewFailed(true)}
               onLoad={(event) => {
                 const { naturalWidth, naturalHeight } = event.currentTarget
@@ -1099,7 +1106,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 </Show>
                 <Show when={discovery.probeFailures().length > 0}>
                   <ProductInlineProblem
-                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
+                    message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => placeLabel(f.mountId)).join(', ') })}
                     onRetry={() => discovery.retryProbes()}
                     retryDisabled={discovery.probing()} />
                 </Show>

@@ -7,6 +7,7 @@ import { createSignal as createCoreSignal } from '@dinkster/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProjectsDialog } from '../src/ProjectsDialog.js'
 import { PROJECTS_KEY } from '../src/projects.js'
+import { engineProjectsRead } from '../src/engine-reads.js'
 
 type ProjectClient = Parameters<typeof ProjectsDialog>[0]['connection']
 const row = (id: string, name: string, revision = 1): LibraryProject => ({ id, name, revision, created: '2026-11-18T12:34:56Z', deleted: false })
@@ -65,6 +66,28 @@ function actionButton(row: HTMLElement, label: string): HTMLButtonElement {
 describe('ProjectsDialog', () => {
   beforeEach(() => { localStorage.removeItem(PROJECTS_KEY) })
   afterEach(() => { document.body.innerHTML = '' })
+
+  it('shares pending discovery without cancelling another reader when the dialog closes', async () => {
+    const client = engine()
+    let release!: () => void
+    const pending = new Promise<void>((resolve) => { release = resolve })
+    let requests = 0
+    client.listProjects = async (cursor, signal) => {
+      requests++
+      await pending
+      signal?.throwIfAborted()
+      return cursor === undefined
+        ? { items: [row('default', 'Default')], cursor: 'next' }
+        : { items: [row('p-film', 'Film')], cursor: null }
+    }
+    const mounted = mount({ connection: client })
+    await flush()
+    const discovery = engineProjectsRead(client)()
+    mounted.unmount()
+    release()
+    expect((await discovery).map(({ id }) => id)).toEqual(['default', 'p-film'])
+    expect(requests).toBe(2)
+  })
 
   it('creates in the engine registry and switches without creating browser descriptors', async () => {
     const client = engine()

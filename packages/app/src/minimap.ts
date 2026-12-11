@@ -173,7 +173,7 @@ export function setupMinimapSurface<Scene>(deps: {
     if (graphDirty || graphScene !== sc || graphEmpty) {
       const graph = deps.graph(sc)
       graphEmpty = graph.nodes.length + (graph.groups?.length ?? 0) === 0
-      const graphContext = graphCanvas.getContext('2d')!
+      const graphContext = graphCanvas.getContext('2d') as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
       graphContext.save()
       graphContext.scale(dpr, dpr)
       tf = drawMinimapGraph(graphContext, {

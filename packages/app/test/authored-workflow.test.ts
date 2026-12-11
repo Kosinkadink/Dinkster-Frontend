@@ -1,11 +1,12 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
-import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop } from '@dinkster/canvas'
+import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks } from '@dinkster/core'
+import { buildScene, CanvasRenderer, defaultTokens } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
 import { AppState } from '../src/app-state.js'
+import { canvasMeasures } from '../src/canvas-measures.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemFixIsImmediate, problemFixLabel, problemFixMessage } from '../src/problem-fixes.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
@@ -74,22 +75,19 @@ it.each([false, true])('keeps the empty Repeat walls fixed after its last node m
   const tab = app.activeTab()!
   const resolve = app.registryForTab(tab)!.resolve
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
-    resolve: documentResolver(document, resolve), tokens: defaultTokens, measure: (text) => text.length * 7,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    resolve: documentResolver(document, resolve), tokens: defaultTokens,
+    ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
   expect((await app.dispatchEditInBackground(tab, { command: 'link.connect', params: {
     graphId: 'root', from: { node: 'moving', port: 'image' }, to: { node: 'sink', port: 'images' },
   } })).ok).toBe(true)
   const drop = async (id: string, x: number, y: number) => {
-    const before = tab.store.doc
-    const plan = planNodeDrop(sceneOf(before), before, { [id]: { x, y } }, { x: x + 50, y: y + 13 }, (invocation) => {
-      const tx = createTransactionBuilder(before, tab.store.allocationActor)
-      const diagnostics = executeCommand(coreCommandRegistry().get(invocation.command)!, before, invocation.params, tx,
-        { kind: 'initial', schemaResolverFor: () => resolve })
-      expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
-      return { document: tx.current, scene: sceneOf(tx.current) }
-    }, tab.store.allocationActor, {}, resolve)
-    expect(plan).toBeDefined()
-    expect((await app.dispatchEditInBackground(tab, plan!.invocation)).ok).toBe(true)
+    const result = await app.dispatchEditInBackground(tab, { command: 'node.drop', params: {
+      positions: { [id]: { x, y } }, point: { x: x + 50, y: y + 13 },
+    } })
+    expect(result.ok).toBe(true)
+    const selected = sceneOf(tab.store.doc).nodes.filter((node) => result.selection?.nodeIds.includes(node.id))
+    expect(selected.map((node) => ({ x: node.x, y: node.y, type: node.node.type })))
+      .toEqual([{ x, y, type: 'EmptyImage' }])
   }
   await drop('moving', 850, 220)
   const inside = tab.store.doc
@@ -329,6 +327,45 @@ describe('authored workflows on a native backend', () => {
     expect(store.doc.graphs.g0!.nodes['n1:next']).toBeUndefined()
     expect(app.redoAdjustments(app.activeTab()!.id)).toBe(true)
     expect(store.doc).toEqual(document)
+  })
+
+  it('imports a taller replacement clear of fixed source nodes even without added helpers', async () => {
+    loadNativeSchemas()
+    const tall: NodeSchema = {
+      type: 'TallReplacement', displayName: 'Tall replacement', category: 'test', source: 'v3', isOutputNode: false,
+      body: Array.from({ length: 18 }, (_, index) => ({ kind: 'output', id: `out${index}`,
+        type: { kind: 'concrete', name: 'INT' } })),
+      replacements: [{ from: 'OldShortNode', cases: [{ to: 'TallReplacement' }] }],
+    }
+    app.registerSchemas([tall])
+    await app.openDocument({ nodes: [
+      { id: 1, type: 'OldShortNode', pos: [70, 125], size: [270, 60] },
+      { id: 2, type: 'TallReplacement', pos: [70, 250] },
+      { id: 3, type: 'OldShortNode', pos: [1400, 125], size: [270, 60] },
+    ], links: [] }, 'Taller replacement')
+    const tab = app.activeTab()!
+    const document = tab.store.doc
+    const scene = buildScene({ document, graphId: 'g0', resolve: app.registryForTab(tab)!.resolve,
+      tokens: defaultTokens, measure: (text) => text.length * 6,
+      widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    const replacement = scene.nodes.find((node) => node.id === 'n1')!
+    expect(replacement.node.type).toBe('TallReplacement')
+    expect(replacement.layout.height).toBeGreaterThan(125)
+    for (const other of scene.nodes.filter((node) => node.id !== replacement.id))
+      expect(replacement.x >= other.x + other.layout.width || replacement.x + replacement.layout.width <= other.x ||
+        replacement.y >= other.y + other.layout.height || replacement.y + replacement.layout.height <= other.y).toBe(true)
+    expect(document.view.graphs.g0!.nodes.n2!.position).toEqual({ x: 70, y: 250 })
+    expect(document.view.graphs.g0!.nodes.n3!.position).toEqual({ x: 1400, y: 125 })
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('OldShortNode')
+    expect(tab.store.doc.view.graphs.g0!.nodes.n1!.position).toEqual({ x: 70, y: 125 })
+    expect(app.redoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc).toEqual(document)
+    const moved = { x: 370, y: 2000 }
+    expect(tab.store.dispatch({ command: 'node.move', params: { graphId: 'g0', positions: { n1: moved } } }).ok).toBe(true)
+    expect(app.undoAdjustments(tab.id)).toBe(true)
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('OldShortNode')
+    expect(tab.store.doc.view.graphs.g0!.nodes.n1!.position).toEqual(moved)
   })
 
   it.each([false, true])('imports installed replacement rules without a release pin or registry metadata: %s', async (staleMetadata) => {
@@ -815,8 +852,10 @@ it('waits for pending background wire commits before compiling a run', async () 
   const started = new Promise<void>((resolve) => { began = resolve })
   vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
     prepare(invocation, async (...args) => {
-      began()
-      await blocked
+      if (invocation.historyGroup?.continuation === true) {
+        began()
+        await blocked
+      }
       return evaluate(...args)
     }))
 
@@ -825,10 +864,10 @@ it('waits for pending background wire commits before compiling a run', async () 
     params: { graphId: 'root', from: { node: 'wrap', port: 'out' }, to: { node: 'preview', port: 'images' } },
   })
   await started
+  expect((await connect).ok).toBe(true)
   const queued = app.queue(tab)
   expect(submitted).toHaveLength(0)
   release()
-  expect((await connect).ok).toBe(true)
   await queued
 
   expect(app.problems.get().filter((entry) => entry.code === 'compile.input.missing')).toEqual([])

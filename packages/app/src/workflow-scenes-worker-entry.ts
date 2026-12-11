@@ -1,4 +1,5 @@
 import { workflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
+import { WorkflowSceneSender } from './workflow-scene-transfer.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 import { registerCatalog } from '@dinkster/core'
@@ -16,8 +17,15 @@ const widgetMeasureAnswers = new Map<string, unknown>()
 let cachedWidgetMeasureKey: string | undefined
 const WIDGET_MEASURE_METHODS = new Set(['widgetMeasure', 'representations', 'unavailable'])
 const snapshots = new WorkflowWorkerReceiver()
+let scenes = new WorkflowSceneSender()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   try {
+    if (data.releaseLineage !== undefined) {
+      for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+      scenes = new WorkflowSceneSender()
+      self.postMessage({ id: 0, reset: true })
+      return
+    }
     if (data.cancel) {
       pending.delete(data.id)
       return
@@ -32,6 +40,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     }
     const task = pending.get(data.id)
     if (task === undefined) return
+    snapshots.activate(task.input)
     if ([...(data.answers?.keys() ?? [])].some((key) => key.startsWith('["file",'))) task.facts.clear()
     for (const [key, answer] of data.answers ?? []) {
       task.answers.set(key, answer)
@@ -45,11 +54,13 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       }
     }
     const missing = new Map<string, ViewRead>()
+    const requested = new Map<string, ViewRead>()
     const result = workflowScenes(task.input, (query) => {
       if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
       if (task.input.widgetMeasureKey !== undefined && WIDGET_MEASURE_METHODS.has(query.method) && widgetMeasureAnswers.has(query.key)) {
         return widgetMeasureAnswers.get(query.key)
       }
+      requested.set(query.key, query)
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
     }, task.facts)
@@ -57,10 +68,12 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {
       pending.delete(data.id)
-      self.postMessage({ id: data.id, result: transferable })
+      self.postMessage({ id: data.id, result: scenes.send(transferable), dependencies: [...requested.values()] })
     }
   } catch (error) {
+    scenes = new WorkflowSceneSender()
     pending.delete(data.id)
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }
 }
+self.postMessage({ ready: true })

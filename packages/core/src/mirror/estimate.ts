@@ -21,6 +21,7 @@ import {
   elabOutputsOf,
   elaborateInterface,
   valueKeyOf,
+  type ElaborateOptions,
   type ElaboratedInput,
   type ElaboratedInterface,
   type ElaboratedOutput,
@@ -58,6 +59,9 @@ export interface MirrorEstimateOptions {
    * The caller owns provenance and must omit stale or otherwise unproven data.
    */
   readonly producerValue?: (nodeId: string, outputId: string, instancePath?: readonly string[]) => Json | undefined
+  /** Authorized metadata already held for chosen files; never starts requests. */
+  readonly fileFacts?: ElaborateOptions['fileFacts']
+  readonly inputFacts?: (nodeId: string, inputId: string) => ReturnType<NonNullable<ElaborateOptions['inputFacts']>>
   /** Resolve incoming boundary deliveries in the exact entered occurrence. */
   readonly occurrence?: { readonly document: WorkflowDocument; readonly instancePath: readonly string[] }
 }
@@ -173,17 +177,14 @@ function deriveGraphMirrorEstimates(
       : solveOccurrenceTypes(options.occurrence.document, resolveSchema, stored.id, options.occurrence.instancePath.map(asNodeId))
     return solved?.portTypeOf(asNodeId(nodeId), side, port) ?? declared
   }
-  const elaborated = new Map<string, ElaboratedInterface>()
   const interfaceOfNode = (nodeId: string): ElaboratedInterface | undefined => {
-    const cached = elaborated.get(nodeId)
-    if (cached) return cached
     const node = def.nodes[nodeId]
     const schema = node ? resolveSchema(node.type) : undefined
     if (!node || !schema) return undefined
     connectivity ??= buildGraphConnectivity(def)
-    const result = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id })
-    elaborated.set(nodeId, result)
-    return result
+    return elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false, nodeId: node.id,
+      ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+      ...(options.inputFacts === undefined ? {} : { inputFacts: (path) => options.inputFacts!(node.id, path) }) })
   }
   const inputsOfNode = (nodeId: string): readonly ElaboratedInput[] | undefined => {
     const result = interfaceOfNode(nodeId)
@@ -278,7 +279,7 @@ function deriveGraphMirrorEstimates(
           if (binding === undefined) {
             const path = context.paths.get(name)
             const input = path === undefined ? undefined : inputs.find((item) => item.address.port === path)
-            if (input !== undefined) return active.includes(input) ? readInput(input) : UNKNOWN
+            if (input !== undefined && context.scope.names.get(name) !== 'choice') return active.includes(input) ? readInput(input) : UNKNOWN
             return context.values.read === undefined
               ? context.values.values?.get(name) : context.values.read(name, availability)
           }

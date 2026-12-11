@@ -32,7 +32,7 @@ import Workflow from 'lucide-solid/icons/workflow'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
 import type { LucideIcon } from 'lucide-solid'
 import { defaultProductStrings, ProductImageUnavailable, ProductSpellcheckProvider, ProductStringsProvider } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -90,6 +90,7 @@ import { ProjectsDialog } from './ProjectsDialog.js'
 import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
+  isNativeProjectBackend,
   type DesktopPanelPlacement,
   type DesktopWindowContext,
   type DesktopWindowLayout,
@@ -570,6 +571,7 @@ export function App(props: {
   const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged)
   const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
+  const solveDiagnosticsLoading = useSignal(app.solveDiagnosticsLoading)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
@@ -600,11 +602,24 @@ export function App(props: {
     locale()
     return t(key, params)
   }
+  const recoveryProblemsOwner = Symbol('engine-recovery')
+  createEffect(() => {
+    app.replaceProblems(recoveryProblemsOwner, homeRecovery?.state() === 'failed'
+      ? [diag('error', 'command', 'engine.notResponding', message('shell.status.notAnsweringSentence'))]
+      : [])
+  })
+  onCleanup(() => app.clearProblems(recoveryProblemsOwner))
   const modalPanel = useSignal(app.modalPanel)
   const searchOpen = useSignal(app.searchOpen)
   const nodeInstallRequest = useSignal(app.nodeInstallRequest)
   const catalogSetupRequested = useSignal(app.nodeCatalogSetupRequested)
   const projectNeedsReview = useSignal(app.projectNeedsReview)
+  createEffect(() => {
+    const review = projectNeedsReview()
+    if (review?.requested !== undefined && review.changes.length > 0 && isNativeProjectBackend(review.backend.baseUrl, review.project.id)) {
+      setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
+    }
+  })
   const blueprintLibraryRequest = useSignal(app.blueprintLibraryRequest)
   const placementStatus = useSignal(app.placementStatus)
   const detachedWorkflowIds = (): ReadonlySet<string> => new Set(managedLayout().windows.flatMap((entry) =>
@@ -1550,40 +1565,6 @@ export function App(props: {
   // from the registry, so moving a surface is a descriptor change, not a
   // JSX rewrite. Bodies stay local components so they can close over App
   // state.
-  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly failureMessage: string; readonly inset?: boolean; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
-    const [retrying, setRetrying] = createSolidSignal(false)
-    const disconnected = () => {
-      backendsTick()
-      return (props.backend?.() ?? activeBackend()).connection.status.get() !== 'connected'
-    }
-    const error = () => {
-      backendsTick()
-      const backend = props.backend?.() ?? activeBackend()
-      if (props.independentMounts && backend.schemaState.get().status !== 'error') return undefined
-      return backendMetadataError(backend)
-    }
-    const retry = async (): Promise<void> => {
-      if (retrying()) return
-      const backend = props.backend?.() ?? activeBackend()
-      setRetrying(true)
-      try {
-        if (disconnected()) {
-          await app.startBackend(backend)
-          return
-        }
-        await Promise.all([
-          backend.schemaState.get().status === 'error' ? app.refreshBackendSchemas(backend) : undefined,
-          backend.protocol === 'dinkster' && backend.connection.mountError.get() !== undefined
-            ? backend.connection.fetchMountSettings().catch(() => undefined) : undefined,
-        ])
-      } finally { setRetrying(false) }
-    }
-    return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
-      <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
-        <SharedProductButton density="panel" icon={RotateCcw} disabled={retrying()} onClick={() => void retry()}>{message('common.tryAgain')}</SharedProductButton>
-      } />
-    </Show>
-  }
   const newBoardAvailable = (): boolean => {
     settingsTick()
     backendsTick()
@@ -1593,12 +1574,10 @@ export function App(props: {
   const newBoardFromLibrary = (): void => {
     void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
   }
-  let problemsSelectionOnly = false
   let librarySourceId: string | undefined
   const LibraryBody = () => {
     onCleanup(() => app.blueprintLibraryRequest.set(undefined))
     return (
-    <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
       initialSourceId={librarySourceId}
@@ -1618,7 +1597,6 @@ export function App(props: {
       onActivate={activateLibraryEntry}
       onAction={libraryEntryAction}
     />
-    </BackendMetadataState>
     )
   }
   const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
@@ -1658,7 +1636,7 @@ export function App(props: {
     {(backend) => {
       const project = activeProjectId()
       return backend.protocol === 'dinkster'
-      ? <BackendMetadataState independentMounts inset failureMessage={message('panel.assetsLoadFailed')}><AssetsBody
+      ? <AssetsBody
           connection={backend.connection}
           backendId={String(backend.id)}
           baseUrl={backend.baseUrl}
@@ -1683,7 +1661,7 @@ export function App(props: {
               stillCurrent: () => backends().includes(backend) && activeProjectId() === project,
             })
           }}
-        /></BackendMetadataState>
+        />
       : <ProductEmptyState title={message('shell.backend.assetsRequireNative')} />
     }}
   </Show>
@@ -1750,6 +1728,22 @@ export function App(props: {
     />
   )
   const selectionContext = useSelectionContext(app)
+  createEffect(() => {
+    const view = selectionContext()
+    backendsTick()
+    const context = view?.context
+    const nodeId = context?.kind === 'widget' ? context.nodeId
+      : context?.kind === 'node' && context.nodeIds.length === 1 ? context.nodeIds[0] : undefined
+    const node = nodeId === undefined ? undefined : view?.doc.graphs[view.graphId]?.nodes[nodeId]
+    const schema = node === undefined || view === undefined ? undefined : app.registryForTab(view.tab)?.resolve(node.type)
+    const backend = view === undefined ? undefined : app.backendForTab(view.tab)
+    const target = schema?.hasDocs === true && schema.pack !== undefined && backend?.protocol === 'dinkster'
+      ? { backendId: backend.id, pack: schema.pack, nodeType: schema.type } : undefined
+    const previous = app.nodeHelpRequest.get()
+    if (previous?.backendId !== target?.backendId || previous?.pack !== target?.pack || previous?.nodeType !== target?.nodeType) {
+      app.nodeHelpRequest.set(target)
+    }
+  })
   const storedExecution = (entry: CollectionEntry): ExecutionState | undefined => {
     executions()
     return app.executionList().find((execution) => entry.owner === undefined
@@ -1975,7 +1969,6 @@ export function App(props: {
         </RunSection>
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
-        <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
           listOnly populatedTitle={message('runs.section.finished')} refreshTick={libraryTick} searchLabel={message('runs.search')}
           renderState={(state) => state.kind === 'empty'
@@ -1986,7 +1979,6 @@ export function App(props: {
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
           onSourceAction={librarySourceAction} />
-        </BackendMetadataState>
       </>}>
       <Show when={workflowExecutions().length > 0} fallback={<ProductEmptyState title={message('runs.empty')} />}>
         <Show when={workflowExecutions().some((execution) => !runIsPending(execution))}>
@@ -2026,6 +2018,7 @@ export function App(props: {
   })
   // The indicator always counts the full list, regardless of the selection filter.
   const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
+    if (solveDiagnosticsLoading()) return []
     boundaryStateTick()
     backendsTick()
     settingsTick()
@@ -2103,7 +2096,8 @@ export function App(props: {
     backendsTick()
     const tab = activeTab()
     if (tab === undefined || isReadOnlyTab(tab) || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
-    return resolveImportedNodePacks(tab.store.doc, app.registryForTab(tab)?.resolve ?? (() => undefined))
+    const registry = app.registryForTab(tab)
+    return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
@@ -2171,7 +2165,9 @@ export function App(props: {
       id: 'storage', get title() { return message('storagePanel.title') }, icon: FolderOpen,
       get description() { return message('storagePanel.description') }, get ariaLabel() { return message('storagePanel.title') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 29,
-      toggleTestId: 'storage-sidebar-toggle', component: () => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+      toggleTestId: 'storage-sidebar-toggle', component: (context) => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+        visible={context.placement === 'floating' || context.placement === 'window' ||
+          DOCK_ZONE_IDS.some((zone) => zoneOpen(zone) && zoneHasActive(zone, 'storage'))}
         onOpenModels={(backend, modelLocationId) => {
           setAssetsBackendId(backend.id)
           setAssetsMountFocus(undefined)
@@ -2236,12 +2232,9 @@ export function App(props: {
       placement: 'rail', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 20,
       indicator: problemsIndicator,
       component: () => <ProblemsPanel app={app} diagnostics={problemDiagnostics}
-        initialSelectionOnly={problemsSelectionOnly}
-        onSelectionOnlyChange={(selectionOnly) => { problemsSelectionOnly = selectionOnly }}
         fixes={problemFixActions} importedNodes={importedNodes}
         compatSkips={() => activeBackend().compatSkips.get()}
-        packInferenceUnavailable={() => activeBackend().packInferenceUnavailable.get()}
-        selection={selectionContext} />,
+        packInferenceUnavailable={() => activeBackend().packInferenceUnavailable.get()} />,
     }),
     app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
@@ -3676,10 +3669,15 @@ export function App(props: {
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
                       missingAssets={paneMissingAssets()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
+                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined &&
+                        (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
-                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
+                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined
+                        ? app.backendForTab(tab()).supervisor.get() ?? (app.backendForTab(tab()).id === 'local' && homeRecovery
+                          ? { protocol: 1 as const, state: 'starting' as const } : undefined) : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
+                          recovery={app.backendForTab(tab()).id === 'local' ? homeRecovery?.state() : undefined}
+                          catalogPending={(backendsTick(), app.backendForTab(tab()).schemaState.get().status !== 'ready')}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
                           onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
@@ -3886,7 +3884,11 @@ export function App(props: {
       />
       <Show when={searchOpen()}><UniversalSearch app={app} /></Show>
       <Show when={nodeInstallRequest()} keyed>{(request) => <NodeInstallPrompt app={app} request={request} />}</Show>
-      <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) => <ProjectNeedsPrompt app={app} review={review} />}</Show>
+      <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) =>
+        <Show when={review.changes.length === 0 || !isNativeProjectBackend(review.backend.baseUrl, review.project.id)}>
+          <ProjectNeedsPrompt app={app} review={review} />
+        </Show>
+      }</Show>
 
       {/* ModalHost: actuates the 'modal' placement (docs/shell.md). ONE
           modal at a time, hosted by a native <dialog> opened with
@@ -3930,14 +3932,6 @@ export function App(props: {
         )}
       </Show>
 
-      <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
-        <div class="dinkster-root">
-          <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<SharedProductButton density="panel" icon={homeRecovery?.retrying() ? undefined : RotateCcw} pending={homeRecovery?.retrying() === true} onClick={() => { void homeRecovery?.retry() }}>{message('common.tryAgain')}</SharedProductButton>}>
-            {message('shell.status.notAnsweringSentence')}
-          </ProductErrorBanner>
-        </div>
-      </Show>
       <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}

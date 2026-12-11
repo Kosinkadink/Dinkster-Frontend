@@ -72,7 +72,7 @@ export function AssetFileLocation(props: {
   })
   createEffect(() => {
     const connection = props.connection
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); void load() }))
   })
   const act = async (path?: string, location?: AssetLocation): Promise<void> => {
     const owner = identity()

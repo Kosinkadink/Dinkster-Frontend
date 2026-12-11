@@ -1,6 +1,9 @@
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 async function rowPoint(page: Page, inputId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction((inputId) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'n1' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === inputId),
+  ), inputId, { timeout: 5000 })
   return page.evaluate((inputId) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === inputId)!

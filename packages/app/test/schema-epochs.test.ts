@@ -8,7 +8,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveImportedNodePacks, type ComfyTranslation } from '@dinkster/core'
-import { EngineNotReadyError, type DinksterDiagnostics, type SchemaRegistry } from '@dinkster/client'
+import { EngineNotReadyError, RequestFailure, type DinksterDiagnostics, type SchemaRegistry } from '@dinkster/client'
 import { AppState, backendConnectionStatus, GLOBAL_PROBLEMS_OWNER, type Backend } from '../src/app-state.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 
@@ -58,6 +58,32 @@ beforeEach(() => {
 })
 
 describe('schema_changed epoch invalidation', () => {
+  it.each([undefined, 403])('recovers an unanswered catalog after Home is ready, but respects refusal %s', async (status) => {
+    vi.useFakeTimers()
+    vi.stubGlobal('fetch', async () => Response.json({ protocol: 1, state: 'ready' }))
+    vi.spyOn(nativeConnection(), 'connect').mockImplementation(() => {})
+    let reject!: (error: Error) => void
+    vi.spyOn(nativeConnection(), 'fetchSchemas')
+      .mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail }))
+      .mockResolvedValue(reg(backend, 2))
+    try {
+      const startup = app.startBackend(backend)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(backend.supervisor.get()?.state).toBe('ready')
+      reject(new RequestFailure('GET', '/api/nodes', status))
+      await startup
+      expect(backend.schemaState.get().status).toBe('error')
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(backend.schemaState.get().status).toBe(status === undefined ? 'ready' : 'error')
+      expect(backend.registry.get()?.epoch).toBe(status === undefined ? 2 : undefined)
+    } finally {
+      app.dispose()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
+  })
+
   it('keeps the catalog unavailable when legacy registration fails and resumes on refresh', async () => {
     const source = JSON.stringify({ v: 1, projects: [{ id: 'p-film', name: 'Film', createdAt: 17 }] })
     const data = new Map([['dinkster.projects', source]])
@@ -526,15 +552,18 @@ describe('reconnect capability invalidation', () => {
 })
 
 describe('composition narration and pack failures', () => {
-  it('composition_complete triggers the same epoch-gated refresh', async () => {
+  it('publishes the completed catalog when composition finishes during a partial catalog read', async () => {
     backend.registry.set(reg(backend, 1))
-    const fetchSpy = vi
-      .spyOn(backend.connection, 'fetchSchemas')
+    let rejectPartial!: (error: Error) => void
+    vi.spyOn(backend.connection, 'fetchSchemas')
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPartial = reject }))
       .mockResolvedValue(reg(backend, 3))
-    push(backend, { type: 'composition_complete', epoch: 3 })
+    push(backend, { type: 'schema_changed', epoch: 3 })
     await flush()
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
-    expect(backend.registry.get()?.epoch).toBe(3)
+    push(backend, { type: 'composition_complete', epoch: 3 })
+    rejectPartial(new EngineNotReadyError('starting'))
+    await vi.waitFor(() => expect(backend.registry.get()?.epoch).toBe(3))
+    expect(backend.schemaState.get().status).toBe('ready')
   })
 
   it('composition_progress narrates in the activity log without touching executions', () => {

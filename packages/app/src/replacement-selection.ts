@@ -135,12 +135,12 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
     const traced = traceEndpoint(initial, from, originalIndex)
     return traced.kind === 'output' ? traced.ref : undefined
   }
-  const original = new Map(Object.values(before.nodes).flatMap((node) => {
+  const original = Object.values(before.nodes).flatMap((node) => {
     const schema = resolve(node.type)
     return schema === undefined || excluded.has(node.id) ||
       !allRowsOf(schema.body).some((row) => row.kind === 'choice' || row.kind === 'typeChoice')
-      ? [] : [[node.id, elaborateInterface(schema, node, originalConnectivity(node.id), { promoteGhosts: false })] as const]
-  }))
+      ? [] : [{ node, schema }]
+  })
   let graph = initial
   let ports = new Map<string, string | undefined>()
   const visited = new Set<string>()
@@ -153,26 +153,23 @@ function rematchRemoteChoices(before: GraphDef, initial: GraphDef, resolve: Sche
     const mappings = new Map<string, string | undefined>()
     const address = (node: string, direction: string, port: string) => JSON.stringify([node, direction, port])
     const mappedPins = new Map<string, { before: ElaboratedInput | ElaboratedOutput; after: ElaboratedInput | ElaboratedOutput }>()
-    const interfaces = new Map<string, ReturnType<typeof elaborateInterface>>()
     const inputAt = (ref: PortRef): ElaboratedInput | undefined => {
       const node = graph.nodes[ref.node]
       const schema = node === undefined ? undefined : resolve(node.type)
       if (node === undefined || schema === undefined) return undefined
-      let elaborated = interfaces.get(node.id)
-      if (elaborated === undefined) {
-        elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
-        interfaces.set(node.id, elaborated)
-      }
+      const elaborated = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
       return elaborated.items.find((pin): pin is ElaboratedInput => pin.kind === 'input' && pin.address.port === ref.port)
     }
     const compatible = (from: TypeExpr, to: TypeExpr) => {
       const acceptance = resolve.typeAcceptance?.()
       return acceptance === undefined ? typesCompatible(from, to) : catalogTypesCompatible(from, to, acceptance) ?? typesCompatible(from, to)
     }
-    for (const [id, previous] of original) {
+    for (const { node: originalNode, schema: originalSchema } of original) {
+      const id = originalNode.id
       const node = graph.nodes[id]
       const schema = node === undefined ? undefined : resolve(node.type)
       if (schema === undefined || node === undefined) continue
+      const previous = elaborateInterface(originalSchema, originalNode, originalConnectivity(id), { promoteGhosts: false })
       const next = elaborateInterface(schema, node, connectivity(node.id), { promoteGhosts: false })
       if (next.diagnostics.some((item) => item.severity === 'error')) return { graph, ports, stable: false }
       if (canonicalJson((previous.choices ?? {}) as unknown as Json) === canonicalJson((next.choices ?? {}) as unknown as Json)) continue

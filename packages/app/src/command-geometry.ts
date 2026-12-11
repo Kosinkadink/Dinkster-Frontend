@@ -1,10 +1,10 @@
-import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { boundaryPositions, buildScene, canvasPaintTokens, CanvasRenderer, defaultTokens, frameBoundaryGrowthCommands, groupItemGeometry, nodeBadgeBounds, PROBLEM_WARNING_BADGE, updateGroupGeometryPositions, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { atomNamesOf, coreCommandRegistry, createTransactionBuilder, executeCommand, isPortEndpoint, jsonSameValue, subgraphDefIdOf, type BoundaryPositionResolver, type CommandInvocation, type Diagnostic, type GroupGeometryResolver, type Json, type JsonObject, type NodeHeightResolver, type WorkflowDocument } from '@dinkster/core'
 
-/** Helpers follow their internal wires, with clearance around rendered bodies. */
+/** Imported replacements and their helpers clear the rendered bodies of fixed source nodes. */
 export function importedHelperGeometry(document: WorkflowDocument,
   groups: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[], scene: Scene,
-  widgetMeasure?: WidgetMeasure, diagnostics: readonly Diagnostic[] = []): WorkflowDocument {
+  widgetMeasure?: WidgetMeasure, diagnostics: readonly Diagnostic[] = [], movePrimaries = false): WorkflowDocument {
   const tx = createTransactionBuilder(document)
   const graphId = scene.graphId
   const helpers = new Set(groups.filter((group) => group.graphId === graphId).flatMap((group) => group.nodes))
@@ -28,12 +28,34 @@ export function importedHelperGeometry(document: WorkflowDocument,
     })
     return { ...node, layout: { ...node.layout, height: bounds.y + bounds.height - node.y } }
   })
-  const obstacles = nodes.filter((node) => !helpers.has(node.id))
   const gap = defaultTokens.padX * 3
   const owners = new Map(groups.filter((group) => group.graphId === graphId)
     .flatMap((group) => group.nodes.map((id) => [id, group.nodeId] as const)))
   const rootOf = (id: string): string => owners.has(id) ? rootOf(owners.get(id)!) : id
-  const roots = new Set([...owners.values()].map(rootOf))
+  const roots = new Set(groups.filter((group) => group.graphId === graphId).map((group) => rootOf(group.nodeId)))
+  const obstacles = nodes.filter((node) => !helpers.has(node.id) && !(movePrimaries && roots.has(node.id)))
+  if (movePrimaries) for (const root of roots) {
+    const primary = nodes.find((node) => node.id === root)
+    if (primary === undefined) continue
+    // Compare four straight escapes so a taller replacement need not jump below an entire column.
+    const positions = [[0, -1], [0, 1], [-1, 0], [1, 0]].map(([dx = 0, dy = 0]) => {
+      let { x, y } = primary
+      let other: typeof primary | undefined
+      while ((other = obstacles.find((node) => x < node.x + node.layout.width &&
+        x + primary.layout.width > node.x && y < node.y + node.layout.height &&
+        y + primary.layout.height > node.y)) !== undefined) {
+        if (dx < 0) x = other.x - primary.layout.width - gap
+        if (dx > 0) x = other.x + other.layout.width + gap
+        if (dy < 0) y = other.y - primary.layout.height - gap
+        if (dy > 0) y = other.y + other.layout.height + gap
+      }
+      return { x, y }
+    }).sort((a, b) => Math.hypot(a.x - primary.x, a.y - primary.y) - Math.hypot(b.x - primary.x, b.y - primary.y))
+    const position = positions[0]!
+    tx.set(['view', 'graphs', graphId, 'nodes', root, 'position'], position)
+    Object.assign(primary, position)
+    obstacles.push(primary)
+  }
   const links = Object.values(document.graphs[graphId]!.links)
     .filter((link) => isPortEndpoint(link.from) && isPortEndpoint(link.to))
   for (const root of roots) {
@@ -283,17 +305,24 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   const changed = new Set<string>(Object.values(before.graphs).filter((graph) =>
     !jsonSameValue(graph.boundary as unknown as Json, after.graphs[graph.id]?.boundary as unknown as Json)).map((graph) => graph.id))
   if (changed.size === 0) return room
+  // Crossing gestures already carry their compensating geometry.
+  const unmeasured = new Set(Object.entries(before.view.graphs).flatMap(([graphId, view]) =>
+    Object.entries(view.nodes).flatMap(([nodeId, node]) => {
+      const body = subgraphDefIdOf(before.graphs[graphId]?.nodes[nodeId]?.type ?? '')
+      return node.frame?.open === true && body !== undefined && changed.has(body) &&
+        jsonSameValue(node as unknown as Json, after.view.graphs[graphId]?.nodes[nodeId] as unknown as Json)
+        ? [JSON.stringify([graphId, nodeId])] : []
+    })))
+  if (unmeasured.size === 0) return room
   const growth = new Map<string, CommandInvocation>()
   for (const [graphId, view] of Object.entries(before.view.graphs)) {
     if (!Object.values(view.nodes).some((node) => node.frame?.open === true)) continue
     const scene = buildScene(input(before, graphId))
     const frames = new Set(scene.nodes.filter((node) => {
-      if (node.frame === undefined || !changed.has(node.frame.graphId)) return false
+      if (node.frame === undefined) return false
       const sourceGraph = node.source?.graphId ?? graphId
       const sourceId = node.source?.nodeId ?? node.id
-      // Crossing gestures already carry their compensating geometry.
-      return jsonSameValue(before.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json,
-        after.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json)
+      return unmeasured.has(JSON.stringify([sourceGraph, sourceId]))
     }).map((node) => node.id))
     for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {
       const params = command.params as JsonObject
@@ -304,7 +333,8 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
 }
 
 /** Live and background commands use the same natural and persisted geometry. */
-export function commandGeometry(input: (document: WorkflowDocument, graphId: string) => BuildSceneInput): {
+export function commandGeometry(input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
+  measured?: { readonly document: WorkflowDocument; readonly graphId: string; readonly items: ReturnType<GroupGeometryResolver> }): {
   boundaryPositionsFor: BoundaryPositionResolver
   nodeHeightFor: NodeHeightResolver
   groupGeometryFor: GroupGeometryResolver
@@ -312,7 +342,9 @@ export function commandGeometry(input: (document: WorkflowDocument, graphId: str
 } {
   return {
     boundaryPositionsFor: (document, graphId) => boundaryPositions(input(document, graphId)),
-    groupGeometryFor: (document, graphId) => groupItemGeometry(buildScene(input(document, graphId))),
+    groupGeometryFor: (document, graphId) => (measured?.graphId === graphId
+      ? updateGroupGeometryPositions(measured.items, measured.document, document, graphId) : undefined)
+      ?? groupItemGeometry(buildScene(input(document, graphId))),
     boundaryFrameCommands: (document, definition) => Object.values(document.graphs).flatMap((graph) => {
       const frames = new Set(Object.values(graph.nodes).filter((node) => subgraphDefIdOf(node.type) === definition &&
         document.view.graphs[graph.id]?.nodes[node.id]?.frame?.open === true &&
