@@ -58,7 +58,6 @@ import {
   outerConstructAddress,
   portAddressKey,
   portRefKey,
-  projectedParentTypes,
   regionBoundaryLabels,
   repeatPinChoices,
   resolveBoundaryRoute,
@@ -1018,16 +1017,21 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 }
 
 export function buildScene(input: BuildSceneInput): Scene {
-  return buildSceneWithPrimitives(input, documentPrimitiveResolver(input.document, input.resolve))
+  return buildSceneWithPrimitives(input, documentPrimitiveResolver(input.document, input.resolve),
+    occurrenceTypeSolver(input.document, input.resolve, {
+      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
+      ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
+    }))
 }
 
 function buildSceneWithPrimitives(
   input: BuildSceneInput,
   resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
+  projectionSolver: ReturnType<typeof occurrenceTypeSolver>,
 ): Scene {
   const def: GraphDef | undefined = input.document.graphs[input.graphId]
   const typeAcceptance = input.resolve.typeAcceptance?.()
-  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
+  let typeSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined ? projectionSolver : undefined
   /**
    * A node's interface as drawn. A row hidden by its `visible` shows while it
    * has a problem: a solver problem on its port, a stored value its
@@ -1290,10 +1294,7 @@ function buildSceneWithPrimitives(
   // here (rather than teaching layout about graph constraints) preserves the
   // document -> elaboration -> solving -> rendering dependency direction.
   const { constraints: parentConstraints, types: parentInputTypes, boundaryTypes, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf } =
-    projectedParentTypes(input.document, input.resolve, effective, input.graphId, input.occurrence?.owner, {
-      ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
-      ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
-    })
+    projectionSolver.parentTypesOf(effective, input.graphId, input.occurrence?.owner)
   typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
   const solveOptions = {
     resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
@@ -2926,7 +2927,7 @@ function buildSceneWithPrimitives(
       scene: result,
     })
   }
-  return projectSubgraphFrames(input, result, resolvePrimitive)
+  return projectSubgraphFrames(input, result, resolvePrimitive, projectionSolver)
 }
 
 /** Grow edited frames around moving children without translating their other contents. */
@@ -2979,6 +2980,7 @@ function projectSubgraphFrames(
   input: BuildSceneInput,
   scene: Scene,
   resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
+  projectionSolver: ReturnType<typeof occurrenceTypeSolver>,
 ): Scene {
   scene = { ...scene, nodes: scene.nodes.map((node) => {
     const region = node.node.region
@@ -3019,7 +3021,7 @@ function projectSubgraphFrames(
       occurrence: { owner, plannerAvailable: input.occurrence?.plannerAvailable ?? false },
       occurrenceView: occurrenceDynamicView(input.document, input.resolve, instancePath,
         path.length === 0 ? input.graphId : input.document.root),
-    }, resolvePrimitive)
+    }, resolvePrimitive, projectionSolver)
     const countPort = node.node.region?.kind === 'repeat' ? node.node.region.countPort : undefined
     const wallWidth = node.regionKind === 'repeat' ? canvasPaintTokens.region.wallWidth : 0
     const wallPadding = (direction?: 'in' | 'out'): number => wallWidth + Math.max(input.tokens.padX * 2,
