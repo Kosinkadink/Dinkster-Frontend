@@ -10441,9 +10441,7 @@ export class AppState {
     )
     this.saveChains.set(tabId, chained)
     try {
-      const saved = await chained
-      if (saved) this.clearRestoredRecoveryProblem(tabId)
-      return saved
+      return await chained
     } finally {
       if (this.saveChains.get(tabId) === chained) this.saveChains.delete(tabId)
     }
@@ -10552,9 +10550,16 @@ export class AppState {
       if (!current || (!sameOwnership && currentSaved?.token !== savedOwnership?.token)) return true
       await this.acknowledgeSavedWorkflow(current, record, backend.baseUrl, sourceDigest, tab.title)
       if (this.disposed || !this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === current.store)) return true
+      this.clearRestoredRecoveryProblem(tab.id)
       const unchanged = !this.isTabDirty(tab.id)
       if (unchanged) {
         this.clearAdjustmentNotice(tab.id)
+        const failed = this.problems.get().find((problem) => problem.owner === this.recoveryStorageProblemsOwner &&
+          problem.code === 'workspace.recovery.storageFailed')
+        const ids = failed?.data?.['tabIds']
+        if (Array.isArray(ids) && !this.tabs.get().some((candidate) => ids.includes(candidate.id) && this.isTabDirty(candidate.id))) {
+          this.clearProblems(this.recoveryStorageProblemsOwner)
+        }
       }
       this.showTransientStatus(unchanged
         ? `Saved to ${backend.label} library`
