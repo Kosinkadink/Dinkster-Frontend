@@ -107,6 +107,7 @@ test('select, context menu and drag release do not compile availability before t
       const renderer = current as typeof current & {
         renderNow(): void
         invalidate(): void
+        retainGesturePresentation(): () => void
         setScene(scene: ReturnType<typeof current.getScene>): void
         setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
       }
@@ -115,14 +116,7 @@ test('select, context menu and drag release do not compile availability before t
       const canvas = document.querySelector<HTMLCanvasElement>('canvas.graph-canvas')!
       const ctx = canvas.getContext('2d')!
       const differences: number[] = []
-      for (const dx of [40, 120, 220, 300, 380, 460]) {
-        renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx, dy: 70 }]]) })
-        renderer.renderNow()
-        const scene = renderer.getScene()
-        renderer.setScene({ ...scene, nodes: scene.nodes.map((node) => ({ ...node })), links: scene.links.map((link) => ({ ...link })) })
-        renderer.renderNow()
-        renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: dx + 13.5, dy: 38.25 }]]) })
-        renderer.renderNow()
+      const comparePaint = () => {
         const retained = ctx.getImageData(0, 0, canvas.width, canvas.height).data
         renderer.invalidate()
         renderer.renderNow()
@@ -133,11 +127,30 @@ test('select, context menu and drag release do not compile availability before t
         }
         differences.push(different)
       }
+      for (const dx of [40, 120, 220, 300, 380, 460]) {
+        renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx, dy: 70 }]]) })
+        renderer.renderNow()
+        const scene = renderer.getScene()
+        renderer.setScene({ ...scene, nodes: scene.nodes.map((node) => ({ ...node })), links: scene.links.map((link) => ({ ...link })) })
+        renderer.renderNow()
+        renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: dx + 13.5, dy: 38.25 }]]) })
+        renderer.renderNow()
+        comparePaint()
+      }
+      const release = renderer.retainGesturePresentation()
       renderer.setOverlay({ selection: new Set(['n0']) })
+      renderer.renderNow()
+      comparePaint()
+      release()
+      renderer.renderNow()
+      const scene = renderer.getScene()
+      renderer.setScene({ ...scene, nodes: scene.nodes.map((node) => node.id === 'n0' ? { ...node, x: node.x + 0.005 } : node) })
+      renderer.renderNow()
+      comparePaint()
       renderer.setViewport({ x: 0, y: 0, scale: 1 })
       return differences
     }, scale)
-    expect(differences).toEqual([0, 0, 0, 0, 0, 0])
+    expect(differences).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
   }
 
   const unselected = await page.evaluate(() => {

@@ -54,9 +54,9 @@ it.each([[false, false, false, false], [true, false, false, false], [false, true
   const drop = (id: string, x: number, y: number) => {
     const before = store.doc
     const scene = sceneOf(before)
-    const command = planNodeDrop(scene, before, { [id]: { x, y } }, { x: x + 20, y: y + 10 }, (invocation) => {
-      const tx = createTransactionBuilder(before)
-      const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial' })
+    const command = planNodeDrop(scene, before, { [id]: { x, y } }, { x: x + 20, y: y + 10 }, (invocation, document) => {
+      const tx = createTransactionBuilder(document)
+      const diagnostics = executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' })
       expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
       return { document: tx.current, scene: sceneOf(tx.current) }
     })
@@ -153,9 +153,9 @@ it.each([false, true])('moves a wired selection with its reroute and group, pres
     const dx = inside ? frame.offsetX : -frame.offsetX, dy = inside ? frame.offsetY + 90 : -frame.offsetY
     const position = (item: { x: number; y: number }) => ({ x: item.x + dx, y: item.y + dy })
     const command = planNodeDrop(scene, before, Object.fromEntries(selected.map((node) => [node.id, position(node)])),
-      inside ? { x: frame.offsetX + 50, y: frame.offsetY + 80 } : { x: 300, y: 40 }, (invocation) => {
-        const tx = createTransactionBuilder(before)
-        const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial' })
+      inside ? { x: frame.offsetX + 50, y: frame.offsetY + 80 } : { x: 300, y: 40 }, (invocation, document) => {
+        const tx = createTransactionBuilder(document)
+        const diagnostics = executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' })
         expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
         return { document: tx.current, scene: sceneOf(tx.current) }
       }, undefined, { reroutes: { [reroute.id]: position(reroute) }, groups: { [group.id]: position(group) } })
@@ -272,9 +272,9 @@ it.each([false, true])('moves an occurrence-wired node out without losing its re
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
     tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
   const scene = sceneOf(before), moving = scene.nodes.find((node) => node.source?.nodeId === 'moving')!
-  const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation) => {
-    const tx = createTransactionBuilder(before)
-    const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial' })
+  const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation, document) => {
+    const tx = createTransactionBuilder(document)
+    const diagnostics = executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' })
     expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
     return { document: tx.current, scene: sceneOf(tx.current) }
   }, undefined, {}, resolve)
@@ -335,9 +335,9 @@ it.each([false, true])('preserves forwarded group member wires when dropping the
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolve),
     tokens: defaultTokens, measure: (text) => text.length * 7, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
   const scene = sceneOf(before), moving = scene.nodes.find((node) => node.source?.nodeId === 'moving')!
-  const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation) => {
-    const tx = createTransactionBuilder(before)
-    const diagnostics = executeCommand(registry.get(invocation.command)!, before, invocation.params, tx, { kind: 'initial', schemaResolverFor: () => resolve })
+  const planned = planNodeDrop(scene, before, { [moving.id]: { x: 250, y: 300 } }, { x: 270, y: 310 }, (invocation, document) => {
+    const tx = createTransactionBuilder(document)
+    const diagnostics = executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial', schemaResolverFor: () => resolve })
     expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
     return { document: tx.current, scene: sceneOf(tx.current) }
   }, undefined, {}, resolve)

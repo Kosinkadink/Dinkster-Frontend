@@ -975,16 +975,21 @@ const boundaryUnbind: CommandDefinition = {
       if (!bindingMatchesEndpoint(found.item.binds, target)) return [err('boundary.bindMissing', `boundary.unbind: boundary ${side.slice(0, -1)} '${params.itemId}' does not bind '${params.node}/${params.port}'`)]
       const prepared = unbindParams(doc, params, context)
       if ((params.keepItem === true || params.keepInput === true) && prepared.retainType === undefined) return [err('params.invalid', 'boundary.unbind: cannot retain a pin without its declared type')]
-      if (prepared.retainType === undefined && !def.keepUnusedPins)
+      if (prepared.retainType === undefined && !def.keepUnusedPins) {
+        if (found.item.promoted !== undefined) tx.remove([...path, 'promoted'])
+        if (found.item.wireHidden !== undefined) tx.remove([...path, 'wireHidden'])
         tx.set([...path, 'binds'], { kind: 'unbound', type: { kind: 'wildcard' } })
-      else if (prepared.retainType === undefined) removeItem()
+      } else if (prepared.retainType === undefined) removeItem()
       else {
         const binding = { kind: 'unbound', type: prepared.retainType }
+        const retained = { ...found.item, binds: binding as unknown as BoundaryBinding }
+        delete retained.promoted
+        delete retained.wireHidden
         const boundary = withBoundaryItems(def.boundary, side, boundaryItems(def.boundary, side).map((item) =>
-          item.id === params.itemId ? { ...item, binds: binding as unknown as BoundaryBinding } : item))
+          item.id === params.itemId ? retained : item))
         const shape = validateGraphDefShape({ ...def, boundary } as unknown as Json)
         if (shape.length > 0) return [err('params.invalid', `boundary.unbind: ${shape[0]!.message}`)]
-        tx.set([...path, 'binds'], binding)
+        tx.set(path, retained as unknown as Json)
         if (found.item.displayName === undefined && typeof prepared.retainName === 'string')
           tx.set([...path, 'displayName'], prepared.retainName)
         if (typeof params.pinHeight === 'number' && Number.isFinite(params.pinHeight)) {

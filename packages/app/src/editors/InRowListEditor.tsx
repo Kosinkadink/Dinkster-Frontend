@@ -236,11 +236,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
   const focusRow = (): void => {
     if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
   }
-  const [picked, setPicked] = createSignal<string>()
-  const store = (value: Json, text: string): void => {
+  const store = (value: Json): void => {
     if (props.commitPending()) return
     if (value === stored) { props.close(); focusRow(); return }
-    setPicked(text)
     void props.commitValue(mount && value === '' ? null : value).then((closed) => {
       if (closed || !live) focusRow()
     })
@@ -254,7 +252,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     if (entry === undefined) return
     if (entry.kind === 'back') openFolder(folder().slice(0, -1))
     else if (entry.kind === 'folder') openFolder(entry.path)
-    else store(entry.option.value, entry.option.label)
+    else store(entry.option.value)
   }
 
   const [authoring, setAuthoring] = createSignal(false)
@@ -278,7 +276,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     return list
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
-    if (props.commitPending() && picked() !== undefined) return { tone: 'busy', text: message('choiceList.storing', { value: picked()! }) }
     if (mount) return mounts.error() !== undefined
       ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, onClick: loadMounts } }
       : mounts.loading() ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
@@ -309,7 +306,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
-    store(defaultValue as Json, formatWidgetValue(defaultValue, spec))
+    store(defaultValue as Json)
   }
 
   // Alt+Down walks the list, each action, the default link and the filter;
@@ -512,17 +509,19 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       sideSize(),
     )
     const screen = canvasListBox(row.screen, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
+    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout)
     return {
       ...row,
       screen,
       rowWidth: screen.width / Math.max(1, row.scale),
-      ...canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout),
+      ...layout,
+      layout,
     }
   })
   createEffect(on(() => [host.viewport(), bounds()], () => {
     setOpening(undefined)
     // Resolve opening measurements before holding the list and its side in place.
-    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement), heading: untrack(headingSize) }))
+    const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement).layout, heading: untrack(headingSize) }))
     onCleanup(() => cancelAnimationFrame(frame))
   }))
   createEffect(() => { if (!authoring()) placeRow(frame, placement()) })

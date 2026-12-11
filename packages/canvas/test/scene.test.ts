@@ -1656,6 +1656,21 @@ describe('buildScene', () => {
     const updatedStubs = updateSceneNodePositions(withStubs, previous, current, 'g0')!.netStubs
     expect(updatedStubs[0]).toMatchObject({ pinX: 67, pinY: 151, x: 87, y: 171 })
     expect(updatedStubs[1]).toMatchObject({ pinX: 67, pinY: 151, x: 30, y: 40 })
+
+    const grouped = { ...previous, view: { ...previous.view, graphs: { ...previous.view.graphs, g0: {
+      ...previousGraph, groups: { region: { id: 'region', title: 'Region', bounds: { x: 100, y: 200, width: 600, height: 900 } } },
+    } } } } as WorkflowDocument
+    const joined = { ...grouped, view: { ...grouped.view, graphs: { ...grouped.view.graphs, g0: {
+      ...grouped.view.graphs.g0!, nodes: current.view.graphs.g0!.nodes,
+      groupMembership: { nodes: { n0: 'region' }, reroutes: {}, groups: {}, boundary: {} },
+    } } } } as WorkflowDocument
+    const groupedScene = buildScene({ ...input, document: grouped })
+    const joinedScene = updateSceneNodePositions(groupedScene, grouped, joined, 'g0')
+    expect(joinedScene).toEqual(buildScene({ ...input, document: joined }))
+    const { groupMembership: _membership, ...unjoinedView } = joined.view.graphs.g0!
+    const unjoined = { ...joined, view: { ...joined.view, graphs: { ...joined.view.graphs, g0: unjoinedView } } }
+    expect(updateSceneNodePositions(joinedScene!, joined, unjoined, 'g0'))
+      .toEqual(buildScene({ ...input, document: unjoined }))
   })
 
   it('declines position reuse when scene-building document inputs change', () => {

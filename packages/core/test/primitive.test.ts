@@ -598,6 +598,25 @@ describe('plugging a primitive into a field', () => {
     expect(connect(store, 'b', 'far').ok).toBe(true)
     expect(store.doc.graphs['g0']!.nodes['prim']!.values['value']).toBe(2)
   })
+
+  it('retains the prepared value decision when the receiving catalog changes', () => {
+    const command = coreCommandRegistry().get('link.connect')!
+    const params = { graphId: 'g0', from: { node: 'prim', port: 'INT' }, to: { node: 'b', port: 'count' } }
+    const changed = (type: string) => type === 'Count'
+      ? schemaOf('Count', [input('count', INT, intWidget({ min: 7, max: 12 }))]) : resolve(type)
+    for (const [value, expected] of [[2, 4], [6, 6], [10, 8]]) {
+      const before = docOf({ prim: { type: 'Int', values: { value } }, a: { type: 'Steps' }, b: { type: 'Count' } },
+        [['prim', 'INT', 'a', 'steps']])
+      const prepared = command.prepareForSharedReplay!(before, params, { kind: 'initial', schemaResolverFor: () => resolve }, undefined)
+      if (prepared !== undefined && !prepared.ok) throw new Error('Connection preparation failed')
+      const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => changed }))
+      expect(store.dispatch({ command: 'link.connect', params: prepared?.params ?? params }).ok).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.prim!.values.value).toBe(expected)
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.prim!.values.value).toBe(value)
+    }
+  })
 })
 
 describe('a primitive\'s range from its menu', () => {

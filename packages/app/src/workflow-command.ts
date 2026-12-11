@@ -1,7 +1,7 @@
-import { buildScene, defaultTokens, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
-  applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
+  applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
   occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type Diagnostic, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
@@ -12,6 +12,8 @@ import type { ViewRead } from './workflow-view-worker.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
+  readonly beforeEdit?: WorkflowDocument
+  readonly completionCommands?: readonly CommandInvocation[]
   readonly schemas: ReadonlyMap<string, NodeSchema>
   readonly virtualSchemas?: ReadonlyMap<string, NodeSchema>
   readonly invocation: CommandInvocation
@@ -23,6 +25,8 @@ export interface WorkflowCommandInput {
   readonly moveReplacementNodes?: boolean
   readonly graphId: string
   readonly path: readonly string[]
+  readonly dropScene?: Scene
+  readonly groupGeometry?: ReturnType<import('@dinkster/core').GroupGeometryResolver>
   readonly diagnostics?: readonly Diagnostic[]
   readonly analyzeEdit?: boolean
   readonly completeEdit?: boolean
@@ -43,11 +47,42 @@ export interface WorkflowEditAnalysis {
     readonly stepsOutcome?: PressOutcome
   }
 }
-export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>> & { readonly analysis?: WorkflowEditAnalysis }
+export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>> & {
+  readonly analysis?: WorkflowEditAnalysis
+  readonly invocation?: CommandInvocation
+  readonly selection?: Omit<NonNullable<ReturnType<typeof planNodeDrop>>, 'invocation'>
+}
 
 /** Commands, start states, geometry and invariant checks run with captured host measurements. */
 export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
   setLocale(input.locale)
+  if (input.beforeEdit !== undefined) {
+    const { beforeEdit, groupGeometry: _groupGeometry, dropScene: _dropScene, ...current } = input
+    const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read)
+    if (!applied.ok) return applied
+    const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
+      command.command === 'batch' || command.command === 'view.navigate'
+        ? (command.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [command]
+    const leading = commandsOf(applied.invocation ?? input.invocation)
+    const withCompanions = input.completionCommands?.length ? { ...input.invocation, command: 'batch',
+      params: { invocations: [...leading, ...input.completionCommands] as unknown as Json[] } } : input.invocation
+    const completed = await workflowCommand({ ...current, invocation: withCompanions,
+      document: beforeEdit, analyzeEdit: true, completeEdit: true }, read)
+    if (!completed.ok) return completed
+    const planned = completed.analysis?.edit?.invocation ?? completed.invocation ?? withCompanions
+    const commands = commandsOf(planned)
+    if (JSON.stringify(commands.slice(0, leading.length)) !== JSON.stringify(leading)) {
+      return { ok: false, diagnostics: [diag('error', 'command', 'command.edit.refused', 'The edit completion no longer matches its accepted command')] }
+    }
+    if (commands.length === leading.length) return { ok: true, forward: [], inverse: [], diagnostics: [],
+      invocation: input.invocation, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
+    // Only the suffix is published. Reapplying the leading command could
+    // allocate a second node or move a relative edit twice.
+    const invocation: CommandInvocation = { ...planned, command: 'batch',
+      params: { invocations: commands.slice(leading.length) as unknown as Json[] } }
+    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false }, read)
+    return { ...corrected, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
+  }
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
   const base = Object.assign((type: string) => input.virtualSchemas?.get(type) ?? input.schemas.get(type), {
     forEditorRole: (role: string) => schemaForEditorRole(input.virtualSchemas?.values() ?? [], role) ?? schemaForEditorRole(input.schemas.values(), role),
@@ -73,10 +108,25 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
   }
   const geometry = commandGeometry(sceneInput)
   const commands = coreCommandRegistry([], base)
-  const createStore = () => new DocumentStore(input.document, commands, 0, undefined,
-    () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
-    undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor, geometry.groupGeometryFor)
+  const createStore = () => {
+    const store = new DocumentStore(input.document, commands, 0, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }),
+      undefined, geometry.boundaryPositionsFor, geometry.nodeHeightFor,
+      (document, graphId) => measuredGeometry.groupGeometryFor(document, graphId))
+    // The store owns a frozen copy; compare its immutable edits with that copy.
+    const measuredGeometry = commandGeometry(sceneInput, input.groupGeometry === undefined ? undefined
+      : { document: store.doc, graphId: input.graphId, items: input.groupGeometry })
+    return store
+  }
   const dispatch = (command: CommandInvocation) => {
+    if (command.actor !== undefined) {
+      const prepared = commands.get(command.command)?.prepareForSharedReplay?.(input.document, command.params,
+        { kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }, command.actor)
+      if (prepared !== undefined) {
+        if (!prepared.ok) return { command, result: prepared }
+        command = { ...command, params: prepared.params }
+      }
+    }
     let result = createStore().dispatch(command)
     if (result.ok) {
       const helpers = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
@@ -116,7 +166,35 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     return { command, result }
   }
   // Session history belongs to the caller, not the detached evaluation store.
-  const { historyGroup: _historyGroup, ...requested } = input.invocation
+  const { historyGroup: _historyGroup, ...submitted } = input.invocation
+  let requested = submitted
+  let selection: WorkflowCommandResult['selection']
+  if (requested.command === 'node.drop') {
+    const params = requested.params as unknown as {
+      positions: Parameters<typeof planNodeDrop>[2]; point: Parameters<typeof planNodeDrop>[3]
+    } & NonNullable<Parameters<typeof planNodeDrop>[6]>
+    const scene = input.dropScene ?? buildScene(sceneInput(input.document, input.graphId))
+    retainFrameSceneInput(scene, () => sceneInput(input.document, input.graphId))
+    let refusal: readonly Diagnostic[] = []
+    const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate, document) => {
+      const tx = createTransactionBuilder(document, requested.actor)
+      const diagnostics = executeCommand(commands.get(candidate.command)!, document, candidate.params, tx, {
+        kind: 'initial', schemaResolverFor: () => base,
+      })
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        refusal = diagnostics
+        return
+      }
+      let stagedScene: ReturnType<typeof buildScene> | undefined
+      return { document: tx.current,
+        get scene() { return stagedScene ??= buildScene(sceneInput(tx.current, input.graphId)) } }
+    }, requested.actor, params, base)
+    if (planned === undefined) return { ok: false, diagnostics: refusal.length > 0 ? refusal
+      : [diag('error', 'command', 'node.drop.refused', 'This selection cannot move across this frame boundary.')] }
+    const { invocation, ...selected } = planned
+    requested = invocation
+    selection = selected
+  }
   const { command: invocation, result } = dispatch(requested)
   if (!result.ok) return result
   let analysis: WorkflowEditAnalysis | undefined
@@ -124,7 +202,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     if (result.forward.every((operation) => operation.path[0] === 'view')) {
       analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [],
         ...(invocation === requested ? {} : { edit: { invocation, numberFixes: [] } }) }
-      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis }
+      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis, invocation,
+        ...(selection === undefined ? {} : { selection }) }
     }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
     const actionBase = Object.assign((type: string) => schemas.get(type), {
@@ -219,6 +298,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         ...(stepsOutcome === undefined ? {} : { stepsOutcome }) } }
     }
   }
-  return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics,
+  return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, invocation,
+    ...(selection === undefined ? {} : { selection }),
     ...(analysis === undefined ? {} : { analysis }) }
 }
