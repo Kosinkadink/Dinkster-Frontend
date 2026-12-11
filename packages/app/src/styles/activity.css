@@ -100,7 +100,7 @@
 .viewer-layer { position: absolute; inset: 0; }
 .viewer-layer[data-clipped] { clip-path: inset(0 0 0 var(--viewer-split)); }
 .viewer-layer img { position: absolute; top: 50%; left: 50%; display: block; max-width: none; max-height: none; transform: translate(-50%, -50%); user-select: none; -webkit-user-drag: none; }
-.viewer-layer img.fit { max-width: calc(100% - var(--dinkster-space-32)); max-height: calc(100% - var(--dinkster-space-32)); }
+.viewer-layer img[data-fit='true'] { max-width: calc(100% - var(--dinkster-space-32)); max-height: calc(100% - var(--dinkster-space-32)); }
 .viewer-layer > .viewer-mark { position: absolute; --mark-top: var(--viewer-mark-a-top, -50%); --mark-left: var(--viewer-mark-a-left, -50%); top: max(var(--dinkster-space-8), calc(50% + var(--mark-top) + var(--dinkster-space-8))); left: max(var(--dinkster-space-8), calc(50% + var(--mark-left) + var(--dinkster-space-8))); }
 .viewer-layer > .viewer-mark[data-side='B'] { --mark-top: var(--viewer-mark-b-top, -50%); --mark-left: var(--viewer-mark-b-left, -50%); }
 .viewer-layer[data-clipped] > .viewer-mark { left: auto; right: max(var(--dinkster-space-8), calc(50% - var(--viewer-mark-b-right, 50%) + var(--dinkster-space-8))); }
