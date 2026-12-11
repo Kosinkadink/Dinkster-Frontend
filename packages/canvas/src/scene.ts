@@ -3340,11 +3340,12 @@ export function frameBoundaryGrowthCommands(
   scene: Scene,
   document: WorkflowDocument,
   changedFrames: ReadonlySet<string>,
+  measured?: Scene,
 ): CommandInvocation[] {
   const rootFrame = scene.nodes.find((node) => node.frame !== undefined && node.source === undefined)?.frame
   const input = rootFrame === undefined ? undefined : frameSceneInputs.get(rootFrame)?.()
   if (input === undefined || changedFrames.size === 0) return []
-  const next = buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
+  const next = measured ?? buildScene({ ...input, document, resolve: documentResolver(document, input.resolve), layoutGeneration: undefined })
   const additions = new Set<string>()
   const paddings = new Map(next.nodes.filter((node) => changedFrames.has(node.id)).map((node) => {
     const before = scene.nodes.find((item) => item.id === node.id)!

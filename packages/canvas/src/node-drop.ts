@@ -13,7 +13,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import { commandForScene, frameInsertionGrowthCommands, nodeDropDestination } from './interaction.js'
-import { scopedSceneId, type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
+import { frameBoundaryGrowthCommands, scopedSceneId, type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
 
 /** Plan on private documents; commit the entire drop as one shared edit. */
 export function planNodeDrop(
@@ -313,6 +313,12 @@ export function planNodeDrop(
   const endpoint = (end: SceneLinkEnd): JsonObject => end.kind === 'port' ? { node: replacements.get(end.node) ?? end.node, port: end.port }
     : end.kind === 'widgetTap' ? { node: replacements.get(end.node) ?? end.node, tap: end.input }
       : end.kind === 'reroute' ? { reroute: replacements.get(end.reroute) ?? end.reroute } : { boundary: end.side, item: end.item }
+  const changedFrames = new Set<string>()
+  // Each wire needs current types, but frame geometry belongs to the complete drop.
+  const deferGrowth: typeof frameBoundaryGrowthCommands = (_scene, _document, frames) => {
+    for (const id of frames) changedFrames.add(id)
+    return []
+  }
   for (const connection of connections.values()) {
     const from = endpoint(connection.from)
     const to = endpoint(connection.to)
@@ -323,7 +329,7 @@ export function planNodeDrop(
     if (connection.copied && originalFrom !== undefined && originalTo !== undefined && originalFrom.graphId === originalTo.graphId) continue
     const connect = commandForScene(current.scene, { command: 'link.connect', params: {
       graphId: current.scene.graphId, from, to, reuseEmptyPins: true, emptiedPins,
-    } }, current.document)
+    } }, current.document, undefined, deferGrowth)
     if (!append(connect)) return
   }
   const retained = items.filter((item) => item.graphId === destination.graphId)
@@ -332,6 +338,8 @@ export function planNodeDrop(
       Object.fromEntries(retained.filter((item) => item.kind === kind).map((item) => [item.localId, localPosition(item)])),
     ])),
   } })) return
+  const growth = frameBoundaryGrowthCommands(scene, current.document, changedFrames, current.scene)
+  if (growth.length > 0 && !append({ command: 'batch', params: { invocations: growth as unknown as Json[] } })) return
   commands.push(...frameInsertionGrowthCommands(scene, current.scene))
   return { invocation: batch(), nodeIds: nodes.map((node) => replacements.get(node.id) ?? node.id),
     rerouteIds: items.filter((item) => item.kind === 'reroutes').map((item) => replacements.get(item.id) ?? item.id),

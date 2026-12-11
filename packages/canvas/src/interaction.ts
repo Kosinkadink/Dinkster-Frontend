@@ -170,6 +170,7 @@ export function commandForScene(
   invocation: CommandInvocation,
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+  growFrames: typeof frameBoundaryGrowthCommands = frameBoundaryGrowthCommands,
 ): CommandInvocation {
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   if (object(invocation.params) && invocation.params.graphId === scene.graphId) {
@@ -190,7 +191,7 @@ export function commandForScene(
       ])) } }
     }
   }
-  const routed = routeCommandForScene(scene, invocation, document, addedSources)
+  const routed = routeCommandForScene(scene, invocation, document, addedSources, growFrames)
   if (document === undefined) return routed
   const params = invocation.params
   if (!object(params) || params.graphId !== scene.graphId) return routed
@@ -263,6 +264,7 @@ function routeCommandForScene(
   invocation: CommandInvocation,
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+  growFrames: typeof frameBoundaryGrowthCommands = frameBoundaryGrowthCommands,
 ): CommandInvocation {
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
@@ -284,7 +286,7 @@ function routeCommandForScene(
     if (!changesOwner && params.reroutes === undefined && params.groups === undefined &&
         params.boundary === undefined && params.netViews === undefined) return commandForScene(scene, { command: 'node.move', params: {
       graphId: scene.graphId, positions: params.positions,
-    } }, document, addedSources)
+    } }, document, addedSources, growFrames)
     return invocation
   }
   if (command === 'batch' && Array.isArray(params.invocations)) {
@@ -321,7 +323,7 @@ function routeCommandForScene(
           item = { ...item, params: { ...item.params, frames } }
         }
       }
-      const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources)
+      const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources, growFrames)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
     })
@@ -374,7 +376,7 @@ function routeCommandForScene(
       const remaining = Array.isArray(entries) ? entries.filter((id) => !local.some((dot) => dot.id === id))
         : Object.fromEntries(Object.entries(entries as JsonObject).filter(([id]) => !local.some((dot) => dot.id === id)))
       if (command === 'selection.move' || command === 'graph.deleteItems' || Object.keys(remaining).length > 0)
-        invocations.push(commandForScene(scene, { command, params: { ...params, [key]: remaining } }, document, addedSources))
+        invocations.push(commandForScene(scene, { command, params: { ...params, [key]: remaining } }, document, addedSources, growFrames))
       return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
   }
@@ -425,12 +427,12 @@ function routeCommandForScene(
       const next = { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph,
         boundary: withBoundaryItems(graph.boundary, 'inputs', [...boundaryItems(graph.boundary, 'inputs'), item]),
       } } }
-      const connect = commandForScene(scene, { command, params: { ...params, to: { ...params.to, port: id } } }, next, addedSources)
+      const connect = commandForScene(scene, { command, params: { ...params, to: { ...params.to, port: id } } }, next, addedSources, growFrames)
       return { command: 'batch', params: { invocations: [
         { command: 'boundary.addItem', params: { graphId: graph.id, side: 'inputs', kind: 'unbound',
           itemId: id, displayName, type: type as unknown as Json } },
         connect as unknown as Json,
-        ...frameBoundaryGrowthCommands(scene, next, new Set(scene.nodes.filter((node) =>
+        ...growFrames(scene, next, new Set(scene.nodes.filter((node) =>
           node.frame?.graphId === graph.id).map((node) => node.id))) as unknown as Json[],
       ] } }
     }
@@ -871,7 +873,7 @@ function routeCommandForScene(
         }
         const changed = new Set(scene.nodes.filter((node) => node.frame !== undefined &&
           (pending.has(`${node.frame.graphId}:inputs`) || pending.has(`${node.frame.graphId}:outputs`))).map((node) => node.id))
-        invocations.push(...frameBoundaryGrowthCommands(scene, { ...document, graphs }, changed))
+        invocations.push(...growFrames(scene, { ...document, graphs }, changed))
       }
       return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
