@@ -17,6 +17,10 @@ import EllipsisVertical from 'lucide/dist/esm/icons/ellipsis-vertical.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Lock from 'lucide/dist/esm/icons/lock.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Link from 'lucide/dist/esm/icons/link.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import Unlink from 'lucide/dist/esm/icons/unlink.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import KeyRound from 'lucide/dist/esm/icons/key-round.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Dice5 from 'lucide/dist/esm/icons/dice-5.mjs'
@@ -263,6 +267,8 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   unplug: Unplug,
   repeat: Repeat,
   lock: Lock,
+  link: Link,
+  unlink: Unlink,
 }
 
 /** Whether a name from outside the canvas, such as an extension badge's icon, is one the canvas paints. */

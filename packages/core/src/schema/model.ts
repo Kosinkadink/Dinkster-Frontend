@@ -332,6 +332,13 @@ export interface WidgetDescriptorSpec {
   readonly textCompletions?: TextCompletionsSpec
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
+  /** Number rows sharing one declared chain control. */
+  readonly chain?: {
+    readonly members: readonly string[]
+    readonly behavior: 'follow_picture' | 'keep_ratio' | 'share_number'
+  }
+  /** A known readout beside the zero label, never a stored value. */
+  readonly autoValue?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
    * calls, in place of the literal in `options` or `textCompletions`. None of
@@ -973,6 +980,7 @@ export interface ChoiceSpec {
   readonly displayName?: Formulated<string>
   readonly tooltip?: Formulated<string>
   readonly visible?: Formulated<boolean>
+  readonly disabled?: Formulated<boolean>
   readonly options: readonly OptionSpec[]
   /** Rows more than one option uses, declared once and named by `UseSpec`. */
   readonly shared: readonly BodyRow[]

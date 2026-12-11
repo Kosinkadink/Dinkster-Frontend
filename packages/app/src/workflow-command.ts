@@ -9,6 +9,7 @@ import {
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
+import { shapePairEdit } from './shape-pair-edit.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -119,6 +120,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     return store
   }
   const dispatch = (command: CommandInvocation) => {
+    command = shapePairEdit(input.document, command, documentResolver(input.document, base))
     if (command.actor !== undefined) {
       const prepared = commands.get(command.command)?.prepareForSharedReplay?.(input.document, command.params,
         { kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }, command.actor)

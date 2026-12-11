@@ -7,7 +7,7 @@ interface DinksterBridgeSceneNode {
   id: string
   x: number
   y: number
-  node: { type: string; mode?: 'active' | 'muted' | 'bypassed' }
+  node: { type: string; values: Readonly<Record<string, import('@dinkster/core').Json>>; mode?: 'active' | 'muted' | 'bypassed' }
   source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
   frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
@@ -34,6 +34,7 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      shapeChain?: { peer: string; closed: boolean }
       repeatPin?: { side: 'in' | 'out'; port: string }
       /** Field rows: the input port (and members) the row edits. */
       address?: { port: string; members?: readonly string[] }

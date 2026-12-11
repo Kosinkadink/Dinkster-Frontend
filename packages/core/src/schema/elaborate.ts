@@ -2464,20 +2464,28 @@ function elaboratePass(
     else if (patch) items[at] = { ...announce, ...patch }
   }
 
-  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => ({
-    ...widget,
-    ...(widget.placeholder === undefined ? {} : {
-      // Empty suppresses the multiline view's ordinary label-as-hint default.
-      options: { ...widget.options, placeholder: answer(widget.placeholder, scope, 'string') ?? '' },
-    }),
-    ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
-    ...(widget.representations === undefined ? {} : {
-      representations: {
-        ...widget.representations,
-        representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => {
+    const auto = widget.autoValue === undefined ? undefined : evaluate(widget.autoValue.formula, scope)
+    const autoValue = auto?.kind === 'value' ? jsonOf(auto.value) : undefined
+    return {
+      ...widget,
+      options: {
+        ...widget.options,
+        // Empty suppresses the multiline view's ordinary label-as-hint default.
+        ...(widget.placeholder === undefined ? {} : { placeholder: answer(widget.placeholder, scope, 'string') ?? '' }),
+        ...(typeof autoValue === 'number' && Number.isFinite(autoValue) && autoValue > 0 ? { autoValue } : {}),
       },
-    }),
-  })
+      ...(widget.chain === undefined ? {} : { chain: { ...widget.chain,
+        members: widget.chain.members.map(member => `${scope.prefix}${member}`) } }),
+      ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
+      ...(widget.representations === undefined ? {} : {
+        representations: {
+          ...widget.representations,
+          representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+        },
+      }),
+    }
+  }
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
@@ -3381,6 +3389,7 @@ function elaboratePass(
         },
         ...(scope.inMemberBox && scope.labelPrefix !== undefined ? { ownLabel: label } : {}),
         origin: { kind: 'selector', construct: path, ...(key !== undefined ? { selected: key } : {}) },
+        ...(answer(row.disabled, scope, 'boolean') === true ? { disabled: true as const } : {}),
         ...(key !== undefined ? { derivedValue: switched ? key === 'on' : key } : {}),
         ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
         ...(readingLookups?.size ? { lookupDependencies: [...readingLookups] } : {}),

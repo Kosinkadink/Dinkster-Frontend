@@ -11,6 +11,7 @@ import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from './adjustment-replay.js'
 import { answerListCountValueEdits } from './list-count-offers.js'
+import { shapePairEdit } from './shape-pair-edit.js'
 import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
@@ -8122,6 +8123,24 @@ export class AppState {
 
   readonly editFailure = createSignal<{ readonly tabId: string; readonly message: string } | undefined>(undefined)
 
+  private readonly numberEdits = new WeakMap<Tab['store'], Map<string, number>>()
+  private numberEditSequence = 0
+
+  numberEditOrder(tab: Tab, graphId: string, nodeId: string, inputId: string): number {
+    return this.numberEdits.get(tab.store)?.get(JSON.stringify([graphId, nodeId, inputId])) ?? 0
+  }
+
+  private rememberNumberEdit(tab: Tab, invocation: CommandInvocation): void {
+    const params = invocation.params as JsonObject | undefined
+    if (invocation.command === 'batch' && Array.isArray(params?.invocations)) {
+      for (const edit of params.invocations) this.rememberNumberEdit(tab, edit as unknown as CommandInvocation)
+    } else if (invocation.command === 'node.setValue' && typeof params?.value === 'number') {
+      const edits = this.numberEdits.get(tab.store) ?? new Map<string, number>()
+      edits.set(JSON.stringify([params.graphId, params.nodeId, params.inputId]), ++this.numberEditSequence)
+      this.numberEdits.set(tab.store, edits)
+    }
+  }
+
   private clearEditFailure(tabId: string): void {
     if (this.editFailure.get()?.tabId === tabId) this.editFailure.set(undefined)
     this.problems.update((problems) => problems.filter((problem) => problem.owner !== tabId || problem.code !== 'command.candidate.stale'))
@@ -8267,7 +8286,10 @@ export class AppState {
     this.backgroundEdits.set(store, completion)
     this.inputJournal.update((pending) => new Map(pending).set(store, [...(pending.get(store) ?? []), invocation]))
     void result.then(accept, reject)
-    return accepted
+    return accepted.then((outcome) => {
+      if (outcome.ok) this.rememberNumberEdit(tab, invocation)
+      return outcome
+    })
   }
 
   /** Capture command authority now; evaluate and publish only against that same schema and view context. */
@@ -8471,7 +8493,7 @@ export class AppState {
   /** A direct edit, its declared steps and numeric corrections share one undo step. */
   dispatchEditTo(tab: Tab, invocation: CommandInvocation, reportFailure = (diagnostics: readonly Diagnostic[]) => this.reportProblems(tab.id, diagnostics)): CommandOutcome | Promise<CommandOutcome> {
     const regions = isReadOnlyTab(tab) ? undefined : regionsSwitchEdit(this, tab, invocation)
-    return regions === undefined ? this.dispatchEditorEditTo(tab, invocation, reportFailure)
+    const result = regions === undefined ? this.dispatchEditorEditTo(tab, invocation, reportFailure)
       : regions.then((combined) => {
         if (combined !== undefined) return this.dispatchEditorEditTo(tab, combined, reportFailure)
         const diagnostics = [diag('error', 'command', 'regions.editChanged', t('inNodeRegions.editChanged'))]
@@ -8482,6 +8504,11 @@ export class AppState {
         reportFailure(diagnostics)
         return { ok: false as const, diagnostics }
       })
+    const remember = (outcome: CommandOutcome): CommandOutcome => {
+      if (outcome.ok) this.rememberNumberEdit(tab, invocation)
+      return outcome
+    }
+    return result instanceof Promise ? result.then(remember) : remember(result)
   }
 
   private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false): void {
@@ -8512,6 +8539,8 @@ export class AppState {
   private dispatchEditorEditTo(tab: Tab, invocation: CommandInvocation, reportFailure: (diagnostics: readonly Diagnostic[]) => void): CommandOutcome | Promise<CommandOutcome> {
     if (isReadOnlyTab(tab)) return this.dispatchTo(tab, invocation, reportFailure)
     invocation = this.withListCountAnswers(tab, invocation)
+    const registry = this.registryForTab(tab)
+    if (registry !== undefined) invocation = shapePairEdit(tab.store.doc, invocation, documentResolver(tab.store.doc, registry.resolve))
     const alone = this.editCompanions.size > 0 ? tab.store.prepareDispatch?.(invocation) : undefined
     const after = alone === undefined ? tab.store.doc : alone.ok ? alone.document : undefined
     const companions = after === undefined ? [] : [...this.editCompanions].flatMap((companion) => companion(tab, invocation, after) ?? [])

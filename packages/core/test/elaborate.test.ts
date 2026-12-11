@@ -1353,6 +1353,40 @@ describe('automatic values', () => {
     })
   })
 
+  it('resolves a declared shape pair and its zero readout from the existing input facts', () => {
+    const schema = schemaOf([
+      socketInput('picture', 'IMAGE'),
+      { kind: 'choice', id: 'size', required: true, shared: [], options: [{ key: 'pixels', rows: [
+        intInput('wide', { widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          autoValue: { formula: 'round(width(picture) * tall / height(picture))' } } }),
+        intInput('tall', { widget: { widgetType: 'INT', default: 0, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          autoValue: { formula: 'round(height(picture) * wide / width(picture))' } } }),
+      ] }] },
+    ])
+    const node = { values: {} }
+    const rows = (facts?: { width: number; height: number }) => elabInputsOf(elaborateInterface(schema, node, connectedInputs('picture'), {
+      inputFacts: (path) => path === 'picture' ? facts : undefined,
+    })).filter((row) => row.spec.widget?.chain !== undefined)
+    expect(rows({ width: 1920, height: 1080 }).map((row) => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([[['size.wide', 'size.tall'], undefined], [['size.wide', 'size.tall'], 288]])
+    expect(rows({ width: 800, height: 1200 })[1]!.spec.widget!.options['autoValue']).toBe(768)
+    expect(rows()[1]!.spec.widget!.options['autoValue']).toBeUndefined()
+    expect(node.values).toEqual({})
+    const grouped = schemaOf([{ kind: 'group', id: 'copies', member: schema.body,
+      keys: { kind: 'numbered', prefix: '', start: 1, pad: 0 }, grows: 'button', minMembers: 2 }])
+    const members = elabInputsOf(elaborateInterface(grouped, node, EMPTY_CONNECTIVITY, {
+      inputFacts: path => path === 'copies.1.picture' ? { width: 1920, height: 1080 }
+        : path === 'copies.2.picture' ? { width: 800, height: 1200 } : undefined,
+    })).filter(row => row.spec.widget?.chain !== undefined)
+    expect(members.map(row => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([
+        [['copies.1.size.wide', 'copies.1.size.tall'], undefined],
+        [['copies.1.size.wide', 'copies.1.size.tall'], 288],
+        [['copies.2.size.wide', 'copies.2.size.tall'], undefined],
+        [['copies.2.size.wide', 'copies.2.size.tall'], 768],
+      ])
+  })
+
   it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {
     const video = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
     const image = { ...video, digest: `blake3:${'b'.repeat(64)}`, name: 'image.png', mediaType: 'image/png' }

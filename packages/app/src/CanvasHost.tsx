@@ -5224,6 +5224,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id]
         return view?.sections?.[hit.row.sectionId]?.collapsed
       },
+      lastEditedPairField: (node, first, second) => {
+        const tab = activeTab()
+        if (tab === undefined) return undefined
+        const order = (row: typeof first) => props.app.numberEditOrder(tab,
+          row.familyOwner?.graphId ?? node.source?.graphId ?? scene.graphId,
+          row.familyOwner?.nodeId ?? node.source?.nodeId ?? node.id,
+          row.familyOwner?.valueKey ?? row.valueKey)
+        return order(second) > order(first) ? second.valueKey : first.valueKey
+      },
       storedWidgetValue: (node, row) => {
         const tab = activeTab()
         if (tab === undefined || isReadOnlyTab(tab)) return undefined
@@ -8168,6 +8177,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         : []
       setWidgetA11yTargets([
         ...widgetValueA11yTargets,
+        ...scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
+          if (row.kind !== 'widget' || row.shapeChain === undefined) return []
+          const peer = node.layout.rows.find((other) => other.kind === 'widget' && other.inputId === row.shapeChain!.peer)
+          return [{
+            id: `shape:${node.id}:${row.inputId}`,
+            label: `${node.layout.title}: ${message('numberWidget.keepShape')}`,
+            pressed: row.shapeChain.closed,
+            disabled: row.readOnly || row.disabled || (peer?.kind === 'widget' && (peer.readOnly || peer.disabled)) || frozen,
+            activate: () => { if (!refuseFrozenEdit()) controller.toggleShapePair(node.id, row.inputId) },
+          }]
+        })),
         ...scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
           if (row.kind !== 'button') return []
           const place = buttonPlaceOf(tab, node.id, row.buttonId, false, row.label)
