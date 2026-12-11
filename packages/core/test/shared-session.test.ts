@@ -648,6 +648,43 @@ describe('shared DocumentSession', () => {
     session.close()
   })
 
+  it('retains background-captured replay decisions through rebase and Undo', async () => {
+    let title = 'captured'
+    const commands = coreCommandRegistry([{
+      id: 'capture.title',
+      prepareForSharedReplay: () => ({ ok: true, params: { title } }),
+      run: (_doc, params, tx) => {
+        tx.set(['graphs', 'g0', 'nodes', 'n1', 'title'], (params as { title: string }).title)
+        return []
+      },
+    }])
+    const conn = new FakeConnection(baseDoc())
+    const gate = deferred()
+    conn.postHook = () => gate.promise
+    const session = await connectSharedSession(conn, commands, { actorId: 'actorA' })
+    try {
+      const invocation = { command: 'capture.title', params: { title }, actor: 'actorA' }
+      const outcome = new DocumentStore(session.doc, commands).dispatch(invocation)
+      title = 'later catalog'
+      const prepared = await session.prepareDispatchAsync(invocation,
+        Object.assign(async () => outcome, { sharedReplayPrepared: true }))
+      expect(prepared.ok && prepared.commit().ok).toBe(true)
+      conn.appendForeign('peer', [{ op: 'add', path: ['graphs', 'g0', 'nodes', 'n2', 'title'], value: 'peer' }])
+      gate.resolve()
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('captured')
+      expect(session.doc.graphs.g0!.nodes.n2!.title).toBe('peer')
+      expect(session.undo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+      expect(session.redo()).toBe(true)
+      await session.settle()
+      expect(session.doc.graphs.g0!.nodes.n1!.title).toBe('captured')
+    } finally {
+      session.close()
+    }
+  })
+
   it.each(['local', 'shared'] as const)('publishes background edits once with grouped Undo and rejects stale or refused results: %s', async (kind) => {
     for (const change of ['none', 'ack', 'edit', 'undo', 'history', 'policy', 'after', 'remote', 'close'] as const) {
       if (kind === 'local' && (change === 'ack' || change === 'remote' || change === 'close')) continue

@@ -8183,8 +8183,9 @@ export class AppState {
       if (planned.invocation === undefined) return stale()
       invocation = { ...planned.invocation, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
     }
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => planned === undefined
-      ? evaluate(document, command, origin === 'edit') : Promise.resolve(planned)).catch((error) => {
+    let prepared = await store.prepareDispatchAsync?.(invocation, planned === undefined
+      ? (document, command) => evaluate(document, command, origin === 'edit')
+      : Object.assign(() => Promise.resolve(planned), { sharedReplayPrepared: true })).catch((error) => {
       if (!current()) return stale()
       throw error
     })

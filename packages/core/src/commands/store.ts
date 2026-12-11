@@ -74,11 +74,14 @@ type PreparedCommand =
   | (Extract<CommandOutcome, { readonly ok: true }> & { readonly invocation: CommandInvocation })
 
 /** Trusted command evaluation, including geometry and invariants, without publication. */
-export type DocumentCommandEvaluator = (
+export type DocumentCommandEvaluator = ((
   document: WorkflowDocument,
   invocation: CommandInvocation,
 ) => Promise<Extract<CommandOutcome, { readonly ok: false }> |
-  Omit<Extract<CommandOutcome, { readonly ok: true }>, 'doc'>>
+  Omit<Extract<CommandOutcome, { readonly ok: true }>, 'doc'>>) & {
+    /** The supplied invocation already captures replay decisions for this document and actor. */
+    readonly sharedReplayPrepared?: boolean
+  }
 
 export type PreparedDocumentDispatch =
   | Extract<CommandOutcome, { readonly ok: false }>

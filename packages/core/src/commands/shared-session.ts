@@ -622,7 +622,7 @@ class SharedDocumentSession implements DocumentSession {
           return prepared.ok ? prepared.commit() : prepared
         })
     }
-    if (definition?.prepareForSharedReplay !== undefined) {
+    if (definition?.prepareForSharedReplay !== undefined && evaluate?.sharedReplayPrepared !== true) {
       let prepared: SharedReplayPreparation | undefined
       try {
         prepared = definition.prepareForSharedReplay(
