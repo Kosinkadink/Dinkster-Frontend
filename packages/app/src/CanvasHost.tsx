@@ -1866,8 +1866,8 @@ function pictureHeadingFit(
       width: items.reduce((sum, width) => sum + width, 0) + (items.length - 1) * spacing.gap + spacing.buttonInset,
     }
   }
-  // Keep the fold arrow and Play at every width; optional controls give way
-  // only after the word, without making the node wider.
+  // Keep the fold arrow and Play at every width; rate, count and arrows give
+  // way only after the word, without making the node wider.
   if (playable) {
     for (const part of ['hideLabel', 'hideRate', 'hideCount', 'hideArrows'] as const) {
       const rest = controls(false)
@@ -1876,6 +1876,10 @@ function pictureHeadingFit(
     }
   }
   const rest = controls(false)
+  if (hidden.hideLabel) {
+    return { left: rest.start, detail: undefined, actionsAfter: false, padRight: 0,
+      ...hidden, hideDownload: download, hideOpen: open }
+  }
   const withActions = controls(true)
   const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')

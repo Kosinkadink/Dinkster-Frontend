@@ -256,12 +256,13 @@ test('Save Video uses its saving rate for image playback and edits the same fiel
   await expect(pager.getByRole('link', { name: 'Download', exact: true })).toHaveAttribute('download', 'animation.webp')
   await page.clock.install()
   await page.clock.pauseAt(new Date(Date.now() + 100))
-  for (const width of [208, 440]) {
+  for (const width of [170, 208, 440]) {
     await page.evaluate(async (width) => {
       const app = window.__dinksterTest!.app
       await app.dispatchEditTo(app.activeTab()!, { command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'save', size: { width, height: 550 } } })
     }, width)
     await page.clock.runFor(32)
+    if (width >= 208) await expect(rate).toBeVisible()
     const index = () => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['save']!.index!)
     const before = await index()
     await pager.getByRole('button', { name: 'Play', exact: true }).click({ timeout: 3000 })
