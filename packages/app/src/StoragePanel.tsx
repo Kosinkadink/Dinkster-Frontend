@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type FolderRemovalPreview, type ModelLocationChildren, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
@@ -47,6 +47,7 @@ const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT',
 
 export function StoragePanel(props: {
   readonly app: AppState
+  readonly visible?: boolean
   readonly focusBackend: { readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly activeBackend: () => Backend
   readonly onOpenAssets: (backend: Backend, mountId?: string) => void
@@ -71,7 +72,7 @@ export function StoragePanel(props: {
         const [restartActive, setRestartActive] = createSignal(false)
         return <Show when={status() === 'connected' || restartActive()} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
           action={<ProductButton density="panel" icon={RotateCcw} onClick={() => void props.app.startBackend(native)}>{message('common.tryAgain')}</ProductButton>} />}>
-        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
+        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark" visible={props.visible !== false}
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
         connected={status() === 'connected'} onRestartActivity={setRestartActive}
         restartFailed={supervisor()?.state === 'failed'}
@@ -87,6 +88,7 @@ export function StoragePanel(props: {
 export function StorageFolders(props: {
   readonly connection: DinksterConnection
   readonly backendUrl: string
+  readonly visible?: boolean
   readonly theme?: 'dark' | 'light'
   readonly onOpenAssets: (mountId?: string) => void
   readonly onRestart?: (() => Promise<boolean>) | undefined
@@ -182,12 +184,32 @@ export function StorageFolders(props: {
     JSON.stringify(['storage-models', principal()()]), () => readModels(), (answer) => answer !== undefined))
   const removalsRead = createMemo(() => retainedPageRead(props.connection,
     JSON.stringify(['storage-removals', principal()()]), () => readRemovals(), (answer) => answer !== undefined))
-  const load = async () => {
+  const [documentVisible, setDocumentVisible] = createSignal(document.visibilityState !== 'hidden')
+  const visibilityChanged = () => setDocumentVisible(document.visibilityState !== 'hidden')
+  document.addEventListener('visibilitychange', visibilityChanged)
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+    document.removeEventListener('visibilitychange', visibilityChanged)
+  })
+  const visible = () => !disposed && props.visible !== false && documentVisible()
+  let loading: Promise<void> | undefined
+  let refreshPending = false
+  const load = (): Promise<void> => {
+    if (!visible()) return Promise.resolve()
     const settingsTask = settingsPage.load(settingsRead())
     void locationsPage.load(locationsRead())
     void modelsPage.load(modelsRead())
-    void removalsPage.load(removalsRead())
-    await settingsTask
+    refreshPending = true
+    loading ??= (async () => {
+      try {
+        do {
+          refreshPending = false
+          await removalsPage.load(removalsRead())
+        } while (refreshPending && visible())
+      } finally { loading = undefined }
+    })()
+    return settingsTask
   }
   createEffect(() => {
     props.onRestartActivity?.(restartPending() || restartError())
@@ -216,6 +238,7 @@ export function StorageFolders(props: {
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
+  createEffect(on(visible, (shown) => { if (shown) void load() }, { defer: true }))
   createEffect(() => {
     const request = props.focus
     if (request === undefined) return

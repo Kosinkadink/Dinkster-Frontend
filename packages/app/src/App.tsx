@@ -2194,7 +2194,9 @@ export function App(props: {
       id: 'storage', get title() { return message('storagePanel.title') }, icon: FolderOpen,
       get description() { return message('storagePanel.description') }, get ariaLabel() { return message('storagePanel.title') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 29,
-      toggleTestId: 'storage-sidebar-toggle', component: () => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+      toggleTestId: 'storage-sidebar-toggle', component: (context) => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+        visible={context.placement === 'floating' || context.placement === 'window' ||
+          DOCK_ZONE_IDS.some((zone) => zoneOpen(zone) && zoneHasActive(zone, 'storage'))}
         onOpenModels={(backend, modelLocationId) => {
           setAssetsBackendId(backend.id)
           setAssetsMountFocus(undefined)
