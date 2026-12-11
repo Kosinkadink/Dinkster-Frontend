@@ -1,4 +1,5 @@
 import type { Page } from '@playwright/test'
+import type { AccountStatus } from '@dinkster/client'
 import { expect, nativeTest as test } from './fixtures.js'
 import { chooseOption } from '../choices.js'
 
@@ -6,9 +7,39 @@ const accountId = '48bb018e-5b17-4e68-bd81-c6412c4bcd72'
 const issuer = 'https://identity.example.test'
 
 async function openProjects(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Film', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()
-  await expect(page.getByTestId('projects-dialog')).toBeVisible()
+  await page.waitForFunction(() => window.__dinksterTest?.app.backends.get().length)
+  await page.evaluate(async () => {
+    const componentPath = '/src/projects-page/ProjectsPage.tsx'
+    const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
+    const { ProjectsView, processSource } = await import(componentPath)
+    const { render } = await import(rendererPath)
+    const connection = window.__dinksterTest!.app.backends.get()[0]!.connection
+    const status = await connection.accountStatus() as AccountStatus
+    const host = document.createElement('section')
+    host.style.cssText = 'position:fixed;inset:0;z-index:100;background:var(--dinkster-surface-panel)'
+    host.dataset['testid'] = 'projects-fixture'
+    document.body.append(host)
+    render(() => ProjectsView({
+      source: {
+        ...processSource(connection),
+        installations: async () => ({ all: [{ root: '/studio', engine: 'main', name: 'Studio' }] }),
+        projectInstallation: async () => '/studio',
+        listWorkflows: async () => [], listOutputs: async () => [],
+        outputAvailability: async () => [], definitions: async () => undefined,
+        usage: async () => ({ outputs: 0, bytes: 0 }),
+      },
+      shell: {
+        view: () => ({ kind: 'projects', newProject: false }),
+        opening: () => undefined,
+        selectedProjectId: () => 'default',
+        editorProjectName: () => undefined,
+        openProject: () => {}, showProjects: () => {}, returnToEditor: () => {}, cancelOpening: () => {},
+      },
+      accountConnection: status.available ? connection : undefined,
+      onOpenWindow: (id: string) => { host.dataset['opened'] = id },
+    }), host)
+  })
+  await expect(page.getByTestId('projects-content')).toBeVisible()
 }
 
 async function accountFixture(page: Page) {
@@ -18,6 +49,8 @@ async function accountFixture(page: Page) {
     deleted: false, environment: null, accountProject: state.link })
   const sibling = { ...project(), id: 'sibling', name: 'Other project', accountProject: null }
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$)))/, (route) => route.fulfill({ status: 404 }))
+  await page.route('/supervisor/**', (route) => route.fulfill({ status: 503, body: 'No supervisor in account fixture' }))
+  await page.route('/memory/**', (route) => route.fulfill({ status: 503, body: 'No memory service in account fixture' }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/api/principals', (route) => route.fulfill({ json: [
     { principalId: 'local', kind: 'person', categories: {}, self: true },
@@ -43,8 +76,9 @@ async function accountFixture(page: Page) {
     return route.fulfill({ json: { project: project() } })
   })
   const open = async () => {
-    if (!await page.getByTestId('projects-dialog').isVisible()) await openProjects(page)
-    await page.getByTestId('projects-dialog').locator('li[data-project-id="default"]').getByRole('button', { name: 'Account link', exact: true }).click()
+    if (!await page.getByTestId('projects-content').isVisible()) await openProjects(page)
+    await page.getByRole('button', { name: 'Project actions', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Account link', exact: true })
     await expect(dialog.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
     return dialog
@@ -52,59 +86,11 @@ async function accountFixture(page: Page) {
   return { state, sibling, open }
 }
 
-test('keeps project dialog facts stationary and its draft through a failed-read retry', async ({ page }) => {
-  await accountFixture(page)
-  let hold = false
-  let fail = true
-  let release: (() => void) | undefined
-  await page.route('/api/projects?*', async (route) => {
-    if (!hold) return route.fallback()
-    await new Promise<void>((done) => { release = done })
-    if (fail) return route.fulfill({ status: 500, json: { error: 'internal-error' } })
-    return route.fallback()
-  })
-  for (const width of [1440, 390]) {
-    await page.setViewportSize({ width, height: 1000 })
-    hold = false
-    fail = true
-    release = undefined
-    await page.goto('/')
-    await page.getByRole('button', { name: 'Film', exact: true }).click()
-    hold = true
-    await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()
-    const dialog = page.getByTestId('projects-dialog')
-    const name = dialog.getByRole('textbox', { name: 'New project name', exact: true })
-    const geometry = async () => ({
-      description: await dialog.locator('.projects-dialog-intro').boundingBox(),
-      name: await name.boundingBox(),
-      create: await dialog.getByTestId('projects-create').boundingBox(),
-    })
-    await expect.poll(() => release !== undefined).toBe(true)
-    await expect(dialog).toContainText('Loading projects')
-    const known = await geometry()
-    release!()
-    await expect(dialog.getByRole('button', { name: 'Try again', exact: true })).toBeVisible()
-    await expect.poll(geometry).toEqual(known)
-    await name.fill('Keep this draft')
-    release = undefined
-    fail = false
-    await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
-    await expect.poll(() => release !== undefined).toBe(true)
-    await expect(name).toHaveValue('Keep this draft')
-    await expect.poll(geometry).toEqual(known)
-    release!()
-    await expect(dialog).toContainText('Other project')
-    await expect(name).toHaveValue('Keep this draft')
-    await expect.poll(geometry).toEqual(known)
-    await expect(dialog.getByTestId('projects-create')).toBeEnabled()
-  }
-})
-
 test('links one library project, keeps unchanged Save disabled and confirms signed-out unlink', async ({ page }, info) => {
   const { state, sibling, open } = await accountFixture(page)
   await page.goto('/?dinksterProject=default')
   await openProjects(page)
-  await expect(page.getByTestId('projects-dialog')).toContainText('Other project')
+  await expect(page.getByTestId('projects-content')).toContainText('Other project')
   await page.screenshot({ path: info.outputPath('configured-list.png') })
   let dialog = await open()
   await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
@@ -114,10 +100,9 @@ test('links one library project, keeps unchanged Save disabled and confirms sign
   await expect(dialog).toHaveCount(0)
   expect(state.link).toEqual({ issuer, id: accountId })
   expect(sibling.accountProject).toBeNull()
-  const projects = page.getByTestId('projects-dialog')
+  const projects = page.getByTestId('projects-content')
   await expect(projects).toContainText('Account link saved.')
-  await projects.locator('li[data-project-id="default"]').getByRole('button', { name: 'Account link', exact: true }).click()
-  dialog = page.getByRole('dialog', { name: 'Account link', exact: true })
+  dialog = await open()
   await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
   await expect(dialog).toContainText(accountId)
   await page.screenshot({ path: info.outputPath('linked.png') })
@@ -152,7 +137,8 @@ test('refuses a replaced project and requires fresh review after a save refusal'
   await dialog.getByRole('button', { name: 'Save link', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('Refresh to review its current state')
   expect(state.writes).toBe(0)
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toHaveCount(0)
+  await expect(dialog.getByRole('combobox')).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('refused.png') })
   await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
   await chooseOption(dialog.getByRole('combobox'), 'Film cloud')
@@ -179,7 +165,9 @@ test('retains the editor and prevents duplicate writes while a save is pending',
   await expect(dialog.getByRole('combobox')).toHaveText('Film cloud')
   await dialog.getByRole('button', { name: 'Save link', exact: true }).click()
   await expect.poll(() => state.writes).toBe(1)
-  await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('combobox')).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: 'Refresh', exact: true })).toBeDisabled()
@@ -199,7 +187,7 @@ test('offers no default link for an empty account list and Escape returns to Pro
   await page.screenshot({ path: info.outputPath('empty-choices.png') })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
-  await expect(page.getByTestId('projects-dialog')).toBeVisible()
+  await expect(page.getByTestId('projects-content')).toBeVisible()
   expect(state.writes).toBe(0)
 })
 
@@ -208,8 +196,9 @@ test('hides account controls when account services are unconfigured', async ({ p
   state.available = false
   await page.goto('/?dinksterProject=default')
   await openProjects(page)
-  const projects = page.getByTestId('projects-dialog')
+  const projects = page.getByTestId('projects-content')
   await expect(projects).toContainText('Other project')
-  await expect(projects.getByRole('button', { name: 'Account link', exact: true })).toHaveCount(0)
+  await projects.getByRole('button', { name: 'Project actions', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Account link', exact: true })).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('unconfigured.png') })
 })

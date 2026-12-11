@@ -579,8 +579,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
 export function ProjectsView(props: {
   readonly shell: ProjectsPageShell
   readonly source: ProjectsSource
-  readonly accountConnection?: Parameters<typeof ProjectAccountLink>[0]['connection']
-  readonly onOpenWindow?: (projectId: string) => void
+  readonly accountConnection?: Parameters<typeof ProjectAccountLink>[0]['connection'] | undefined
+  readonly onOpenWindow?: ((projectId: string) => void) | undefined
   /** Told how many projects the list holds once it has read them. */
   readonly onCount?: (count: number) => void
   /** Told the engine's state and the open installation once the page has read them. */
