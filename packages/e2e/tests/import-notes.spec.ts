@@ -46,5 +46,5 @@ test('matched import notes reach Problems while silent conversions and unknown n
   await page.screenshot({ path: evidencePath('import-notes', 'problems.png'), animations: 'disabled' })
   await panel.getByRole('group', { name: 'Zero side', exact: true }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
-  expect(await page.evaluate(() => window.__dinksterTest!.app.canvasBridge.get()!.selectedNodes())).toEqual(['n1'])
+  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual(['n1'])
 })
