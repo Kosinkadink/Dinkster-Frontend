@@ -1,6 +1,6 @@
-import { createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductInlineProblem, ProductLoading, ProductModelList, ProductPanel, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanel, ProductPanelMessage, ProductProgress, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -309,10 +309,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const replaceAssetPreview = (preview: AssetPreview, ownedUrl?: string): void => {
     if (ownedAssetUrl !== undefined && ownedAssetUrl !== ownedUrl) URL.revokeObjectURL(ownedAssetUrl)
     ownedAssetUrl = ownedUrl
-    setAssetPreviewFailed(false)
-    setAssetPreviewReason(undefined)
-    setAssetPreviewDims(undefined)
-    setAssetPreview(preview)
+    batch(() => {
+      setAssetPreviewFailed(false)
+      setAssetPreviewReason(undefined)
+      setAssetPreviewDims(undefined)
+      setAssetPreview(preview)
+    })
   }
   /** Drop the staged preview: cancels any in-flight preview fetch and
    * releases the owned object URL. */
@@ -906,7 +908,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <PreviewDownload class="" download={preview()} label={message('assets.chooser.openImage')} />
             </div>
           }>
-            <img class="asset-preview" src={preview().src} alt={message('assets.preview.alt', { name: preview().name })}
+            <ProductImage place="preview" src={preview().src} alt={message('assets.preview.alt', { name: preview().name })} loading="eager" draggable
               onError={() => setAssetPreviewFailed(true)}
               onLoad={(event) => {
                 const { naturalWidth, naturalHeight } = event.currentTarget
