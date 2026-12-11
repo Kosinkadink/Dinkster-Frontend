@@ -832,6 +832,42 @@ test('a steep named wire edits its midpoint label in place', async ({ page }) =>
   expect((await activeDoc(page)).graphs['g0']!.nets['net100']!.name).toBe('latents')
 })
 
+test('hidden endpoint rename keeps its label position and grows away from its pin at each zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await buildLatentsNet(page, ['c1'])
+  await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
+  await chooseNetDisplay(page, 'tags')
+  for (const scale of [0.7, 1.3]) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 30, y: 20, scale }), scale)
+    for (const nodeId of ['p0', 'c1']) {
+      const center = await stubPoint(page, nodeId)
+      const pin = await pinPoint(page, nodeId, nodeId === 'p0' ? 'out0' : 'in0', nodeId === 'p0' ? 'out' : 'in')
+      await page.mouse.click(...xy(center), { button: 'right' })
+      await menuItem(page, 'core.net.rename').click()
+      await expect(menu(page)).not.toBeVisible()
+      const input = page.getByTestId('net-prompt-input')
+      await expect(input).toHaveValue('latents')
+      const before = (await input.boundingBox())!
+      expect(before.x + before.width / 2).toBeCloseTo(center.x, 0)
+      expect(before.y + before.height / 2).toBeCloseTo(center.y, 0)
+      await input.fill('longer latents name')
+      const grown = (await input.boundingBox())!
+      expect(grown.width).toBeGreaterThan(before.width)
+      if (nodeId === 'p0') {
+        expect(grown.x).toBeCloseTo(before.x, 0)
+        expect(grown.x).toBeGreaterThan(pin.x)
+      } else {
+        expect(grown.x + grown.width).toBeCloseTo(before.x + before.width, 0)
+        expect(grown.x + grown.width).toBeLessThan(pin.x)
+      }
+      expect((await activeDoc(page)).graphs['g0']!.nets['net100']!.name).toBe('latents')
+      await evidenceShot(page, `named-wire-${nodeId}-rename-${scale}.png`, 'issue-2419')
+      await input.press('Escape')
+      await expect(input).not.toBeVisible()
+    }
+  }
+})
+
 /** Pick a display mode from an already-open net/noodle context menu. */
 async function chooseNetDisplay(page: Page, mode: 'noodle' | 'tags'): Promise<void> {
   await menuItem(page, 'core.net.display').hover()

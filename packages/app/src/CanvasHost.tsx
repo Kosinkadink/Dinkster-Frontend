@@ -3346,6 +3346,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly tab: Tab
     readonly graphId: string
     readonly mode: 'create' | 'rename'
+    readonly labelSceneId?: string
     readonly title?: { readonly width: number; readonly height: number; readonly fontSize: number; readonly fitName: true; readonly nameAnchor?: 'source' | 'sink' }
     /** create: the output being promoted. */
     readonly source?: { readonly node: string; readonly port: string }
@@ -4090,6 +4091,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     updateTheme()
     createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
+    createEffect(() => renderer.setRenamingNetLabel(netPrompt()?.labelSceneId))
     // A picture whose heading controls are mounted shows its count and size there.
     // So does a video or a sound whose player is mounted, with its facts and Download.
     createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries([
@@ -6429,6 +6431,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (anchor === undefined) return
         setNetPrompt({
           x: anchor.x, y: anchor.y,
+          labelSceneId: 'id' in anchor ? anchor.id : link!.id,
           title: { width: anchor.width, height: anchor.height, fontSize: renderer.getDesignTokens().fontSize, fitName: true,
             ...('role' in anchor ? { nameAnchor: anchor.role } : {}) },
           tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name,

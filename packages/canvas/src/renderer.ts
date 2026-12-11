@@ -3746,7 +3746,7 @@ export class CanvasRenderer {
         ctx.stroke()
       }
       // The canvas-colour backing keeps steep wires out of the name.
-      if (link.netName !== undefined && contentDetail && wireProgress === 1) {
+      if (link.netName !== undefined && link.id !== this.renamingNetLabel && contentDetail && wireProgress === 1) {
         ctx.font = `${t.fontSize}px ${t.fontFamily}`
         const rect = netNameRect({ ...link, x1, y1, x2, y2 }, link.netNameSize ?? {
           width: ctx.measureText(link.netName).width, height: t.fontSize,
@@ -3903,6 +3903,10 @@ export class CanvasRenderer {
       ctx.moveTo(px, py)
       ctx.lineTo(stub.role === 'source' ? sx : sx + stub.width, sy + stub.height / 2)
       ctx.stroke()
+      if (stub.id === this.renamingNetLabel) {
+        ctx.globalAlpha = 1
+        continue
+      }
       // Tag body.
       ctx.fillStyle = t.colors.widgetBackground
       ctx.strokeStyle = color
@@ -4842,6 +4846,14 @@ export class CanvasRenderer {
   setRenamingNode(nodeId: string | undefined): void {
     if (this.renamingNode === nodeId) return
     this.renamingNode = nodeId
+    this.requestRender()
+  }
+
+  private renamingNetLabel: string | undefined
+
+  setRenamingNetLabel(sceneId: string | undefined): void {
+    if (this.renamingNetLabel === sceneId) return
+    this.renamingNetLabel = sceneId
     this.requestRender()
   }
 
