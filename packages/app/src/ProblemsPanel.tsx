@@ -264,7 +264,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   })
   const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
   const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
-    key: 'project-needs-check', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
+    key: 'project-needs-check', group: 'dinkster', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
       key: String(entry.data?.['backendId']), kind: 'warning', working: entry.data?.['checking'] === true,
       message: message(entry.data?.['checking'] === true ? 'projectNeeds.checking' : 'projectNeeds.checkFailed'),
       actions: entry.data?.['checking'] === true ? [] : [{ id: 'check-project-needs', label: message('problemFix.checkAgain'), icon: RotateCw }],
@@ -278,8 +278,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       const missing = diagnostic.code === 'asset.availability.missing' || diagnostic.code === 'widget.ASSET.unresolvedImport'
       const model = diagnostic.code === 'model.availability.missing' ||
         missing && String(diagnostic.data?.['kind'] ?? diagnostic.data?.['expectedKind'] ?? '').startsWith('model/')
+      const engine = diagnostic.origin === 'collab' || diagnostic.origin === 'extension' ||
+        /^(?:pack\.|backend\.|supervisor\.)/u.test(diagnostic.code)
       const category = model ? 'models' : missing ? 'files'
-        : diagnostic.origin === 'runtime' ? 'run' : diagnosticBlocksExecution(diagnostic) ? 'stops' : undefined
+        : engine ? 'dinkster' : diagnostic.origin === 'runtime' ? 'run' : diagnosticBlocksExecution(diagnostic) ? 'stops' : undefined
       const entries = categories.get(category) ?? []
       entries.push(diagnostic)
       categories.set(category, entries)
@@ -414,6 +416,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
         groups={[
           { key: 'stops', title: message('problems.group.stops'), kind: 'error' },
+          { key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' },
           { key: 'files', title: message('problems.group.files') },
           { key: 'models', title: message('problems.group.models') },
           { key: 'packs', title: message('problems.group.packs') },
@@ -429,8 +432,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             <p>{prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
               : message('projectNeeds.environmentShared', { names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}</p>
             <div class="dinkster-actions">
-              <SharedButton icon={Check} fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
-              <SharedButton icon={Check} density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
+              <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
+              <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
             </div>
             <p>{message('projectNeeds.environmentSeparate')}</p>
           </>}</Show>

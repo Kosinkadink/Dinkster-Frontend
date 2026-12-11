@@ -1,5 +1,8 @@
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
+import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+import Info from 'lucide-solid/icons/info'
+import Box from 'lucide-solid/icons/box'
 import { ProductButton } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductScrollbar } from './scroll.js'
@@ -28,7 +31,7 @@ export function ProductProblems(props: {
   readonly copyDetailsLabel: string
   readonly blocks: readonly ProductProblemBlock[]
   readonly details?: (block: ProductProblemBlock) => JSX.Element
-  readonly groups?: readonly { readonly key: string; readonly title: string; readonly kind?: 'error' | 'warning'; readonly open?: boolean }[]
+  readonly groups?: readonly { readonly key: string; readonly title: string; readonly kind?: 'error' | 'warning' | 'info'; readonly open?: boolean }[]
   readonly reveal?: { readonly key: string; readonly lineKey: string } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly fixAll?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly run: () => void } | undefined
@@ -116,7 +119,7 @@ export function ProductProblems(props: {
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
             <ProblemLines lines={block().lines} leading={() => <>
-              <strong><ProductMessageText parts={block().title} /></strong>{' '}
+              <strong><Show when={block().group === 'packs'}><Box class="dinkster-problem-pack-icon" aria-hidden="true" /></Show><ProductMessageText parts={block().title} /></strong>{' '}
               <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
             </>} onAction={(line, action) => props.onAction(block(), line, action)} />
@@ -139,7 +142,9 @@ export function ProductProblems(props: {
             <ProductDisclosure open={groupOpen(group())} onToggle={(open) => {
               setClosed((previous) => { const next = new Set(previous); if (open) next.delete(key); else next.add(key); return next })
               if (open) setOpened((previous) => new Set([...previous, key]))
-            }} title={<><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
+            }} title={<><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
+              <Info class="dinkster-problem-group-icon" aria-hidden="true" />
+            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
               <div ref={scroll} class="dinkster-problem-group-list">{rows(() => members().map((block) => block.key))}</div>
               <ProductScrollbar target={() => scroll} />
             </ProductDisclosure>

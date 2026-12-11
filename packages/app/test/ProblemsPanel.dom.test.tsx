@@ -111,6 +111,23 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('groups engine and shared-session notices above missing files and keeps the failed check action', () => {
+    const panel = mountPanel(() => [
+      diag('error', 'compile', 'compile.schema.unknown', 'Missing node'),
+      diag('error', 'validation', 'asset.availability.missing', 'Missing image'),
+      diag('warning', 'schema', 'pack.inferenceUnavailable', 'Pack could not start'),
+      diag('error', 'collab', 'collab.session', 'Changes are not reaching others'),
+      diag('warning', 'schema', 'project.needsCheck', 'Check failed', { data: { backendId: 'local' } }),
+    ])
+    const headings = [...panel.root.querySelectorAll('summary')].map((entry) => entry.textContent)
+    expect(headings).toEqual(['Stops Run1', 'Problems with Dinkster3', 'Files not found1'])
+    const notices = panel.root.querySelector('[data-group="dinkster"]')!
+    expect(notices.textContent).toContain('Pack could not start')
+    expect(notices.textContent).toContain('Changes are not reaching others')
+    expect(notices.querySelector('button')?.textContent).toBe('Check again')
+    panel.unmount()
+  })
+
   it('names a node that is not installed without its stored id or type id', () => {
     const panel = mountPanel(() => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
       refs: [{ graphId: 'g0', nodeId: 'n3' }], anchor: { occurrence: { instancePath: [], node: asNodeId('n3') } },

@@ -2189,6 +2189,7 @@
   "projectNeeds.environmentShared": "Installing it changes the environment that {names} also use.",
   "projectNeeds.environmentSeparate": "Install separately gives this project its own environment. The shared environment stays as it is.",
   "problems.group.stops": "Stops Run",
+  "problems.group.dinkster": "Problems with Dinkster",
   "problems.group.files": "Files not found",
   "problems.group.models": "Models not found",
   "problems.group.packs": "Packs not installed",

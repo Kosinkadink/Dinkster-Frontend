@@ -35,7 +35,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   const installing = () => props.state === 'shared' || props.state === 'unknown'
   const blocks = () => installing() ? [{ key: 'pack', group: 'packs', title: 'ControlNet preprocessors', lines: [{
     key: 'pack', kind: 'warning' as const, message: '2 nodes need it', actions: [],
-  }] }] : props.state === 'checking' ? [{ key: 'project', title: 'Project', lines: [{
+  }] }] : props.state === 'checking' ? [{ key: 'project', group: 'dinkster', title: 'Project', lines: [{
     key: 'project-check', kind: 'warning' as const, working: true,
     message: 'Checking which node packs this project needs', actions: [],
   }] }] : props.state === 'empty' ? [] : (props.state === 'many' ? many() : examples())
@@ -49,14 +49,14 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     } } : undefined
   return <><figure class="dinkster-canvas-example dinkster-problems-gallery" data-width={props.width} data-state={props.state} data-testid={`problems-${props.state}-${props.width}`}>
     <ProductProblems label="Problems" emptyLabel="No problems in this workflow"
-      groups={[{ key: 'stops', title: 'Stops Run', kind: 'error' }, { key: 'packs', title: 'Packs not installed' }]}
+      groups={[{ key: 'stops', title: 'Stops Run', kind: 'error' }, { key: 'dinkster', title: 'Problems with Dinkster', kind: 'info' }, { key: 'packs', title: 'Packs not installed' }]}
       showOnCanvasLabel="Show on canvas" copyDetailsLabel="Copy details" blocks={blocks()} fixAll={fixAll()}
       details={() => <Show when={installing()}><div class="dinkster-problem-details">
         <p>{props.state === 'unknown' ? "Installing it changes this project's environment. Other projects may use the same environment."
           : 'Installing it changes the environment that Film and Shorts also use.'}</p>
         <div class="dinkster-actions">
-          <ProductButton density="panel" fill="solid" icon={Check} onClick={() => setLastAction('Installed')}>Install</ProductButton>
-          <ProductButton density="panel" icon={Check} onClick={() => setLastAction('Installed separately')}>Install separately</ProductButton>
+          <ProductButton density="panel" fill="solid" onClick={() => setLastAction('Installed')}>Install</ProductButton>
+          <ProductButton density="panel" onClick={() => setLastAction('Installed separately')}>Install separately</ProductButton>
         </div>
         <p>Install separately gives this project its own environment. The shared environment stays as it is.</p>
       </div></Show>}
