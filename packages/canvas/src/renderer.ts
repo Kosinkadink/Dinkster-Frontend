@@ -853,6 +853,18 @@ const structureCullPad = (scale: number, pinRadius: number, detailLevel: CanvasD
   )
 }
 
+function linkVisualBounds(link: Scene['links'][number], x1 = link.x1, y1 = link.y1, x2 = link.x2, y2 = link.y2): ReturnType<typeof linkBounds> {
+  const bounds = linkBounds(x1, y1, x2, y2)
+  const name = link.netName === undefined ? undefined : netNameRect({ ...link, x1, y1, x2, y2 })
+  if (name !== undefined) {
+    bounds.minX = Math.min(bounds.minX, name.x)
+    bounds.maxX = Math.max(bounds.maxX, name.x + name.width)
+    bounds.minY = Math.min(bounds.minY, name.y)
+    bounds.maxY = Math.max(bounds.maxY, name.y + name.height)
+  }
+  return bounds
+}
+
 /**
  * World-space bounds of everything the scene persistently paints: nodes,
  * boundary pseudo-nodes, reroute dots, groups,
@@ -883,7 +895,7 @@ export function sceneVisualBounds(
   for (const b of scene.boundaryNodes) include(b.x, b.y, b.layout.width, b.layout.height)
   for (const link of scene.links) {
     if (link.hidden === true) continue
-    const b = linkBounds(link.x1, link.y1, link.x2, link.y2)
+    const b = linkVisualBounds(link)
     include(
       b.minX - LINK_PAINT_PAD,
       b.minY - LINK_PAINT_PAD,
@@ -2762,7 +2774,7 @@ export class CanvasRenderer {
   private staticLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.staticLinkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.staticLinkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const bounds = linkBounds(from.x, from.y, to.x, to.y)
+    const bounds = linkVisualBounds(link, from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -3228,7 +3240,7 @@ export class CanvasRenderer {
   private dynamicLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const bounds = linkBounds(from.x, from.y, to.x, to.y)
+    const bounds = linkVisualBounds(link, from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -3671,11 +3683,11 @@ export class CanvasRenderer {
       const y1 = from.y
       const x2 = to.x
       const y2 = to.y
-      // Cull on the curve's control hull (shared with hit testing), not the
-      // endpoint box: a long reverse link bulges far past both endpoints.
+      // Include the name backing and the curve's control hull: both can
+      // extend beyond the endpoints.
       // Pad by paint thickness so a selected stroke or the midpoint dot
       // does not pop at the viewport edge.
-      const bounds = linkBounds(x1, y1, x2, y2)
+      const bounds = linkVisualBounds(link, x1, y1, x2, y2)
       if (
         bounds.maxX + paintPad < view.x ||
         bounds.minX - paintPad > view.x + view.w ||

@@ -3286,7 +3286,6 @@ export function App(props: {
       const unsubscribe = tab.graphStack.subscribe((stack) => setPaneGraphStack(stack))
       onCleanup(unsubscribe)
     })
-    const paneCommandScope = createMemo(() => ({ tab: paneActiveTab(), store: paneActiveTab()?.store, stack: paneGraphStack() }))
     const [viewMenu, setViewMenu] = createSolidSignal(false)
     const [lensMenu, setLensMenu] = createSolidSignal(false)
     const paneCanvasLens = () => {
@@ -3615,14 +3614,6 @@ export function App(props: {
               lensMenuOpen={lensMenu()}
               onToggleViewMenu={() => { setLensMenu(false); setViewMenu((open) => !open) }}
               onToggleLensMenu={() => { setViewMenu(false); setLensMenu((open) => !open) }}
-              commandScope={paneCommandScope()}
-              onSetAllNetsDisplay={async (mode) => {
-                const tab = paneActiveTab()
-                if (!tab) return
-                const scope = paneCommandScope()
-                const outcome = await app.dispatchTo(tab, { command: 'view.setAllNetsDisplay', params: { graphId: currentGraphId(tab), mode } })
-                if (paneCommandScope() === scope) return outcome
-              }}
               onSelectView={(kind) => {
                 const tab = paneActiveTab()
                 if (tab) app.setTabEditorKind(tab.id, kind)

@@ -131,6 +131,7 @@ function dismissOnOutside(cell: () => HTMLElement | undefined, isOpen: () => boo
 function CornerExampleCard(props: { readonly example: CornerExample }) {
   const [switches, setSwitches] = createSignal(props.example.switches ?? defaultSwitches)
   const [visible, setVisible] = createSignal(props.example.visible)
+  const [wiresShown, setWiresShown] = createSignal(true)
   const [menu, setMenu] = createSignal(props.example.menu)
   const [zoom, setZoom] = createSignal(scene.viewport.scale)
   const [hovered, setHovered] = createSignal(false)
@@ -150,6 +151,7 @@ function CornerExampleCard(props: { readonly example: CornerExample }) {
         <CanvasCornerControls
           size={props.example.size}
           minimapVisible={visible()}
+          namedWires={{ scope: props.example.id, shown: wiresShown(), disabled: false, onToggle: () => { setWiresShown((value) => !value); return undefined } }}
           settings={switches()}
           zoom={zoom()}
           menu={menu()}
@@ -185,7 +187,7 @@ const views: readonly ViewExample[] = [
   { id: 'standard', lens: 'standard', caption: 'Standard lens: the view button shows the workflow icon; the lens button names the lens.' },
   { id: 'results', lens: 'data', caption: 'Another lens on: the lens button names it in the accent color.' },
   { id: 'app-inputs', lens: 'exposure', count: 3, caption: 'App inputs: the lens button counts the fields and previews App view shows.' },
-  { id: 'view-menu', lens: 'standard', menu: 'view', caption: 'The view menu: Graph and App, then the named connections.' },
+  { id: 'view-menu', lens: 'standard', menu: 'view', caption: 'The view menu: Graph and App.' },
   { id: 'lens-menu', lens: 'data', menu: 'lens', caption: 'The lens menu: an icon and a name per lens, and the one shortcut.' },
 ]
 
@@ -214,7 +216,6 @@ function ViewExampleCard(props: { readonly example: ViewExample }) {
             onToggleLensMenu={() => setMenu((value) => value === 'lens' ? undefined : 'lens')}
             onSelectView={(kind) => { setView(kind); setMenu(undefined) }}
             onSelectLens={(id) => { setLens(id); setMenu(undefined) }}
-            onSetAllNetsDisplay={() => undefined}
           />
         </div>
       </div>

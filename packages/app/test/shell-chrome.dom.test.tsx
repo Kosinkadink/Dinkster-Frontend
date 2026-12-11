@@ -136,9 +136,6 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
     setViewMenuOpen(false)
   })
   const selectLens = vi.fn()
-  const setAllNetsDisplay = vi.fn((_mode: 'noodle' | 'tags') => ({
-    ok: true as const, doc: {} as WorkflowDocument, forward: [], inverse: [], diagnostics: [],
-  }))
   const dispose = render(() => (
     <CanvasViewControls
       drilled={false}
@@ -153,10 +150,9 @@ function canvasViewControlsFixture(appViewEnabled = true, lens = { id: 'standard
       onToggleLensMenu={() => setLensMenuOpen((open) => !open)}
       onSelectView={selectView}
       onSelectLens={selectLens}
-      onSetAllNetsDisplay={setAllNetsDisplay}
     />
   ), root)
-  return { root, selectView, selectLens, setAllNetsDisplay, setViewMenuOpen, setLensMenuOpen, setDisabled, dispose }
+  return { root, selectView, selectLens, setViewMenuOpen, setLensMenuOpen, setDisabled, dispose }
 }
 
 describe('icon bar', () => {
@@ -216,7 +212,7 @@ describe('canvas view controls', () => {
     expect(view.disabled).toBe(false)
     expect(root.querySelector('.canvas-chrome-divider')).not.toBeNull()
     click(view)
-    expect(root.querySelector('[data-testid="net-display-all-tags"]')).not.toBeNull()
+    expect(root.querySelector('[data-testid="net-display-all-tags"]')).toBeNull()
     dispose()
   })
 
@@ -224,7 +220,7 @@ describe('canvas view controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
     expect([...root.querySelectorAll('.view-menu [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
-    expect(root.querySelector('[data-testid="net-display-all-tags"]')).not.toBeNull()
+    expect(root.querySelector('[data-testid="net-display-all-tags"]')).toBeNull()
     dispose()
   })
 
@@ -263,13 +259,8 @@ describe('canvas view controls', () => {
     registerCatalog('de-DE', {
       'canvas.viewControls.active.graph': '[Diagrammansicht]',
       'canvas.viewControls.heading.lenses': '[Ansichtenlinsen]',
-      'canvas.viewControls.heading.namedNets': '[Benannte Netze]',
       'canvas.viewControls.heading.views': '[Editoransichten]',
       'canvas.viewControls.lens.tooltip': '[Diagrammdarstellung wahlen]',
-      'canvas.viewControls.namedNets.noodles.description': '[Alle Verbindungen als Kurven zeichnen]',
-      'canvas.viewControls.namedNets.noodles.label': '[Alle als Kurven]',
-      'canvas.viewControls.namedNets.tags.description': '[Nur Set/Get-Tags anzeigen]',
-      'canvas.viewControls.namedNets.tags.label': '[Alle als Tags]',
       'canvas.viewControls.view.app': '[App-Ansicht]',
       'canvas.viewControls.view.tooltip': '[Bearbeitungsansicht wahlen]',
       'Standard': '[Nicht ubersetzen]',
@@ -288,9 +279,7 @@ describe('canvas view controls', () => {
     expect(document.activeElement).toBe(graphItem)
     expect(viewMenu.textContent).toContain('[Editoransichten]')
     expect(viewMenu.textContent).toContain('[App-Ansicht]')
-    expect(viewMenu.textContent).toContain('[Benannte Netze]')
-    expect(viewMenu.textContent).toContain('[Alle als Kurven][Alle Verbindungen als Kurven zeichnen]')
-    expect(viewMenu.textContent).toContain('[Alle als Tags][Nur Set/Get-Tags anzeigen]')
+    expect(viewMenu.textContent).not.toContain('Named nets')
     expect(viewMenu.querySelector('[data-testid="net-display-all-guide"]')).toBeNull()
 
     setViewMenuOpen(false)
@@ -307,6 +296,32 @@ describe('canvas view controls', () => {
 })
 
 describe('canvas corner controls', () => {
+  it('shows named-wire state, keeps an empty graph disabled, and omits the switched-off feature', async () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [shown, setShown] = createSignal(true)
+    const [disabled, setDisabled] = createSignal(false)
+    const [enabled, setEnabled] = createSignal(true)
+    const dispose = render(() => <CanvasCornerControls size="small" minimapVisible settings={{}} zoom={1} menu={undefined}
+      namedWires={enabled() ? { scope: 'graph', shown: shown(), disabled: disabled(), onToggle: () => { setShown((value) => !value); return undefined } } : undefined}
+      onToggleMinimap={() => {}} onToggleSetting={() => {}} onOpenMenu={() => {}} onCloseMenu={() => {}}
+      onFit={() => {}} onZoomBy={() => {}} onZoomTo={() => {}} />, root)
+    const toggle = root.querySelector<HTMLButtonElement>('[data-testid="named-wires-toggle"]')!
+    expect(toggle.getAttribute('aria-pressed')).toBe('true')
+    expect(toggle.dataset['tooltipLabel']).toBe('Hide named wires')
+    click(toggle)
+    await Promise.resolve()
+    expect(toggle.getAttribute('aria-pressed')).toBe('false')
+    expect(toggle.dataset['tooltipLabel']).toBe('Show named wires')
+    setDisabled(true)
+    expect(toggle.disabled).toBe(true)
+    click(toggle)
+    expect(shown()).toBe(false)
+    setEnabled(false)
+    expect(root.querySelector('[data-testid="named-wires-toggle"]')).toBeNull()
+    dispose()
+  })
+
   it('steps the zoom with minus and plus or the Zoom in and Zoom out rows, leaving the menu open; types a percentage over the number; Reset closes it', () => {
     const root = document.createElement('div')
     document.body.append(root)

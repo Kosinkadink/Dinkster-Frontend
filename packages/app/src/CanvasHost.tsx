@@ -3164,6 +3164,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   })
   const closeCornerMenu = (): void => { setCornerMenu(undefined) }
   const minimapVisible = (): boolean => (settingsTick(), props.app.settings.get<boolean>('canvas.minimap.visible'))
+  const namedWiresScope = createMemo(() => {
+    const tab = activeTab()
+    return { tab, store: tab?.store, stack: stack() }
+  })
+  const namedWires = createMemo(() => {
+    settingsTick(); docTick()
+    if (!props.app.settings.get<boolean>('features.namedNets.enabled')) return undefined
+    const scope = namedWiresScope()
+    const tab = scope.tab
+    const graphId = tab === undefined ? undefined : currentGraphId(tab)
+    const nets = graphId === undefined ? [] : Object.keys(tab!.store.doc.graphs[graphId]?.nets ?? {})
+    const collapsed = graphId === undefined ? [] : tab!.store.doc.view.graphs[graphId]?.collapsedNets ?? []
+    const shown = nets.length > 0 && !nets.some((id) => collapsed.includes(id))
+    return {
+      scope, shown, disabled: tab === undefined || isReadOnlyTab(tab) || nets.length === 0,
+      onToggle: async () => {
+        if (tab === undefined || graphId === undefined) return
+        const outcome = await props.app.dispatchTo(tab, {
+          command: 'view.setAllNetsDisplay', params: { graphId, mode: shown ? 'tags' : 'noodle' },
+        })
+        if (namedWiresScope() === scope) return outcome
+      },
+    }
+  })
   const minimapSwitches = createMemo(() => {
     settingsTick()
     return Object.fromEntries([...MINIMAP_SWITCHES.map((item) => item.id), 'bookmarks'].map((id) =>
@@ -11729,6 +11753,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         minimapRef={(element) => { minimapEl = element }}
         size={(settingsTick(), props.app.settings.get<string>('canvas.minimap.size'))}
         minimapVisible={minimapVisible()}
+        namedWires={namedWires()}
         settings={minimapSwitches()}
         zoom={editorViewport().scale}
         menu={cornerMenu()}

@@ -2286,6 +2286,14 @@ describe('viewport culling regressions', () => {
     renderer.dispose()
   })
 
+  it('keeps a named wire visible when only its name backing enters the viewport', () => {
+    const link = { ...typedLensLink('net', 'FLOAT'), x1: 20, y1: 100, x2: 80, y2: 100,
+      netName: 'long signal name', netNameSize: { width: 200, height: defaultTokens.fontSize } }
+    const calls = paintWith(emptyScene({ links: [link] }), (renderer) =>
+      renderer.setViewport({ x: -100, y: 0, scale: 1 }))
+    expect(calls.some((call) => call.method === 'fillText' && call.args[0] === 'long signal name')).toBe(true)
+  })
+
   it('FR6 paints a net-stub lead whose tag is outside the viewport', () => {
     const stub = {
       netId: 'net', name: 'outside', role: 'source', nodeId: 'node', portId: 'out',

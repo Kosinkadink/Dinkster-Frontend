@@ -1,4 +1,4 @@
-import { createEffect, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { CommandOutcome } from '@dinkster/core'
 import { SUBGRAPH_ICON } from '@dinkster/canvas'
 import { Icon as LucideBaseIcon, type IconNode } from 'lucide-solid'
@@ -16,6 +16,7 @@ import MapIcon from 'lucide-solid/icons/map'
 import MessageCircleWarning from 'lucide-solid/icons/message-circle-warning'
 import Palette from 'lucide-solid/icons/palette'
 import Route from 'lucide-solid/icons/route'
+import Spline from 'lucide-solid/icons/spline'
 import Workflow from 'lucide-solid/icons/workflow'
 import { APP_EDITOR_KIND, GRAPH_EDITOR_KIND } from './editors.js'
 import { Icon } from './Icon.js'
@@ -172,58 +173,14 @@ export function CanvasViewControls(props: {
   readonly onToggleLensMenu: () => void
   readonly onSelectView: (kind: string) => void
   readonly onSelectLens: (id: string) => void
-  readonly commandScope?: unknown
-  readonly onSetAllNetsDisplay: (mode: 'noodle' | 'tags') => CommandOutcome | Promise<CommandOutcome | undefined> | undefined
 }) {
   const message = useAppMessage()
-  const [pending, setPending] = createSignal(false)
-  const [refusal, setRefusal] = createSignal<string>()
-  let generation = 0
-  let scopeGeneration = 0
-  let live = true
-  let viewTrigger: HTMLButtonElement | undefined
-  onCleanup(() => { live = false; generation++ })
-  createEffect(() => {
-    props.commandScope
-    props.disabled
-    scopeGeneration++
-    generation++
-    setPending(false)
-    setRefusal(undefined)
-  })
-  createEffect(() => {
-    props.viewMenuOpen
-    generation++
-    setRefusal(undefined)
-  })
-  const setAllNetsDisplay = async (mode: 'noodle' | 'tags'): Promise<void> => {
-    if (pending() || props.disabled || !props.viewMenuOpen) return
-    const owner = generation
-    const scope = scopeGeneration
-    setPending(true)
-    setRefusal(undefined)
-    try {
-      const outcome = await props.onSetAllNetsDisplay(mode)
-      if (!live || owner !== generation) return
-      if (outcome?.ok) {
-        props.onToggleViewMenu()
-        viewTrigger?.focus()
-      } else if (outcome !== undefined) {
-        setRefusal(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
-      }
-    } catch (error) {
-      if (live && owner === generation) setRefusal(error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
-    } finally {
-      if (live && scope === scopeGeneration) setPending(false)
-    }
-  }
   const appActive = () => props.activeView === APP_EDITOR_KIND
   const viewLabel = () => message(`canvas.viewControls.active.${appActive() ? 'app' : 'graph'}`)
   return (
     <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
       <Show when={!props.disabled}><div class="canvas-view-control">
         <ProductButton variant="ghost"
-          ref={viewTrigger}
           type="button"
           class="canvas-chrome-button canvas-view-button"
           data-testid="views-switcher"
@@ -234,26 +191,12 @@ export function CanvasViewControls(props: {
           onClick={props.onToggleViewMenu}
         ><Icon icon={appActive() ? AppWindow : Workflow} /></ProductButton>
         <Show when={props.viewMenuOpen}>
-          <div class="lens-menu view-menu" role="menu" aria-busy={pending()}>
-            <Show when={refusal()}>{(text) => <ProductNotice tone="error" testId="net-display-error">{text()}</ProductNotice>}</Show>
+          <div class="lens-menu view-menu" role="menu">
             <div class="lens-menu-heading">{message('canvas.viewControls.heading.views')}</div>
             <ProductButton variant="ghost" role="menuitemradio" aria-checked={props.activeView === GRAPH_EDITOR_KIND} onClick={() => props.onSelectView(GRAPH_EDITOR_KIND)}><strong>{message('canvas.viewControls.active.graph')}</strong></ProductButton>
             <Show when={props.appViewEnabled}>
               <ProductButton variant="ghost" role="menuitemradio" aria-checked={appActive()} onClick={() => props.onSelectView(APP_EDITOR_KIND)}><strong>{message('canvas.viewControls.view.app')}</strong></ProductButton>
             </Show>
-            <div class="lens-menu-heading">{message('canvas.viewControls.heading.namedNets')}</div>
-            <ProductButton variant="ghost"
-              role="menuitem"
-              data-testid="net-display-all-noodle"
-              disabled={pending()}
-              onClick={() => { void setAllNetsDisplay('noodle') }}
-            ><strong>{message('canvas.viewControls.namedNets.noodles.label')}</strong><small>{message('canvas.viewControls.namedNets.noodles.description')}</small></ProductButton>
-            <ProductButton variant="ghost"
-              role="menuitem"
-              data-testid="net-display-all-tags"
-              disabled={pending()}
-              onClick={() => { void setAllNetsDisplay('tags') }}
-            ><strong>{message('canvas.viewControls.namedNets.tags.label')}</strong><small>{message('canvas.viewControls.namedNets.tags.description')}</small></ProductButton>
           </div>
         </Show>
       </div>
@@ -294,7 +237,7 @@ export const MINIMAP_SWITCHES: readonly { readonly id: string; readonly icon: Lu
 /**
  * The minimap and the bar under it, right-justified in the canvas corner.
  * The bar is as wide as its buttons: the minimap switch with its settings
- * arrow, Fit to view, and the zoom percentage, which opens the zoom menu.
+ * arrow, named wires, Fit to view, and the zoom percentage, which opens the zoom menu.
  * Both menus open straight above the bar, over the minimap, which dims
  * while one is open.
  */
@@ -302,6 +245,12 @@ export function CanvasCornerControls(props: {
   readonly size: string
   readonly minimapEnabled?: boolean
   readonly minimapVisible: boolean
+  readonly namedWires?: {
+    readonly shown: boolean
+    readonly disabled: boolean
+    readonly scope: unknown
+    readonly onToggle: () => CommandOutcome | Promise<CommandOutcome | undefined> | undefined
+  } | undefined
   /** `canvas.minimap.<id>` switch values, including `bookmarks`. */
   readonly settings: Readonly<Record<string, boolean>>
   /** The view's scale: 1 is 100%. */
@@ -323,6 +272,33 @@ export function CanvasCornerControls(props: {
   readonly onZoomTo: (scale: number) => void
 }) {
   const message = useAppMessage()
+  const [pending, setPending] = createSignal(false)
+  const [refusal, setRefusal] = createSignal<string>()
+  let generation = 0
+  onCleanup(() => { generation++ })
+  const wireScope = createMemo(() => props.namedWires?.scope)
+  createEffect(() => {
+    wireScope()
+    generation++
+    setPending(false)
+    setRefusal(undefined)
+  })
+  const toggleNamedWires = async (): Promise<void> => {
+    const wires = props.namedWires
+    if (wires === undefined || wires.disabled || pending()) return
+    const owner = generation
+    setPending(true)
+    setRefusal(undefined)
+    try {
+      const outcome = await wires.onToggle()
+      if (owner !== generation) return
+      if (outcome !== undefined && !outcome.ok) setRefusal(outcome.diagnostics[0]?.message ?? message('widgetEditor.commitRefused'))
+    } catch (error) {
+      if (owner === generation) setRefusal(error instanceof RequestFailure ? failureMessage(error) : error instanceof Error ? error.message : String(error))
+    } finally {
+      if (owner === generation) setPending(false)
+    }
+  }
   let settingsTrigger: HTMLButtonElement | undefined
   let zoomTrigger: HTMLButtonElement | undefined
   let menuElement: HTMLDivElement | undefined
@@ -390,6 +366,7 @@ export function CanvasCornerControls(props: {
   return (
     <div ref={(element) => { controls = element; props.ref?.(element) }} class="canvas-corner-controls" data-minimap-size={props.size} data-menu-open={props.menu === undefined ? undefined : 'true'}>
       {props.children}
+      <Show when={refusal()}>{(text) => <ProductNotice tone="error" testId="net-display-error">{text()}</ProductNotice>}</Show>
       <Show when={props.minimapEnabled !== false}>
         <canvas
           ref={(element) => { minimap = element; props.minimapRef?.(element) }}
@@ -421,6 +398,16 @@ export function CanvasCornerControls(props: {
                 onClick={() => props.menu === 'minimap' ? props.onCloseMenu() : props.onOpenMenu('minimap')}
               ><Icon icon={ChevronDown} /></ProductButton>
             </span>
+            <span class="canvas-chrome-divider" aria-hidden="true" />
+          </Show>
+          <Show when={props.namedWires !== undefined}>
+            <ProductButton variant="ghost" type="button" class="canvas-chrome-button" data-testid="named-wires-toggle"
+              disabled={props.namedWires?.disabled || pending()}
+              data-tooltip-label={message(props.namedWires?.shown ? 'canvas.corner.hideNamedWires' : 'canvas.corner.showNamedWires')}
+              aria-label={message(props.namedWires?.shown ? 'canvas.corner.hideNamedWires' : 'canvas.corner.showNamedWires')}
+              aria-pressed={props.namedWires?.shown === true}
+              onClick={() => { void toggleNamedWires() }}
+            ><Icon icon={Spline} /></ProductButton>
             <span class="canvas-chrome-divider" aria-hidden="true" />
           </Show>
           <ProductButton variant="ghost" type="button" class="canvas-chrome-button" data-testid="canvas-fit-view"

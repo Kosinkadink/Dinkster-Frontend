@@ -93,7 +93,7 @@ async function tagAndNode(page: Page, nodeId: string): Promise<{
 /** Page coordinates of a net noodle's midpoint. */
 async function netLinkPoint(page: Page, linkId: string): Promise<{ x: number; y: number }> {
   await expect.poll(() => page.evaluate((linkId) =>
-    window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === linkId), linkId,
+    window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === linkId && link.hidden !== true), linkId,
   )).toBe(true)
   return page.evaluate((linkId) => {
     const r = window.__dinksterTest!.renderer!
@@ -880,6 +880,60 @@ const netViewState = (page: Page) =>
     const view = doc.view.graphs['g0']
     return { collapsed: view?.collapsedNets ?? [], guides: view?.guideNets ?? [] }
   })
+
+test('the minimap toggle shows or hides all named wires and restores mixed state with undo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const toggle = page.getByTestId('named-wires-toggle')
+  await expect(toggle).toBeDisabled()
+  const emptyBar = (await page.locator('.canvas-corner-bar').boundingBox())!
+  await page.mouse.move(900, 400)
+  await evidenceShot(page, 'named-wires-bar-empty.png', 'issue-2419')
+  await buildLatentsNet(page, ['c1'])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    doc.graphs['g0']!.nodes['c2'] = { id: 'c2', type: 'NetProducer', values: {} }
+    doc.graphs['g0']!.nets['spare'] = { id: 'spare', name: 'spare', source: { node: 'c2', port: 'out0' }, sinks: [] }
+    await app.openDocument(doc, 'Two named wires')
+  })
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(toggle).toHaveAccessibleName('Hide named wires')
+  const shownBar = (await page.locator('.canvas-corner-bar').boundingBox())!
+  expect(shownBar).toEqual(emptyBar)
+  await netLinkPoint(page, 'net100:0')
+  await page.mouse.move(900, 400)
+  await evidenceShot(page, 'named-wires-bar-shown.png', 'issue-2419')
+
+  await toggle.click()
+  await expect.poll(async () => (await netViewState(page)).collapsed.slice().sort()).toEqual(['net100', 'spare'])
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(async () => (await sceneShape(page)).netLinks).toEqual([{ id: 'net100:0', netName: 'latents', hidden: true }])
+  await page.mouse.move(900, 400)
+  await toggle.hover()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Show named wires')
+  await evidenceShot(page, 'named-wires-bar-hidden.png', 'issue-2419')
+  await toggle.click()
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual([])
+
+  await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
+  await chooseNetDisplay(page, 'tags')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual([])
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual(['net100'])
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual([])
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByTestId('views-switcher').click()
+  await expect(page.locator('.view-menu')).not.toContainText('Named nets')
+  await expect(page.locator('.view-menu [data-testid^="net-display-all"]')).toHaveCount(0)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.namedNets.enabled', false))
+  await expect(toggle).toHaveCount(0)
+})
 
 test('per-net wires are shown or hidden and display changes are undoable', async ({ page }) => {
   // Default-on evidence: the promote item appears with NO settings seed.
