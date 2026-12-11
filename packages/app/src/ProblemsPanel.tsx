@@ -261,8 +261,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const listedDiagnostics = createMemo(() => {
     return [...new Set([...props.diagnostics(), ...packDiagnostics(), ...(runDiagnostics() ?? [])])]
       .filter((entry) => entry.code !== 'project.needsCheck' &&
+        !entry.code.startsWith('workspace.recovery.') &&
         !(entry.code === 'project.needs' && projectNeeds()?.changes.length && nativeProject()))
   })
+  const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
+  const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
+    key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
+      key: entry.code, kind: 'warning', message: entry.message,
+      actions: entry.code === 'workspace.recovery.storageFailed' ? [{ id: 'save-recovery', label: message('command.workflow.save') }] : [],
+    })),
+  }]
   const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
   const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
     key: 'project-needs-check', group: 'dinkster', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
@@ -430,14 +438,15 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         emptyLabel={message('problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
         groups={[
+          ...(recoveryProblems().length > 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'stops', title: message('problems.group.stops'), kind: 'error' },
-          { key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' },
+          ...(recoveryProblems().length === 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'files', title: message('problems.group.files') },
           { key: 'models', title: message('problems.group.models') },
           { key: 'packs', title: message('problems.group.packs') },
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
-        blocks={[...blocks(), ...packBlocks(), ...projectBlock()]} fixAll={fixAll()}
+        blocks={[...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()]} fixAll={fixAll()}
         details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}><div class="dinkster-problem-details">
           <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
@@ -464,6 +473,11 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           if (group !== undefined) void copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
+          if (action === 'save-recovery') {
+            const ids = recoveryProblems().find((entry) => entry.code === line.key)?.data?.['tabIds']
+            if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') void props.app.saveWorkflow(id)
+            return
+          }
           if (action === 'plan-pack') { void planInstall(line.key); return }
           if (action === 'check-project-needs') { void props.app.retryProjectNeeds(line.key); return }
           const group = groups().find((candidate) => candidate.key === block.key)

@@ -3701,5 +3701,9 @@
   "canvas.conversion.unavailable.one": "{fields}保留了原值：所需的值要在运行后才能确定。",
   "canvas.conversion.unavailable.many": "{fields}保留了原值：所需的值要在运行后才能确定。",
   "canvas.conversion.kept.one": "{fields}保留了原值：{reason}",
-  "canvas.conversion.kept.many": "{fields}保留了原值：{reason}"
+  "canvas.conversion.kept.many": "{fields}保留了原值：{reason}",
+  "workspaceRecovery.storageFailed": "此浏览器已没有空间保留对{title}的未保存更改。请保存工作流以保留这些更改。",
+  "workspaceRecovery.restoredAt": "这是{title}在{time}时的副本。浏览器未能保留此后所做的更改。",
+  "workspaceRecovery.restored": "这是浏览器保留的{title}的最新副本。之后的更改未被保留。",
+  "workspaceRecovery.missing": "浏览器未能保留{title}。请重新打开文件。"
 }

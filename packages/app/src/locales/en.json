@@ -3708,5 +3708,9 @@
   "canvas.conversion.unavailable.one": "{fields} kept its value: a value it needs is not known until a run.",
   "canvas.conversion.unavailable.many": "{fields} kept their values: a value they need is not known until a run.",
   "canvas.conversion.kept.one": "{fields} kept its value: {reason}",
-  "canvas.conversion.kept.many": "{fields} kept their values: {reason}"
+  "canvas.conversion.kept.many": "{fields} kept their values: {reason}",
+  "workspaceRecovery.storageFailed": "This browser has no room left to keep unsaved changes to {title}. Save it to keep them.",
+  "workspaceRecovery.restoredAt": "This is {title} as it was at {time}. Changes made after that were not kept by the browser.",
+  "workspaceRecovery.restored": "This is the newest copy of {title} kept by the browser. Later changes were not kept.",
+  "workspaceRecovery.missing": "The browser could not keep {title}. Open the file again."
 }

@@ -3921,16 +3921,6 @@ export function App(props: {
         }}
       </Show>
 
-      <Show when={problems().find((problem) => problem.code === 'workspace.recovery.storageFailed')} keyed>
-        {(problem) => (
-          <div class="dinkster-root" data-testid="recovery-storage-error">
-            <ProductErrorBanner onDismiss={() => app.clearProblems(problem.owner)}>
-              {problem.message}
-            </ProductErrorBanner>
-          </div>
-        )}
-      </Show>
-
       <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}

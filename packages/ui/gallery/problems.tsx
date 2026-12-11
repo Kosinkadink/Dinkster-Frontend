@@ -2,7 +2,7 @@ import { For, Show, createSignal } from 'solid-js'
 import { ProductButton, ProductProblems, type ProductProblemBlock, ProductScrollbar } from '../src/index.js'
 import Check from 'lucide-solid/icons/check'
 
-function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' }) {
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing' }) {
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
   const examples = (): readonly ProductProblemBlock[] => [
@@ -33,7 +33,17 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       actions: [{ id: 'fix', label: 'Use 10000', icon: Check }] }],
   }))
   const installing = () => props.state === 'shared' || props.state === 'unknown'
-  const blocks = () => installing() ? [{ key: 'pack', group: 'packs', title: 'ControlNet preprocessors', lines: [{
+  const recovery = () => props.state === 'storage' || props.state === 'restored' || props.state === 'missing'
+  const blocks = () => recovery() ? [{
+    key: 'recovery', group: 'dinkster', title: '', notice: true, lines: [{
+      key: 'recovery', kind: 'warning' as const,
+      message: props.state === 'storage'
+        ? 'This browser has no room left to keep unsaved changes to MinimaxH3Anim. Save it to keep them.'
+        : props.state === 'restored' ? 'This is MinimaxH3Anim as it was at 14:32. Changes made after that were not kept by the browser.'
+          : 'The browser could not keep MinimaxH3Anim. Open the file again.',
+      actions: props.state === 'storage' ? [{ id: 'save', label: 'Save' }] : [],
+    }],
+  }] : installing() ? [{ key: 'pack', group: 'packs', title: 'ControlNet preprocessors', lines: [{
     key: 'pack', kind: 'warning' as const, message: '2 nodes need it', actions: [],
   }] }] : props.state === 'checking' ? [{ key: 'project', group: 'dinkster', title: 'Project', lines: [{
     key: 'project-check', kind: 'warning' as const, working: true,
@@ -42,7 +52,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
     .map((block) => ({ ...block, group: 'stops', lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)
     .sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
-  const fixAll = () => blocks().length > 0 && blocks().every((block) => block.lines.every((line) => line.actions.length > 0))
+  const fixAll = () => props.state !== 'storage' && blocks().length > 0 && blocks().every((block) => block.lines.every((line) => line.actions.length > 0))
     ? { label: 'Fix all', run: () => {
       const keys = blocks().flatMap((block) => block.lines.map((line) => line.key))
       setFixed((current) => new Set([...current, ...keys]))
@@ -62,12 +72,13 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       </div></Show>}
       onActivate={(block) => setLastAction(`Showing ${block.title}`)}
       onCopyDetails={(block) => { void navigator.clipboard.writeText(JSON.stringify(block)); setLastAction(`Copied ${block.title}`) }}
-      onAction={(_block, line) => setFixed((current) => new Set([...current, line.key]))} />
+      onAction={(_block, line) => { setFixed((current) => new Set([...current, line.key])); if (props.state === 'storage') setLastAction('Saved') }} />
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix.'
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
         : props.state === 'many' ? '86 problem lines. Scroll inside the group to reach later problems.'
         : props.state === 'checking' ? 'A working line keeps its place without offering another action.'
+        : recovery() ? 'A recovery notice stays readable in full without a node menu.'
         : installing() ? 'The install choice stays below the pack line.' : 'No problems in the workflow.'}
       <Show when={lastAction()}>{(action) => <span role="status">{action()}</span>}</Show>
     </figcaption>
@@ -75,7 +86,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
 }
 
 export function ProblemsGallery() {
-  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown'] as const}>
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing'] as const}>
     {(state) => <ProblemsExample width={width} state={state} />}
   </For>}</For>
 }

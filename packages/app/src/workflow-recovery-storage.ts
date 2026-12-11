@@ -4,6 +4,7 @@ const RECORDS = 'records'
 
 export type RecoveryStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>
 export interface RecoveryCheckpoint { readonly key: string; readonly token: string }
+export interface RecoveryDocument { readonly id: string; readonly title: string; readonly digest: string }
 
 const stores = new WeakMap<Storage, Map<string, BrowserRecoveryStorage>>()
 const preparations = new WeakMap<Storage, Map<string, Promise<void>>>()
@@ -38,6 +39,7 @@ function recoveryKey(scope: string, key: string): boolean {
 
 class BrowserRecoveryStorage implements RecoveryStorage {
   private records = new Map<string, string>()
+  private readonly retained = new Map<string, string>()
   private writes: Promise<unknown> = Promise.resolve()
   private notification = 0
   private checkpointSequence = 0
@@ -48,6 +50,11 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   get length(): number { return this.records.size }
   key(index: number): string | null { return [...this.records.keys()][index] ?? null }
   getItem(key: string): string | null { return this.records.get(key) ?? null }
+
+  retain(key: string, value: string): void {
+    this.retained.set(key, value)
+    this.records.set(key, value)
+  }
 
   refresh(): Promise<void> {
     const refresh = this.writes.catch(() => undefined).then(async () => {
@@ -63,6 +70,7 @@ class BrowserRecoveryStorage implements RecoveryStorage {
         }
         return () => records
       })
+      for (const [key, value] of this.retained) this.records.set(key, value)
     })
     this.writes = refresh
     return refresh
@@ -74,23 +82,31 @@ class BrowserRecoveryStorage implements RecoveryStorage {
     try { this.local.setItem(`${this.scope}.changed`, `${Date.now()}:${++this.notification}:${key}`) } catch { /* IndexedDB still protects recovery. */ }
   }
 
-  write(key: string, value: string): Promise<string> {
+  write(key: string, value: string, legacy = false): Promise<string> {
     const write = this.writes.catch(() => undefined).then(async () => {
       if (this.discarded) throw new Error('Project recovery was discarded')
-      await transaction('readwrite', store => {
-        store.put(value, [this.scope, key])
-        return () => undefined
+      const admitted = await transaction('readwrite', store => {
+        let admitted = value
+        if (legacy) {
+          const read = store.get([this.scope, key])
+          read.onsuccess = () => {
+            if (read.result === undefined) store.put(value, [this.scope, key])
+            else admitted = read.result as string
+          }
+        } else store.put(value, [this.scope, key])
+        return () => admitted
       })
-      this.records.set(key, value)
+      this.records.set(key, admitted)
+      this.retained.delete(key)
       // Session cleanup cannot turn an admitted durable write into a failure.
       try {
         const session = globalThis.sessionStorage
         const raw = session?.getItem(`${this.scope}.refresh`)
         const snapshot = raw ? JSON.parse(raw) as { key: string; value: string } : undefined
-        if (snapshot?.key === key && snapshot.value === value) session?.removeItem(`${this.scope}.refresh`)
+        if (snapshot?.key === key && snapshot.value === admitted) session?.removeItem(`${this.scope}.refresh`)
       } catch { /* A retained snapshot is safe to replay. */ }
       this.changed(key)
-      return value
+      return admitted
     })
     this.writes = write
     return write
@@ -99,6 +115,7 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   removeItem(key: string): void {
     const value = this.records.get(key)
     this.records.delete(key)
+    this.retained.delete(key)
     this.writes = this.writes.catch(() => undefined).then(async () => {
       await transaction('readwrite', store => {
         const read = store.get([this.scope, key])
@@ -114,13 +131,17 @@ class BrowserRecoveryStorage implements RecoveryStorage {
     this.discarded = true
     await this.writes.catch(() => undefined)
     this.records.clear()
+    this.retained.clear()
   }
 
-  checkpoint(key: string): RecoveryCheckpoint | undefined {
+  checkpoint(key: string, tabs: readonly RecoveryDocument[]): RecoveryCheckpoint | undefined {
     if (this.discarded) return undefined
     const checkpoint = { key: `${this.scope}.pending.${encodeURIComponent(key)}`,
-      token: `${Date.now()}:${++this.checkpointSequence}` }
-    this.local.setItem(checkpoint.key, checkpoint.token)
+      token: JSON.stringify({ id: `${Date.now()}:${++this.checkpointSequence}`, tabs }) }
+    try { this.local.setItem(checkpoint.key, checkpoint.token) } catch {
+      // A full settings quota must not prevent the document's IndexedDB write.
+      return undefined
+    }
     return checkpoint
   }
 
@@ -180,15 +201,19 @@ async function initializeRecoveryStorage(scope: string, local: Storage): Promise
   const byScope = stores.get(local) ?? new Map<string, BrowserRecoveryStorage>()
   stores.set(local, byScope)
   const storage = byScope.get(scope) ?? new BrowserRecoveryStorage(local, scope)
-  await storage.refresh()
+  // A readable session/legacy source remains useful even when IndexedDB refuses admission.
+  await storage.refresh().catch(() => undefined)
   // Preserve legacy sources until their IndexedDB transactions have committed.
   const legacy = Array.from({ length: local.length }, (_, index) => local.key(index))
     .filter((key): key is string => key !== null && recoveryKey(scope, key))
   for (const key of legacy) {
     const raw = local.getItem(key)
     if (raw === null) continue
-    if (storage.getItem(key) === null) await storage.write(key, raw)
-    if (local.getItem(key) === raw) local.removeItem(key)
+    try {
+      if (storage.getItem(key) === null) storage.retain(key, raw)
+      await storage.write(key, raw, true)
+      if (local.getItem(key) === raw) local.removeItem(key)
+    } catch { /* Keep both the readable source and its in-memory recovery copy. */ }
   }
   const session = globalThis.sessionStorage
   const raw = session?.getItem(`${scope}.refresh`)
@@ -197,11 +222,12 @@ async function initializeRecoveryStorage(scope: string, local: Storage): Promise
     if (typeof snapshot.key !== 'string' || typeof snapshot.value !== 'string' || !recoveryKey(scope, snapshot.key)) {
       throw new Error('Workflow refresh snapshot is unreadable')
     }
-    await storage.write(snapshot.key, snapshot.value)
-    if (snapshot.checkpoint?.key.startsWith(`${scope}.pending.`)) storage.complete(snapshot.checkpoint)
-    if (session?.getItem(`${scope}.refresh`) === raw) {
-      session.removeItem(`${scope}.refresh`)
-    }
+    storage.retain(snapshot.key, snapshot.value)
+    try {
+      await storage.write(snapshot.key, snapshot.value)
+      if (snapshot.checkpoint?.key.startsWith(`${scope}.pending.`)) storage.complete(snapshot.checkpoint)
+      if (session?.getItem(`${scope}.refresh`) === raw) session.removeItem(`${scope}.refresh`)
+    } catch { /* Session recovery must open even when its durable copy cannot be written. */ }
   }
   byScope.set(scope, storage)
 }
@@ -227,10 +253,29 @@ export function stageRefreshRecovery(scope: string, key: string, value: string, 
   if (storage instanceof BrowserRecoveryStorage) storage.stageRefresh(key, value, checkpoint)
 }
 
-export function beginRecoveryCheckpoint(storage: RecoveryStorage, key: string): RecoveryCheckpoint | undefined {
-  return storage instanceof BrowserRecoveryStorage ? storage.checkpoint(key) : undefined
+export function beginRecoveryCheckpoint(storage: RecoveryStorage, key: string, tabs: readonly RecoveryDocument[]): RecoveryCheckpoint | undefined {
+  return storage instanceof BrowserRecoveryStorage ? storage.checkpoint(key, tabs) : undefined
 }
 
 export function completeRecoveryCheckpoint(storage: RecoveryStorage, checkpoint: RecoveryCheckpoint): void {
   if (storage instanceof BrowserRecoveryStorage) storage.complete(checkpoint)
+}
+
+export function incompleteRecoveryDocuments(scope: string): readonly RecoveryDocument[] {
+  const documents = new Map<string, RecoveryDocument>()
+  try {
+    const local = globalThis.localStorage
+    for (let index = 0; local && index < local.length; index += 1) {
+      const key = local.key(index)
+      if (!key?.startsWith(`${scope}.pending.`)) continue
+      try {
+        const value = JSON.parse(local.getItem(key) ?? '{}') as { tabs?: RecoveryDocument[] }
+        if (!Array.isArray(value.tabs)) continue
+        for (const tab of value.tabs) if (typeof tab?.id === 'string' && typeof tab.title === 'string' && typeof tab.digest === 'string') {
+          documents.set(tab.id, tab)
+        }
+      } catch { /* An older checkpoint has no document identity. */ }
+    }
+  } catch { /* Browser settings may be inaccessible. */ }
+  return [...documents.values()]
 }
