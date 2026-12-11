@@ -4681,7 +4681,8 @@ export class AppState {
     this.workflowModelChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowModelChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
-      tab.store.doc === check.document && this.backendForTab(tab) === backend && this.registryForTab(tab) === registry
+      tab.store.doc === check.document && this.backendForTab(tab) === backend && this.registryForTab(tab) === registry &&
+      !this.workflowCatalogPending(tab)
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
       const existing = this.problems.get().filter((problem) => problem.owner === tab.id && problem.code.startsWith('model.availability.'))
@@ -4713,7 +4714,7 @@ export class AppState {
     const requirements = wanted.map(({ name, kind }) => ({ name, kind }))
     const read = sharedPageRead(backend.connection,
       JSON.stringify(['model-presence', backend.connection.principalGeneration.get(), requirements]),
-      () => backend.connection.checkModelPresence(requirements, AbortSignal.timeout(5000)))
+      () => backend.connection.checkModelPresence(requirements, AbortSignal.timeout(5000)), () => !this.workflowCatalogPending(tab))
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
       publish([...invalid, ...rows.flatMap((row, index) => {
         if (row.status === 'local') return []
@@ -4936,6 +4937,17 @@ export class AppState {
   private refreshWorkflowAssets(tab: Tab): Promise<void> {
     if (this.disposed || isReadOnlyTab(tab)) return Promise.resolve()
     const backend = this.backendForTab(tab)
+    if (this.workflowCatalogPending(tab)) {
+      const assets = this.workflowAssetChecks.get(tab.store)
+      const models = this.workflowModelChecks.get(tab.store)
+      assets?.controller.abort()
+      models?.controller.abort()
+      if (assets && assets.backend !== backend || models && models.backend !== backend) {
+        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id ||
+          (!problem.code.startsWith('asset.availability.') && !problem.code.startsWith('model.availability.') && problem.code !== 'asset.facts.failed')))
+      }
+      return Promise.resolve()
+    }
     const registry = this.registryForTab(tab)
     const document = tab.store.doc
     const generation = backend.lookupGeneration.get()
@@ -4976,7 +4988,7 @@ export class AppState {
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
       this.backendForTab(tab) === backend && tab.store.doc === check.document && this.registryForTab(tab) === registry &&
-      backend.lookupGeneration.get() === generation
+      backend.lookupGeneration.get() === generation && !this.workflowCatalogPending(tab)
     const publish = (diagnostics: readonly Diagnostic[]): void => {
       if (!isCurrent()) return
       this.refreshWorkflowFileFacts(tab, occurrences, diagnostics)
@@ -4988,7 +5000,7 @@ export class AppState {
     const digests = [...new Set(occurrences.map(({ asset }) => asset.digest))].sort()
     const read = sharedPageRead(backend.connection,
       JSON.stringify(['asset-presence', backend.connection.principalGeneration.get(), 'local', digests]),
-      () => backend.connection.checkAssetAvailability(digests, { scope: 'local', signal: AbortSignal.timeout(5000) }))
+      () => backend.connection.checkAssetAvailability(digests, { scope: 'local', signal: AbortSignal.timeout(5000) }), () => !this.workflowCatalogPending(tab))
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
       const missing = new Set(rows.filter((row) => row.status === 'missing').map((row) => row.digest))
       publish(occurrences.filter(({ asset }) => missing.has(asset.digest)).map((occurrence) => {

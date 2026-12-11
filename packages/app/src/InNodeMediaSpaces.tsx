@@ -23,7 +23,7 @@ export interface MediaSpaceProps {
   readonly choice: (id: string) => string | undefined
   readonly fixed: (part: string) => boolean
   readonly wireColor?: (part: string) => string | undefined
-  readonly commit: (values: Readonly<Record<string, number>>) => void
+  readonly commit: (values: Readonly<Record<string, number>>) => void | Promise<unknown>
   readonly preview?: ((values: Readonly<Record<string, number>> | undefined) => void) | undefined
   readonly measured?: ((height: number) => void) | undefined
 }
@@ -106,6 +106,7 @@ export function CropSpace(props: MediaSpaceProps) {
 export function TrimSpace(props: MediaSpaceProps) {
   const message = useAppMessage()
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
+  const [released, setReleased] = createSignal<{ start: number; end: number }>()
   const [playing, setPlaying] = createSignal(false)
   const [frameIndex, setFrameIndex] = createSignal(0)
   const [seekFrame, setSeekFrame] = createSignal<number>()
@@ -127,12 +128,12 @@ export function TrimSpace(props: MediaSpaceProps) {
     return length === undefined || from === undefined || count === undefined ? undefined : Math.min(count, length === 0 ? count : from + length)
   }
   const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
-  const from = createMemo(() => draft()?.start ?? start() ?? 0)
-  const to = createMemo(() => draft()?.end ?? end() ?? 0)
+  const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
+  const to = createMemo(() => draft()?.end ?? released()?.end ?? end() ?? 0)
   const seek = (value: number) => { setPlaying(false); setSeekFrame(frames() ? value : Math.round(value * fps()!)) }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
-  createEffect(() => { props.source; unit(); setDraft(undefined); setPlaying(false); setFailed(false); setSeekFrame(undefined); setThumbnails([]) })
+  createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setPlaying(false); setFailed(false); setSeekFrame(undefined); setThumbnails([]) })
   const note = () => total() === undefined || start() === undefined || end() === undefined || !fps()
     ? message('inNodeMedia.notKnown') : message(to() >= total()! ? 'inNodeTrim.keptToEnd' : 'inNodeTrim.kept', {
       start: frames() ? Math.round(from()) : format(from()), end: frames() ? Math.round(to()) : format(to()),
@@ -167,10 +168,13 @@ export function TrimSpace(props: MediaSpaceProps) {
           seek(preview)
         }} onEnd={(cancelled) => {
           const moved = draft()
+          if (!moved || cancelled || fixed()) { setDraft(undefined); return }
+          setReleased(moved)
           setDraft(undefined)
-          if (!moved || cancelled || fixed()) return
-          props.commit({ ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
+          const accepted = props.commit({ ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
             ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) } : {}) })
+          const settle = () => { if (released() === moved) setReleased(undefined) }
+          void Promise.resolve(accepted).then(settle, settle)
         }} />
       <CanvasMediaSummary incoming={total() === undefined ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>

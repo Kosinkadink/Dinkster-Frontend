@@ -1685,13 +1685,13 @@ export class CanvasRenderer {
     this.updateNodePaint(this.rowMarks, marks, () => { this.rowMarks = marks })
   }
 
-  private previewHeadingControls: Readonly<Record<string, true>> = {}
+  private previewHeadingControls: Readonly<Record<string, boolean>> = {}
 
   /**
    * Nodes whose host draws the open preview heading's count, size and
-   * actions itself; their heading paints only its arrow and "Preview".
+   * actions itself; false leaves only the fold arrow, without "Preview".
    */
-  setPreviewHeadingControls(nodes: Readonly<Record<string, true>>): void {
+  setPreviewHeadingControls(nodes: Readonly<Record<string, boolean>>): void {
     this.updateNodePaint(this.previewHeadingControls, nodes, () => { this.previewHeadingControls = nodes })
   }
 
@@ -5882,10 +5882,11 @@ export class CanvasRenderer {
         const lens = canvasPaintTokens.lensAffordance
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
-          label: panel !== undefined || folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
+          label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
+            : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
           icon: panel === undefined && !folded ? previewIcon : undefined,
           detail: preview.statusCaption !== undefined ? preview.statusCaption
-            : panel !== undefined && this.previewHeadingControls[node.id] === true
+            : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
             ? [stateLabel, countLabel, preview.caption ?? dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
