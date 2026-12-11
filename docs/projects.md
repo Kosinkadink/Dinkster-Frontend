@@ -7,8 +7,9 @@ while windows on different projects are fully isolated from each other.
 
 ## Using projects
 
-Open **Projects** from the app toolbar (folder icon, workspace windows only)
-to create, rename, switch, or link projects in the selected engine's library.
+Choose **All projects** from the project menu to open the Projects page.
+Each project's **Project actions** menu offers **Open in new window**, **Rename**,
+**Account link**, and **Delete**, with unavailable entries omitted.
 **Account link** is shown when account services are configured and the project
 has a persistent library identity. Sign in from the top bar, choose an account
 project, and save. Links apply to new account-backed remote runs, not jobs already
@@ -20,22 +21,13 @@ Every library starts with a **Default** project that carries pre-project state.
 Loading and request failures are shown without substituting a local project list.
 
 - **Create project** saves a new empty project in the engine library.
-- **Rename** edits a project's display name in place (Enter commits, Escape
-  cancels). The default project can be renamed too.
-- **Switch** rebinds the current window to the chosen project. The window
-  reloads into the target scope; other windows are unaffected.
-- **New window** (desktop) opens an additional workspace window bound to the
+- **Rename** opens the shared name dialog. The default project can be renamed too.
+- **Open** opens the selected project in the current window; other windows are unaffected.
+- **Open in new window** (desktop) opens an additional workspace window bound to the
   chosen project. In the browser it opens a new tab on that project.
 
-Each project uses ProductListRow with a wrapping ProductActionFooter below its
-name. ProductTextInput owns new names and rename drafts; ProductButton owns
-actions and current-project disabling. Long names wrap instead of truncating.
-
-![Projects dialog with the default project](assets/projects/projects-dialog-initial.png)
-
-![Projects dialog after creating a project](assets/projects/projects-dialog-created.png)
-
-![Window switched to the new project](assets/projects/projects-dialog-switched.png)
+The page's existing ProductMenu owns project actions. The Account link dialog
+keeps its existing controls and layout.
 
 ## What is scoped per project
 
@@ -63,7 +55,7 @@ fails, the catalog stays unavailable rather than falling back to environment-wid
 nodes. The catalog includes core nodes and packs used by the project's saved
 workflows or explicitly enabled for that project.
 No tabs, drafts, layout or other per-device state are removed. A response from a
-retired connection cannot replace the current dialog list or retire migration data.
+retired connection cannot replace the current page list or retire migration data.
 
 The default project keeps the legacy unprefixed storage keys and rendezvous
 names, so existing user state becomes the default project with no migration.

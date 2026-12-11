@@ -86,7 +86,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { BackendsPanel } from './BackendsPanel.js'
 import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
-import { ProjectsDialog } from './ProjectsDialog.js'
+import { urlForView } from './shell-route.js'
 import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
@@ -2255,12 +2255,6 @@ export function App(props: {
       />}</Show>,
     }),
     registerBuiltinPanel({
-      id: 'projects', get title() { return message('shell.panel.projects.title') },
-      get description() { return message('shell.panel.projects.description') }, get ariaLabel() { return message('shell.panel.projects.title') },
-      placement: 'modal', allowedPlacements: ['modal'], order: 18,
-      component: () => <ProjectsDialog connection={activeBackend().connection} onSwitch={switchProject} onOpenWindow={openProjectWindow} focusNewProject={projectsFocusNew()} />,
-    }),
-    registerBuiltinPanel({
       id: 'subgraph-definitions', get title() { return message('shell.panel.subgraphDefinitions.title') },
       get description() { return message('shell.panel.subgraphDefinitions.description') }, get ariaLabel() { return message('shell.panel.subgraphDefinitions.title') },
       placement: 'modal', allowedPlacements: ['modal'], order: 17,
@@ -3111,15 +3105,15 @@ export function App(props: {
     onCleanup(() => controller?.abort())
     return { page, read: connection ? retainedPageRead(connection, JSON.stringify(['project-menu', generation]), read) : read }
   })
-  const [projectsFocusNew, setProjectsFocusNew] = createSolidSignal(false)
   // The menu shows the first page of projects, read again each time it opens.
   const readProjectList = (): void => {
     const current = projectList()
     void current.page.load(current.read)
   }
   const openProjects = (focusNewProject: boolean): void => {
-    setProjectsFocusNew(focusNewProject)
-    app.modalPanel.set('projects')
+    if (!props.projectOpening) app.flushPersistTabs(true)
+    if (props.shell) props.shell.showProjects({ newProject: focusNewProject })
+    else window.location.assign(urlForView(new URL(window.location.href), { kind: 'projects', newProject: focusNewProject }).toString())
   }
   // The account lives in the left bar. While that bar is hidden the Dinkster menu
   // carries it as one row that opens the left bar button's menu, so Settings stays in view.
@@ -3810,7 +3804,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'primary'}>
             {/* Until the library names the project, the button is the folder alone. */}
             <Show when={projectName()} keyed fallback={
-              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => props.shell ? props.shell.showProjects() : openProjects(false)} />
+              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => openProjects(false)} />
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
@@ -3819,12 +3813,8 @@ export function App(props: {
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
-                onAllProjects={() => {
-                  if (!props.projectOpening) app.flushPersistTabs(true)
-                  if (props.shell) props.shell.showProjects()
-                  else openProjects(false)
-                }}
-                onNewProject={() => props.shell ? props.shell.showProjects({ newProject: true }) : openProjects(true)}
+                onAllProjects={() => openProjects(false)}
+                onNewProject={() => openProjects(true)}
               />
             )}</Show>
           </Show>

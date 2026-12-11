@@ -3,7 +3,7 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { asConnectionId, loadDocument, setLocale, type CollectionEntry, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, loadDocument, setLocale, type CollectionEntry, type WorkflowDocument } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, subscribeRequestFailures, type LibraryProject, type ProjectCreation } from '@dinkster/client'
 import '../src/locale.js'
 import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
@@ -1527,6 +1527,71 @@ it('renames an installation everywhere and keeps empty or refused saves in the s
   document.querySelector<HTMLButtonElement>('[data-testid="projects-place-projects"]')!.click()
   await vi.waitFor(() => expect(document.querySelector('.dinkster-project-facts')?.textContent).toContain('Nightly'))
   expect(document.querySelector('.dinkster-project-facts')?.textContent).not.toContain('Feature branch')
+})
+
+it('shares project discovery across page readers and returns every engine page', async () => {
+  const connection = new DinksterConnection({ id: asConnectionId('shared-projects'), baseUrl: '', clientId: 'shared-projects' })
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const list = vi.spyOn(connection, 'listProjects').mockImplementation(async (cursor) => {
+    await pending
+    return cursor === undefined
+      ? { items: [projects[0]!], cursor: 'next' }
+      : { items: [projects[1]!], cursor: null }
+  })
+  const first = processSource(connection).listProjects()
+  const second = processSource(connection).listProjects()
+  release()
+  expect((await first).map(({ id }) => id)).toEqual(['p-bookshop', 'p-film'])
+  expect(await second).toEqual(await first)
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('offers the selected project window and account actions and omits unavailable entries', async () => {
+  const selected = { ...projects[1]!, uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457' }
+  const data = source([selected, ...projects.filter((entry) => entry.id !== selected.id)])
+  const getProject = vi.fn(async (id: string) => ({ ...selected, id }))
+  const connection = {
+    principalGeneration: createCoreSignal(0), getProject,
+    accountStatus: async () => ({ available: true, signedIn: false, canStartSignIn: true, signInUnavailableReason: null, profile: null, signIn: 'idle' as const }),
+    accountProjects: async () => ({ issuer: 'https://identity.test', projects: [] }),
+    setProjectAccountLink: vi.fn(),
+  }
+  const [available, setAvailable] = createSignal(true)
+  const openWindow = vi.fn()
+  const dispose = render(() => <ProjectsView shell={{ ...shell(), selectedProjectId: () => selected.id }} source={data}
+    accountConnection={available() ? connection : undefined} onOpenWindow={available() ? openWindow : undefined} />, document.body)
+  try {
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((entry) => entry.textContent)).toEqual([
+      'Open in new window', 'Rename', 'Account link', 'Delete',
+    ])
+    menuItem('Open in new window')!.click()
+    expect(openWindow).toHaveBeenCalledWith(selected.id)
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    menuItem('Account link')!.click()
+    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Project: Film grain tests'))
+    expect(getProject).toHaveBeenCalledWith(selected.id, expect.any(AbortSignal))
+    setAvailable(false)
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(menuItem('Open in new window')).toBeUndefined()
+    expect(menuItem('Account link')).toBeUndefined()
+    expect(menuItem('Rename')).toBeDefined()
+    expect(menuItem('Delete')).toBeDefined()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    setAvailable(true)
+    const other = [...document.querySelectorAll<HTMLElement>('[data-project-selection]')].find((entry) => entry.textContent?.includes('Valley matte paintings'))!
+    other.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(menuItem('Open in new window')).toBeDefined()
+    expect(menuItem('Account link')).toBeUndefined()
+    menuItem('Open in new window')!.click()
+    expect(openWindow).toHaveBeenLastCalledWith('p-valley')
+  } finally { dispose() }
 })
 
 it('renames the selected project at the revision it read', async () => {
