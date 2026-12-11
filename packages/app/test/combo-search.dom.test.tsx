@@ -180,8 +180,8 @@ describe('combo search', () => {
     await flushMicrotasks()
     expect(mounted.root.querySelector('input')).toBeNull()
     expect(mounted.root.querySelector('header')).toBeNull()
-    expect(optionLabels(mounted.root)).toEqual(['collect into a list', 'last value'])
-    const picker = mounted.root.querySelector<HTMLElement>('[data-testid="combo-dropdown"]')!
+    expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['collect into a list', 'last value'])
+    const picker = mounted.root.querySelector<HTMLElement>('[role="combobox"]')!
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await flushMicrotasks()

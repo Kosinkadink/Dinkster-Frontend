@@ -1160,7 +1160,7 @@ test.beforeEach(async ({ page, widgetDocument }) => {
   })
 })
 
-test('mouse-opened Repeat choices ignore earlier keys while typing fields and keyboard use keep their ring', async ({ page }, testInfo) => {
+test('Repeat choices keep their cyan frame while keyboard navigation identifies the active option', async ({ page }, testInfo) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
@@ -1197,7 +1197,7 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
   })
   await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
     node.id === 'loop' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === '$repeat:in:value')))
-  const picker = page.getByTestId('combo-dropdown')
+  const picker = page.getByRole('combobox', { name: 'in', exact: true })
   const repeatRowPoint = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'loop')!
@@ -1220,11 +1220,11 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
   await open()
   await expect(picker).toHaveCSS('outline-style', 'none')
   await page.screenshot({ path: testInfo.outputPath('repeat-mouse-opened.png'), animations: 'disabled' })
+  await page.keyboard.press('Home')
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'each item', exact: true }).getAttribute('id') as string)
   await page.keyboard.press('ArrowDown')
-  await expect(picker).toHaveCSS('outline-style', 'solid')
-  await expect(picker).toHaveCSS('outline-width', '1px')
-  await expect(picker).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
-  await expect(picker).toHaveCSS('outline-offset', '2px')
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'same every time saved', exact: true }).getAttribute('id') as string)
+  await expect(picker).toHaveCSS('outline-style', 'none')
   await page.screenshot({ path: testInfo.outputPath('repeat-keyboard-focus.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const textPoint = await nodeRowPoint(page, 'texts', 'texts')

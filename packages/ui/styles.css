@@ -1474,7 +1474,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-input { position: relative; flex: 0 1 auto; field-sizing: content; min-width: var(--dinkster-space-24); margin-left: auto; height: 100%; padding: 0 calc(var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; }
 .dinkster-canvas-field .dinkster-input[data-density='canvas'] { position: relative; flex: 1; field-sizing: fixed; min-width: 0; min-height: 0; height: var(--dinkster-type-canvas-line); margin-left: auto; margin-bottom: calc(2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; resize: none; white-space: pre; scrollbar-width: none; box-shadow: none; }
 /* The open field's outline marks its focus; the input draws no ring of its own. */
-.dinkster-canvas-field .dinkster-canvas-field-input:focus-visible { outline: 0; }
+.dinkster-canvas-field .dinkster-canvas-field-input:focus-visible,
+.dinkster-canvas-field-label[role='combobox']:focus-visible { outline: 0; }
 .dinkster-canvas-field-row[data-steppers='false'] .dinkster-canvas-field-input { padding-right: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); }
 .dinkster-canvas-field-input[data-cut='true'] { mask-image: linear-gradient(to right, transparent calc(var(--dinkster-space-4) / 2), currentColor var(--dinkster-space-16)); }
 .dinkster-canvas-field[data-look='flat-title'] .dinkster-canvas-field-step { width: var(--dinkster-space-24); }
