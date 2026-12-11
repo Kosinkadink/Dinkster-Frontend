@@ -7960,6 +7960,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
+            media: snapshot.result?.media ?? new Map(),
             pending: snapshot.pending,
           }
         },

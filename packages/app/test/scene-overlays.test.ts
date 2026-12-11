@@ -341,6 +341,15 @@ describe('represented output previews', () => {
     expect(model.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(model.previewSources['loader']?.outputId).toBe('image')
     expect(model.selectedInputPreviews['loader']).toBeUndefined()
+    const pending = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), pending: true }),
+    })
+    expect(pending.previewSources['loader']).toBeUndefined()
+    expect(pending.selectedInputPreviews['loader']).toBeUndefined()
+    const ready = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), pending: false }),
+    })
+    expect(ready.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
   })
 
   it('falls back to the unattributed selected-input preview when mirrors are disabled', () => {
