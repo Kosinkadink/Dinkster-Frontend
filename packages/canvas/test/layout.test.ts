@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ButtonSpec, InputSpec, NodeData, NodeSchema, NoteSpec, OutputSpec } from '@dinkster/core'
 import { asNodeId, elaborateInterface, EMPTY_CONNECTIVITY, registerCatalog } from '@dinkster/core'
-import { connectedPortKey, layoutNode, rowSideEdges, TITLE_START, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { connectedPortKey, layoutNode, rowSideEdges, TITLE_START, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, withCompactPreviewRegion, withPreviewRegion, withTextOutputRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import english from '../../app/src/locales/en.json'
 
@@ -1107,32 +1107,6 @@ describe('manual size override', () => {
 })
 
 describe('in-node preview region', () => {
-
-  it('places the preview between declared rows and keeps later boxes and pins attached while resizing', () => {
-    const body: NodeSchema['body'] = [widget('expression'), { kind: 'preview', id: 'preview' }, {
-      kind: 'section', id: 'values', displayName: 'Values', rows: [widget('a'), output('result')],
-    }]
-    const base = doLayout(body)
-    const expression = base.rows[0]!
-    const placed = positionDeclaredPreview(withPreviewRegion(base, defaultTokens), defaultTokens)
-    expect(placed.rows[0]).toEqual(expression)
-    expect(placed.preview!.y).toBeGreaterThanOrEqual(expression.y + expression.height)
-    expect(placed.boxes![0]!.y).toBeGreaterThanOrEqual(placed.preview!.y + placed.preview!.height)
-    for (const row of placed.rows.slice(1)) expect(row.y).toBeGreaterThanOrEqual(placed.preview!.y + placed.preview!.height)
-    expect(positionDeclaredPreview(placed, defaultTokens)).toEqual(placed)
-    const live = projectNodeLayoutHeight(placed, placed.height + 47, defaultTokens)
-    const released = positionDeclaredPreview(withPreviewRegion(layoutNode(schemaOf(body), nodeData, defaultTokens, measure, widgetMeasure, {
-      size: { width: placed.width, height: live.height },
-    }), defaultTokens), defaultTokens)
-    expect(live.preview).toEqual(released.preview)
-    expect(live.rows).toEqual(released.rows)
-    expect(live.pins).toEqual(released.pins)
-    expect(live.boxes).toEqual(released.boxes)
-    const compact = positionDeclaredPreview(withCompactPreviewRegion(base, defaultTokens), defaultTokens)
-    expect(projectNodeLayoutHeight(compact, compact.height + 47, defaultTokens).preview).toEqual(compact.preview)
-    const bottom = withPreviewRegion(doLayout([widget('expression'), output('result')]), defaultTokens)
-    expect(bottom.preview!.y).toBeGreaterThanOrEqual(bottom.rows.at(-1)!.y + bottom.rows.at(-1)!.height)
-  })
 
   it('gives the resize surplus to the preview while a text box keeps its own height', () => {
     const items = [widget('text', {

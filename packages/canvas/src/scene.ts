@@ -1707,8 +1707,10 @@ function buildSceneWithPrimitives(
     const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
       .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
       .map((item) => item.spec)
-    const previewType = previewOutputs.length !== 1 ? undefined
-      : layout.pins.find((pin) => pin.direction === 'out' && pin.portId === previewOutputs[0]!.id)?.type ?? previewOutputs[0]!.type
+    const previewOutput = previewOutputs.find((output) => output.type.kind === 'variable') ??
+      (previewOutputs.length === 1 ? previewOutputs[0] : undefined)
+    const previewType = previewOutput === undefined ? undefined
+      : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
