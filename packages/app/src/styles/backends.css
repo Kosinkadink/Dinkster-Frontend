@@ -1,5 +1,10 @@
 /* -- multi-backend chrome ------------------------------------------------ */
 
+[data-select-context='tab-target'] {
+  width: auto;
+  margin-right: var(--dinkster-space-8);
+}
+
 .backend-group-title {
   margin: var(--dinkster-space-12) 0 var(--dinkster-space-8);
   color: var(--dinkster-text-secondary);
