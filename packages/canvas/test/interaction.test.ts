@@ -3795,6 +3795,68 @@ it('replaces an entered Inputs binding in one undo while keeping other targets a
   harness.controller.dispose()
 })
 
+it('replaces a wall driver through its bend without adding an input and restores it with one undo', () => {
+  const image = { kind: 'concrete', name: 'IMAGE' } as const
+  const latent = { kind: 'concrete', name: 'LATENT' } as const
+  const variable = { kind: 'variable', templateId: 'T' } as const
+  const schemas: Record<string, NodeSchema> = {
+    Source: { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'image', type: image }, { kind: 'output', id: 'latent', type: latent }] },
+    Gate: { type: 'Gate', displayName: 'Gate', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: variable, optional: false }, { kind: 'output', id: 'value', type: variable }] },
+  }
+  const resolve = (type: string) => schemas[type]
+  for (const entered of [false, true]) {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-bend-swap', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
+        source: { id: 'source', type: 'Source', values: {} }, box: { id: 'box', type: '#sub', values: {} },
+      }, links: { feed: { id: 'feed', from: { node: 'source', port: 'image' }, to: { node: 'box', port: 'value' } } }, nets: {}, reroutes: {} },
+      sub: { id: 'sub', name: 'Tools', nextOrdinal: 1, nodes: {
+        gate: { id: 'gate', type: 'Gate', values: {} }, local: { id: 'local', type: 'Source', values: {} },
+      }, links: { tail: { id: 'tail', from: { reroute: 'bend' }, to: { node: 'gate', port: 'value' } } },
+      nets: {}, reroutes: { bend: { id: 'bend' } }, boundary: { body: [
+        { kind: 'input', id: 'value', binds: { kind: 'port', node: 'gate', port: 'value', viaReroute: 'bend' } },
+        { kind: 'output', id: 'result', binds: { kind: 'port', node: 'gate', port: 'value' } },
+      ] } },
+    }, view: { graphs: {
+      root: { nodes: { source: { position: { x: 0, y: 0 } }, box: { position: { x: 400, y: 0 }, frame: { open: true } } } },
+      sub: { nodes: { gate: { position: { x: 400, y: 100 } }, local: { position: { x: 0, y: 300 } } },
+        reroutes: { bend: { position: { x: 300, y: 180 } } } },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: entered ? 'sub' : 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }),
+      ...(entered ? { occurrence: { owner: { instancePath: [], node: asNodeId('box') }, plannerAvailable: true } } : {}) })
+    const scene = sceneOf()
+    const harness = interactionHarness(scene, {
+      dispatch: (invocation) => store.dispatch(commandForScene(sceneOf(), invocation, store.doc)),
+    })
+    const source = scene.nodes.find((node) => node.id === (entered ? 'local' : 'source'))!
+    const target = scene.nodes.find((node) => entered ? node.id === 'gate' : node.source?.nodeId === 'gate')!
+    const from = source.layout.pins.find((pin) => pin.portId === 'latent')!
+    const to = target.layout.pins.find((pin) => pin.portId === 'value' && pin.direction === 'in')!
+    harness.fire('pointerdown', source.x + source.layout.width, source.y + from.y)
+    harness.fire('pointermove', target.x, target.y + to.y)
+    harness.fire('pointerup', target.x, target.y + to.y)
+    const after = sceneOf().nodes.find((node) => node.id === target.id)!
+    expect(after.layout.pins.filter((pin) => pin.portId === 'value').map((pin) => pin.type)).toEqual([latent, latent])
+    if (!entered) {
+      expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual(boundaryItems(document.graphs.sub!.boundary, 'inputs'))
+      expect(store.doc.graphs.sub!.reroutes).toEqual(document.graphs.sub!.reroutes)
+      expect(Object.values(store.doc.graphs.root!.links).map((link) => link.from)).toEqual([{ node: 'source', port: 'latent' }])
+    }
+    expect(store.undo()).toBe(true)
+    for (const id of ['root', 'sub']) {
+      expect(store.doc.graphs[id]!.links).toEqual(document.graphs[id]!.links)
+      expect(store.doc.graphs[id]!.boundary).toEqual(document.graphs[id]!.boundary)
+      expect(store.doc.graphs[id]!.reroutes).toEqual(document.graphs[id]!.reroutes)
+    }
+    expect(store.doc.view).toEqual(document.view)
+    harness.controller.dispose()
+  }
+})
+
 it('retypes a boundary-driven input through a bend in the frame and entered views with one undo', () => {
   const image = { kind: 'concrete', name: 'IMAGE' } as const
   const latent = { kind: 'concrete', name: 'LATENT' } as const

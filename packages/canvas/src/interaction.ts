@@ -124,6 +124,7 @@ import {
   sceneEndId,
   previewFoldedOf,
   replacementInputType,
+  scopedSceneId,
   type Scene,
   type SceneBoundaryNode,
   type SceneLink,
@@ -741,7 +742,8 @@ function routeCommandForScene(
             .find(({ binding }) =>
               (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
               binding.kind === 'construct' && binding.node === end.node && typeof end.port === 'string' && end.port.startsWith(`${binding.port}.`) ||
-              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute)
+              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) &&
+              (side === 'inputs' && end.viaReroute === undefined || binding.viaReroute === end.viaReroute))
           let item = exposed?.item
           const inputKey = JSON.stringify([frameId, sourceKey])
           if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
@@ -4286,16 +4288,20 @@ export class InteractionController {
       // the wall and its inner socket must admit that replacement.
       for (const link of scene.links) {
         const { from, to } = link
-        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' || to.kind !== 'port' ||
+        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' ||
             !keys.has(dropTargetKey(from.node, from.port, 'in'))) continue
         const frame = scene.nodes.find((node) => node.id === from.node)
         if (!frame?.frame || frame.node.region || frame.source?.frameId !== origin?.source?.frameId) continue
-        const inner = scene.nodes.find((node) => node.id === to.node && node.source?.frameId === frame.id)
-        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
+        const binding = link.boundaryBinding
+        const target = to.kind === 'port' ? { node: to.node, port: to.port }
+          : binding?.kind === 'port' ? { node: scopedSceneId(frame.id, 'node', binding.node), port: binding.port } : undefined
+        if (target === undefined) continue
+        const inner = scene.nodes.find((node) => node.id === target.node && node.source?.frameId === frame.id)
+        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === target.port)
         if (!inner || pin?.matchVariable === undefined) continue
-        const replacement = this.replacementType(scene, inner, to.port, true)
+        const replacement = this.replacementType(scene, inner, target.port, true)
         if (replacement && linkTypesCompatible(scene, type, replacement, pin.acceptsList))
-          keys.add(dropTargetKey(to.node, to.port, 'in'))
+          keys.add(dropTargetKey(target.node, target.port, 'in'))
       }
     }
     for (const r of scene.reroutes) {
@@ -6730,7 +6736,7 @@ export class InteractionController {
   private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
     const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
       link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
-      link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)
+      link.drivesValue !== false)
     return driver?.from.kind === 'boundary' ? driver.from.item : undefined
   }
 
