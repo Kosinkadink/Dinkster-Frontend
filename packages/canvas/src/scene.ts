@@ -2574,12 +2574,16 @@ function buildSceneWithPrimitives(
         const fieldStatus = fields === undefined ? undefined : input.fieldStatus?.[boundarySceneId('inputs')]
         const pinless = side === 'inputs' && item.wireHidden === true
         if (pinless) markLabels.set(item.id, label)
+        const incoming = side === 'inputs' && ownerNode?.region?.kind === 'repeat' && ownerGraph !== undefined && input.occurrence !== undefined
+          ? projectionSolver.incomingCardinalityOf(ownerGraph.id, input.occurrence.owner.instancePath, ownerNode.id, item.id) : undefined
+        const repeatType: TypeExpr | undefined = incoming === 'list'
+          ? { kind: 'list', element: type ?? { kind: 'wildcard' } } : incoming === 'scalar' ? undefined : type
         return {
           id: item.id,
           label,
           ...(type === undefined ? {} : { type }),
-          ...(side === 'outputs' && ownerNode?.region?.kind === 'repeat'
-            ? { repeatChoice: repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
+          ...(ownerNode?.region?.kind === 'repeat'
+            ? { repeatChoice: repeatPinChoices(ownerNode.region, side === 'inputs' ? 'in' : 'out', item.id, repeatType) } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: spec.acceptsList } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
           ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
@@ -2640,8 +2644,12 @@ function buildSceneWithPrimitives(
       }
     }
     const inputsNode: SceneBoundaryNode = {
-      side: 'inputs', x: inputsPos.x, y: inputsPos.y, layout: inputsLayout,
-      ...(outsideRows.size > 0 || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
+      side: 'inputs', x: inputsPos.x, y: inputsPos.y,
+      layout: { ...inputsLayout, rows: inputsLayout.rows.map((row) =>
+        row.kind === 'widget' && row.repeatPin !== undefined && ownerGraph !== undefined && ownerNode !== undefined
+          ? { ...row, familyOwner: { graphId: ownerGraph.id, nodeId: ownerNode.id,
+            construct: row.valueKey, valueKey: row.valueKey } } : row) },
+      ...(outsideRows.size > 0 || inputsLayout.rows.some((row) => row.kind === 'widget' && row.repeatPin !== undefined) || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
         ...(fieldElaborated === undefined ? {} : { elaborated: { ...fieldElaborated,
           lookupDependencies: [...new Map((fieldElaborated.lookupDependencies ?? []).map((site) => [
             JSON.stringify([site.call.nodeType, site.call.lookup, site.call.args]), site,

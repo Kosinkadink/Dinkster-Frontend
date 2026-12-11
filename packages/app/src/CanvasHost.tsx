@@ -5663,7 +5663,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const repeatPin = hit.kind === 'pin' ? hit.pin
           : hit.kind === 'boundary-pin' ? hit.bnode.layout.pins.find((pin) => pin.portId === hit.item)
           : hit.kind === 'widget' && hit.row.repeatPin !== undefined
-            ? hit.node.layout.pins.find((pin) => pin.direction === (hit.bnode?.side === 'outputs' ? 'in' : hit.row.repeatPin!.side) && pin.portId === hit.row.repeatPin!.port)
+            ? hit.node.layout.pins.find((pin) => pin.direction === (hit.bnode?.side === 'inputs' ? 'out'
+              : hit.bnode?.side === 'outputs' ? 'in' : hit.row.repeatPin!.side) && pin.portId === hit.row.repeatPin!.port)
             : undefined
         const scene = renderer.getScene()
         const boundary = 'bnode' in hit ? hit.bnode : undefined
@@ -8751,7 +8752,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const repeatPin = hit.row.repeatPin
       const wallType = repeatPin === undefined ? undefined
         : (() => {
-            const pin = hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === (hit.bnode?.side === 'outputs' ? 'in' : repeatPin.side))
+            const pin = hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === (hit.bnode?.side === 'inputs' ? 'out'
+              : hit.bnode?.side === 'outputs' ? 'in' : repeatPin.side))
             return pin?.wallType ?? pin?.innerType ?? pin?.type
           })()
       const rowLookups = inRow ? rowLookupsOf(tab, hit.node.id, hit.row.inputId) : undefined

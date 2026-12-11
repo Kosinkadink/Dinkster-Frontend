@@ -16,7 +16,7 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
       { type: 'Sources', displayName: 'Sources', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'output', id: 'items', type: { kind: 'list', element: type } }, { kind: 'output', id: 'single', type }] },
       { type: 'Receiver', displayName: 'Receiver', category: 'test', source: 'v3', isOutputNode: false,
-        body: [{ kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: false }] },
+        body: [{ kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true }] },
     ])
     const diagnostics = await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entering-choices', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
@@ -24,21 +24,28 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
       } },
       shellBody: { id: 'shellBody', name: 'Outer', nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
         sources: { id: 'sources', type: 'Sources', values: {} },
-        loop: { id: 'loop', type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['items'] } },
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', elementPorts: ['items'] } },
         other: { id: 'other', type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['items'] } },
       }, links: {
         items: { id: 'items', from: { node: 'sources', port: 'items' }, to: { node: 'loop', port: 'items' } },
+        whole: { id: 'whole', from: { node: 'sources', port: 'items' }, to: { node: 'loop', port: 'whole' } },
         single: { id: 'single', from: { node: 'sources', port: 'single' }, to: { node: 'loop', port: 'single' } },
         peer: { id: 'peer', from: { node: 'sources', port: 'items' }, to: { node: 'other', port: 'items' } },
       } },
       body: { id: 'body', name: 'Repeated inputs', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
-        list: { id: 'list', type: 'Receiver', values: {} }, single: { id: 'single', type: 'Receiver', values: {} },
+        list: { id: 'list', type: 'Receiver', values: {} }, whole: { id: 'whole', type: 'Receiver', values: {} },
+        single: { id: 'single', type: 'Receiver', values: {} },
       }, boundary: { body: [
         { kind: 'input', id: 'items', displayName: 'Values', binds: { kind: 'port', node: 'list', port: 'value' } },
+        { kind: 'input', id: 'whole', displayName: 'Whole list', binds: { kind: 'port', node: 'whole', port: 'value' } },
         { kind: 'input', id: 'single', displayName: 'Constant', binds: { kind: 'port', node: 'single', port: 'value' } },
       ] } },
-    }, view: { graphs: { body: { nodes: {
-      list: { position: { x: 280, y: 80 } }, single: { position: { x: 280, y: 220 } },
+    }, view: { graphs: { shellBody: { nodes: {
+      sources: { position: { x: 50, y: 80 } }, loop: { position: { x: 400, y: 80 } },
+      other: { position: { x: 50, y: 350 } },
+    } }, body: { nodes: {
+      list: { position: { x: 280, y: 80 } }, whole: { position: { x: 280, y: 220 } },
+      single: { position: { x: 280, y: 360 } },
     } } } } }, 'Entering choices')
     const tab = app.activeTab()!
     tab.instancePath.set(['shell', 'loop'])
@@ -50,16 +57,19 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
     .find((node) => node.side === 'inputs')?.layout.pins.some((pin) => pin.portId === 'items'))).toBe(true)
   await page.getByTestId('canvas-fit-view').click()
   await page.screenshot({ path: testInfo.outputPath('entered-inputs.png') })
-  const mark = async () => page.evaluate(() => {
-    const renderer = window.__dinksterTest!.renderer!
-    const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
-    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'items')
-    if (row?.kind !== 'widget') throw new Error('Missing entering mode choice')
-    const viewport = renderer.getViewport()
-    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    return { x: rect.left + viewport.x + (node.x + row.inset! + row.width! / 2) * viewport.scale,
-      y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
-  })
+  const mark = async () => {
+    const point = await page.waitForFunction(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')
+      const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'items')
+      if (node === undefined || row?.kind !== 'widget') return undefined
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + viewport.x + (node.x + row.inset! + row.width! / 2) * viewport.scale,
+        y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
+    })
+    return (await point.jsonValue())!
+  }
   const elements = () => page.evaluate(() => {
     const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.shellBody!
     return [graph.nodes.loop!.region!.elementPorts ?? [], graph.nodes.other!.region!.elementPorts ?? []]
@@ -78,11 +88,27 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
   await page.keyboard.press('Control+Shift+z')
   await expect.poll(elements).toEqual([[], ['items']])
   const updated = await mark()
+  await page.screenshot({ path: testInfo.outputPath('entered-input-same-every-time.png') })
   await page.mouse.click(updated.x, updated.y, { button: 'right' })
   await page.locator('[data-item-id="core.repeat.element"]').click()
   await expect.poll(elements).toEqual([['items'], ['items']])
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
     .find((node) => node.side === 'inputs')!.layout.rows.some((row) => row.kind === 'widget' && row.repeatPin?.port === 'single'))).toBe(false)
+  const restored = await mark()
+  await page.mouse.click(restored.x, restored.y)
+  await picker.getByText('same every time', { exact: true }).click()
+  await expect.poll(elements).toEqual([[], ['items']])
+  await page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'Outer', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'loop')?.layout.pins.find((pin) => pin.portId === 'items' && pin.direction === 'in')?.repeatChoice?.value)).toBe('broadcast')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return app.dispatchEditTo(app.activeTab()!, { command: 'view.setSubgraphFrame', params: { graphId: 'shellBody', nodeId: 'loop', open: true } })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'loop')?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'items')?.derivedValue)).toBe('broadcast')
+  await page.getByTestId('canvas-fit-view').click()
+  await page.screenshot({ path: testInfo.outputPath('frame-input-after-entered-choice.png') })
 })
 
 nativeTest('entered panel wire drops search, bind and undo the inserted node together', async ({ page }, testInfo) => {

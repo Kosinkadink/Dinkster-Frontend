@@ -2847,9 +2847,10 @@ export function layoutBoundaryNode(
     const height = tokens.rowHeight
     const label = slot.label
     if (slot.repeatChoice !== undefined && slot.repeatChoice.choices.length > 1) {
-      const key = `$repeat:out:${slot.id}`
+      const roleSide = side === 'inputs' ? 'in' : 'out'
+      const key = `$repeat:${roleSide}:${slot.id}`
       rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port: slot.id }, label: '', rows: 1,
-        repeatPin: { side: 'out', port: slot.id },
+        repeatPin: { side: roleSide, port: slot.id },
         y: y + (height - canvasPaintTokens.region.markHeight) / 2,
         height: canvasPaintTokens.region.markHeight, inset: 0,
         width: canvasPaintTokens.region.wallWidth - canvasPaintTokens.region.markInset * 2,
@@ -2926,7 +2927,7 @@ export function layoutBoundaryNode(
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]!
     if (row.kind === 'widget' && row.repeatPin !== undefined)
-      rows[index] = { ...row, inset: width - tokens.padX - row.width! }
+      rows[index] = { ...row, inset: side === 'inputs' ? tokens.padX : width - tokens.padX - row.width! }
   }
 
   // As on an ordinary node, the first cell takes extra room and any
