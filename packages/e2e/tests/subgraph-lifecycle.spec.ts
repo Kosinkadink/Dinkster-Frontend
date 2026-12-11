@@ -1,6 +1,90 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('entered Repeat input choices edit only the enclosing use and undo in one step', async ({ page }, testInfo) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'entering-choice-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const type = { kind: 'concrete', name: 'INT' } as const
+    app.registerSchemas([
+      { type: 'Sources', displayName: 'Sources', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'items', type: { kind: 'list', element: type } }, { kind: 'output', id: 'single', type }] },
+      { type: 'Receiver', displayName: 'Receiver', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: false }] },
+    ])
+    const diagnostics = await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entering-choices', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        shell: { id: 'shell', type: '#shellBody', values: {} },
+      } },
+      shellBody: { id: 'shellBody', name: 'Outer', nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
+        sources: { id: 'sources', type: 'Sources', values: {} },
+        loop: { id: 'loop', type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['items'] } },
+        other: { id: 'other', type: '#body', values: {}, region: { kind: 'repeat', elementPorts: ['items'] } },
+      }, links: {
+        items: { id: 'items', from: { node: 'sources', port: 'items' }, to: { node: 'loop', port: 'items' } },
+        single: { id: 'single', from: { node: 'sources', port: 'single' }, to: { node: 'loop', port: 'single' } },
+        peer: { id: 'peer', from: { node: 'sources', port: 'items' }, to: { node: 'other', port: 'items' } },
+      } },
+      body: { id: 'body', name: 'Repeated inputs', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+        list: { id: 'list', type: 'Receiver', values: {} }, single: { id: 'single', type: 'Receiver', values: {} },
+      }, boundary: { body: [
+        { kind: 'input', id: 'items', displayName: 'Values', binds: { kind: 'port', node: 'list', port: 'value' } },
+        { kind: 'input', id: 'single', displayName: 'Constant', binds: { kind: 'port', node: 'single', port: 'value' } },
+      ] } },
+    }, view: { graphs: { body: { nodes: {
+      list: { position: { x: 280, y: 80 } }, single: { position: { x: 280, y: 220 } },
+    } } } } }, 'Entering choices')
+    const tab = app.activeTab()!
+    tab.instancePath.set(['shell', 'loop'])
+    tab.graphStack.set(['root', 'shellBody', 'body'])
+    return diagnostics
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('body')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
+    .find((node) => node.side === 'inputs')?.layout.pins.some((pin) => pin.portId === 'items'))).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  await page.screenshot({ path: testInfo.outputPath('entered-inputs.png') })
+  const mark = async () => page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const row = node.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'items')
+    if (row?.kind !== 'widget') throw new Error('Missing entering mode choice')
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    return { x: rect.left + viewport.x + (node.x + row.inset! + row.width! / 2) * viewport.scale,
+      y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
+  })
+  const elements = () => page.evaluate(() => {
+    const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.shellBody!
+    return [graph.nodes.loop!.region!.elementPorts ?? [], graph.nodes.other!.region!.elementPorts ?? []]
+  })
+  const point = await mark()
+  await page.mouse.click(point.x, point.y)
+  const picker = page.getByRole('listbox')
+  await expect(picker).toBeVisible()
+  await expect(picker.getByText('each item', { exact: true })).toBeVisible()
+  await expect(picker.getByText('same every time', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('entered-input-picker.png') })
+  await picker.getByText('same every time', { exact: true }).click()
+  await expect.poll(elements).toEqual([[], ['items']])
+  await page.keyboard.press('Control+z')
+  await expect.poll(elements).toEqual([['items'], ['items']])
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(elements).toEqual([[], ['items']])
+  const updated = await mark()
+  await page.mouse.click(updated.x, updated.y, { button: 'right' })
+  await page.locator('[data-item-id="core.repeat.element"]').click()
+  await expect.poll(elements).toEqual([['items'], ['items']])
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
+    .find((node) => node.side === 'inputs')!.layout.rows.some((row) => row.kind === 'widget' && row.repeatPin?.port === 'single'))).toBe(false)
+})
+
 nativeTest('entered panel wire drops search, bind and undo the inserted node together', async ({ page }, testInfo) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
