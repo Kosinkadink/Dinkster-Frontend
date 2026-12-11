@@ -699,7 +699,8 @@ export function deriveNodePreviewSurface(args: {
     ? { ...preview, state: 'cached' as const }
     : preview
   return {
-    preview: retainedPreview,
+    preview: retainedPreview.state === 'cached' && (exec?.status === 'queued' || exec?.status === 'running')
+      ? { ...retainedPreview, dimmed: true } : retainedPreview,
     source,
     ...(refusal === undefined ? {} : { refusal }),
     ...(executedOutput === undefined ? {} : { executedOutput }),
@@ -1263,6 +1264,10 @@ export function createPreviewLoader(deps: {
           })
           if (typeof result === 'string') {
             return { kind: 'video', status: 'unavailable', statusMessage: `Video unavailable: ${result}` }
+          }
+          if (result.empty !== undefined) {
+            const view = valueViewOf(result.empty, undefined)
+            return { kind: 'value', value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
           }
           if (result.file3d !== undefined) {
             const read = deps.readFile3dAsset

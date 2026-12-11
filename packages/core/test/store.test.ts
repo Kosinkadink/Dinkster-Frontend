@@ -875,6 +875,22 @@ describe('DocumentStore.dispatch', () => {
     expect(store.doc).toBe(before)
   })
 
+  it('saves the first preview size without an undo step and never replaces a chosen size', () => {
+    const store = makeStore()
+    const initialize = (width: number, height: number) => store.dispatch({ command: 'view.initializePreviewSize',
+      params: { graphId: 'g0', nodeId: 'n1', size: { width, height }, position: { x: 15, y: 25 } } })
+    expect(initialize(240, 160).ok).toBe(true)
+    expect(store.undo()).toBe(false)
+    expect(initialize(320, 400).ok).toBe(true)
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!.view.graphs.g0!.nodes.n1!.size).toEqual({ width: 240, height: 160 })
+    expect(store.dispatch({ command: 'view.setNodeSize',
+      params: { graphId: 'g0', nodeId: 'n1', size: { width: 360, height: 280 } } }).ok).toBe(true)
+    expect(initialize(500, 500).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.nodes.n1!.size).toEqual({ width: 360, height: 280 })
+    expect(store.undo()).toBe(true)
+    expect(store.doc.view.graphs.g0!.nodes.n1!.size).toEqual({ width: 240, height: 160 })
+  })
+
   it('view.setNodeSize materializes missing view state when a position is supplied (RG-1)', () => {
     // A semantic node can legally lack view state (the scene paints it at a
     // fallback position). A canvas resize commit always carries the position

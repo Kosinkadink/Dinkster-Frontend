@@ -2038,6 +2038,10 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         ...(!wireBoolean(entry['openName'], `${where}.openName`, true) ? { openName: false as const } : {}),
       }
     }
+    case 'preview': {
+      rejectUnknownFields(entry, ['kind', 'id'], where)
+      return { kind: 'preview', id: wireLayoutId(entry['id'], `${where}.id`) }
+    }
     case 'note': {
       rejectUnknownFields(entry, ['kind', 'id', 'text', 'unknown', 'visible'], where)
       const unknown = wireOptionalString(entry['unknown'], `${where}.unknown`)

@@ -27,7 +27,7 @@
 
 import { defaultRenditionOf } from '@dinkster/client'
 import type { RenditionInfo, RenditionResult, ValuePeekResult, ValueQuery, ValueDescriptor, ValuePeekOptions, RenditionOptions } from '@dinkster/client'
-import { parseAssetTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
+import { parseAssetTypeId, parseListTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
 import type { CompanionSourceMap, ElaboratedInterface, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
 import { isModel3dMime } from './model3d-mime.js'
 import { isFile3dType } from './file3d-preview.js'
@@ -157,10 +157,23 @@ export class ImageBatchUnsupportedError extends Error {
   constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
 }
 
-/**
- * Image batches ([B,H,W,C]), mask batches ([B,H,W]) and Points frames are
- * pageable; list length is a separate axis.
- */
+/** A known empty media value has no picture rendition to request. */
+export function emptyMediaKind(descriptor: {
+  readonly typeId: string
+  readonly length?: number | undefined
+  readonly meta?: Readonly<Record<string, unknown>> | undefined
+}): 'image' | 'mask' | 'video' | undefined {
+  let typeId = descriptor.typeId
+  for (let inner = parseListTypeId(typeId); inner !== undefined; inner = parseListTypeId(typeId)) typeId = inner
+  const kind = /(?:^|\.)(image|mask|video)$/i.exec(parseAssetTypeId(typeId) ?? typeId)?.[1]?.toLowerCase() as 'image' | 'mask' | 'video' | undefined
+  if (kind === undefined) return undefined
+  const shape = descriptor.meta?.['shape']
+  const effective = descriptor.meta?.['effective'] as Readonly<Record<string, unknown>> | undefined
+  return descriptor.length === 0 || (kind === 'video' ? effective?.['frame_count'] === 0 : Array.isArray(shape) && shape[0] === 0)
+    ? kind : undefined
+}
+
+/** Image batches ([B,H,W,C]), mask batches ([B,H,W]) and Points frames are pageable. */
 export function imageBatchCount(descriptor: ValueDescriptor): number | undefined {
   if (descriptor.typeId === 'POINTS') {
     const count = descriptor.meta?.['frameCount']
@@ -200,6 +213,7 @@ export async function fetchPeekRendition(
   readonly colorTransform?: string
   readonly previewOnly?: true
   readonly imageBatch?: PeekImageBatch
+  readonly empty?: ValueDescriptor
   readonly file3d?: { readonly manifest: unknown; readonly typeId: string; readonly camera?: unknown; readonly models?: unknown }
   readonly video?: { readonly query: ValueQuery; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly notice?: string }
   readonly audio?: { readonly descriptor: ValueDescriptor; readonly query: ValueQuery; readonly renditions: readonly RenditionInfo[] }
@@ -242,6 +256,9 @@ export async function fetchPeekRendition(
     }
     const rootQuery = query
     const rootPeek = peeked
+    if (emptyMediaKind(peeked.descriptor) !== undefined) return {
+      bytes: new ArrayBuffer(0), mime: '', node: c.node, output: c.output, empty: peeked.descriptor,
+    }
     let count = peeked.descriptor.length
     // The first item of a list, searching every inner list in order, so an
     // empty inner list does not hide the items after it.

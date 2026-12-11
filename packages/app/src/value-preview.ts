@@ -8,7 +8,7 @@
 import { typeIdDisplayLabel, type NodePreview, type NodeValueContent, type NodeValueRegion } from '@dinkster/canvas'
 import { inputsOf, outputsOf, parseListTypeId, t, type Json, type NodeSchema, type TypeDisplayNames } from '@dinkster/core'
 import type { DinksterValuesClient, ValueDescriptor, ValueQuery } from '@dinkster/client'
-import { imageBatchCount, type ListNesting } from './peek-preview.js'
+import { emptyMediaKind, imageBatchCount, type ListNesting } from './peek-preview.js'
 
 /** The open-typed preview output that marks a node drawing any kind. */
 export function anyKindPreviewOutput(schema: NodeSchema | undefined): string | undefined {
@@ -51,7 +51,8 @@ const silentAudio = (typeId: string, meta: Readonly<Record<string, unknown>> | u
 export const drawnAsMedia = (
   typeId: string,
   value: { readonly length?: number | undefined; readonly meta?: Readonly<Record<string, unknown>> | undefined } = {},
-): boolean => MEDIA.test(baseTypeOf(typeId)) && value.length !== 0 && !silentAudio(typeId, value.meta)
+): boolean => MEDIA.test(baseTypeOf(typeId)) && value.length !== 0 &&
+  emptyMediaKind({ typeId, ...value }) === undefined && !silentAudio(typeId, value.meta)
 
 const SCALAR_NOUN: Readonly<Record<string, string>> = {
   STRING: 'text',
@@ -124,6 +125,11 @@ export function valueViewOf(
   full: { readonly text?: string; readonly json?: unknown } = {},
 ): ValueView {
   const { typeId } = descriptor
+  const emptyKind = emptyMediaKind(descriptor)
+  if (emptyKind !== undefined) return {
+    content: { kind: 'message', message: t('preview.value.nothing'), empty: true },
+    caption: emptyKind === 'video' ? t('inNodeTrim.frames', { value: '0' }) : counted(`preview.value.count.${emptyKind}`, 0),
+  }
   const listInner = parseListTypeId(typeId)
   if (listInner !== undefined) {
     const count = descriptor.length ?? descriptor.elements?.length ?? 0
@@ -353,5 +359,5 @@ async function backgroundPictures(values: DinksterValuesClient, query: ValueQuer
 
 /** The message shown before there is a value: nothing wired, or a run is needed. */
 export function waitingValuePreview(wired: boolean): NodePreview {
-  return { kind: 'value', value: { kind: 'message', message: t(wired ? 'preview.value.run' : 'preview.value.connect') } }
+  return { status: 'loading', statusMessage: t(wired ? 'preview.value.run' : 'preview.value.connect') }
 }

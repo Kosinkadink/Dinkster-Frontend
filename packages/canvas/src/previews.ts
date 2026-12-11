@@ -135,6 +135,8 @@ export interface NodePreview {
   readonly savedCaptionHeight?: number
   /** The host draws this picture's stepping, Download and Open in its caption row. */
   readonly captionControls?: true
+  /** A previous value remains visible while its replacement is running. */
+  readonly dimmed?: true
   /** Recipe-proven imagery retained from an older run, or a locally
    * computed mirror estimate standing in until real output arrives. */
   readonly state?: 'cached' | 'estimate'

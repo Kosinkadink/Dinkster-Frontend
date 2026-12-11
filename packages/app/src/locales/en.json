@@ -3650,7 +3650,7 @@
   "audioRecorder.cannotStart": "Recording could not start. Check your microphone and browser permission, then try again.",
   "audioRecorder.insecure": "Recording is not available over this connection. Open Dinkster on the computer it runs on to record.",
   "audioRecorder.unsupported": "Recording is not available in this browser. Try a browser that supports microphone recording.",
-  "preview.value.connect": "Connect anything to see it here.",
+  "preview.value.connect": "plug anything in",
   "preview.value.run": "Run to see this.",
   "preview.value.noPicture": "There is no picture for this kind.",
   "preview.value.kind": "kind",

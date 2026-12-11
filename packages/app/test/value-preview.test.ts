@@ -26,7 +26,10 @@ describe('valueViewOf', () => {
       content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: 'text, 0 characters',
     })
     expect(valueViewOf({ typeId: 'list<IMAGE>', length: 0 }, undefined)).toEqual({
-      content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: 'list of 0 images',
+      content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: '0 images',
+    })
+    expect(valueViewOf({ typeId: 'MASK', meta: { shape: [0, 64, 96] } }, undefined)).toEqual({
+      content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: '0 masks',
     })
     expect(valueViewOf({ typeId: 'AUDIO', meta: { duration: 0, sample_rate: 44100 } }, undefined)).toEqual({
       content: { kind: 'message', message: 'Nothing to show.', empty: true }, caption: 'audio, 0:00',
@@ -47,6 +50,9 @@ describe('drawnAsMedia', () => {
     expect(drawnAsMedia('list<MASK>', { length: 3 })).toBe(true)
     expect(drawnAsMedia('AUDIO', { meta: { duration: 1.5 } })).toBe(true)
     expect(drawnAsMedia('list<IMAGE>', { length: 0 })).toBe(false)
+    expect(drawnAsMedia('IMAGE', { meta: { shape: [0, 64, 96, 3] } })).toBe(false)
+    expect(drawnAsMedia('IMAGE', { meta: { shape: [1, 64, 96, 3] } })).toBe(true)
+    expect(drawnAsMedia('VIDEO', { meta: { effective: { frame_count: 0 } } })).toBe(false)
     expect(drawnAsMedia('AUDIO', { meta: { duration: 0 } })).toBe(false)
     expect(drawnAsMedia('LATENT')).toBe(false)
   })

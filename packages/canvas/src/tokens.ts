@@ -160,8 +160,8 @@ export const canvasPaintTokens = {
     textOutputMaxRows: 6,
     /** Rows an open text result shows at least. */
     textOutputMinRows: 2,
-    /** Waveform, two transport rows and padding, without the caption. */
-    audioPreview: { minWidth: 240, minHeight: 126 },
+    /** The existing player bar and padding, without the caption. */
+    audioPreview: { minWidth: 240, minHeight: 32 },
     /** Matches an open frame editor's width, including its option box and node padding. */
     videoPreview: { minWidth: 296 },
     /**

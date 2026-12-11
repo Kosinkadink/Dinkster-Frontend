@@ -648,6 +648,8 @@ export interface NodeLayout {
   readonly titleSuffix?: string
   readonly rows: readonly LayoutRow[]
   readonly pins: readonly PinLayout[]
+  /** Index before which the declaration places its preview; absent keeps it at the bottom. */
+  readonly previewRowIndex?: number
   /** Room after the last body line for its transient button results, before output surfaces. */
   readonly trailingButtonNoticeHeight?: number
   /** Body rows are hidden while title, compact preview, and endpoint anchors remain visible. */
@@ -938,6 +940,35 @@ const projectedBoxes = (
   }
 }
 
+/** Move the automatic preview surface into the declaration's ordered rows. */
+export function positionDeclaredPreview(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
+  const index = layout.previewRowIndex
+  const region = layout.preview ?? layout.textOutput
+  if (index === undefined || layout.minimized || region === undefined || index >= layout.rows.length) return layout
+  const y = layout.rows[index]!.y
+  if (region.y < y) return layout
+  const shifted = shiftRowsAfterPreview(layout, region.height + tokens.previewGap)
+  return {
+    ...shifted,
+    ...(layout.preview === undefined ? {} : { preview: { ...layout.preview, y } }),
+    ...(layout.textOutput === undefined ? {} : { textOutput: { ...layout.textOutput, y } }),
+  }
+}
+
+function shiftRowsAfterPreview(layout: NodeLayout, delta: number): NodeLayout {
+  const index = layout.previewRowIndex
+  if (index === undefined || index >= layout.rows.length) return layout
+  const y = layout.rows[index]!.y
+  return {
+    ...layout,
+    rows: layout.rows.map((row, i) => i < index ? row : {
+      ...row, y: row.y + delta, ...('top' in row ? { top: row.top + delta } : {}),
+    }),
+    pins: layout.pins.map((pin) => pin.y < y ? pin : { ...pin, y: pin.y + delta }),
+    ...(layout.boxes === undefined ? {} : { boxes: layout.boxes.map((box) => box.first < index ? box : { ...box, y: box.y + delta }) }),
+  }
+}
+
 /** Reserve the one-line preview surface available before execution. */
 export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
   if (layout.preview !== undefined) return layout
@@ -1151,14 +1182,16 @@ export function projectNodeLayoutHeight(
       height,
       preview: {
         ...layout.preview,
-        y: layout.minHeight - tokens.previewCaptionHeight - tokens.padBottom + extra,
+        y: layout.previewRowIndex === undefined || layout.previewRowIndex >= layout.rows.length
+          ? layout.minHeight - tokens.previewCaptionHeight - tokens.padBottom + extra
+          : layout.preview.y,
         height: tokens.previewCaptionHeight,
       },
     }
   }
   if (layout.preview !== undefined) {
     return {
-      ...layout,
+      ...shiftRowsAfterPreview(layout, height - layout.height),
       height,
       preview: {
         ...layout.preview,
@@ -1168,7 +1201,7 @@ export function projectNodeLayoutHeight(
   }
   if (layout.textOutput !== undefined && layout.textOutput.folded !== true) {
     return {
-      ...layout,
+      ...shiftRowsAfterPreview(layout, height - layout.height),
       height,
       textOutput: {
         ...layout.textOutput,
@@ -1324,7 +1357,7 @@ export function layoutNode(
   /** A whole member's grip before its place is known. */
   type PendingGrip = Omit<MemberGrip, 'gripX'>
   interface PendingRow {
-    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus'
+    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus' | 'preview'
     /** Keys of the declared boxes around the row, outermost first. */
     boxes: readonly string[]
     input?: PortSlot
@@ -1581,6 +1614,10 @@ export function layoutNode(
   /** Top-level boxes that hold a row other than an output. */
   const holdsMoreThanOutputs = new Set<string>()
   for (const item of items) {
+    if (item.kind === 'preview') {
+      pending.push({ kind: 'preview', boxes: [] })
+      continue
+    }
     if (item.kind === 'section' || item.kind === 'box') {
       const decl = decls.get(item.kind === 'section' ? item.spec.id : item.id)!
       hold(decl.parents)
@@ -2037,7 +2074,8 @@ export function layoutNode(
     row.kind === 'widget' && row.widget!.viewId === 'core.text' && !row.widget!.inactive &&
       lines.get(row)!.find((sibling) => sibling.widget?.viewId === 'core.text' && !sibling.widget.inactive) === row,
   ).slice(-1)
-  const stackInsets = rowStackInsets(pending[0]?.kind, pending.at(-1)?.kind, tokens)
+  const stackKinds = pending.flatMap((row) => row.kind === 'preview' ? [] : [row.kind])
+  const stackInsets = rowStackInsets(stackKinds[0], stackKinds.at(-1), tokens)
 
   /**
    * Vertical placement. A row's field sits `verticalInset` inside its slot,
@@ -2056,6 +2094,7 @@ export function layoutNode(
     let flexibleIndex = 0
     let noticeHeight = 0
     let trailingNoticeHeight = 0
+    let previewRowIndex: number | undefined
     let y = tokens.headerHeight + stackInsets.top
     let slack = 0
     // Room under the last thing placed before the outline closing below it:
@@ -2125,6 +2164,11 @@ export function layoutNode(
     }
     for (const row of pending) {
       trailingNoticeHeight = 0
+      if (row.kind === 'preview') {
+        close(0)
+        previewRowIndex = rows.length
+        continue
+      }
       if (row.header !== undefined) {
         const decl = row.header
         enter(row.boxes)
@@ -2332,7 +2376,7 @@ export function layoutNode(
     }
     const endsInBox = open.length > 0
     close(0)
-    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight }
+    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight, previewRowIndex }
   }
 
   const natural = place(0, 0)
@@ -2638,6 +2682,7 @@ export function layoutNode(
     ...(elaborated.titleSuffix !== undefined ? { titleSuffix: elaborated.titleSuffix } : {}),
     rows,
     pins,
+    ...(placed.previewRowIndex === undefined ? {} : { previewRowIndex: placed.previewRowIndex }),
     ...(placed.trailingNoticeHeight > 0 ? { trailingButtonNoticeHeight: placed.trailingNoticeHeight } : {}),
     ...(boxes.length > 0 ? { boxes } : {}),
     ...(layoutLines.length > 0 ? { lines: layoutLines } : {}),

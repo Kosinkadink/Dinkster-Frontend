@@ -1160,7 +1160,7 @@ function NodeOverlayRoot(props: {
 
 export function NodeMediaOverlay(props: {
   readonly ownerId?: string
-  readonly media: NodePreview & { readonly kind: 'video' | 'audio'; readonly src: string }
+  readonly media: NodePreview & { readonly kind: 'video' | 'audio' }
   readonly rect: EditorWorldRect
   readonly scale: number
   readonly opacity?: number
@@ -1180,7 +1180,7 @@ export function NodeMediaOverlay(props: {
   /** The pointer, in screen pixels, while it is over the canvas or a preview. */
   readonly pointer?: { readonly x: number; readonly y: number } | undefined
   /** Opens the video or sound in the viewer, from Open in the heading. */
-  readonly onOpen?: () => void
+  readonly onOpen?: (() => void) | undefined
   /** A list of videos shows a strip of them to choose from, as the Preview node shows a list. */
   readonly strip?: boolean
 }) {
@@ -1253,7 +1253,7 @@ export function NodeMediaOverlay(props: {
         }</Show>
         <div class="node-media-body">
           <Show when={props.media.kind === 'video'} fallback={
-            <AudioTransport media={props.media} interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
+            <AudioTransport media={props.media} row interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
             <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload} strip={props.strip}
@@ -2429,7 +2429,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly title: string
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
-    readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string }
+    readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d' }
   }[]>([])
   const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
     readonly id: string
@@ -2564,7 +2564,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const paint = nodePresentationForPaint(item.id)
     return {
       ...item,
-      opacity: paint.opacity,
+      opacity: paint.opacity * (item.media?.dimmed === true ? canvasPaintTokens.widget.inactiveOpacity : 1),
       paintScale: paint.scale,
       ...(node === undefined ? {} : {
         node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
@@ -2684,9 +2684,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const id = mediaViewerId()
     const current = id === undefined ? undefined : mediaPreviewById().get(id)
     const media = current?.media
-    if (id === undefined || current === undefined || media === undefined || media.kind === 'model3d') return undefined
+    if (id === undefined || current === undefined || media?.src === undefined || media.kind === 'model3d') return undefined
     if (previous?.item.runtimeId === id && previous.item.media?.src === media.src &&
-      previous.item.media.audio?.identity === media.audio?.identity && previous.title === current.title) return previous
+      previous.item.media?.audio?.identity === media.audio?.identity && previous.title === current.title) return previous
     return {
       title: current.title,
       item: {
@@ -7613,6 +7613,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // a driven input's widget is read-only - the wire decides its value,
     // and the dormant stored value must survive untouched underneath.
     let companionInputs: CompanionSourceMap = new Map()
+    let previewOwner: string | undefined
     const emptyCompanionSchemas = new Map<string, NodeSchema>()
     let companionDisplays: CompanionMap = {}
     let regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = () => undefined
@@ -8183,10 +8184,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       renderer.setNodeDecorations(decorations.presentation)
       renderer.setRowMarks(model.rowProblems)
       const nodeOutputTexts = lens.id === 'standard' ? model.outputTexts : {}
-      const regions = buttonBodyRegions.get(tab) ?? new Map<string, (scene: Scene) => Scene>()
-      buttonBodyRegions.set(tab, regions)
-      regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
-        (scene) => renderer.sceneWithBodyRegions(scene, model.previews, nodeOutputTexts))
       renderer.setNodeOutputTexts(nodeOutputTexts)
       const previews: Record<string, NodePreview> = Object.fromEntries(Object.entries(model.previews).map(([id, preview]) => {
         const output = model.executedImages[id]
@@ -8201,6 +8198,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             : {}),
         }]
       }))
+      const owner = JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, lens.id])
+      if (previewOwner === owner && (exec?.status === 'queued' || exec?.status === 'running')) {
+        const previous = renderer.getNodePreviews()
+        for (const node of scene.nodes) {
+          const next = previews[node.id]
+          const last = previous[node.id]
+          if (last?.status !== undefined || last?.image === undefined && last?.src === undefined ||
+              last.kind === 'audio' || last.kind === 'model3d' || last.kind === 'value' ||
+              next?.status === undefined && (next?.image !== undefined || next?.src !== undefined || next?.value !== undefined)) continue
+          const { captionControls: _controls, savedCaptionHeight: _caption, ...content } = last
+          previews[node.id] = { ...content, state: 'cached', dimmed: true }
+        }
+      }
+      previewOwner = owner
+      const regions = buttonBodyRegions.get(tab) ?? new Map<string, (scene: Scene) => Scene>()
+      buttonBodyRegions.set(tab, regions)
+      regions.set(JSON.stringify([tab.store.doc.lineage, gid, viewedPath]),
+        (scene) => renderer.sceneWithBodyRegions(scene, previews, nodeOutputTexts))
       const finishedFirstFiles = new Set<string>()
       for (const pending of readingFirstFiles()) {
         if (pending.tab !== tab || pending.graphId !== gid) continue
@@ -8220,6 +8235,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       if (finishedFirstFiles.size > 0) setReadingFirstFiles((items) => items.filter((item) => item.tab !== tab || !finishedFirstFiles.has(item.nodeId)))
       renderer.setNodePreviews(previews)
+      if (!tab.execution) {
+        for (const node of scene.nodes) {
+          const preview = previews[node.id]
+          if (node.frame !== undefined || node.layout.minimized === true || node.layout.sizeOverride !== undefined ||
+              preview?.status !== undefined || (preview?.width ?? 0) <= 0 || (preview?.height ?? 0) <= 0 ||
+              !(preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)) continue
+          const { previewFolded: _folded, ...open } = node
+          const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
+          props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
+            graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
+            size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
+          } }, undefined, 'automatic')
+        }
+      }
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
       setProblemBoxTick((tick) => tick + 1)
@@ -8284,13 +8313,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }))
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
-        const media = previews[node.id]
+        const content = previews[node.id]
+        const media = node.audioPreview === true && content?.src === undefined && content?.audio === undefined
+          ? { ...content, kind: 'audio' as const } : content
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row.
         const mediaRect = preview === undefined || preview.compact === true
           ? undefined
           : splitPreviewRect(preview, defaultTokens.previewCaptionHeight, previews[node.id]?.savedCaptionHeight).media
-        return media?.src !== undefined &&
+        return media !== undefined && (media.src !== undefined || media.kind === 'audio') &&
           (media.kind === 'video' || media.kind === 'audio' || media.kind === 'model3d') &&
           mediaRect !== undefined
           ? [{
@@ -8298,7 +8329,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               title: node.layout.title,
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
-              media: media as NodePreview & { readonly kind: 'video' | 'audio' | 'model3d'; readonly src: string },
+              media: media as NodePreview & { readonly kind: 'video' | 'audio' | 'model3d' },
             }]
           : []
       }))
@@ -10648,7 +10679,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             <Show when={currentItem().media.kind === 'model3d'} fallback={
               <NodeMediaOverlay
                 ownerId={id}
-                media={currentItem().media as NodePreview & { readonly kind: 'video' | 'audio'; readonly src: string }}
+                media={currentItem().media as NodePreview & { readonly kind: 'video' | 'audio' }}
                 rect={projected()!}
                 scale={editorViewport().scale * currentItem().paintScale}
                 opacity={currentItem().opacity}
@@ -10670,7 +10701,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   const type = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[id]?.type
                   return type !== undefined && anyKindPreviewOutput(registry()?.resolve(type)) !== undefined
                 })()}
-                onOpen={() => setMediaViewerId(id)}
+                onOpen={currentItem().media.src === undefined ? undefined : () => setMediaViewerId(id)}
                 onVideoPreferences={(video) => {
                   const tab = activeTab()
                   if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeVideo', params: { graphId: currentGraphId(tab), nodeId: id, video } })

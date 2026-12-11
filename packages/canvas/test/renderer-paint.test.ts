@@ -3052,7 +3052,10 @@ describe('node chrome paint on the live renderer', () => {
     expect(caption(`${long}\n${long}\nend`)).toEqual(['3 lines'])
     expect(caption('one\r\ntwo\n')).toEqual(['2 lines'])
     expect(caption(long)).toEqual(['1 line'])
-    expect(caption('')).toEqual(['empty'])
+    expect(caption('')).toEqual([])
+    const empty = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({ [node.id]: { text: '' } }))
+      .filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(empty).toEqual(expect.arrayContaining(['=', 'nothing yet']))
     const summary = paintWith(scene, (renderer) => renderer.setNodeOutputTexts({
       [node.id]: { text: '1 latent', summary: true },
     })).filter((call) => call.method === 'fillText').map((call) => call.args[0])
@@ -3172,7 +3175,7 @@ describe('node chrome paint on the live renderer', () => {
     }
     const before = regionOf(source)
     expect(before.layout.preview).toMatchObject({ compact: true, height: defaultTokens.previewCaptionHeight })
-    expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'no picture yet']))
+    expect(before.texts).toEqual(expect.arrayContaining(['Preview', 'nothing yet']))
     const open = regionOf(source, { image, width: 320, height: 240 })
     expect(open.layout.preview?.compact).toBeUndefined()
     expect(open.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
