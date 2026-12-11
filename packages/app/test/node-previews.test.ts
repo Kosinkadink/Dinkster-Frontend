@@ -1002,6 +1002,16 @@ describe('represented asset source precedence', () => {
     expect(surface.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
     expect(surface.executedOutput).toBeUndefined()
   })
+
+  it('marks downstream edited pictures before running while leaving the chosen file unmarked', () => {
+    const { outputId: _, ...asset } = representedAsset
+    const direct = deriveNodePreviewSurface({ ...args([]), selectedAsset: asset })
+    expect(direct.preview).toEqual({ ...decoded, count: 1 })
+    const edited = deriveNodePreviewSurface({ ...args([]), selectedAsset: {
+      ...asset, edits: [{ kind: 'trim', unit: 'time', start: 2, length: 0 }],
+    } })
+    expect(edited.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
+  })
 })
 
 describe('non-inline STRING text preview loading', () => {

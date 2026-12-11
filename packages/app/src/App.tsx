@@ -1750,6 +1750,22 @@ export function App(props: {
     />
   )
   const selectionContext = useSelectionContext(app)
+  createEffect(() => {
+    const view = selectionContext()
+    backendsTick()
+    const context = view?.context
+    const nodeId = context?.kind === 'widget' ? context.nodeId
+      : context?.kind === 'node' && context.nodeIds.length === 1 ? context.nodeIds[0] : undefined
+    const node = nodeId === undefined ? undefined : view?.doc.graphs[view.graphId]?.nodes[nodeId]
+    const schema = node === undefined || view === undefined ? undefined : app.registryForTab(view.tab)?.resolve(node.type)
+    const backend = view === undefined ? undefined : app.backendForTab(view.tab)
+    const target = schema?.hasDocs === true && schema.pack !== undefined && backend?.protocol === 'dinkster'
+      ? { backendId: backend.id, pack: schema.pack, nodeType: schema.type } : undefined
+    const previous = app.nodeHelpRequest.get()
+    if (previous?.backendId !== target?.backendId || previous?.pack !== target?.pack || previous?.nodeType !== target?.nodeType) {
+      app.nodeHelpRequest.set(target)
+    }
+  })
   const storedExecution = (entry: CollectionEntry): ExecutionState | undefined => {
     executions()
     return app.executionList().find((execution) => entry.owner === undefined
@@ -2103,7 +2119,8 @@ export function App(props: {
     backendsTick()
     const tab = activeTab()
     if (tab === undefined || isReadOnlyTab(tab) || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
-    return resolveImportedNodePacks(tab.store.doc, app.registryForTab(tab)?.resolve ?? (() => undefined))
+    const registry = app.registryForTab(tab)
+    return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')

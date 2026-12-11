@@ -140,7 +140,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
       const settings = mountSettings()
       if (settings === undefined) return []
       const ready = settings.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError)
-      const available = ready.map((entry) => ({ value: entry.id, label: placeLabel(message, entry.id) }))
+      const available = ready.map((entry) => ({ value: entry.id, label: placeLabel(message, entry) }))
       return [
         ...(typeof stored === 'string' && stored !== '' && !ready.some((entry) => entry.id === stored)
           ? [{ value: stored, label: stored, info: message('mountWidget.notAvailable') }] : []),

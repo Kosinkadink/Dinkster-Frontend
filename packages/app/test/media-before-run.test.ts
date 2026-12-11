@@ -288,6 +288,8 @@ describe('media before a run', () => {
           { key: 'on', rows: [
             { kind: 'input', id: 'start', type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {}, default: 2 } },
             { kind: 'editor', id: 'window', widget: { widgetType: 'TEST_WINDOW', options: {}, reads: { video: 'file' }, writes: { start: 'start' } } },
+            { kind: 'output', id: 'images', type: { kind: 'concrete', name: 'IMAGE' } },
+            { kind: 'output', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' } },
           ] },
         ] },
         { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, represents: { input: 'file', rendition: 'video' } },
@@ -326,7 +328,18 @@ describe('media before a run', () => {
     try {
       expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video',
         edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
+      expect(mediaBeforeRun(graph('on'), resolve, { nodeId: 'load', outputId: 'video' })).toEqual({ asset, rendition: 'video',
+        edits: [{ kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 }] })
       expect(mediaBeforeRun(graph('off'), resolve, { nodeId: 'read', inputId: 'video' })).toEqual({ asset, rendition: 'video', edits: [] })
+      const fromOutput = (frames: string, port: string) => ({ ...graph(frames), links: {
+        l: { ...graph(frames).links['l']!, from: { node: asNodeId('load'), port: asPortId(port) } },
+      } })
+      expect(mediaBeforeRun(fromOutput('on', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' }))
+        .toEqual({ asset, rendition: 'video', edits: [
+          { kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 },
+        ] })
+      expect(mediaBeforeRun(fromOutput('off', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
+      expect(mediaBeforeRun(fromOutput('on', 'frames.fps'), resolve, { nodeId: 'read', inputId: 'video' })).toBeUndefined()
       // With nothing stored, the nested field reads its own default.
       const fresh = graph('on')
       delete (fresh.nodes['load']!.values as Record<string, unknown>)['frames.start']

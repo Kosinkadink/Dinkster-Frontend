@@ -1179,12 +1179,10 @@ const saveTargetFacts = (facts: Readonly<Record<string, Json>> | undefined): Sav
 }
 
 /**
- * The closed save target row. A target on Project default names the mount
- * it means here in italics, "Project default" while that is not known, or
- * "no output mount" when the project has none; a stored mount this machine
- * lacks is struck through, followed by the mount the run uses in italics,
- * if there is one. An empty target reads as Project default with the
- * input's default name when it declares one.
+ * The closed save target row names the destination folder, or shows loading
+ * until the host knows it. An unavailable folder keeps its warning without
+ * suggesting that the stored target has changed. An empty target uses the
+ * project's output folder and the input's declared filename prefix.
  */
 // The place is what a save row says; its field name gives way first when the row is narrow.
 const VALUE_FIRST = { valueFirst: true } as const
@@ -1194,8 +1192,8 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
   drawCompact(ctx, value, spec, state) {
     const label = (spec.options['display_name'] as string | undefined) ?? ''
     const facts = saveTargetFacts(state.hostFacts)
-    const name = (id: string) => facts?.names?.[id] ?? id
-    const projectMount = facts?.projectMount !== undefined ? name(facts.projectMount) : t(facts === undefined ? 'saveTargetWidget.projectDefault' : 'saveTargetWidget.noOutputMount')
+    const name = (id: string) => facts?.names?.[id] ?? t(facts === undefined ? 'mountWidget.loading' : 'mountWidget.notAvailable')
+    const projectMount = facts?.projectMount !== undefined ? name(facts.projectMount) : t(facts === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount')
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown: SaveTarget | ProjectDefaultTarget | null = value === null && declared !== undefined ? { prefix: declared.prefix } : value
     const named = isSaveTarget(shown) ? shown : undefined
@@ -1204,7 +1202,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
       if (severity !== undefined) ctx.rect(0, 0, 1, 1, { role: 'widgetProblem', severity })
     }
     if (shown === null) {
-      compactRow(ctx, label, t('saveTargetWidget.default'), state, 'widget.edit', true, VALUE_FIRST)
+      compactRow(ctx, label, projectMount, state, 'widget.edit', true, VALUE_FIRST)
       return
     }
     if (named !== undefined && (facts === undefined || facts.ready.includes(named.mount))) {
@@ -1214,7 +1212,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
     // A stored place this machine lacks shows as stored, in the warning colour: the fix is offered
     // in the open box, so the row does not suggest the save already goes elsewhere.
     if (named !== undefined) {
-      const text = `${named.mount}/${named.prefix}`
+      const text = `${name(named.mount)}/${named.prefix}`
       compactRow(ctx, label, text, state, 'widget.edit', false, { ...VALUE_FIRST, parts: [{ text, look: 'warning' }] })
       return
     }
@@ -1230,7 +1228,7 @@ export const saveTargetView: WidgetView<SaveTarget | ProjectDefaultTarget | null
     const declared = isSaveTarget(spec.default) || isProjectDefaultTarget(spec.default) ? spec.default : undefined
     const shown = value === null && declared !== undefined ? { prefix: declared.prefix } : value
     return [shown === null ? t('saveTargetWidget.default')
-      : `${isSaveTarget(shown) ? shown.mount : t('saveTargetWidget.projectDefault')}/${shown.prefix}`]
+      : `${t('saveTargetWidget.place')}/${shown.prefix}`]
   },
 }
 

@@ -12,6 +12,7 @@ export interface SaveTargetDraftInput {
   readonly ready: readonly string[] | undefined
   /** What the row shows for Project default: the mount it means here, or its name while that is not known. */
   readonly projectMount: string
+  readonly names?: Readonly<Record<string, string>>
 }
 
 /** What an open save target's box shows and what leaving it stores. */
@@ -41,7 +42,7 @@ export function saveTargetDraft(input: SaveTargetDraftInput): SaveTargetDraft {
     : input.mount === null ? { prefix: input.prefix } : { mount: input.mount, prefix: input.prefix }
   return {
     store: value === undefined || jsonSameValue(value, input.stored) ? undefined : value,
-    rowText: [input.mount ?? input.projectMount, input.prefix].filter((part) => part !== '').join('/'),
+    rowText: [input.mount === null ? input.projectMount : input.names?.[input.mount] ?? input.mount, input.prefix].filter((part) => part !== '').join('/'),
     mountGone,
     prefixInvalid: input.prefix !== '' && !prefixUsable,
   }
