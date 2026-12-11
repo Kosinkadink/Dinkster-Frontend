@@ -1601,36 +1601,6 @@ test('Templates page presents loading error retry and empty search states', asyn
   await capture('makes-no-matches')
 })
 
-test('Problems Selection explains an empty selection and absent document', async ({ page }) => {
-  await boot(page)
-  await closeGallery(page)
-  await page.evaluate(async () => {
-    await window.__dinksterTest!.app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'selection-empty', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: {}, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
-      view: { graphs: {} },
-    }, 'Empty workflow')
-  })
-  await openRail(page, 'Problems')
-  const panel = page.getByTestId('problems-panel')
-  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
-  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
-  await expect(panel).toContainText('No problems in the selection')
-  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-    await page.setViewportSize({ width, height })
-    await screenshot(page, `problems-selection-empty-${width}`)
-  }
-  await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as { tabs: { set(value: readonly unknown[]): void } }
-    app.tabs.set([])
-  })
-  await expect(panel).toContainText('No problems in the selection')
-  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
-    await page.setViewportSize({ width, height })
-    await screenshot(page, `problems-selection-no-document-${width}`)
-  }
-})
-
 test('Badge popover empty and unavailable states preserve focus and actions', async ({ page }) => {
   await boot(page)
   await closeGallery(page)

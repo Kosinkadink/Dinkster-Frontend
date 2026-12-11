@@ -9711,14 +9711,15 @@ export class AppState {
       }
       const installed = new Map(needs.installed.map(({ pack, version }) => [pack, version]))
       const enabled = new Set([...needs.extra, ...needs.packs.map(({ pack }) => pack)])
-      const changes = [...required.values()].filter(({ pack, version }) => {
+      const selected = [...required.values()].filter(({ pack }) => requested === undefined || requested.some((entry) => entry.pack === pack))
+      const changes = selected.filter(({ pack, version }) => {
         const current = installed.get(pack)
         if (current === undefined) return true
         if (version === null || current === version) return false
         return current === null || !validVersion(current) || !validVersion(version) || !gte(current, version)
       })
       const changing = new Set(changes.map(({ pack }) => pack))
-      const enable = [...new Set([...required.values()].map(({ pack }) => pack))]
+      const enable = [...new Set(selected.map(({ pack }) => pack))]
         .filter((pack) => !enabled.has(pack) && !changing.has(pack)).sort()
       const notices = this.projectNeedsNotices.get(backend) ?? new Map()
       this.projectNeedsNotices.set(backend, notices)
@@ -9843,8 +9844,7 @@ export class AppState {
     let known = true
     for (const project of projects) {
       if (project.deleted || project.id === review.project.id || changed.size === 0) continue
-      if (project.environment == null) { known = false; continue }
-      if (project.environment.id !== environment.id) continue
+      if (project.environment == null || project.environment.lastRunAt === null || project.environment.id !== environment.id) continue
       const needs = await review.backend.connection.projectNeeds(project.id, signal)
       current()
       observedNeeds.set(project.id, needs)

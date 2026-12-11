@@ -626,6 +626,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'occurrence.topology.endpointDirection': 'problemBox.wireEndUnavailable',
   'occurrence.topology.multipleDrivers': 'problemBox.inputManyWires',
   'compile.schema.unknown': 'problemBox.nodeNotInstalled',
+  'schema.unresolvedType': 'problemBox.nodeNotInstalled',
   'compile.link.danglingNode': 'problemBox.wireToMissingNode',
   'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
   'boundary.branchInactive': 'problemBox.boundaryOptionInactive',

@@ -47,6 +47,7 @@ const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT',
 
 export function StoragePanel(props: {
   readonly app: AppState
+  readonly visible?: boolean
   readonly focusBackend: { readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly activeBackend: () => Backend
   readonly onOpenAssets: (backend: Backend, mountId?: string) => void
@@ -68,7 +69,7 @@ export function StoragePanel(props: {
       {(native) => {
         const status = useSignal(native.connection.status)
         const supervisor = useSignal(native.supervisor)
-        return <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark"
+        return <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark" visible={props.visible !== false}
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
         connected={status() === 'connected'}
         restartFailed={supervisor()?.state === 'failed'}
@@ -83,6 +84,7 @@ export function StoragePanel(props: {
 export function StorageFolders(props: {
   readonly connection: DinksterConnection
   readonly backendUrl: string
+  readonly visible?: boolean
   readonly theme?: 'dark' | 'light'
   readonly onOpenAssets: (mountId?: string) => void
   readonly onRestart?: (() => Promise<boolean>) | undefined
@@ -177,12 +179,32 @@ export function StorageFolders(props: {
     JSON.stringify(['storage-models', principal()()]), () => readModels(), (answer) => answer !== undefined))
   const removalsRead = createMemo(() => retainedPageRead(props.connection,
     JSON.stringify(['storage-removals', principal()()]), () => readRemovals(), (answer) => answer !== undefined))
-  const load = async () => {
+  const [documentVisible, setDocumentVisible] = createSignal(document.visibilityState !== 'hidden')
+  const visibilityChanged = () => setDocumentVisible(document.visibilityState !== 'hidden')
+  document.addEventListener('visibilitychange', visibilityChanged)
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+    document.removeEventListener('visibilitychange', visibilityChanged)
+  })
+  const visible = () => !disposed && props.visible !== false && documentVisible()
+  let loading: Promise<void> | undefined
+  let refreshPending = false
+  const load = (): Promise<void> => {
+    if (!visible()) return Promise.resolve()
     const settingsTask = settingsPage.load(settingsRead())
     void locationsPage.load(locationsRead())
     void modelsPage.load(modelsRead())
-    void removalsPage.load(removalsRead())
-    await settingsTask
+    refreshPending = true
+    loading ??= (async () => {
+      try {
+        do {
+          refreshPending = false
+          await removalsPage.load(removalsRead())
+        } while (refreshPending && visible())
+      } finally { loading = undefined }
+    })()
+    return settingsTask
   }
   createEffect(on(() => props.connected, (connected) => {
     if (connected) void load()
@@ -208,6 +230,7 @@ export function StorageFolders(props: {
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
+  createEffect(on(visible, (shown) => { if (shown) void load() }, { defer: true }))
   createEffect(() => {
     const request = props.focus
     if (request === undefined) return

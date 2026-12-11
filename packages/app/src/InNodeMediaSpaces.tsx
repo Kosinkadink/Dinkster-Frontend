@@ -6,6 +6,7 @@ import { useAppMessage } from './locale.js'
 
 export interface MediaPictureSource {
   readonly src: string
+  readonly fallbackSrc?: string | undefined
   readonly video: boolean
   /** A video frame rendition is an image, but retains video crop rounding. */
   readonly still?: boolean
@@ -85,6 +86,7 @@ export function CropSpace(props: MediaSpaceProps) {
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} inset={CANVAS_CROP_REACH} checker
+        fallbackSrc={source().fallbackSrc}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
         <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
@@ -139,6 +141,7 @@ export function TrimSpace(props: MediaSpaceProps) {
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
       <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={true} sourceBox={source().media.box}
+        fallbackSrc={source().fallbackSrc}
         frames={source().media.frames} sourceFps={source().sourceFps} fps={fps()} playing={playing()}
         start={frames() ? from() : Math.round(from() * (fps() ?? 1))}
         end={frames() ? to() : Math.round(to() * (fps() ?? 1))} seek={seekFrame()} onThumbnails={setThumbnails}
