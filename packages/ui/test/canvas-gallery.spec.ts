@@ -84,10 +84,10 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
   for (const place of places) {
     const runs = [...place.draws].sort((a, b) => a.left - b.left)
-    expect(runs[0]!.text).toMatch(/^Project/)
+    expect(runs[0]!.text).toMatch(/^Loading/)
     expect(runs[0]!.left, `Place at width ${place.width}`).toBeGreaterThanOrEqual(22 - 0.001)
     expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
-    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Project default\//)
+    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Loading folders\.\.\.\//)
   }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
@@ -311,7 +311,7 @@ test('Editor problem details open by keyboard, return focus and resolve through 
   await expect(note).toHaveCount(0)
   await expect(details).toHaveCount(0)
   await expect(warning.locator('.dinkster-canvas-target-choice')).toContainText(
-    'Project default',
+    'output',
   )
   const error = page
     .getByTestId('save-target-box-foldout-missing-no-default')
@@ -572,7 +572,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
       )
       await expect(
         missing.locator('.dinkster-canvas-target-value-text'),
-      ).toHaveText('Project default')
+      ).toHaveText('output')
       const changed = stage('changed')
       await changed.locator('canvas').click({ button: 'right' })
       await changed
@@ -1364,32 +1364,31 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await sampler.click({ button: 'right' })
   await sample.getByText('300 px.', { exact: false }).click()
   await expect(menu).toHaveCount(0)
-  await sample.getByText('Selection', { exact: true }).click()
-  await expect(sample.getByRole('radio', { name: 'Selection', exact: true })).toBeChecked()
-  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
   await sample.getByRole('button', { name: 'Fix all', exact: true }).click()
-  await expect(sample.getByText('No problems in the selection', { exact: true })).toBeVisible()
-  await sample.getByText('Workflow', { exact: true }).click()
-  await expect(sample.getByRole('radio', { name: 'Workflow', exact: true })).toBeChecked()
-  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toBeVisible()
+  await expect(sample.getByText('No problems in this workflow', { exact: true })).toBeVisible()
+  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
   await expect(sample.getByRole('group', { name: 'Sampler', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
 })
 
-test('Problems keeps later repairs reachable while mounting only visible cards', async ({ page }) => {
+test('Problems keeps later repairs reachable inside a folding group while mounting only visible lines', async ({ page }) => {
   await openPage(page, 'problem-box')
   const sample = page.getByTestId('problems-many-compact')
   await sample.scrollIntoViewIfNeeded()
   await expect(sample.getByRole('group', { name: 'Sampler 1', exact: true })).toBeVisible()
   await expect(sample.getByRole('group', { name: 'Sampler 86', exact: true })).toHaveCount(0)
   expect(await sample.locator('.dinkster-problem-block').count()).toBeLessThan(20)
-  await sample.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await sample.locator('.dinkster-problem-group-list').evaluate((element) => { element.scrollTop = element.scrollHeight })
   const last = sample.getByRole('group', { name: 'Sampler 86', exact: true })
   await expect(last).toBeVisible()
   await last.getByRole('button', { name: 'Use 10000', exact: true }).click()
   await expect(last).toHaveCount(0)
   await sample.getByRole('group', { name: 'Sampler 85', exact: true }).click({ position: { x: 30, y: 15 } })
   await expect(sample.getByRole('status')).toHaveText('Showing Sampler 85')
+  await sample.locator('summary').click()
+  await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).not.toBeVisible()
+  await sample.locator('summary').click()
+  await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).toBeVisible()
 })
 
 for (const theme of ['dark'] as const) {
@@ -1453,8 +1452,8 @@ for (const theme of ['dark'] as const) {
       await expect(box.locator('.problem-box-text')).toHaveText(sentence)
       await expect(box).toHaveAttribute('data-kind', kind)
       const panel = card.getByRole('group', { name: title, exact: true })
-      await expect(panel.locator('.dinkster-problem-block-heading')).toHaveText(title)
-      await expect(panel.locator('.problem-box-text')).toHaveText(sentence)
+      await expect(panel.locator('.problem-box-text > strong')).toHaveText(title)
+      await expect(panel.locator('.problem-box-message')).toHaveText(sentence)
       await expect(panel.locator('.problem-box-line')).toHaveAttribute('data-kind', kind)
     }
   })

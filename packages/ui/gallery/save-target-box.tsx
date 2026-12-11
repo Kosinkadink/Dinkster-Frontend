@@ -121,7 +121,8 @@ function SaveTargetExampleCard(props: {
           ...(current.wiredParts?.includes('name') ? { prefix: 'from/upstream' } : {}),
         } } } })
         if ((current.mounts ?? 'ready') === 'ready')
-          renderer.setWidgetFacts({ SAVE_TARGET: { ready: [...galleryMounts], ...(current.noDefault === true ? {} : { projectMount: galleryMounts[0] }) } })
+          renderer.setWidgetFacts({ SAVE_TARGET: { ready: [...galleryMounts], names: Object.fromEntries(galleryMounts.map((id) => [id, id])),
+            ...(current.noDefault === true ? {} : { projectMount: galleryMounts[0] }) } })
         renderer.setViewport({ x: 0, y: 0, scale: 1 })
         renderer.renderNow()
         setScene(built)
@@ -151,16 +152,15 @@ function SaveTargetExampleCard(props: {
   // The project's default output mount, known once the mounts are read; a project may have none.
   const noDefault = (): boolean => mounts() === 'ready' && example().noDefault === true
   const projectMount = (): string | undefined => (mounts() === 'ready' && !noDefault() ? galleryMounts[0] : undefined)
-  const projectText = (): string => projectMount() ?? t(noDefault() ? 'saveTargetWidget.noOutputMount' : 'saveTargetWidget.projectDefault')
+  const projectText = (): string => projectMount() ?? t(noDefault() ? 'saveTargetWidget.noOutputMount' : 'mountWidget.loading')
   const options = (): readonly CanvasTargetMount[] => {
     const picked = open()?.mount ?? ''
     const entries: CanvasTargetMount[] = [
       {
         id: '',
-        label: t('saveTargetWidget.projectDefaultIs', { mount: projectText() }),
-        closedLabel: t('saveTargetWidget.projectDefault'),
+        label: projectText(),
       },
-      ...ready().map((id) => ({ id, label: id })),
+      ...ready().filter((id) => id !== projectMount()).map((id) => ({ id, label: id })),
     ]
     if (picked !== '' && !ready().includes(picked))
       entries.unshift({ id: picked, label: t('saveTargetWidget.notHere', { id: picked }), closedLabel: picked, unavailable: true })
@@ -218,7 +218,7 @@ function SaveTargetExampleCard(props: {
         }}
         mounts={mounts()}
         options={options()}
-        mount={open()?.mount ?? ''}
+        mount={open()?.mount === projectMount() ? '' : open()?.mount ?? ''}
         {...(mountTone() === undefined ? {} : { tone: mountTone()! })}
         listOpen={listOn() !== undefined}
         onToggleList={() => setListOpen(!listOpen())}

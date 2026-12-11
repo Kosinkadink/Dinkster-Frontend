@@ -157,7 +157,8 @@ export function createAssetSourceDiscovery(
     const verified = probedIds()
     return value.mounts
       .filter((mount) => knownIds.has(mount.id) || verified.has(mount.id))
-      .map((mount) => mountAssetSource(value.connection, mount.id))
+      .map((mount) => mountAssetSource(value.connection, mount.id,
+        mount.name === undefined ? {} : { names: { [mount.id]: mount.name } }))
   })
 
   const probing = () => pendingProbes().size > 0

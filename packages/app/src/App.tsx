@@ -90,6 +90,7 @@ import { ProjectsDialog } from './ProjectsDialog.js'
 import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
+  isNativeProjectBackend,
   type DesktopPanelPlacement,
   type DesktopWindowContext,
   type DesktopWindowLayout,
@@ -605,6 +606,12 @@ export function App(props: {
   const nodeInstallRequest = useSignal(app.nodeInstallRequest)
   const catalogSetupRequested = useSignal(app.nodeCatalogSetupRequested)
   const projectNeedsReview = useSignal(app.projectNeedsReview)
+  createEffect(() => {
+    const review = projectNeedsReview()
+    if (review?.requested !== undefined && review.changes.length > 0 && isNativeProjectBackend(review.backend.baseUrl, review.project.id)) {
+      setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
+    }
+  })
   const blueprintLibraryRequest = useSignal(app.blueprintLibraryRequest)
   const placementStatus = useSignal(app.placementStatus)
   const detachedWorkflowIds = (): ReadonlySet<string> => new Set(managedLayout().windows.flatMap((entry) =>
@@ -1593,7 +1600,6 @@ export function App(props: {
   const newBoardFromLibrary = (): void => {
     void Promise.resolve(app.commands.get('board.new')?.run()).then(() => setPanelOpen(app.panels, app.dock, 'library', 'left', false))
   }
-  let problemsSelectionOnly = false
   let librarySourceId: string | undefined
   const LibraryBody = () => {
     onCleanup(() => app.blueprintLibraryRequest.set(undefined))
@@ -1750,6 +1756,22 @@ export function App(props: {
     />
   )
   const selectionContext = useSelectionContext(app)
+  createEffect(() => {
+    const view = selectionContext()
+    backendsTick()
+    const context = view?.context
+    const nodeId = context?.kind === 'widget' ? context.nodeId
+      : context?.kind === 'node' && context.nodeIds.length === 1 ? context.nodeIds[0] : undefined
+    const node = nodeId === undefined ? undefined : view?.doc.graphs[view.graphId]?.nodes[nodeId]
+    const schema = node === undefined || view === undefined ? undefined : app.registryForTab(view.tab)?.resolve(node.type)
+    const backend = view === undefined ? undefined : app.backendForTab(view.tab)
+    const target = schema?.hasDocs === true && schema.pack !== undefined && backend?.protocol === 'dinkster'
+      ? { backendId: backend.id, pack: schema.pack, nodeType: schema.type } : undefined
+    const previous = app.nodeHelpRequest.get()
+    if (previous?.backendId !== target?.backendId || previous?.pack !== target?.pack || previous?.nodeType !== target?.nodeType) {
+      app.nodeHelpRequest.set(target)
+    }
+  })
   const storedExecution = (entry: CollectionEntry): ExecutionState | undefined => {
     executions()
     return app.executionList().find((execution) => entry.owner === undefined
@@ -2103,7 +2125,8 @@ export function App(props: {
     backendsTick()
     const tab = activeTab()
     if (tab === undefined || isReadOnlyTab(tab) || tab.store.doc.ext?.['importer.comfyWorkflow'] === undefined) return []
-    return resolveImportedNodePacks(tab.store.doc, app.registryForTab(tab)?.resolve ?? (() => undefined))
+    const registry = app.registryForTab(tab)
+    return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
@@ -2171,7 +2194,9 @@ export function App(props: {
       id: 'storage', get title() { return message('storagePanel.title') }, icon: FolderOpen,
       get description() { return message('storagePanel.description') }, get ariaLabel() { return message('storagePanel.title') },
       placement: 'dock', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 29,
-      toggleTestId: 'storage-sidebar-toggle', component: () => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+      toggleTestId: 'storage-sidebar-toggle', component: (context) => <StoragePanel app={app} focusBackend={storageFocus()} activeBackend={activeBackend}
+        visible={context.placement === 'floating' || context.placement === 'window' ||
+          DOCK_ZONE_IDS.some((zone) => zoneOpen(zone) && zoneHasActive(zone, 'storage'))}
         onOpenModels={(backend, modelLocationId) => {
           setAssetsBackendId(backend.id)
           setAssetsMountFocus(undefined)
@@ -2236,12 +2261,9 @@ export function App(props: {
       placement: 'rail', allowedPlacements: ['dock', 'rail', 'bottom', 'floating', 'window'], order: 20,
       indicator: problemsIndicator,
       component: () => <ProblemsPanel app={app} diagnostics={problemDiagnostics}
-        initialSelectionOnly={problemsSelectionOnly}
-        onSelectionOnlyChange={(selectionOnly) => { problemsSelectionOnly = selectionOnly }}
         fixes={problemFixActions} importedNodes={importedNodes}
         compatSkips={() => activeBackend().compatSkips.get()}
-        packInferenceUnavailable={() => activeBackend().packInferenceUnavailable.get()}
-        selection={selectionContext} />,
+        packInferenceUnavailable={() => activeBackend().packInferenceUnavailable.get()} />,
     }),
     app.pages.register({
       id: 'settings', get title() { return message('shell.panel.settings.title') },
@@ -3886,7 +3908,11 @@ export function App(props: {
       />
       <Show when={searchOpen()}><UniversalSearch app={app} /></Show>
       <Show when={nodeInstallRequest()} keyed>{(request) => <NodeInstallPrompt app={app} request={request} />}</Show>
-      <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) => <ProjectNeedsPrompt app={app} review={review} />}</Show>
+      <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) =>
+        <Show when={review.changes.length === 0 || !isNativeProjectBackend(review.backend.baseUrl, review.project.id)}>
+          <ProjectNeedsPrompt app={app} review={review} />
+        </Show>
+      }</Show>
 
       {/* ModalHost: actuates the 'modal' placement (docs/shell.md). ONE
           modal at a time, hosted by a native <dialog> opened with

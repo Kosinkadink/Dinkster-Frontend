@@ -376,15 +376,17 @@ export function SaveTargetSpace(props: {
   }))
   const ready = () => settings()?.mounts.filter((entry) => entry.mode === 'readwrite' && entry.state === 'ready' && !entry.saveError).map((entry) => entry.id) ?? []
   const noDefault = () => settings() !== undefined && !ready().includes(settings()!.activeOutputMount ?? '')
+  const mountName = (id: string) => placeLabel(message, settings()?.mounts.find((entry) => entry.id === id) ?? { id: message('mountWidget.notAvailable') })
   const projectMount = () => settings()?.activeOutputMount === undefined
-    ? message(noDefault() ? 'saveTargetWidget.noOutputMount' : 'saveTargetWidget.projectDefault') : placeLabel(message, settings()!.activeOutputMount!)
+    ? message(settings() === undefined ? 'mountWidget.loading' : 'saveTargetWidget.noOutputMount') : mountName(settings()!.activeOutputMount!)
   const options = () => [
-    { id: '', label: message('saveTargetWidget.projectDefaultIs', { mount: projectMount() }), closedLabel: message('saveTargetWidget.projectDefault') },
-    ...ready().map((id) => ({ id, label: placeLabel(message, id) })),
-    ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mount()! }), closedLabel: mount()!, unavailable: true }] : []),
+    { id: '', label: projectMount() },
+    ...ready().filter((id) => id !== settings()?.activeOutputMount).map((id) => ({ id, label: mountName(id) })),
+    ...(mount() !== null && !ready().includes(mount()!) ? [{ id: mount()!, label: message('saveTargetWidget.notHere', { id: mountName(mount()!) }), closedLabel: mountName(mount()!), unavailable: true }] : []),
   ]
   const draft = () => saveTargetDraft({ stored: props.value ?? null, mount: mount(), prefix: prefix(),
-    ready: settings() === undefined ? undefined : ready(), projectMount: projectMount() })
+    ready: settings() === undefined ? undefined : ready(), projectMount: projectMount(),
+    names: mount() === null ? {} : { [mount()!]: mountName(mount()!) } })
   createEffect(() => {
     const unchanged = mount() === sourceMount() && prefix() === sourcePrefix()
     const valuePreview = props.wired || blocked() || mountUnknown() || prefixUnknown() || unchanged ? undefined
@@ -394,15 +396,15 @@ export function SaveTargetSpace(props: {
   onCleanup(() => props.preview?.(undefined))
   const mountProblem = () => mountUnknown() ? undefined : failed() ? message('mountWidget.error')
     : settings() === undefined ? undefined
-      : noDefault() && draft().mountGone ? message('saveTargetWidget.notHereNoDefault', { id: mount() ?? '' })
+      : noDefault() && draft().mountGone ? message('saveTargetWidget.notHereNoDefault', { id: mountName(mount() ?? '') })
         : noDefault() && mount() === null ? message('saveTargetWidget.noDefaultMount')
           : ready().length === 0 ? message('saveTargetWidget.noMounts')
-            : draft().mountGone ? message('saveTargetWidget.notHereSaving', { id: mount() ?? '', mount: projectMount() }) : undefined
+            : draft().mountGone ? message('saveTargetWidget.notHereSaving', { id: mountName(mount() ?? ''), mount: projectMount() }) : undefined
   const mountTone = () => mountUnknown() ? undefined : failed() || noDefault() && (mount() === null || draft().mountGone)
     ? 'error' as const : draft().mountGone || settings() !== undefined && ready().length === 0 ? 'warning' as const : undefined
   const mountGone = () => draft().mountGone
   const mountStops = () => noDefault() && (mount() === null || mountGone())
-  const mountWords = () => ({ id: mount() ?? '', mount: projectMount() })
+  const mountWords = () => ({ id: mountName(mount() ?? ''), mount: projectMount() })
   const mountNote = <Show when={mountProblem() !== undefined}>
     <CanvasEditorNote tone={mountTone() === 'warning' ? 'warning' : 'problem'} details={{
       label: message('runs.details'),
@@ -506,7 +508,7 @@ export function SaveTargetSpace(props: {
       words={{ mount: message('saveTargetWidget.place'), prefix: message('saveTargetWidget.name'),
         loading: message('saveTargetWidget.loading'), none: message('saveTargetWidget.none'), failed: message('saveTargetWidget.couldNotLoad') }}
       mounts={failed() ? 'failed' : settings() === undefined ? 'loading' : ready().length === 0 ? 'none' : 'ready'}
-      options={options()} mount={mount() ?? ''} prefix={prefixUnknown() ? message('inNodeEditor.notKnown') : prefix()} listOpen={listOpen()} {...(highlight() === undefined ? {} : { highlight: highlight()! })}
+      options={options()} mount={mount() === settings()?.activeOutputMount ? '' : mount() ?? ''} prefix={prefixUnknown() ? message('inNodeEditor.notKnown') : prefix()} listOpen={listOpen()} {...(highlight() === undefined ? {} : { highlight: highlight()! })}
       onPrefix={(value) => { if (!prefixBlocked()) setPrefix(value) }} onToggleList={() => listOpen() ? setListOpen(false) : openList()} onHighlight={setHighlight}
       onPick={pick}
       mountProblem={mountNote}

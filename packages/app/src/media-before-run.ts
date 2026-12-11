@@ -1,4 +1,4 @@
-import { allRowsOf, asNodeId, asPortId, buildRerouteIndex, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, isAssetRefValue, outputsOf, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
+import { allRowsOf, asNodeId, asPortId, buildRerouteIndex, companionSourceOf, effectiveWidgetDefault, elaborateInterface, elabInputsOf, elabOutputsOf, isAssetRefValue, parseTypedLiteralWire, type AssetRef, type ElaboratedEditor, type GraphDef, type Json, type NodeSchema, valueKeyOf } from '@dinkster/core'
 
 /**
  * The picture of a file chosen upstream, before any run: a node whose output
@@ -91,10 +91,11 @@ registerMediaPassThrough('CROP', {
 })
 
 /**
- * The chosen file whose picture reaches `inputId` of `nodeId`, with the edits
- * on the way; undefined when only a run knows what arrives there.
+ * The chosen file whose picture reaches a node's input or output, with the
+ * edits on the way; undefined when only a run knows what arrives there.
  */
-export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined, at: { readonly nodeId: string; readonly inputId: string }): MediaBeforeRun | undefined {
+export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeSchema | undefined,
+  at: { readonly nodeId: string } & ({ readonly inputId: string } | { readonly outputId: string })): MediaBeforeRun | undefined {
   const index = buildRerouteIndex(graph)
   // An unwired field with nothing stored holds what the node shows for it: an
   // automatic field's value in use, else its widget's default, in the scope
@@ -112,19 +113,24 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
   }
   const edits: MediaEdit[] = []
   const visited = new Set<string>()
-  let current = { nodeId: at.nodeId, inputId: at.inputId }
+  let current = at
   for (;;) {
-    const source = companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
+    const source = 'inputId' in current
+      ? companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
+      : { kind: 'producer' as const, node: asNodeId(current.nodeId), output: asPortId(current.outputId) }
     if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
     visited.add(source.node)
     const producer = graph.nodes[source.node]
     const schema = producer === undefined ? undefined : resolve(producer.type)
     if (producer === undefined || schema === undefined) return undefined
+    const elaborated = elaborateInterface(schema, producer)
+    const output = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)?.spec
+    if (output === undefined || output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
     // The editor in the options the node's choices are set to; its parts are
     // the flattened ids of the rows it names in its own scope.
     const editor = allRowsOf(schema.body).some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
-      ? elaborateInterface(schema, producer).items.find((item): item is ElaboratedEditor =>
+      ? elaborated.items.find((item): item is ElaboratedEditor =>
         item.kind === 'editor' && item.inactiveOption !== true && passThroughs.has(item.widget.widgetType))
       : undefined
     const through = editor === undefined ? undefined : passThroughs.get(editor.widget.widgetType)!
@@ -136,7 +142,7 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     })
     if (through !== undefined && edit === undefined) return undefined
     if (edit) edits.push(edit)
-    const represents = outputsOf(schema).find((output) => output.id === source.output)?.represents
+    const represents = output.represents
     if (represents !== undefined) {
       if (represents.applies !== undefined && !Object.entries(represents.applies).every(([id, choices]) =>
         choices.includes(choice(id) ?? ''))) return undefined
@@ -146,6 +152,9 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     }
     const input = through === undefined ? undefined : editor!.parts.reads[through.source]
     if (input === undefined) return undefined
+    const value = literal(producer.id, input)
+    if (isAssetRefValue(value)) return { asset: value as unknown as AssetRef,
+      rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
     current = { nodeId: producer.id, inputId: input }
   }
 }

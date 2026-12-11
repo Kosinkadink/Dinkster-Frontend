@@ -201,10 +201,11 @@ export interface ImportedNodePackResolution {
   readonly version?: string
 }
 
-/** Recompute after registry changes; the imported document is not rewritten. */
+/** Node availability and pack installation are separate registry facts. */
 export function resolveImportedNodePacks(
   document: WorkflowDocument,
   resolve: (type: string) => NodeSchema | undefined,
+  installedPacks?: ReadonlyMap<string, unknown>,
 ): readonly ImportedNodePackResolution[] {
   return Object.entries(document.graphs).flatMap(([graphId, graph]) =>
     Object.values(graph.nodes).map((node): ImportedNodePackResolution => {
@@ -218,7 +219,7 @@ export function resolveImportedNodePacks(
         (node.type.startsWith('#') && document.graphs[node.type.slice(1)] !== undefined)
       return {
         graphId, nodeId: node.id, type: node.type, sourceClass,
-        status: installed ? 'installed' : pack !== undefined ? 'installable' : 'unknown',
+        status: installed ? 'installed' : pack !== undefined && !installedPacks?.has(pack) ? 'installable' : 'unknown',
         ...(pack !== undefined ? { pack } : {}),
         ...(version !== undefined ? { version } : {}),
       }
