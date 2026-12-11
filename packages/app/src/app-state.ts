@@ -8230,7 +8230,11 @@ export class AppState {
         locale, seedControllerEnabled, moveNodesAsideForSubgraphs,
         moveReplacementNodes: origin === 'automatic' && document.ext?.['importer.comfyWorkflow'] !== undefined,
         graphId: stack.at(-1) ?? document.root, path,
-        ...(dropScene === undefined ? {} : { dropScene }),
+        // Drop routing reads pins and geometry, not retained interface or preview metadata.
+        ...(dropScene === undefined ? {} : { dropScene: { ...dropScene, nodes: dropScene.nodes.map(({
+          elaborated: _elaborated, fieldRows: _fieldRows, replacementInputTypes: _replacementInputTypes,
+          replacementBindingInputTypes: _replacementBindingInputTypes, virtual: _virtual, ...node
+        }) => node) } }),
         ...(groupGeometry === undefined ? {} : { groupGeometry }),
         diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,
