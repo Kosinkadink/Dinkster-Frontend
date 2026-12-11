@@ -120,3 +120,14 @@ describe.each([
     console.log(`work after one edit, ${name}: ${JSON.stringify(measured().worst)}`)
   })
 })
+
+it('works out only the graphs the page does not already show', () => {
+  const document = imported()
+  new ElaborationMemory(false).activate(document, schemas)
+  const { result, counts } = countWork(() => workflowScenes({
+    document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
+    live: false, current: { path: [], graphId: document.root },
+  }, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined))
+  expect(result.map((entry) => entry.scene.graphId)).not.toContain(document.root)
+  expect(counts.scenes).toBe(Object.keys(document.graphs).length - 1)
+})

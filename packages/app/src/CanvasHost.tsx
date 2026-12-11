@@ -7380,7 +7380,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           typeAcceptance: shown?.resolve.typeAcceptance?.(), locale: currentLocale, seedControllerEnabled,
           schemasPending: reg === undefined, catalogPending: waitingForCatalog,
           recordedInputFacts: inputFactsExecution?.artifact !== undefined,
-          current: { scene: built, path }, live: lookupBackend !== undefined }
+          current: { graphId, path }, live: lookupBackend !== undefined }
         const signature = String(++workflowSceneGeneration)
         workflowSceneWorker.snapshot('workflow', input, signature, read)
         publishWorkflowScenes = () => {
