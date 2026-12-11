@@ -7,6 +7,56 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { workflowScenes } from '../src/workflow-scenes.js'
 
 describe('media before a run', () => {
+  it('shows chain auto numbers from the same chosen-file and recorded facts as previews', () => {
+    const parsed = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      Source: { nodeType: 'Source', body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] } },
+        { kind: 'output', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] }, mediaFacts: {
+          width: { formula: 'width(file)' }, height: { formula: 'height(file)' },
+        } },
+      ] },
+      Pair: { nodeType: 'Pair', body: [
+        { kind: 'input', id: 'image', type: { kind: 'concrete', types: ['IMAGE'] } },
+        ...['wide', 'tall'].map((id, index) => ({ kind: 'input', id,
+          type: { kind: 'concrete', types: ['INT'] }, default: index === 0 ? 512 : 0,
+          widget: { type: 'NUMBER', special: [[0, 'auto']],
+            chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+            autoValue: { formula: index === 0 ? 'width(image)' : 'round(wide * height(image) / width(image))' },
+          } })),
+      ] },
+    } })
+    expect(parsed.diagnostics).toEqual([])
+    const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'image.png', size: 12, mediaType: 'image/png', virtualPath: '' }
+    const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'chain-preview-facts', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nextOrdinal: 2, nets: {}, reroutes: {}, nodes: {
+        source: { id: 'source', type: 'Source', values: { file: asset } },
+        pair: { id: 'pair', type: 'Pair', values: {} },
+      }, links: { imageWire: { id: 'imageWire', from: { node: 'source', port: 'image' }, to: { node: 'pair', port: 'image' } } } } },
+      view: { graphs: {} },
+    })
+    expect(loaded.diagnostics).toEqual([])
+    for (const [file, recorded, expected] of [
+      [{ width: 1920, height: 1080 }, { width: 320, height: 200 }, 288],
+      [{ width: 800, height: 1200 }, { width: 320, height: 200 }, 768],
+      [undefined, { width: 320, height: 200 }, 320],
+      [undefined, undefined, undefined],
+    ] as const) {
+      const schemas = new Map(parsed.schemas)
+      if (file === undefined) {
+        const source = schemas.get('Source')!
+        schemas.set('Source', { ...source, body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }] })
+      }
+      const scene = workflowScenes({ document: loaded.document!, schemas,
+        typeDisplayNames: undefined, typeAcceptance: undefined, locale: 'en', seedControllerEnabled: false,
+        schemasPending: false, live: true, recordedInputFacts: true, onlyCurrent: true,
+        current: { graphId: 'g0', path: [], presentation: {} } },
+      query => query.method === 'file' ? file : query.method === 'input' ? recorded : undefined)[0]!.scene
+      const pair = scene.nodes.find(node => node.id === 'pair')!
+      expect(elabInputsOf(pair.elaborated!).find(row => row.spec.id === 'tall')!.spec.widget!.options['autoValue']).toBe(expected)
+      expect(pair.node.values).toEqual({})
+    }
+  })
+
   it('shows produced media facts, waits quietly only on safe runtime defaults, and keeps invalid-fact warnings', () => {
     const { schemas: parsed, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
       Image: { nodeType: 'Image', body: [

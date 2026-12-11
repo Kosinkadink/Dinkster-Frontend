@@ -1372,6 +1372,19 @@ describe('automatic values', () => {
     expect(rows({ width: 800, height: 1200 })[1]!.spec.widget!.options['autoValue']).toBe(768)
     expect(rows()[1]!.spec.widget!.options['autoValue']).toBeUndefined()
     expect(node.values).toEqual({})
+    const grouped = schemaOf([{ kind: 'group', id: 'copies', member: schema.body,
+      keys: { kind: 'numbered', prefix: '', start: 1, pad: 0 }, grows: 'button', minMembers: 2 }])
+    const members = elabInputsOf(elaborateInterface(grouped, node, EMPTY_CONNECTIVITY, {
+      inputFacts: path => path === 'copies.1.picture' ? { width: 1920, height: 1080 }
+        : path === 'copies.2.picture' ? { width: 800, height: 1200 } : undefined,
+    })).filter(row => row.spec.widget?.chain !== undefined)
+    expect(members.map(row => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([
+        [['copies.1.size.wide', 'copies.1.size.tall'], undefined],
+        [['copies.1.size.wide', 'copies.1.size.tall'], 288],
+        [['copies.2.size.wide', 'copies.2.size.tall'], undefined],
+        [['copies.2.size.wide', 'copies.2.size.tall'], 768],
+      ])
   })
 
   it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {

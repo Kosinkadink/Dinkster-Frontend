@@ -101,4 +101,17 @@ test('declared number pairs share chain controls and preserve known numbers when
   await keyboardChain.focus()
   await keyboardChain.press('Space')
   await expect.poll(async () => (await values()).known).toEqual({ wide: 1920, tall: 1080 })
+  await edit('tall', 700)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const saved = JSON.parse(JSON.stringify(app.activeTab()!.store.doc))
+    const diagnostics = await app.openDocument({ ...saved, lineage: 'reopened-shape-pairs' }, 'Reopened shape pairs')
+    if (diagnostics.length > 0) throw new Error(JSON.stringify(diagnostics))
+    window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.lineage)).toBe('reopened-shape-pairs')
+  await expect(keyboardChain).toHaveAttribute('aria-pressed', 'false')
+  await keyboardChain.focus()
+  await keyboardChain.press('Space')
+  await expect.poll(async () => (await values()).known).toEqual({ wide: 1920, tall: 0 })
 })
