@@ -1017,11 +1017,14 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 }
 
 export function buildScene(input: BuildSceneInput): Scene {
-  return buildSceneWithPrimitives(input, documentPrimitiveResolver(input.document, input.resolve),
-    occurrenceTypeSolver(input.document, input.resolve, {
+  const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
+  const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
+    ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
-    }))
+    })
+  return buildSceneWithPrimitives(input,
+    documentPrimitiveResolver(input.document, input.resolve, typeSolver), projectionSolver)
 }
 
 function buildSceneWithPrimitives(
