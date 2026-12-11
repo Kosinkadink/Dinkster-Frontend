@@ -2302,7 +2302,7 @@ describe('viewport culling regressions', () => {
     renderer.dispose()
   })
 
-  it('paints Set-to-Get guide curves only for stubs marked guide', () => {
+  it('paints name-only endpoints without a guide curve', () => {
     const source = {
       id: 'setTag', netId: 'net', name: 'latents', role: 'source', nodeId: 'p', portId: 'out',
       pinX: 60, pinY: 100, x: 70, y: 92, width: 20, height: 16, typeName: 'FLOAT',
@@ -2314,20 +2314,7 @@ describe('viewport culling regressions', () => {
 
     const hidden = paintWith(emptyScene({ netStubs: [source, sink] }), () => undefined)
     expect(hidden.filter((call) => call.method === 'bezierCurveTo')).toHaveLength(0)
-
-    const scene = emptyScene({ netStubs: [{ ...source, guide: true }, { ...sink, guide: true }] })
-    const shown = paintWith(scene, () => undefined)
-    // One casing pass plus one colored pass, both solid, from the Set
-    // tag's free edge (90, 100) to the Get tag's free edge (200, 100).
-    const curves = shown.filter((call) => call.method === 'bezierCurveTo')
-    expect(curves).toHaveLength(2)
-    for (const curve of curves) {
-      expect(curve.lineDash).toEqual([])
-      expect(curve.args.slice(-2)).toEqual([200, 100])
-    }
-    expect(shown.some((call) => call.method === 'moveTo' && call.args[0] === 90 && call.args[1] === 100)).toBe(true)
-    expect(curves.some((curve) => curve.strokeStyle === defaultTokens.colors.canvasBackground)).toBe(true)
-    expect(curves.some((curve) => curve.strokeStyle === typeColor(defaultTokens, 'FLOAT'))).toBe(true)
+    expect(hidden.filter((call) => call.method === 'fillText').map((call) => call.args[0])).toEqual(['latents', 'latents'])
   })
 
   it('uses the shared detail threshold for named-net labels', () => {
@@ -4896,7 +4883,7 @@ describe('construct paint on the live renderer', () => {
       expect(tagIdx, `tag for ${stub.role}`).toBeGreaterThanOrEqual(0)
       expect(paintedAfter(calls, tagIdx, 'fill')?.fillStyle).toBe(defaultTokens.colors.widgetBackground)
       expect(
-        calls.some((c) => c.method === 'fillText' && c.args[0] === `${stub.role === 'source' ? 'Set' : 'Get'} feed` && c.args[1] === stub.x + stub.width / 2),
+        calls.some((c) => c.method === 'fillText' && c.args[0] === 'feed' && c.args[1] === stub.x + stub.width / 2),
       ).toBe(true)
     }
   })

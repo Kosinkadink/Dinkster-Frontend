@@ -1969,14 +1969,12 @@ const viewSetNetCollapsed: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setNetDisplay {graphId, netId, mode: 'noodle'|'tags'|'guide'}
+// view.setNetDisplay {graphId, netId, mode: 'noodle'|'tags'}
 //
-// One mutually exclusive display mode per net: noodle (full delivery
-// noodles), tags (endpoint tags only), or guide (tags plus a dashed
-// Set-to-Get guide curve). View-only; compile and the graph are unaffected.
+// Show or hide a net's wires. View-only; compile and the graph are unaffected.
 // ---------------------------------------------------------------------------
 
-const NET_DISPLAY_MODES = ['noodle', 'tags', 'guide'] as const
+const NET_DISPLAY_MODES = ['noodle', 'tags'] as const
 type NetDisplayMode = (typeof NET_DISPLAY_MODES)[number]
 
 function isNetDisplayMode(value: unknown): value is NetDisplayMode {
@@ -1987,7 +1985,7 @@ const viewSetNetDisplay: CommandDefinition = {
   id: 'view.setNetDisplay',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.netId !== 'string' || !isNetDisplayMode(params.mode))
-      return [err('params.invalid', "view.setNetDisplay: params must be {graphId, netId, mode: 'noodle'|'tags'|'guide'}")]
+      return [err('params.invalid', "view.setNetDisplay: params must be {graphId, netId, mode: 'noodle'|'tags'}")]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.setNetDisplay: unknown graph '${String(params.graphId)}'`)]
     if (!def.nets[params.netId])
@@ -1998,7 +1996,7 @@ const viewSetNetDisplay: CommandDefinition = {
     const currentCollapsed = view?.collapsedNets ?? []
     const currentGuides = view?.guideNets ?? []
     const wantCollapsed = params.mode !== 'noodle'
-    const wantGuide = params.mode === 'guide'
+    const wantGuide = false
     const isCollapsed = currentCollapsed.includes(netId)
     const isGuide = currentGuides.includes(netId)
     if (isCollapsed === wantCollapsed && isGuide === wantGuide) return [] // no-op
@@ -2020,7 +2018,7 @@ const viewSetNetDisplay: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setAllNetsDisplay {graphId, mode: 'noodle'|'tags'|'guide'}
+// view.setAllNetsDisplay {graphId, mode: 'noodle'|'tags'}
 //
 // Sets every net in the graph to one display mode in a single undoable
 // step. Replaces both lists wholesale, which also drops dangling entries.
@@ -2030,7 +2028,7 @@ const viewSetAllNetsDisplay: CommandDefinition = {
   id: 'view.setAllNetsDisplay',
   run(doc, params, tx) {
     if (!isObj(params) || !isNetDisplayMode(params.mode))
-      return [err('params.invalid', "view.setAllNetsDisplay: params must be {graphId, mode: 'noodle'|'tags'|'guide'}")]
+      return [err('params.invalid', "view.setAllNetsDisplay: params must be {graphId, mode: 'noodle'|'tags'}")]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.setAllNetsDisplay: unknown graph '${String(params.graphId)}'`)]
     const graphId = params.graphId as string
@@ -2039,7 +2037,7 @@ const viewSetAllNetsDisplay: CommandDefinition = {
     const currentCollapsed = view?.collapsedNets ?? []
     const currentGuides = view?.guideNets ?? []
     const nextCollapsed = params.mode === 'noodle' ? [] : netIds
-    const nextGuides = params.mode === 'guide' ? netIds : []
+    const nextGuides: string[] = []
     const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
       if (a.length !== b.length) return false
       const set = new Set(a)

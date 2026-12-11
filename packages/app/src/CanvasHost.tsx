@@ -3345,6 +3345,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly tab: Tab
     readonly graphId: string
     readonly mode: 'create' | 'rename'
+    readonly title?: { readonly width: number; readonly height: number; readonly fontSize: number }
     /** create: the output being promoted. */
     readonly source?: { readonly node: string; readonly port: string }
     /** rename: the net being renamed. */
@@ -3726,6 +3727,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly editPath: readonly string[]
     readonly nodeSceneId?: string
     readonly groupSceneId?: string
+    readonly netStubSceneId?: string | undefined
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
     documentRevision: number
@@ -4989,6 +4991,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : menuScene.nodes.find((node) => node.id === deletedLink?.source?.frameId)?.frame?.instancePath ?? targetSceneNode?.source?.instancePath ?? tab.instancePath.get(),
         ...(targetSceneNode === undefined ? {} : { nodeSceneId: targetSceneNode.id }),
         ...(target.kind === 'group' ? { groupSceneId: target.groupId } : {}),
+        ...(target.kind === 'net' ? { netStubSceneId: menuScene.netStubs.find((stub) =>
+          stub.netId === target.netId && stub.nodeId === target.nodeId && stub.role === target.role && stub.portId === target.portId)?.id } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
         documentRevision: tab.store.revision,
       })
@@ -6413,7 +6417,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!tab || tab !== m.tab || typeof netId !== 'string') return
         const net = tab.store.doc.graphs[m.editGraphId]?.nets[netId]
         if (!net) return
-        setNetPrompt({ x: m.x, y: m.y, tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name })
+        const stub = renderer.getScene().netStubs.find((candidate) => candidate.id === m.netStubSceneId)
+        setNetPrompt({
+          x: stub?.x ?? m.worldX, y: stub?.y ?? m.worldY,
+          ...(stub === undefined ? {} : { title: { width: stub.width, height: stub.height, fontSize: renderer.getDesignTokens().fontSize } }),
+          tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name,
+        })
       },
       groupSelection: () => {
         if (refuseFrozenEdit()) return
@@ -12020,8 +12029,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={netPrompt()} keyed>
         {(p) => (
           <NamePrompt
-            x={p.x}
-            y={p.y}
+            x={p.mode === 'rename' ? p.x * editorViewport().scale + editorViewport().x : p.x}
+            y={p.mode === 'rename' ? p.y * editorViewport().scale + editorViewport().y : p.y}
+            {...(p.title === undefined ? {} : { title: { ...p.title, scale: editorViewport().scale } })}
             testid="net-prompt"
             placeholder={p.mode === 'create' ? 'Net name...' : 'New net name...'}
             initial={p.initial}

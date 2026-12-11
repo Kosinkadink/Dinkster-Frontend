@@ -173,7 +173,7 @@ export function CanvasViewControls(props: {
   readonly onSelectView: (kind: string) => void
   readonly onSelectLens: (id: string) => void
   readonly commandScope?: unknown
-  readonly onSetAllNetsDisplay: (mode: 'noodle' | 'tags' | 'guide') => CommandOutcome | Promise<CommandOutcome | undefined> | undefined
+  readonly onSetAllNetsDisplay: (mode: 'noodle' | 'tags') => CommandOutcome | Promise<CommandOutcome | undefined> | undefined
 }) {
   const message = useAppMessage()
   const [pending, setPending] = createSignal(false)
@@ -196,7 +196,7 @@ export function CanvasViewControls(props: {
     generation++
     setRefusal(undefined)
   })
-  const setAllNetsDisplay = async (mode: 'noodle' | 'tags' | 'guide'): Promise<void> => {
+  const setAllNetsDisplay = async (mode: 'noodle' | 'tags'): Promise<void> => {
     if (pending() || props.disabled || !props.viewMenuOpen) return
     const owner = generation
     const scope = scopeGeneration
@@ -254,12 +254,6 @@ export function CanvasViewControls(props: {
               disabled={pending()}
               onClick={() => { void setAllNetsDisplay('tags') }}
             ><strong>{message('canvas.viewControls.namedNets.tags.label')}</strong><small>{message('canvas.viewControls.namedNets.tags.description')}</small></ProductButton>
-            <ProductButton variant="ghost"
-              role="menuitem"
-              data-testid="net-display-all-guide"
-              disabled={pending()}
-              onClick={() => { void setAllNetsDisplay('guide') }}
-            ><strong>{message('canvas.viewControls.namedNets.guides.label')}</strong><small>{message('canvas.viewControls.namedNets.guides.description')}</small></ProductButton>
           </div>
         </Show>
       </div>

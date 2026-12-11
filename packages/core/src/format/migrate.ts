@@ -415,7 +415,8 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
   const graphs = Object.fromEntries(Object.entries(document.view.graphs).flatMap(([id, view]) => {
     const graph = document.graphs[id]
     if (graph === undefined) return []
-    const collapsedNets = view.collapsedNets?.filter((net) => graph.nets[net] !== undefined)
+    const collapsedNets = view.collapsedNets === undefined && view.guideNets === undefined ? undefined
+      : [...new Set([...(view.collapsedNets ?? []), ...(view.guideNets ?? [])])].filter((net) => graph.nets[net] !== undefined)
     const membership = view.groupMembership
     const live = { nodes: graph.nodes, reroutes: graph.reroutes, groups: view.groups ?? {}, boundary: view.boundary ?? {} }
     return [[id, {
@@ -423,7 +424,7 @@ export function loadDocument(json: unknown, opts?: LoadOptions): LoadResult {
       nodes: Object.fromEntries(Object.entries(view.nodes).filter(([node]) => graph.nodes[node] !== undefined)),
       ...(view.reroutes === undefined ? {} : { reroutes: Object.fromEntries(Object.entries(view.reroutes).filter(([reroute]) => graph.reroutes[reroute] !== undefined)) }),
       ...(collapsedNets === undefined ? {} : { collapsedNets }),
-      ...(view.guideNets === undefined ? {} : { guideNets: view.guideNets.filter((net) => collapsedNets?.includes(net)) }),
+      ...(view.guideNets === undefined ? {} : { guideNets: [] }),
       ...(membership === undefined ? {} : { groupMembership: Object.fromEntries(
         (['nodes', 'reroutes', 'groups', 'boundary'] as const).map((kind) => [kind,
           Object.fromEntries(Object.entries(membership[kind]).filter(([item, parent]) =>

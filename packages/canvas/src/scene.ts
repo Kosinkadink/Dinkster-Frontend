@@ -684,8 +684,6 @@ export interface SceneNetStub {
    * and does not follow the node. Offset-authored and unauthored tags follow.
    */
   readonly authoredAbsolute?: true
-  /** Net is in guide display mode: a dashed Set-to-Get curve joins its tags. */
-  readonly guide?: true
   /** Concrete type name driving tag color, when statically known. */
   readonly typeName?: string
 }
@@ -1191,9 +1189,6 @@ function buildSceneWithPrimitives(
   const graphView = input.document.view.graphs[input.graphId]
   const viewNodes = graphView?.nodes ?? {}
   const collapsedNets = new Set(graphView?.collapsedNets ?? [])
-  // Guide mode only applies to collapsed nets (noodles and guide curves
-  // never draw together); stray entries are invariant warnings, not modes.
-  const guideNets = new Set((graphView?.guideNets ?? []).filter((netId) => collapsedNets.has(netId)))
   const authoredNetViews = netViewPositions(input.document, input.graphId)
 
   // Connected ports by node id (links + named nets), keyed by flattened id:
@@ -2128,8 +2123,7 @@ function buildSceneWithPrimitives(
       if (!pin) return
       const pinX = role === 'source' ? node.x + node.layout.width : node.x
       const pinY = node.y + pin.y
-      const label = `${role === 'source' ? 'Set' : 'Get'} ${net.name}`
-      const width = measure(label, 'label') + NET_STUB_PAD_X * 2
+      const width = measure(net.name, 'label') + NET_STUB_PAD_X * 2
       const authored = authoredNetViews.find((view) =>
         view.netId === net.id && view.role === role &&
         (role === 'source' || (view.role === 'sink' && samePortRef(view.to, ref))),
@@ -2155,7 +2149,6 @@ function buildSceneWithPrimitives(
         height: NET_STUB_HEIGHT,
         ...(authored === undefined ? {} : { authored: true as const }),
         ...(geometry?.kind === 'absolute' ? { authoredAbsolute: true as const } : {}),
-        ...(guideNets.has(net.id) ? { guide: true as const } : {}),
         ...(canonicalTypeIdOf(pin.type) !== undefined ? { typeName: canonicalTypeIdOf(pin.type)! } : {}),
       })
     }

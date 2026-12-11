@@ -3095,23 +3095,17 @@ describe('named nets in scenes', () => {
     expect(scene.netStubs.every((s) => s.name === 'latents' && s.typeName === 'LATENT')).toBe(true)
   })
 
-  it('guide mode marks the collapsed net stubs; guide entries need collapse', () => {
+  it('legacy guide entries add no scene adornment', () => {
     const guided = netScene(true, 'latents', ['t9'])
-    expect(guided.netStubs).toHaveLength(3)
-    expect(guided.netStubs.every((s) => s.guide === true)).toBe(true)
-
-    // A stray guide entry without collapse stays a plain noodle scene.
-    const stray = netScene(false, 'latents', ['t9'])
-    expect(stray.netStubs.every((s) => s.guide === undefined)).toBe(true)
-    expect(stray.links.filter((l) => l.netId === 't9').every((l) => l.hidden === undefined)).toBe(true)
+    expect(guided).toEqual(netScene(true))
   })
 
   it('tag geometry: source tags sit right of the pin, sink tags left, centered on it', () => {
     const scene = netScene(true)
     const p0 = scene.nodes.find((n) => n.id === 'p0')!
     const source = scene.netStubs.find((s) => s.role === 'source')!
-    const sourceWidth = measure('Set latents', 'label') + NET_STUB_PAD_X * 2
-    const sinkWidth = measure('Get latents', 'label') + NET_STUB_PAD_X * 2
+    const sourceWidth = measure('latents', 'label') + NET_STUB_PAD_X * 2
+    const sinkWidth = measure('latents', 'label') + NET_STUB_PAD_X * 2
     expect(source.width).toBe(sourceWidth)
     expect(source.pinX).toBe(p0.x + p0.layout.width)
     expect(source.x).toBe(source.pinX + NET_STUB_GAP)

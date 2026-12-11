@@ -783,9 +783,9 @@ describe('named net contributions', () => {
     expect(display.children!.map((c) => c.id)).toEqual([
       'core.net.display.noodle',
       'core.net.display.tags',
-      'core.net.display.guide',
     ])
-    expect(display.children!.map((c) => c.checked)).toEqual([true, false, false])
+    expect(display.children!.map((c) => c.label)).toEqual(['Show wires', 'Hide wires'])
+    expect(display.children!.map((c) => c.checked)).toEqual([true, false])
     expect(display.children![1]!.action).toEqual({
       kind: 'command',
       invocation: { command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 't5', mode: 'tags' } },
@@ -801,7 +801,7 @@ describe('named net contributions', () => {
       .resolve(ctx({ kind: 'net', netId: 't5', role: 'source', nodeId: 'n1', portId: 'out0' }, { doc: netDoc(true) }))
       .flatMap((g) => g.items)
     const collapsedDisplay = collapsedItems.find((i) => i.id === 'core.net.display')!
-    expect(collapsedDisplay.children!.map((c) => c.checked)).toEqual([false, true, false])
+    expect(collapsedDisplay.children!.map((c) => c.checked)).toEqual([false, true])
   })
 
   it('collapsed sink tags disconnect just their own sink; source tags cannot', () => {

@@ -20,6 +20,25 @@ const loadFixture = (name: string): unknown =>
 const errorsOf = (diags: readonly Diagnostic[]) => diags.filter((d) => d.severity === 'error')
 
 describe('golden workflow fixtures', () => {
+  it('opens saved named-net guides with wires hidden and preserves their connections', () => {
+    const raw = loadFixture('minimal') as JsonObject
+    const graph = (raw['graphs'] as Record<string, JsonObject>)['g0']!
+    graph['nets'] = { signal: {
+      id: 'signal', name: 'signal', source: { node: 'n0', port: 'out1' },
+      sinks: [{ node: 'n1', port: 'clip' }],
+    } }
+    graph['links'] = {}
+    const view = ((raw['view'] as JsonObject)['graphs'] as Record<string, JsonObject>)['g0']!
+    view['collapsedNets'] = ['signal']
+    view['guideNets'] = ['signal']
+    const result = loadDocument(raw)
+    expect(errorsOf(result.diagnostics)).toEqual([])
+    expect(result.document!.view.graphs['g0']!.collapsedNets).toEqual(['signal'])
+    expect(result.document!.view.graphs['g0']!.guideNets).toEqual([])
+    expect(result.document!.graphs['g0']!.nets).toEqual(graph['nets'])
+    expect(loadDocument(JSON.parse(JSON.stringify(result.document))).document).toEqual(result.document)
+  })
+
   it('drops obsolete per-node result choices without changing workflow inputs', () => {
     const raw = loadFixture('subgraph') as JsonObject
     const graphs = raw['graphs'] as Record<string, JsonObject>
