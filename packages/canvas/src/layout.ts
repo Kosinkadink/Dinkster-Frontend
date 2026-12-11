@@ -996,10 +996,9 @@ export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignToken
   const activeHeight = layout.height > layout.minHeight
     ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
     : defaultActiveHeight
-  const bodyExtra = Math.max(0, activeHeight - defaultActiveHeight)
-  const activePanelHeight = activeHeight - baseHeight - tokens.previewGap - bodyExtra
+  const activePanelHeight = activeHeight - baseHeight - tokens.previewGap
   const minHeight = baseHeight + tokens.previewGap + compactHeight
-  const height = minHeight + bodyExtra
+  const height = minHeight
   const rows = ownHeightRows(layout, tokens)
   return {
     ...layout,

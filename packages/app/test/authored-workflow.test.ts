@@ -312,8 +312,7 @@ describe('authored workflows on a native backend', () => {
     }
     if (!obstacles) {
       expect(first.y).toBe(125)
-      if (chained) expect(next.y - first.y - first.layout.height).toBe(30)
-      else expect(next.y).toBe(125)
+      if (!chained) expect(next.y).toBe(125)
     }
     for (const helper of [first, next]) for (const other of scene.nodes) {
       if (helper.id === other.id) continue

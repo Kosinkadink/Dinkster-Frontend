@@ -595,6 +595,11 @@ export function deriveNodePreviewSurface(args: {
     }
   }
   const selected = args.selectedAsset
+  if (selected !== undefined && source?.runtimeId !== undefined && !args.frozen &&
+      exec?.status !== 'queued' && exec?.status !== 'running' && args.exactProducer?.(source.runtimeId) === false) {
+    source = undefined
+    executedOutput = undefined
+  }
   const representedOutputId = selected?.outputId
   if (selected !== undefined && representedOutputId !== undefined && (source === undefined || retainedSource)) {
     const inputSource = args.loader.inputAssetSource?.(selected.digest, selected.mediaType, selected.mediaKind, selected.edits)

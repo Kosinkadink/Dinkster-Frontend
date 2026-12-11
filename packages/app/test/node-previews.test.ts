@@ -1001,6 +1001,9 @@ describe('represented asset source precedence', () => {
     expect(surface.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(surface.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
     expect(surface.executedOutput).toBeUndefined()
+    const changed = deriveNodePreviewSurface({ ...args(['current']), exactProducer: () => false })
+    expect(changed.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
+    expect(changed.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
   })
 
   it('marks downstream edited pictures before running while leaving the chosen file unmarked', () => {
