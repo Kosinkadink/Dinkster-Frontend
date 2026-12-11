@@ -1,4 +1,4 @@
-import { createMemo, type JSX } from 'solid-js'
+import { createMemo, type ComponentProps, type JSX } from 'solid-js'
 import { ProductSelect as SharedSelect } from '@dinkster/ui'
 
 export interface ProductSelectOption<T> {
@@ -17,6 +17,8 @@ export function ProductSelect<T>(props: {
   readonly onSelect?: (option: ProductSelectOption<T>) => void
   readonly onReselect?: () => void
   readonly onSelectAsync?: (option: ProductSelectOption<T>, stillWanted: () => boolean) => Promise<boolean>
+  readonly onOpen?: ((stillWanted: () => boolean) => void) | undefined
+  readonly refresh?: ComponentProps<typeof SharedSelect>['refresh']
   readonly id?: string
   readonly class?: string
   readonly testId?: string
@@ -43,6 +45,8 @@ export function ProductSelect<T>(props: {
     disabled={props.disabled}
     onFocus={props.onFocus}
     onPointerDown={props.onPointerDown}
+    onOpen={props.onOpen}
+    refresh={props.refresh}
     value={props.selectedId}
     selectedLabel={props.selectedLabel}
     options={props.options.map((option) => ({ value: option.id, label: option.label, labelContent: option.labelContent, disabled: option.disabled === true }))}

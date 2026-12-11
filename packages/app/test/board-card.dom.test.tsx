@@ -609,6 +609,68 @@ it('edits a node choice and follows its branch on cards and in App View without 
   } finally { dispose(); app.dispose() }
 })
 
+it.each(['board', 'app'])('refreshes single choices without losing retained options or replacing newer edits (%s)', async (surface) => {
+  const schema: NodeSchema = { type: 'Material', displayName: 'Material', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'material', optional: false, type: { kind: 'concrete', name: 'STRING' },
+      widget: { widgetType: 'COMBO', options: { options: ['Wood', 'Glass', 'Metal'] },
+        remote: { route: '/api/choices/material', refreshButton: true, controlAfterRefresh: 'first' } } }],
+  }
+  const app = createWorkflowApp([schema])
+  app.settings.set('features.appView.enabled', true)
+  const backend = app.backends.get()[0]!
+  const choices = vi.spyOn(backend.scopedClient, 'remoteChoices').mockResolvedValue(['Wood', 'Glass', 'Metal'])
+  const input = { graphId: 'g0', nodeId: 'n0', inputId: 'material' }
+  const source = { format: 'dinkster-workflow', formatVersion: 1, lineage: 'single-material', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Material', nodes: { n0: { id: 'n0', type: schema.type, values: { material: 'Metal' } } },
+      links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} }, ext: { 'dinkster.exposed': [input] } } as unknown as WorkflowDocument
+  vi.spyOn(backend.connection, 'getLibraryRecord').mockResolvedValue({ id: 'material', scope: 'local', name: 'Material',
+    digest: `blake3:${'c'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE, labels: ['workflow'], created: 1, modified: 1, revision: 1 })
+  vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(source))
+  const board = app.boards.open(emptyBoard(), 'Material', backend.baseUrl)
+  const id = await app.boards.placeCard(board.id, { project: activeProjectId(), baseUrl: backend.baseUrl,
+    kind: 'workflow', source: { kind: 'library', recordId: 'material' }, name: 'Material' }, { x: 0, y: 0 })
+  await app.openDocument(source, 'Material')
+  const root = document.createElement('div')
+  document.body.append(root)
+  const dispose = render(() => {
+    const doc = useSignal(board.session.document)
+    return surface === 'app' ? <AppView app={app} />
+      : <BoardCard app={app} entry={board} card={doc().items[id] as BoardCardItem} onRemove={() => undefined} />
+  }, root)
+  const trigger = () => root.querySelector<HTMLButtonElement>('[role="combobox"]')!
+  const refresh = () => document.querySelector<HTMLButtonElement>('.dinkster-select-refresh button')!
+  const value = () => surface === 'app' ? app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['material']
+    : (board.session.doc.items[id] as BoardCardItem).values[exposedKey(input)]
+  try {
+    await vi.waitFor(() => expect(trigger()?.textContent).toContain('Metal'))
+    trigger().click()
+    await vi.waitFor(() => expect(refresh()?.disabled).toBe(false))
+    choices.mockRejectedValueOnce(new Error('Offline'))
+    refresh().click()
+    await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Could not refresh'))
+    const glass = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) => option.textContent === 'Glass')!
+    glass.click()
+    await vi.waitFor(() => expect(value()).toBe('Glass'))
+    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).toBeNull())
+    trigger().click()
+    await vi.waitFor(() => expect(refresh()?.disabled).toBe(false))
+    let resolve!: (values: readonly string[]) => void
+    choices.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+    refresh().click()
+    expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Refreshing...')
+    expect(document.querySelector('[role="option"]')?.getAttribute('aria-disabled')).toBe('true')
+    if (surface === 'app') await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { ...input, value: 'Metal' } })
+    else board.session.dispatch({ command: 'board.card.inputs', params: { id, values: { [exposedKey(input)]: 'Metal' } } })
+    resolve(['Wood', 'Glass', 'Metal'])
+    await vi.waitFor(() => expect(refresh()?.disabled).toBe(false))
+    expect(value()).toBe('Metal')
+    refresh().click()
+    await vi.waitFor(() => expect(value()).toBe('Wood'))
+    expect(trigger().getAttribute('aria-expanded')).toBe('true')
+    expect(source.graphs['g0']!.nodes['n0']!.values['material']).toBe('Metal')
+  } finally { dispose(); app.dispose() }
+})
+
 it.each([false, true])('saves each multi-choice tick on cards and App View without changing the saved source (remote=%s)', async (remote) => {
   const schema: NodeSchema = { type: 'Materials', displayName: 'Materials', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'materials', optional: false, type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },

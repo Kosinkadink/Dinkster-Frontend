@@ -155,7 +155,7 @@ export function createComboChoices(props: {
     })
   }
   if (spec.remote && props.loadOnMount !== false) load()
-  return { remote, availableOptions, load, loading: choices.loading }
+  return { remote, availableOptions, load, loading: choices.loading, pending: choices.pending }
 }
 
 export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
