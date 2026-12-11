@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import {
   coreCommandRegistry, countWork, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
@@ -90,7 +91,7 @@ describe.each([
   ['imported MiniMax H3 animation workflow', imported, false, 10],
 ] as const)('work after an edit to one node: %s', (name, make, few, undeclared) => {
   let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts } | undefined
-  const measured = (): NonNullable<typeof rows> => {
+  const measured = async (): Promise<NonNullable<typeof rows>> => {
     if (rows !== undefined) return rows
     const document = make()
     const memory = new ElaborationMemory(false)
@@ -98,6 +99,8 @@ describe.each([
     const store = new DocumentStore(document, coreCommandRegistry())
     const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, scenes: 0, nodeLayouts: 0 }
     for (const [label, invocation] of edits(document, few)) {
+      // Let the test worker deliver pending reports between complete measurements.
+      await setImmediate()
       const outcome = store.dispatch(invocation)
       if (!outcome.ok) throw new Error(`${label} was refused: ${JSON.stringify(outcome.diagnostics)}`)
       const { counts } = serve(store.doc, memory)
@@ -106,20 +109,20 @@ describe.each([
     return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst }
   }
 
-  it('draws every node', { timeout: 120_000 }, () => {
-    const { drawn, unknown, nodes } = measured()
+  it('draws every node', { timeout: 120_000 }, async () => {
+    const { drawn, unknown, nodes } = await measured()
     expect({ drawn, unknown }).toEqual({ drawn: nodes, unknown: undeclared })
   })
 
   for (const kind of Object.keys(LIMITS) as (keyof WorkCounts)[]) {
     const check = OVER_LIMIT.includes(kind) ? it.fails : it
-    check(`${kind} stays within ${LIMITS[kind]}`, { timeout: 120_000 }, () => {
-      expect(measured().worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
+    check(`${kind} stays within ${LIMITS[kind]}`, { timeout: 120_000 }, async () => {
+      expect((await measured()).worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
     })
   }
 
-  it('reports the counts', { timeout: 120_000 }, () => {
-    console.log(`work after one edit, ${name}: ${JSON.stringify(measured().worst)}`)
+  it('reports the counts', { timeout: 120_000 }, async () => {
+    console.log(`work after one edit, ${name}: ${JSON.stringify((await measured()).worst)}`)
   })
 })
 
