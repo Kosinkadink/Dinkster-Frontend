@@ -2996,6 +2996,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   }
   let moveEditorRow = (_from: { readonly nodeId: string; readonly valueKey?: string; readonly buttonId?: string }, _direction: 1 | -1): boolean => false
   let onRowFocusKey = (_event: KeyboardEvent): void => {}
+  let openFocusedRow = (): void => {}
   let editsRowsInPlace = (): boolean => false
   let focusEditorRow = (_from: { readonly nodeId: string; readonly valueKey: string }, _options: { readonly markOnly?: boolean; readonly tooltipOnly?: boolean } = {}): void => {}
   let rowRepresentationOf = (_tab: Tab, _node: SceneNode, _row: WidgetLayoutRow): RowRepresentation | undefined => undefined
@@ -9081,6 +9082,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphId: currentGraphId(tab),
         nodeId: node.id,
         valueKey: row.valueKey,
+        ...(!driven && (row.spec.widgetType === 'COMBO' || row.spec.widgetType === 'MULTI_COMBO') ? {
+          readout: { label: row.name ?? row.label,
+            value: storedValue === undefined ? stored : widgetValueText(widgetRegistry(), row.viewId, storedValue, row.spec) ?? stored,
+            choice: true },
+        } : {}),
         rect: { x: node.x + row.inset, y: node.y + row.y + inset, width: renderer.widgetContentWidth(node, row), height: row.height - inset * 2 },
         look: tokens.nodeLook,
         nodeTop: node.y,
@@ -9128,6 +9134,24 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!options.tooltipOnly) canvasEl.focus()
     }
 
+    openFocusedRow = (): void => {
+      const focus = rowFocus()
+      if (focus === undefined || focus.note !== undefined) return
+      const node = rowNodeOf(focus.nodeId)?.node
+      if (focus.button !== undefined) {
+        if (node === undefined || refuseFrozenEdit()) return
+        const place = buttonPlaceOf(activeTab()!, node.id, focus.button.id, false, focus.button.label)
+        if (buttonPresses.isBusy(place)) buttonPresses.cancel(place)
+        else if (buttonAvailabilityOf(place).enabled) void buttonPresses.press(place)
+        return
+      }
+      const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
+      if (node === undefined || row?.kind !== 'widget') { setRowFocus(undefined); return }
+      // A toggle and an editor's fold keep the focus, so another press turns them back.
+      if (row.viewId !== 'core.toggle' && IN_NODE_EDITORS[row.viewId] === undefined) setRowFocus(undefined)
+      openWidgetEditor(rowHit(node, row))
+    }
+
     // While a row has the focus, Tab moves on, Space and Enter act on the
     // row (a toggle flips, anything else opens), and Escape gives the focus
     // back to the canvas. Every other key does what it does on the canvas.
@@ -9159,19 +9183,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       } else if ((event.key === 'Enter' || event.key === ' ') && focus.note === undefined) {
         event.preventDefault()
         event.stopPropagation()
-        const node = rowNodeOf(focus.nodeId)?.node
-        if (focus.button !== undefined) {
-          if (event.repeat || node === undefined || refuseFrozenEdit()) return
-          const place = buttonPlaceOf(activeTab()!, node.id, focus.button.id, false, focus.button.label)
-          if (buttonPresses.isBusy(place)) buttonPresses.cancel(place)
-          else if (buttonAvailabilityOf(place).enabled) void buttonPresses.press(place)
-          return
-        }
-        const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
-        if (node === undefined || row?.kind !== 'widget') { setRowFocus(undefined); return }
-        // A toggle and an editor's fold keep the focus, so Enter turns them back.
-        if (row.viewId !== 'core.toggle' && IN_NODE_EDITORS[row.viewId] === undefined) setRowFocus(undefined)
-        openWidgetEditor(rowHit(node, row))
+        if (focus.button === undefined || !event.repeat) openFocusedRow()
       }
     }
     canvasEl.addEventListener('keydown', onRowFocusKey, true)
@@ -12061,7 +12073,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <Show when={rowFocus()}>
-        {(focus) => <RowFocusOverlay focus={focus()} viewport={editorViewport} boundary={canvasEl.parentElement!} onKeyDown={onRowFocusKey} onClose={(restoreFocus) => {
+        {(focus) => <RowFocusOverlay focus={focus()} viewport={editorViewport} boundary={canvasEl.parentElement!} onKeyDown={onRowFocusKey} onOpen={() => openFocusedRow()} onClose={(restoreFocus) => {
           setRowFocus(undefined)
           if (restoreFocus) canvasEl.focus()
         }} onRepresentation={(id) => {

@@ -753,16 +753,29 @@ export function CanvasRowField(
 
 /**
  * The keyboard is on a row and nothing is open: the open field's outline on
- * the row's box, with the row's side part. The canvas still draws the row,
- * so the frame is clear over it and leaves the pointer to the canvas.
+ * the row's box, with the row's side part. At small zoom the caller supplies
+ * a readable closed row; otherwise the frame leaves the painted row clear.
  */
 export function CanvasRowFocus(
   props: CanvasRowFrameProps & {
     /** A side part that only explains, such as what a wire brings: no focus outline. */
     neutral?: boolean
+    readout?: { readonly label: string; readonly value: string; readonly choice?: boolean; readonly onOpen: () => void } | undefined
   },
 ) {
-  return <CanvasRowFrame {...props} focus />
+  return <Show when={props.readout} fallback={<CanvasRowFrame {...props} focus />}>
+    {(readout) => <CanvasRowFrame {...props} focus>
+      <button type="button" class="dinkster-canvas-closed-row-open" tabindex="-1"
+        aria-label={readout().label === '' ? readout().value : `${readout().label}: ${readout().value}`}
+        onPointerDown={(event) => event.preventDefault()} onClick={() => readout().onOpen()}>
+        <span class="dinkster-canvas-field-label">{readout().label}</span>
+        <span class="dinkster-canvas-closed-row-value">{readout().value}</span>
+        <Show when={readout().choice}>
+          <span class="dinkster-canvas-closed-row-chevron"><StepGlyph path={CHEVRON_PATH} /></span>
+        </Show>
+      </button>
+    </CanvasRowFrame>}
+  </Show>
 }
 
 /*
