@@ -56,6 +56,7 @@ it.each([
   const translations = [...catalog.values()].flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ schema, rule })))
   // Set/Get import already rejects non-string serialized types before replacement.
   const topologies = typeof savedType === 'string' || savedType === undefined ? ['link', 'reroute', 'net', 'unwired'] : ['link']
+  if (savedType === 'IMAGE' || savedType === 'MASK' || savedType === 'LATENT') topologies.push('ue')
   for (const topology of topologies) {
     const wired = topology !== 'unwired'
     const nodes: JsonObject[] = [
@@ -76,7 +77,14 @@ it.each([
       )
       links = [[1, 1, 1, 2, 0, '*'], [2, 3, 0, 4, 0, '*']]
     }
-    const imported = importLitegraph({ nodes, links }, (type) => catalog.get(type), undefined, translations)
+    const extra: JsonObject = {}
+    if (topology === 'ue') {
+      nodes.push({ id: 5, type: 'Anything Everywhere', inputs: [{ name: 'anything', link: 3 }] })
+      links = [[2, 1, 1, 4, 0, savedType as Json], [3, 1, 1, 5, 0, savedType as Json]]
+      extra.ue_links = [{ downstream: 4, downstream_slot: 0, upstream: 1, upstream_slot: 1, controller: 5, type: savedType as Json }]
+      extra.links_added_by_ue = [2]
+    }
+    const imported = importLitegraph({ nodes, links, extra }, (type) => catalog.get(type), undefined, translations)
     expect(errorsOf(imported.diagnostics), topology).toEqual([])
     expect(imported.document!.graphs.g0!.nodes.n4!.type, topology).toBe(target.type)
     expect(imported.diagnostics.filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message), topology)
