@@ -278,7 +278,7 @@ export function InstallationsView(props: {
   const platform = windowBarPlatform(() => document.documentElement)
   const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
-  const [restoring, setRestoring] = createSignal<{ root: string; entry: number; time: string }>()
+  const [restoring, setRestoring] = createSignal<{ root: string; name: string; entry: number; time: string }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
   const [removing, setRemoving] = createSignal<{ root: string; name: string; running: boolean }>()
@@ -458,14 +458,14 @@ export function InstallationsView(props: {
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
-                  onRestore={(entry, time) => setRestoring({ root, entry, time })} />
+                  onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })} />
               </>}</Show>
             </div>}
           </Show>}>{(target) => <InstallationDevelopment root={target.root} name={target.name} jobs={jobs}
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
-      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} time={target.time} jobs={jobs}
+      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
       <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
         onDismiss={() => setMoving(undefined)} />}</Show>
