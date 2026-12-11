@@ -197,19 +197,19 @@ export function StorageFolders(props: {
   let refreshPending = false
   const load = (): Promise<void> => {
     if (!visible()) return Promise.resolve()
+    const settingsTask = settingsPage.load(settingsRead())
+    void locationsPage.load(locationsRead())
+    void modelsPage.load(modelsRead())
     refreshPending = true
     loading ??= (async () => {
       try {
         do {
           refreshPending = false
-          await Promise.all([
-            settingsPage.load(settingsRead()), locationsPage.load(locationsRead()),
-            modelsPage.load(modelsRead()), removalsPage.load(removalsRead()),
-          ])
+          await removalsPage.load(removalsRead())
         } while (refreshPending && visible())
       } finally { loading = undefined }
     })()
-    return loading
+    return settingsTask
   }
   createEffect(() => {
     props.onRestartActivity?.(restartPending() || restartError())

@@ -584,9 +584,13 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const studio = { ...location, id: 'studio', path: '/studio' }
   const portraits = { ...location, id: 'portraits', path: '/portraits' }
   const retried: string[] = []
+  let finishInspection!: () => void
+  const inspection = new Promise<void>((resolve) => { finishInspection = resolve })
+  disposers.push(() => finishInspection())
   const connection = {
     status: createCoreSignal('connected'),
     principalGeneration: createCoreSignal(0),
+    folderRemovals: async () => { await inspection; return { folders: [], revision: 1 } },
     fetchMountSettings: async () => ({ mounts, mountChangesAllowed: true }),
     fetchMountLocations: async () => ({ mounts }),
     fetchModelLocationChildren: async () => ({ children: { status: 'available', entries: [] }, knownKinds: [] }),
