@@ -1738,6 +1738,10 @@ function solvePreparedGraphTypes(
       const unbindsChoice = nodePorts.find((entry) => entry.node === node)?.slots.some((item) =>
         item.address.port === port && item.origin.kind === 'slot' && item.origin.selected !== undefined &&
         item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) ?? false
+      const declared = declaredPortTypes.get(node)?.inputs.get(port)
+      // A fixed declaration cannot change when its driver is removed. Inspect
+      // the declaration before selected-slot bindings substitute its variables.
+      if (!unbindsChoice && declared !== undefined && !hasVariable(declared)) return portTypeOf(node, 'input', port)
       if (!removesBinding && !unbindsChoice &&
           !Object.values(def.links).some((link) => displaced(link.to)) &&
           !Object.values(def.nets).some((net) => net.sinks.some(displaced))) {

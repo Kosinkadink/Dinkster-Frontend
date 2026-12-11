@@ -1297,6 +1297,7 @@ describe('type choice MatchType binding', () => {
           nodes: { src: { type: 'ImageSrc' }, matched: matched('image'),
             peer: matched('mask'), sink: { type: 'ImageSink' }, free: { type: 'Pickle' } },
           links: {
+            fixed: { from: ['src', 'out'], to: ['sink', 'in'] },
             ...(driver === 'link' ? { incoming: { from: ['src', 'out'] as [string, string], to: ['matched', 'source'] as [string, string] } } : {}),
             ...(consumer ? { outgoing: { from: ['matched', 'out'] as [string, string], to: ['sink', 'in'] as [string, string] } } : {}),
             ...(consumer ? { freeOutgoing: { from: ['free', 'out'] as [string, string], to: ['sink', 'in'] as [string, string] } } : {}),
@@ -1311,6 +1312,7 @@ describe('type choice MatchType binding', () => {
           }] } : {}),
         })
         const before = { ...visits }
+        expect(solved.replacementInputTypeOf(n('sink'), 'in')).toEqual({ kind: 'concrete', name: 'IMAGE' })
         expect(solved.replacementInputTypeOf(n('free'), 'in')).toEqual(
           consumer ? { kind: 'concrete', name: 'IMAGE' } : T('T', ['IMAGE', 'LATENT']))
         expect(visits.constraint).toBe(before.constraint)
