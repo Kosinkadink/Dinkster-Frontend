@@ -299,17 +299,15 @@ describe('BoundaryPanel rows and settings', () => {
     expect(itemOf(app, 'mode')?.visible).toEqual({ formula: 'linked(image)' })
     const beforeRemove = tab.store.doc
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
-    const remove = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="boundary-remove-confirm"] button')]
-      .find((button) => button.textContent === 'Remove row')!
-    remove.click()
     await idle(root)
+    expect(root.querySelector('.dinkster-confirmation')).toBeNull()
     expect(itemOf(app, 'mode')).toBeUndefined()
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc).toEqual(beforeRemove)
     unmount()
   })
 
-  it('keeps a named shared button removal question pending and after refusal, then removes only its exposure on retry', async () => {
+  it('hides a named shared button immediately, preserves pending and refusal protections, and undoes only its exposure', async () => {
     const schema: NodeSchema = { ...blend, body: [...blend.body,
       { kind: 'button', id: 'reset', label: 'Reset strength', steps: [{ step: 'set', field: 'strength', value: { formula: '0.5' } }] },
     ] }
@@ -321,26 +319,32 @@ describe('BoundaryPanel rows and settings', () => {
     const { app, tab, root, unmount } = await mountPanel({ schema, document: workflow })
     select(root, 'reset')
     const button = (name: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent?.trim() === name)!
-    button('Remove row').click()
-    expect(root.querySelector('.dinkster-confirmation h2')?.textContent).toBe('Remove "Reset strength" from Soften?')
     const before = tab.store.doc
     const releases = delayDispatch(app)
     button('Remove row').click()
+    expect(root.querySelector('.dinkster-confirmation')).toBeNull()
     expect(root.querySelector('[aria-busy="true"]')).not.toBeNull()
-    expect(button('Cancel').disabled).toBe(true)
-    root.querySelector('.dinkster-confirmation')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(button('Remove row').disabled).toBe(true)
+    button('Remove row').click()
+    root.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(releases).toHaveLength(1)
     expect(tab.store.doc).toBe(before)
+    expect(app.toastNotifications.get()).toEqual([])
     releases.shift()!(false)
     await idle(root)
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('"Reset strength" was not removed. Boundary edit refused for test')
+    expect(root.querySelector('[data-testid="boundary-notice"]')?.textContent).toBe('Boundary edit refused for test')
     expect(tab.store.doc).toBe(before)
+    expect(app.toastNotifications.get()).toEqual([])
     button('Remove row').click()
     releases.shift()!(true)
     await idle(root)
     expect(tab.store.doc.graphs.sub!.boundary!.body).not.toContainEqual({ kind: 'button', id: 'reset', node: 'n1', button: 'reset' })
     expect(boundaryItems(tab.store.doc.graphs.sub!.boundary, 'inputs')).toEqual(boundaryItems(before.graphs.sub!.boundary, 'inputs'))
     expect(tab.store.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
-    expect(tab.store.undo()).toBe(true)
+    const toast = app.toastNotifications.get().at(-1)!
+    expect(toast.message).toBe('Hidden "Reset strength"')
+    expect(toast.action?.label).toBe('Undo')
+    toast.action!.onSelect()
     expect(tab.store.doc).toEqual(before)
     unmount()
   })
@@ -632,10 +636,10 @@ describe('BoundaryPanel rows and settings', () => {
     const original = blendDocument()
     const source: WorkflowDocument = { ...original, graphs: { ...original.graphs, sub: { ...original.graphs.sub!,
       keepUnusedPins: true,
-      boundary: { body: [...original.graphs.sub!.boundary!.body, {
-        kind: 'output', id: 'unused', displayName: 'a much longer unused result',
-        binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } },
-      }] },
+      boundary: { body: [...original.graphs.sub!.boundary!.body, ...Array.from({ length: 4 }, (_, index) => ({
+        kind: 'output' as const, id: asPortId(`unused${index}`), displayName: 'a much longer unused result',
+        binds: { kind: 'unbound' as const, type: { kind: 'concrete' as const, name: 'IMAGE' } },
+      }))] },
     } }, view: { ...original.view, graphs: { ...original.view.graphs, g0: { nodes: {
       occ: { position: { x: 100, y: 80 }, frame: { open: true } },
       occ2: { position: { x: 800, y: 120 }, frame: { open: true } },
@@ -648,36 +652,34 @@ describe('BoundaryPanel rows and settings', () => {
     const before = tab.store.doc
     const painted = positions()
     app.boundaryRemoval.set({ tabId: tab.id, graphId: 'sub' })
-    const confirmation = root.querySelector('[data-testid="boundary-remove-disconnected-confirm"]')!
-    expect(confirmation).not.toBeNull()
-    ;[...confirmation.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Remove')!.click()
     await idle(root)
-    expect(itemOf(app, 'unused')).toBeUndefined()
+    expect(root.querySelector('.dinkster-confirmation')).toBeNull()
+    for (let index = 0; index < 4; index++) expect(itemOf(app, `unused${index}`)).toBeUndefined()
     expect(positions()).toEqual(painted)
     expect(tab.store.doc.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
-    expect(tab.store.undo()).toBe(true)
+    const toast = app.toastNotifications.get().at(-1)!
+    expect(toast.message).toBe('Removed 4 pins in 2 places')
+    expect(toast.action?.label).toBe('Undo')
+    toast.action!.onSelect()
     expect(tab.store.doc).toEqual(before)
     expect(positions()).toEqual(painted)
     unmount()
   })
 
-  it('removes a complete row after confirmation and restores its fan-out with one Undo', async () => {
+  it('removes a complete shared row immediately and restores its fan-out with the toast Undo', async () => {
     const { app, tab, root, unmount } = await mountPanel()
     const before = tab.store.doc
     select(root, 'image')
     expect(root.querySelector('[data-testid="boundary-show-on-canvas"]')?.textContent).toBe('image on Blend, and 1 more')
     root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
-    expect(tab.store.doc).toEqual(before)
-    expect(root.querySelector('[data-testid="boundary-remove-confirm"] h2')?.textContent).toBe('Remove "image" from Soften?')
-    expect(root.querySelector('[data-testid="boundary-remove-confirm"]')?.textContent).toContain('The row is removed in 2 places, with any wires plugged into it outside; the nodes inside stay unchanged.')
-    const buttons = [...root.querySelectorAll<HTMLButtonElement>('[data-testid="boundary-remove-confirm"] button')]
-    await Promise.resolve()
-    expect(document.activeElement).toBe(buttons.find((button) => button.textContent === 'Cancel'))
-    buttons.find((button) => button.textContent === 'Remove row')!.click()
     await idle(root)
+    expect(root.querySelector('.dinkster-confirmation')).toBeNull()
     expect(itemOf(app, 'image')).toBeUndefined()
     expect(settings(root)).toBeNull()
-    expect(tab.store.undo()).toBe(true)
+    const toast = app.toastNotifications.get().at(-1)!
+    expect(toast.message).toBe('Removed in 2 places')
+    expect(toast.action?.label).toBe('Undo')
+    toast.action!.onSelect()
     expect(itemOf(app, 'image')).toMatchObject({ binds: { node: 'n1' }, alsoBinds: [{ node: 'n2' }] })
     expect(tab.store.doc).toEqual(before)
     expect(tab.store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['occ2'] } }).ok).toBe(true)
@@ -686,8 +688,40 @@ describe('BoundaryPanel rows and settings', () => {
     await idle(root)
     expect(root.querySelector('[data-testid="boundary-remove-confirm"]')).toBeNull()
     expect(itemOf(app, 'mask')).toBeUndefined()
-    expect(tab.store.undo()).toBe(true)
+    expect(app.toastNotifications.get().at(-1)!.message).toBe('Removed in 1 place')
+    app.toastNotifications.get().at(-1)!.action!.onSelect()
     expect(itemOf(app, 'mask')).toMatchObject({ binds: { node: 'n1', port: 'mask' } })
+    unmount()
+  })
+
+  it.each([0, 1, 3])('counts %s definition uses, not inner bindings, in removal toasts', async (count) => {
+    const source = blendDocument()
+    const workflow: WorkflowDocument = { ...source, graphs: { ...source.graphs,
+      g0: { ...source.graphs.g0!, nodes: Object.fromEntries(Array.from({ length: count }, (_, index) => {
+        const id = asNodeId(index === 0 ? 'occ' : `other${index}`)
+        return [id, { id, type: '#sub', values: {} }]
+      })) },
+      sub: { ...source.graphs.sub!, keepUnusedPins: true, boundary: { body: [
+        ...source.graphs.sub!.boundary!.body,
+        ...Array.from({ length: 4 }, (_, index) => ({ kind: 'output' as const, id: asPortId(`unused${index}`),
+          binds: { kind: 'unbound' as const, type: { kind: 'concrete' as const, name: 'IMAGE' } } })),
+      ] } },
+    } }
+    const { app, tab, root, unmount } = await mountPanel({ document: workflow, inside: count > 0 })
+    const before = tab.store.doc
+    if (count > 0) {
+      select(root, 'image')
+      root.querySelector<HTMLButtonElement>('[data-testid="boundary-remove"]')!.click()
+      await idle(root)
+      expect(app.toastNotifications.get().at(-1)!.message).toBe(count > 1 ? 'Removed in 3 places' : 'Removed in 1 place')
+      app.toastNotifications.get().at(-1)!.action!.onSelect()
+      expect(tab.store.doc).toEqual(before)
+    }
+    app.boundaryRemoval.set({ tabId: tab.id, graphId: 'sub' })
+    await idle(root)
+    expect(app.toastNotifications.get().at(-1)!.message).toBe(count > 1 ? 'Removed 4 pins in 3 places' : 'Removed 4 pins')
+    app.toastNotifications.get().at(-1)!.action!.onSelect()
+    expect(tab.store.doc).toEqual(before)
     unmount()
   })
 

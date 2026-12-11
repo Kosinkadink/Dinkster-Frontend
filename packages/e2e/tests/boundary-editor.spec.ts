@@ -77,6 +77,10 @@ async function openBoundaryWorkflow(page: Page, shared = false): Promise<void> {
           { kind: 'input', id: 'image_3', type: { kind: 'concrete', name: 'IMAGE' }, optional: true },
           { kind: 'output', id: 'out0', type: { kind: 'concrete', name: 'IMAGE' } },
           { kind: 'output', id: 'MASK', type: { kind: 'concrete', name: 'MASK' } },
+          { kind: 'input', id: 'strength', type: { kind: 'concrete', name: 'FLOAT' }, optional: false,
+            widget: { widgetType: 'FLOAT', default: 0.5, options: {} } },
+          { kind: 'button', id: 'reset', label: 'Reset strength',
+            steps: [{ step: 'set', field: 'strength', value: { formula: '0.5' } }] },
           ...Array.from({ length: 6 }, (_, index) => ({
             kind: 'input' as const,
             id: `dense_input_${index}`,
@@ -104,7 +108,10 @@ async function openBoundaryWorkflow(page: Page, shared = false): Promise<void> {
             id: 'g0',
             name: 'root',
             nodes: { i0: { id: 'i0', type: '#sub', values: {} }, ...(shared ? { i1: { id: 'i1', type: '#sub', values: {} } } : {}) },
-            links: {},
+            links: shared ? {
+              outside0: { id: 'outside0', from: { node: 'i0', port: 'MASK' }, to: { node: 'i1', port: 'workflow.input.masks_m4' } },
+              outside1: { id: 'outside1', from: { node: 'i1', port: 'MASK' }, to: { node: 'i0', port: 'workflow.input.masks_m4' } },
+            } : {},
             nets: {},
             reroutes: {},
             nextOrdinal: 100,
@@ -171,6 +178,7 @@ async function blurControls(page: Page): Promise<void> {
 
 test.beforeEach(async ({ page }, testInfo) => {
   if (testInfo.annotations.some((annotation) => annotation.type === 'mock-boundary-dispatch')) {
+    await page.route(/\/(supervisor|memory)\//, (route) => route.fulfill({ status: 503, json: {} }))
     await page.route(/\/api\/.*/, (route) => route.fulfill({ status: 503, json: {} }))
     await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
       schemaVersion: 1, epoch: 1, dinkster: { version: 'boundary-fixture', schemaWire: 2 }, nodes: {},
@@ -244,7 +252,7 @@ test('boundary edits await acceptance and preserve refused drafts for retry', {
   await expect(input).toHaveValue('')
 })
 
-test('canvas selection clears the boundary edited row without changing a pending removal', {
+test('canvas selection clears the edited row and shared pin removal is immediate with complete Undo', {
   annotation: [{ type: 'mock-boundary-dispatch' }, { type: 'shared-boundary' }],
 }, async ({ page }) => {
   await page.getByTestId('rail-resize').focus()
@@ -285,17 +293,99 @@ test('canvas selection clears the boundary edited row without changing a pending
   await capture(page, 'boundary-row-after-empty')
 
   await click('input')
+  const before = await activeDoc(page)
+  expect(Object.keys(before.graphs.g0!.links)).toEqual(['outside0', 'outside1'])
   const pin = await point('input-pin')
   await page.mouse.click(pin.x, pin.y, { button: 'right' })
   await page.getByTestId('context-menu').locator('[data-item-id="core.boundary.remove"]').click()
-  const confirmation = panel.getByTestId('boundary-remove-confirm')
-  await expect(confirmation).toBeVisible()
+  await expect(panel.getByTestId('boundary-remove-confirm')).toHaveCount(0)
+  const toast = page.locator('.dinkster-toast-row').filter({ hasText: 'Removed in 2 places' })
+  await expect(toast).toBeVisible()
+  await toast.hover()
+  await expect.poll(async () => boundaryItems((await activeDoc(page)).graphs.sub!.boundary as Boundary | undefined, 'inputs')
+    .some((item) => item.id === 'workflow.input.masks_m4')).toBe(false)
+  const removed = await activeDoc(page)
+  expect(removed.graphs.g0!.links).toEqual({})
+  expect(removed.graphs.g0!.nodes).toEqual(before.graphs.g0!.nodes)
+  expect(removed.graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+  expect(Object.values(removed.graphs.g0!.nodes).filter((node) => node.type === '#sub')).toHaveLength(2)
+  await capture(page, 'single-shared-pin-toast-dark')
   await click('node')
-  await expect(confirmation).toBeVisible()
-  await expect(settings).toHaveAttribute('data-boundary-id', 'workflow.input.masks_m4')
-  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click()
   await expect(settings).toHaveCount(0)
-  expect(boundaryItems((await activeDoc(page)).graphs.sub!.boundary as Boundary | undefined, 'inputs').some((item) => item.id === 'workflow.input.masks_m4')).toBe(true)
+  await toast.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => activeDoc(page)).toEqual(before)
+})
+
+test('disconnected pins and exposed buttons remove immediately and each toast Undo restores the document', {
+  annotation: [{ type: 'mock-boundary-dispatch' }, { type: 'shared-boundary' }],
+}, async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    const sub = doc.graphs.sub!
+    sub.keepUnusedPins = true
+    sub.boundary = { body: [...sub.boundary!.body,
+      { kind: 'input', id: 'strength', binds: { kind: 'port', node: 'n1', port: 'strength' }, promoted: true },
+      ...Array.from({ length: 4 }, (_, index) => ({ kind: 'input', id: `unused${index}`,
+        binds: { kind: 'unbound', type: { kind: 'concrete', name: 'MASK' } } })),
+      { kind: 'button', id: 'reset', node: 'n1', button: 'reset' },
+    ] } as NonNullable<typeof sub.boundary>
+    Object.assign(doc.graphs.g0!.links, {
+      unusedOutside0: { id: 'unusedOutside0', from: { node: 'i0', port: 'MASK' }, to: { node: 'i1', port: 'unused0' } },
+      unusedOutside1: { id: 'unusedOutside1', from: { node: 'i1', port: 'MASK' }, to: { node: 'i0', port: 'unused1' } },
+    })
+    const diagnostics = await app.openDocument(doc, 'Removal Undo')
+    if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
+  })
+  await waitForWorkspaceReady(page)
+  await drillIntoOccurrence(page)
+  await expect(page.locator('[data-entry-id="unused3"]')).toBeVisible()
+  const before = await activeDoc(page)
+  await page.getByTestId('rail-resize').focus()
+  await page.keyboard.press('Home')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
+    .some((node) => node.side === 'inputs' && node.layout.pins.some((pin) => pin.portId === 'unused0')))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene())
+  const pin = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const boundary = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const pin = boundary.layout.pins.find((pin) => pin.portId === 'unused0')!
+    const viewport = renderer.getViewport()
+    const rect = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    return { x: rect.left + (boundary.x + boundary.layout.width) * viewport.scale + viewport.x,
+      y: rect.top + (boundary.y + pin.y) * viewport.scale + viewport.y }
+  })
+  await page.mouse.click(pin.x, pin.y, { button: 'right' })
+  await page.getByTestId('context-menu').locator('[data-item-id="core.boundary.removeDisconnected"]').click()
+  await expect(page.locator('.dinkster-confirmation')).toHaveCount(0)
+  const bulkToast = page.locator('.dinkster-toast-row').filter({ hasText: 'Removed 4 pins in 2 places' })
+  await expect(bulkToast).toBeVisible()
+  await bulkToast.hover()
+  for (let index = 0; index < 4; index++) await expect(page.locator(`[data-entry-id="unused${index}"]`)).toHaveCount(0)
+  expect(Object.keys(before.graphs.g0!.links)).toEqual(['outside0', 'outside1', 'unusedOutside0', 'unusedOutside1'])
+  expect((await activeDoc(page)).graphs.g0!.links).toEqual({ outside0: before.graphs.g0!.links.outside0, outside1: before.graphs.g0!.links.outside1 })
+  await capture(page, 'disconnected-pins-toast-dark')
+  await bulkToast.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => activeDoc(page)).toEqual(before)
+
+  const separator = await page.getByTestId('rail-resize').boundingBox()
+  expect(separator).not.toBeNull()
+  await page.mouse.move(separator!.x + separator!.width / 2, separator!.y + 100)
+  await page.mouse.down()
+  await page.mouse.move(1000, separator!.y + 100)
+  await page.mouse.up()
+  await expect(page.locator('[data-entry-id="reset"] .boundary-tree-label')).toHaveText('Reset strength')
+  await page.locator('[data-entry-id="reset"]').click()
+  await page.getByTestId('boundary-panel').getByRole('button', { name: 'Remove row', exact: true }).click()
+  await expect(page.locator('.dinkster-confirmation')).toHaveCount(0)
+  const buttonToast = page.locator('.dinkster-toast-row').filter({ hasText: 'Hidden "Reset strength"' })
+  await expect(buttonToast).toBeVisible()
+  await buttonToast.hover()
+  await expect(page.locator('[data-entry-id="reset"]')).toHaveCount(0)
+  expect((await activeDoc(page)).graphs.sub!.nodes).toEqual(before.graphs.sub!.nodes)
+  await capture(page, 'hidden-button-toast-dark')
+  await buttonToast.getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect.poll(() => activeDoc(page)).toEqual(before)
 })
 
 test('root prompt reopens definitions and the panel follows the drilled tab', async ({ page }) => {
