@@ -180,6 +180,9 @@ describe('the notice of the editor\'s own fixes', () => {
       onmessage: ((event: { data: unknown }) => void) | null = null
       onerror = null
       private snapshots = new WorkflowWorkerReceiver()
+      constructor() {
+        queueMicrotask(() => this.onmessage?.({ data: { ready: true } }))
+      }
       postMessage(data: { id: number } & WorkflowWorkerSnapshot<AdjustmentNoticeInput>) {
         if (data.releaseLineage !== undefined) return
         const input = this.snapshots.receive(data)
