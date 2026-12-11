@@ -29,6 +29,12 @@ test('first-run setup shows its complete form without an inner scroll box', asyn
     expect(await firstRun.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
     await page.screenshot({ path: testInfo.outputPath(`setup-complete-${width}.png`) })
   }
+  await page.setViewportSize({ width: 640, height: 480 })
+  await page.getByTestId('projects-first-run').getByText('Details', { exact: true }).click()
+  await page.mouse.move(320, 240)
+  await page.mouse.wheel(0, 1000)
+  await expect(page.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
+  await page.screenshot({ path: testInfo.outputPath('setup-expanded-640.png') })
 })
 
 test('a sandbox refusal opens its installation without changing settings and hides navigation when unavailable', async ({ page }) => {
