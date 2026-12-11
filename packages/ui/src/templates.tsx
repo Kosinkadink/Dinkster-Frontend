@@ -15,6 +15,7 @@ import { ProductPageAnswer, ProductPageLoad } from './page-load-content.js'
 import type { createPageLoad } from './page-load.js'
 import { ProductPanelMessage } from './messages.js'
 import { ProductScrollbar } from './scroll.js'
+import { ProductImage } from './image.js'
 
 /** One template on the Templates page. */
 export interface ProductTemplateEntry {
@@ -53,7 +54,7 @@ function TemplatePicture(props: {
   return (
     <span class="dinkster-template-picture">
       <Show when={props.entry.picture} fallback={props.drawing(props.entry)}>
-        {(picture) => <img src={picture()} alt="" />}
+        {(picture) => <ProductImage src={picture()} alt="" loading="eager" draggable />}
       </Show>
       <Show when={props.marks}>
         <Show when={props.entry.length}>
