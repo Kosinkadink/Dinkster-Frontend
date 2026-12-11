@@ -3516,7 +3516,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab === undefined) return undefined
       const backend = props.app.backendForTab(tab)
       await backend.fileFacts.ensure(digest)
-      return backend.fileFacts.read(digest)
+      return backend.fileFacts.displayRead(digest)
     },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
