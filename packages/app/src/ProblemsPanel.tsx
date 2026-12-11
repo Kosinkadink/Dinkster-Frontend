@@ -317,7 +317,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
     const registry = props.app.registryForTab(tab)
     const input = { document: tab.store.doc, schemas: registry?.schemas ?? emptySchemas,
-      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups() }
+      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map((group) => ({
+        ...group,
+        lines: group.lines.map((line) => {
+          // Ownership belongs to the page; Symbol owners cannot cross a worker boundary.
+          const { owner: _owner, ...diagnostic } = line.diagnostic as Diagnostic & { owner?: unknown }
+          return { ...line, diagnostic }
+        }),
+      })) }
     const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
     // Names may remain visible while checking, but pending fields offer no new actions.
     return snapshot

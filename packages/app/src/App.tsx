@@ -3072,8 +3072,7 @@ export function App(props: {
         if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
         else {
           app.dispose()
-          clearProjectBrowserState(project)
-          location.assign('/')
+          void clearProjectBrowserState(project).then(() => location.assign('/'))
         }
       })
     }

@@ -341,7 +341,7 @@ describe('open-tab persistence', () => {
     latest.dispose()
   })
 
-  it('rejects persisted graph viewports outside the canvas zoom bounds', () => {
+  it('rejects persisted graph viewports outside the canvas zoom bounds', async () => {
     const first = prepareWorkflowApp(new AppState())
     const [basic, subgraph] = first.tabs.get()
     if (!basic || !subgraph) throw new Error('fixture needs two tabs')
@@ -350,7 +350,7 @@ describe('open-tab persistence', () => {
     first.setGraphViewport(basic.id, basic.store.doc.root, { x: 1, y: 2, scale: 1 })
     first.setGraphViewport(subgraph.id, subgraphRoot, { x: 3, y: 4, scale: 1 })
     first.setGraphViewport(subgraph.id, nestedGraph, { x: 5, y: 6, scale: 2 })
-    flush()
+    await vi.advanceTimersByTimeAsync(500)
 
     const stored = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
       tabs: Array<{
@@ -572,9 +572,9 @@ describe('open-tab persistence', () => {
     restored.dispose()
   })
 
-  it('keeps a newer document stage that arrives during canonical reconciliation', () => {
+  it('keeps a newer document stage that arrives during canonical reconciliation', async () => {
     const seed = prepareWorkflowApp(new AppState())
-    flush()
+    await vi.advanceTimersByTimeAsync(500)
     const canonical = JSON.parse(g.localStorage!.getItem(TABS_KEY)!) as {
       tabs: Array<{
         doc: { lineage: string; root: string; graphs: Record<string, { name: string }> }
@@ -601,7 +601,7 @@ describe('open-tab persistence', () => {
       }
       setItem(key, value)
     }
-    flush()
+    await vi.advanceTimersByTimeAsync(500)
 
     const restored = prepareWorkflowApp(new AppState())
     const tab = restored.tabs.get().find((entry) => entry.id === lineage)!

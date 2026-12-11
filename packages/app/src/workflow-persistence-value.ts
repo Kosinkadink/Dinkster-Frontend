@@ -15,10 +15,10 @@ const parsedValues = new Map<string, unknown>()
 let mergingValues: ReadonlyMap<string, unknown> | undefined
 
 /** A merge must not evict an unread source from the small steady-state cache. */
-export function withPersistenceSources(sources: ReadonlyMap<string, unknown>, merge: () => void): void {
+export function withPersistenceSources<T>(sources: ReadonlyMap<string, unknown>, merge: () => T): T {
   const previous = mergingValues
   mergingValues = sources
-  try { merge() } finally { mergingValues = previous }
+  try { return merge() } finally { mergingValues = previous }
 }
 
 function rememberJson(json: string, value: unknown): void {

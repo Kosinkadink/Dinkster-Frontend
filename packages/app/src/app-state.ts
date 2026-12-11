@@ -259,6 +259,7 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
+import { recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, writeRecoveryStorage, type RecoveryStorage } from './workflow-recovery-storage.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
@@ -2124,7 +2125,7 @@ function loadPersistedTabStates(storageKey = scopedStorageKey): {
   const candidates: { key: string; raw: string }[] = []
   const documentCandidates: PersistedDocumentCandidate[] = []
   try {
-    const storage = globalThis.localStorage
+    const storage = recoveryStorage(storageKey(TABS_KEY))
     if (!storage) return { states, candidates, documentCandidates }
     const canonical = parsePersistedTabs(storage.getItem(storageKey(TABS_KEY)))
     if (canonical) states.push(canonical)
@@ -2167,7 +2168,7 @@ export function projectUnsavedWorkflowCount(projectId: string, personId: string)
 function loadWorkspaceOperations(): readonly WorkspaceTabMutation[] {
   const operations: WorkspaceTabMutation[] = []
   try {
-    const storage = globalThis.localStorage
+    const storage = recoveryStorage(tabsKey())
     if (!storage) return operations
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)
@@ -2196,7 +2197,7 @@ export function orderWorkspaceOperations(
 
 function removeWorkspaceOperation(opId: string): void {
   try {
-    globalThis.localStorage?.removeItem(`${workspaceOperationPrefix()}${opId}`)
+    recoveryStorage(tabsKey())?.removeItem(`${workspaceOperationPrefix()}${opId}`)
   } catch {
     // A harmless replay remains if storage is unavailable during cleanup.
   }
@@ -2212,9 +2213,10 @@ function commitPersistedTabs(
   incorporatesClosedCandidate: (candidate: PersistedDocumentCandidate, workspace: PersistedTabs) => boolean,
   queueCommit: (commit: () => Promise<void>) => void,
 ): void {
-  const storage = globalThis.localStorage
+  const storage = recoveryStorage(tabsKey())
   if (!storage) return
   const scope = tabsKey()
+  const staging: Promise<unknown>[] = []
   if (state !== undefined) try {
     // Document staging and retirement share the canonical commit lock.
     for (const tab of state.tabs) {
@@ -2223,20 +2225,20 @@ function commitPersistedTabs(
       const candidate: PersistedDocumentCandidate = { v: 1, stageId: randomWorkspaceId('stage'), tab }
       const document = persistedWorkflowDocument(tab.doc)
       if (!document) return
-      void stage(`${documentCandidatePrefix()}${encodeURIComponent(id)}`, candidate,
-        [{ document, revision: tab.documentRevision ?? 0 }]).catch(() => undefined)
+      staging.push(stage(`${documentCandidatePrefix()}${encodeURIComponent(id)}`, candidate,
+        [{ document, revision: tab.documentRevision ?? 0 }]))
     }
     // pagehide cannot await Web Locks, so leave a synchronous workspace recovery source too.
     const documents = state.tabs.map((tab) => ({ document: persistedWorkflowDocument(tab.doc)!, revision: tab.documentRevision ?? 0 }))
     if (documents.some(({ document }) => !document)) return
     // Preserve dirty documents if pagehide prevents the locked stage from running.
-    void stage(`${tabsCandidatePrefix()}${actorId}`, state, documents).catch(() => undefined)
+    staging.push(stage(`${tabsCandidatePrefix()}${actorId}`, state, documents))
   } catch {
     return
   }
   const commit = async (): Promise<void> => {
     try {
-      if (tabsKey() !== scope || globalThis.localStorage !== storage) return
+      if (tabsKey() !== scope || recoveryStorage(scope) !== storage) return
       const loaded = loadPersistedTabStates()
       const merged = mergePersistedTabs(loaded.states, loaded.documentCandidates, undefined, incorporatesClosedCandidate)
       if (!merged) return
@@ -2246,11 +2248,11 @@ function commitPersistedTabs(
         .filter(({ revision }) => revision <= (merged.workspaceRevision ?? 0))
         .map(({ opId }) => ({ opId, raw: storage.getItem(`${workspaceOperationPrefix()}${opId}`) }))
       const admission = stage(tabsKey(), merged, documents)
-      onCommitted(merged)
-      await admission.then((admitted) => {
+      await admission.then(async (admitted) => {
         const cleanup = (): void => {
-          if (tabsKey() !== scope || globalThis.localStorage !== storage) return
+          if (tabsKey() !== scope || recoveryStorage(scope) !== storage) return
           if (admitted === undefined || storage.getItem(tabsKey()) !== admitted) return
+          onCommitted(merged)
           const retired = operations.filter(({ opId, raw }) =>
             storage.getItem(`${workspaceOperationPrefix()}${opId}`) === raw).map(({ opId }) => opId)
           for (const opId of retired) {
@@ -2265,17 +2267,15 @@ function commitPersistedTabs(
           }
           onRetired(retired, merged)
         }
-        // Network admission must not hold the cross-window lock. Recheck its
-        // exact canonical generation under the lock before retiring sources.
-        if (locks) return locks.request(workspacePersistenceLock(), { mode: 'exclusive' }, cleanup)
         cleanup()
+        await refreshRecoveryStorage(storage)
       }).catch(() => undefined)
     } catch {
       // Storage unavailable/full: tabs still work in-session and journals remain.
     }
   }
-  const locks = globalThis.navigator?.locks
-  queueCommit(commit)
+  if (storage === globalThis.localStorage) queueCommit(commit)
+  else void Promise.all(staging).then(() => queueCommit(commit)).catch(() => undefined)
 }
 
 // ---------------------------------------------------------------------------
@@ -3430,7 +3430,7 @@ export class AppState {
     if (event.key === scopedStorageKey(EXECUTION_RESULTS_STORAGE_KEY) && event.newValue !== null) {
       this.refreshPersistedExecutionResults()
     }
-    if (!this.disposed && ((event.newValue !== null && event.key?.startsWith(tabsCandidatePrefix())) ||
+    if (!this.disposed && (event.key === `${tabsKey()}.changed` || (event.newValue !== null && event.key?.startsWith(tabsCandidatePrefix())) ||
       event.key?.startsWith(documentCandidatePrefix()))) {
       this.reconcilePersistedTabs()
     }
@@ -4233,9 +4233,9 @@ export class AppState {
   }
 
   private async persistWorkspaceOperation(mutation: WorkspaceTabMutation): Promise<void> {
-    const storage = globalThis.localStorage
+    const storage = recoveryStorage(tabsKey())
     if (!storage) throw new Error('Workspace recovery storage is unavailable')
-    storage.setItem(`${workspaceOperationPrefix()}${mutation.opId}`, persistenceJson(mutation))
+    await writeRecoveryStorage(storage, `${workspaceOperationPrefix()}${mutation.opId}`, persistenceJson(mutation))
   }
 
   private submitWorkspaceTabMutation(mutation: WorkspaceTabMutation): void {
@@ -5275,18 +5275,18 @@ export class AppState {
     // Close and pagehide must capture recovery before their synchronous boundary.
     // Debounced autosaves still prepare workflow bytes off-thread.
     this.persistencePreparationSequence += 1
-    this.reconcilePersistedTabs(state, synchronous)
+    this.reconcilePersistedTabs(state, synchronous, synchronous)
   }
 
   private persistencePreparationSequence = 0
   private pendingPersistencePreparations = 0
   private pendingPersistedTabsCommits = 0
-  private queuedPersistedTabsCommit: { readonly storage: Storage | undefined; readonly scope: string } | undefined
+  private queuedPersistedTabsCommit: { readonly storage: RecoveryStorage | undefined; readonly scope: string } | undefined
   private readonly recoveryStorageProblemsOwner = Symbol('workspace-recovery-storage')
 
   private readonly workflowPersistenceCodec = new WorkflowPersistenceCodec()
 
-  private reconcilePersistedTabs(state?: PersistedTabs, prepared = false): void {
+  private reconcilePersistedTabs(state?: PersistedTabs, prepared = false, synchronous = false): void {
     if (!prepared && state !== undefined && !this.disposed && typeof Worker !== 'undefined') {
       const storage = globalThis.localStorage
       const scope = tabsKey()
@@ -5306,14 +5306,16 @@ export class AppState {
     }
     commitPersistedTabs(state, this.workspaceActorId,
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
-      (key, value, _documents) => {
+      async (key, value, _documents) => {
         try {
           const serialized = persistenceJson(value)
-          globalThis.localStorage?.setItem(key, serialized)
-          const stored = globalThis.localStorage?.getItem(key) ?? undefined
+          if (value === state && synchronous) stageRefreshRecovery(tabsKey(), key, serialized)
+          const storage = recoveryStorage(tabsKey())
+          if (!storage) throw new Error('Workflow recovery storage is unavailable')
+          const stored = await writeRecoveryStorage(storage, key, serialized)
           // The complete recovery source protects this refresh before canonical cleanup runs.
           if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
-          return Promise.resolve(stored)
+          return stored
         } catch (error) {
           if (!this.disposed && (error instanceof Error) &&
             (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
@@ -5322,7 +5324,7 @@ export class AppState {
               'Browser recovery storage is full or unavailable. Keep this window open and export your workflow. Free browser storage, then edit or save again to retry recovery.',
             )])
           }
-          return Promise.resolve(undefined)
+          return undefined
         }
       }, (committed) => {
       for (const tab of committed.tabs) {
@@ -5354,25 +5356,26 @@ export class AppState {
       return id !== undefined && this.workspaceAuthorityEnabled && !this.tabs.get().some((tab) => tab.id === id) &&
         (workspace.workspaceRevision ?? 0) >= this.workspaceTabRevision
     }, (commit) => {
-      const storage = globalThis.localStorage
+      const storage = recoveryStorage(tabsKey())
+      if (storage === undefined) return
       const scope = tabsKey()
       if (this.queuedPersistedTabsCommit?.storage === storage && this.queuedPersistedTabsCommit.scope === scope) return
       const queued = { storage, scope }
       this.queuedPersistedTabsCommit = queued
       const clear = () => { if (this.queuedPersistedTabsCommit === queued) this.queuedPersistedTabsCommit = undefined }
-      const run = () => {
+      const runPrepared = () => {
         // Sources and acknowledgments are read under the lock, so one queued
         // scan covers every notification before entry, not changes after entry.
         const apply = () => {
           clear()
           this.pendingPersistedTabsCommits += 1
-          // Release the scan lock before admission and its locked cleanup finish.
-          void commit().finally(() => { this.pendingPersistedTabsCommits -= 1 }).catch(() => undefined)
+          // Keep the lock through durable admission and candidate retirement.
+          return commit().finally(() => { this.pendingPersistedTabsCommits -= 1 }).catch(() => undefined)
         }
         if (typeof Worker === 'undefined' || this.disposed) return apply()
         const sources = new Map<string, unknown>()
         const prepare = async (): Promise<void> => {
-          if (globalThis.localStorage !== storage || tabsKey() !== scope || this.disposed) return
+          if (recoveryStorage(scope) !== storage || tabsKey() !== scope || this.disposed) return
           const unread = new Set<string>()
           for (let index = 0; storage && index < storage.length; index += 1) {
             const key = storage.key(index)
@@ -5391,6 +5394,7 @@ export class AppState {
         }
         return prepare().finally(clear)
       }
+      const run = () => refreshRecoveryStorage(storage)?.then(runPrepared) ?? runPrepared()
       const locks = globalThis.navigator?.locks
       if (locks) void locks.request(workspacePersistenceLock(), { mode: 'exclusive' }, run).finally(clear).catch(() => undefined)
       else void Promise.resolve(run()).catch(() => undefined)
