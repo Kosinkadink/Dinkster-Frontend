@@ -45,7 +45,7 @@ function loadSchemas(app: AppState): void {
 describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
-  afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
@@ -65,6 +65,7 @@ describe('native open-time replacement', () => {
     backend.registry.set(buildDinksterRegistry(backend.id, catalog))
     const complete = backend.registry.get()!
     if (deferred === true) backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {} }))
+    if (deferred === 'pending' || deferred === 'preparation') vi.useFakeTimers()
     if (deferred === 'pending') backend.schemaState.set({ status: 'loading' })
     let release!: () => void
     let started!: () => void
@@ -131,11 +132,13 @@ describe('native open-time replacement', () => {
       backend.registry.set(complete)
     }
     if (deferred === 'pending' || deferred === 'preparation') {
+      await vi.runAllTimersAsync()
       expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
       expect(tab.store.dispatch({ command: 'node.setValue', params: {
         graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 97,
       } }).ok).toBe(true)
       backend.schemaState.set({ status: 'ready' })
+      vi.useRealTimers()
     }
     await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
     const graph = tab.store.doc.graphs.g0!
