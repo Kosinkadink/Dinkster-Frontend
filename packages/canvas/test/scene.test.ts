@@ -507,7 +507,7 @@ it('keeps duplicate wall pins individually targetable and fans their wires witho
   }
 })
 
-it('fits closed subgraph titles beside their controls and preserves hand-set widths', () => {
+it('fits closed subgraph titles beside their controls when resized or minimized', () => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false },
@@ -548,11 +548,11 @@ it('fits closed subgraph titles beside their controls and preserves hand-set wid
       expect(store.dispatch({ command: 'view.setNodeSize', params: {
         graphId: 'root', nodeId: 'frame0', size: { width: defaultTokens.nodeMinWidth, height: 0 },
       } }).ok).toBe(true)
-      expect(build().layout.width).toBe(defaultTokens.nodeMinWidth)
+      expect(build().layout.width).toBe(before.layout.width)
       expect(store.dispatch({ command: 'view.setNodeCollapsed', params: {
         graphId: 'root', nodeIds: ['frame0'], collapsed: true,
       } }).ok).toBe(true)
-      expect(build().layout.width).toBe(defaultTokens.nodeMinWidth)
+      expect(build().layout.width).toBe(before.layout.width)
     }
   }
 })

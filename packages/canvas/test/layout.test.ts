@@ -861,7 +861,6 @@ describe('sizing', () => {
     expect(layout).toMatchObject({
       minimized: true,
       width: 400,
-      minWidth: defaultTokens.nodeMinWidth,
       height: defaultTokens.headerHeight + defaultTokens.padBottom,
       rows: [],
     })

@@ -2105,6 +2105,13 @@ export class CanvasRenderer {
     return undefined
   }
 
+  private static previewTitleSuffix(node: SceneNode, preview: NodePreview | undefined, tokens: DesignTokens): string {
+    const kind = node.previewType === undefined || canonicalTypeIdOf(node.previewType) === undefined
+      ? undefined : presentedType(tokens, node.previewType).label
+    return [node.layout.titleSuffix, preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : kind]
+      .filter((part) => part !== undefined && part !== '').join(' ')
+  }
+
   private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): number {
     const maxWidth = Math.max(0, layout.width - tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
     const canonical = text.replace(/\r\n?/g, '\n').split('\n')
@@ -2238,12 +2245,27 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
+    const context = canvas?.getContext('2d')
     let nodes = scene.nodes.map((node) => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
+      if (context != null) {
+        const suffix = CanvasRenderer.previewTitleSuffix(node, preview, baseTokens)
+        const titleWidth = measureWidth(context, node.layout.title,
+          `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`) +
+          measureWidth(context, suffix === '' ? '' : ` ${suffix}`, `${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`)
+        const words = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) ?? preview?.statusMessage
+        const caption = canvasPaintTokens.preview.caption
+        const rowWidth = words === undefined ? 0 : measureWidth(context, words,
+          `${Math.max(canvasPaintTokens.type.smallMinSize, baseTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${baseTokens.fontFamily}`) +
+          baseTokens.padX * 2 + caption.padLeft + caption.padRight + baseTokens.fontSize + caption.gap * 2 +
+          canvasPaintTokens.lensAffordance.previewSize + canvasPaintTokens.lensAffordance.previewInset
+        const minWidth = Math.max(node.layout.minWidth, titleWidth + TITLE_START + baseTokens.padX + canvasPaintTokens.node.titleWidthPadding, rowWidth)
+        node = { ...node, layout: { ...projectNodeLayoutWidth(node.layout, Math.max(node.layout.width, minWidth)), minWidth } }
+      }
       const outputText = outputTexts[node.id] ?? (node.textResultRow === true ? { text: '' } : undefined)
       const audio = preview?.kind === 'audio' || node.audioPreview === true ? canvasPaintTokens.node.audioPreview : undefined
       const firstPicture = node.layout.sizeOverride === undefined && (preview?.width ?? 0) > 0 && (preview?.height ?? 0) > 0 &&
@@ -5047,14 +5069,11 @@ export class CanvasRenderer {
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
     const title = this.paintedTitle(sceneNode)
-    const previewKind = sceneNode.previewType === undefined || canonicalTypeIdOf(sceneNode.previewType) === undefined
-      ? undefined : presentedType(t, sceneNode.previewType)
     const preview = this.previews[sceneNode.id]
-    const kindLabel = preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : previewKind?.label
     // The declared suffix first, then an extension's; neither while the title is being renamed.
     const suffix = this.renamingNode === sceneNode.id
       ? undefined
-      : [l.titleSuffix, kindLabel, decoration?.titleSuffix].filter((part) => part !== undefined && part !== '').join(' ') || undefined
+      : [CanvasRenderer.previewTitleSuffix(sceneNode, preview, t), decoration?.titleSuffix].filter((part) => part !== undefined && part !== '').join(' ') || undefined
     const progress = this.nodeStates[sceneNode.id]
     // Local alias with the drag offset applied; everything below reads node.x/y.
     const node = dx === 0 && dy === 0 ? sceneNode : { ...sceneNode, x: sceneNode.x + dx, y: sceneNode.y + dy }

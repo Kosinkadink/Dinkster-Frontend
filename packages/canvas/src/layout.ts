@@ -2422,7 +2422,8 @@ export function layoutNode(
   // Width: pure function of content. A row in boxes needs its insets too.
   const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
   const titleRenamed = title !== schema.displayName
-  const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
+  const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') +
+    (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
@@ -2497,14 +2498,12 @@ export function layoutNode(
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
 
-  // Manual override: width may shrink to the global floor (content
-  // truncates), height may only grow (rows never compress). The floor grows
-  // with the nesting, so the innermost field is never narrower than a field
-  // on a node of the least width.
+  // Resizing keeps the measured title and row words readable. The floor
+  // also grows with nesting and shared fields; rows never compress.
   const depthExtra = (fieldInset(fieldDepth) - fieldInset(0)) * 2
   const columns = Math.max(1, ...[...lines.values()].map((line) => line.length))
   const cellGap = canvasPaintTokens.node.lineCellGap
-  const minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
+  let minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
@@ -2516,7 +2515,8 @@ export function layoutNode(
     const { size: _size, minimized: _minimized, ...rest } = options
     width = Math.max(width, layoutNode(schema, node, tokens, measure, widgetMeasure, { ...rest, allBoxesOpen: true }).width)
   }
-  width = Math.max(minWidth, width)
+  minWidth = Math.max(minWidth, width)
+  width = minWidth
   const minHeight = naturalHeight
   const sizeOverride = options.size
   if (sizeOverride) {
