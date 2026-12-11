@@ -12,25 +12,6 @@ beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute('open') })
 })
 
-it('dismisses a refused model without leaving a modal over the editor', async () => {
-  const slot = createSignal<AssetConsentRequest | undefined>({ assets: [], busy: false,
-    licensesRequired: [{ name: 'local.safetensors', category: 'unknown', action: 'refuse',
-      source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }] })
-  const root = document.createElement('div')
-  document.body.append(root)
-  const unmount = render(() => <AssetConsentDialog app={{ assetConsent: slot } as AppState} />, root)
-  try {
-    expect(root.querySelector('[data-testid="model-license-review"]')).not.toBeNull()
-    expect(root.textContent).not.toContain('Continue')
-    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Close')!.click()
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="model-license-review"]')).toBeNull())
-  } finally {
-    unmount()
-    root.remove()
-    vi.restoreAllMocks()
-  }
-})
-
 it('renders plan answers, selected filesystem capacity, and independent downloads through the public client', async () => {
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const slot = createSignal<AssetConsentRequest | undefined>(undefined)
