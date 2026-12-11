@@ -948,6 +948,28 @@ describe('stableActorId', () => {
 })
 
 describe('background edit authority', () => {
+  it.each([false, true])('settles an accepted batch that removes a node without reporting failure, shared=%s', async (shared) => {
+    const app = makeApp(new FakeCollabServer())
+    expect((await addNode(app, activeTab(app), 'PreviewImage')).ok).toBe(true)
+    if (shared) expect(await app.shareActiveTab()).toBeUndefined()
+    const tab = activeTab(app)
+    const before = structuredClone(tab.store.doc)
+    const graphId = before.root
+    const nodeId = Object.keys(before.graphs[graphId]!.nodes)[0]!
+    expect((await app.dispatchEditInBackground(tab, { command: 'batch', params: { invocations: [
+      { command: 'node.setTitle', params: { graphId, nodeId, title: 'Moved' } },
+      { command: 'graph.deleteItems', params: { graphId, nodeIds: [nodeId], rerouteIds: [] } },
+    ] } })).ok).toBe(true)
+    await app.settleWorkflow(tab)
+    expect(tab.store.doc.graphs[graphId]!.nodes[nodeId]).toBeUndefined()
+    expect(app.editFailure.get()).toBeUndefined()
+    const after = structuredClone(tab.store.doc)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc).toEqual(after)
+  })
+
   it('publishes a checked edit once and refuses candidates after schemas or navigation change', async () => {
     const app = makeApp(new FakeCollabServer())
     const tab = activeTab(app)
