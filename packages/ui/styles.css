@@ -2105,7 +2105,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-group > .dinkster-disclosure > summary { min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4); color: var(--dinkster-text-primary); }
 .dinkster-problem-group-icon { flex: none; width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); color: var(--dinkster-warning-foreground); }
 .dinkster-problem-group[data-kind='error'] .dinkster-problem-group-icon { color: var(--dinkster-danger-foreground); }
-.dinkster-problem-group[data-kind='info'] .dinkster-problem-group-icon { color: var(--dinkster-info-foreground); }
+.dinkster-problem-group-icon[data-kind='info'] { color: var(--dinkster-info-foreground); }
 .dinkster-problem-pack-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-right: var(--dinkster-space-4); vertical-align: middle; color: var(--dinkster-text-secondary); }
 .dinkster-problem-group > .dinkster-disclosure > summary > .dinkster-metadata { margin-inline-start: auto; }
 .dinkster-problem-group > .dinkster-disclosure > .dinkster-stack { position: relative; margin-top: 0; gap: 0; }

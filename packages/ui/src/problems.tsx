@@ -142,8 +142,8 @@ export function ProductProblems(props: {
             <ProductDisclosure open={groupOpen(group())} onToggle={(open) => {
               setClosed((previous) => { const next = new Set(previous); if (open) next.delete(key); else next.add(key); return next })
               if (open) setOpened((previous) => new Set([...previous, key]))
-            }} title={<><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
-              <Server class="dinkster-problem-group-icon" aria-hidden="true" />
+            }} title={<><TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" /><Show when={group().kind === 'info'}>
+              <Server class="dinkster-problem-group-icon" data-kind="info" aria-hidden="true" />
             </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
               <div ref={scroll} class="dinkster-problem-group-list">{rows(() => members().map((block) => block.key))}</div>
               <ProductScrollbar target={() => scroll} />
