@@ -22,7 +22,6 @@ import type {
   MissingAsset,
   DinksterConnection,
   ModelDownloadRequirement,
-  ModelLicenseDecision,
 } from '@dinkster/client'
 import type { ModelProviderConnection } from './ModelProvider.js'
 import { ModelDownloadsController, type ModelDownloadState } from './model-downloads.js'
@@ -37,7 +36,6 @@ export interface RequestSlot<T> {
 export type ModelConsentState = ModelDownloadState
 
 export interface AssetConsentRequest {
-  readonly licensesRequired?: readonly ModelLicenseDecision[]
   readonly workflowTitle?: string
   readonly focusedModel?: ModelDownloadRequirement
   readonly modelDownloadController?: ModelDownloadsController
@@ -59,8 +57,6 @@ export interface AssetConsentRequest {
   readonly assets: readonly MissingAsset[]
   readonly busy: boolean
   readonly retry?: (digests: readonly string[]) => Promise<void>
-  readonly enableLocation?: (location: string) => Promise<void>
-  readonly enablingLocation?: string
 }
 
 export interface ImportAssetReference {
@@ -95,8 +91,6 @@ export function assetGuessCandidateToRef(candidate: AssetGuessCandidate): Import
 }
 
 type AssetsMissingResult = Extract<DinksterSubmitResult, { assetsMissing: unknown }>
-type LicenseRequiredResult = Extract<DinksterSubmitResult, { licensesRequired: unknown }>
-type ReviewRequiredResult = AssetsMissingResult | LicenseRequiredResult
 type SubmitOk = Extract<DinksterSubmitResult, { ok: true }>
 
 /**
@@ -135,7 +129,7 @@ export function installAssetConsent(p: {
     readonly backendUrl?: string
   }
 } & ({
-  readonly result: ReviewRequiredResult
+  readonly result: AssetsMissingResult
   readonly onSubmitted: (submitted: SubmitOk) => void
   readonly onRejected: (diagnostics: readonly Diagnostic[]) => void
   readonly onTransportError: (message: string) => void
@@ -171,7 +165,7 @@ export function installAssetConsent(p: {
     settle()
   }
   p.signal?.addEventListener('abort', cancel, { once: true })
-  const install = (assets: readonly MissingAsset[], models: readonly ModelDownloadRequirement[] | undefined, result?: ReviewRequiredResult, includeModels = true): void => {
+  const install = (assets: readonly MissingAsset[], models: readonly ModelDownloadRequirement[] | undefined, result?: AssetsMissingResult, includeModels = true): void => {
     // This STAGE's own request (advanced to its busy copy). `chain` alone
     // is not enough: a retained retry closure from an earlier stage of the
     // same chain would otherwise see the reopened request as "current" and
@@ -189,6 +183,12 @@ export function installAssetConsent(p: {
       return true
     })
     const remainingAssets = assets.filter((asset) => !exact.some((requirement) => requirement.asset?.digest === asset.digest))
+    if (requirements.length === 0 && result && 'assetsMissing' in result && p.result) {
+      clearIfOwned()
+      p.onRejected(result.diagnostics)
+      settle()
+      return
+    }
     transfers?.ensure(requirements, result !== undefined)
     const currentModels = (): readonly ModelConsentState[] => requirements.flatMap((requirement) => {
       const row = transfers?.rows.get().find((row) => row.requirement.name === requirement.name && row.requirement.kind === requirement.kind &&
@@ -262,7 +262,7 @@ export function installAssetConsent(p: {
       await transfers.download(indices.flatMap((index) => owner.models?.[index]?.requirement ? [owner.models[index]!.requirement] : []))
       if (owned() && p.beforeRetry && !p.beforeRetry()) clearIfOwned()
     }
-    const retry = async (digests: readonly string[], location?: string): Promise<void> => {
+    const retry = async (digests: readonly string[]): Promise<void> => {
       if (!result || !p.result) return
       // Only this stage's CURRENT request may start a retry, and only once:
       // a stale closure (dialog replaced between render and click, or a
@@ -271,14 +271,13 @@ export function installAssetConsent(p: {
       const current = p.slot.get()
       if (settled || p.signal?.aborted || current === undefined || current !== owner || current !== chain || current.busy) return
       if (current.models?.some((entry) => entry.pending || (entry.plan?.status !== 'local' && entry.job?.status !== 'completed'))) return
-      if (location !== undefined && (!p.enableLocation || !current.assets.some((asset) => asset.disabledLocations?.includes(location)))) return
       if (current.models?.length && remainingAssets.length) {
         if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         install(assets, models, result, false)
         return
       }
       inFlight = true
-      const busy: AssetConsentRequest = { ...current, busy: true, ...(location !== undefined ? { enablingLocation: location } : {}) }
+      const busy: AssetConsentRequest = { ...current, busy: true }
       owner = busy
       chain = busy
       p.slot.set(busy)
@@ -287,20 +286,11 @@ export function installAssetConsent(p: {
           clearIfOwned()
           return
         }
-        if (location !== undefined) {
-          await p.enableLocation!(location)
-          if (!owned() || p.signal?.aborted) return
-          if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
-        }
-        const retried = 'retryWithLicenses' in result ? await result.retryWithLicenses(() =>
-          owned() && !p.signal?.aborted && (p.beforeRetry?.() ?? true)) : await result.retryWithAssets(digests.filter((digest) =>
+        const retried = await result.retryWithAssets(digests.filter((digest) =>
           !exact.some((requirement) => requirement.asset?.digest === digest)))
         if (retried.ok) {
           clearIfOwned()
           p.onSubmitted(retried)
-        } else if ('licensesRequired' in retried) {
-          if (owned()) install([], undefined, retried)
-          else { chain = undefined; p.onRejected(retried.diagnostics) }
         } else if ('assetsMissing' in retried) {
           if (owned()) {
             install(retried.assetsMissing.assets, retried.assetsMissing.models, retried)
@@ -321,7 +311,6 @@ export function installAssetConsent(p: {
       }
     }
     const request: AssetConsentRequest = { assets: requirements.length ? [] : remainingAssets, busy: false,
-      ...(result !== undefined && 'licensesRequired' in result ? { licensesRequired: result.licensesRequired } : {}),
       ...(p.workflowTitle === undefined ? {} : { workflowTitle: p.workflowTitle }),
       ...(p.focusedModel === undefined ? {} : { focusedModel: p.focusedModel }),
       ...(transfers ? { modelDownloadController: transfers } : {}),
@@ -345,7 +334,6 @@ export function installAssetConsent(p: {
         ...(p.enableLocation ? { enableModelLocation: (index: number, location: string) => modelAction(index, 'enable', request, location) } : {}),
         ...(p.unhideModel ? { showModel: (index: number) => modelAction(index, 'show', request) } : {}),
       } : {}),
-      ...(p.enableLocation && result ? { enableLocation: (location: string) => retry([], location) } : {}),
     }
     owner = request
     chain = request
@@ -354,8 +342,7 @@ export function installAssetConsent(p: {
   }
   if (p.signal?.aborted) settle()
   else if (p.result) {
-    if ('licensesRequired' in p.result) install([], undefined, p.result)
-    else install(p.result.assetsMissing.assets, p.result.assetsMissing.models, p.result)
+    install(p.result.assetsMissing.assets, p.result.assetsMissing.models, p.result)
   }
   else install([], p.models)
   if (!owned()) settle()

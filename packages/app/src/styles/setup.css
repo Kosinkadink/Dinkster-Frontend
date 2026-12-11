@@ -1,7 +1,4 @@
-.setup-host { display: grid; grid-template-columns: minmax(0, 560px); grid-template-rows: 30% max-content; justify-content: center; align-content: start; height: 100%; min-width: 0; }
-.setup-host > :first-child { grid-row: 2; }
-.setup-host[data-surface='dialog'] { height: auto; grid-template-rows: max-content; }
-.setup-host[data-surface='dialog'] > :first-child { grid-row: 1; }
+.setup-host { display: grid; grid-template-columns: minmax(0, 560px); grid-template-rows: max-content; justify-content: center; align-content: start; height: auto; min-width: 0; }
 .setup-form { display: flex; flex-direction: column; gap: var(--dinkster-space-24); width: 100%; }
 .setup-facts { display: grid; gap: var(--dinkster-space-12); }
 .setup-facts-rows { display: grid; grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: var(--dinkster-space-12); margin: 0; }
@@ -22,7 +19,6 @@
 .setup-actions { justify-content: flex-end; }
 @media (max-width: 640px) {
   .editor-first-run-setup { top: var(--canvas-toolbar-bottom, 0px); bottom: var(--canvas-corner-inset, 0px); pointer-events: auto; }
-  .setup-host { grid-template-rows: 0 max-content; }
   .setup-facts-rows { grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-4); }
   .setup-facts-rows dt:not(:first-child) { margin-top: var(--dinkster-space-12); }
   .setup-facts-rows dd { grid-template-columns: minmax(0, 1fr) auto; gap: var(--dinkster-space-4) var(--dinkster-space-12); }

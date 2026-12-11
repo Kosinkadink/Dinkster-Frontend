@@ -8996,3 +8996,51 @@ it('asks what an occupied socket could take only when the wire reaches its node,
     harness.controller.dispose()
   }
 })
+
+it('asks ahead about occupied sockets on screen, nearest the wire first, one question at a time and no more than 24', async () => {
+  const variable = { kind: 'variable', templateId: 'T' } as const
+  const schemas: Record<string, NodeSchema> = {
+    Source: { type: 'Source', displayName: 'Source', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' } }, { kind: 'output', id: 'latent', type: { kind: 'concrete', name: 'LATENT' } }] },
+    Gate: { type: 'Gate', displayName: 'Gate', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: variable, optional: false }, { kind: 'output', id: 'value', type: variable }] },
+  }
+  const resolve = (type: string) => schemas[type]
+  const gates = Array.from({ length: 30 }, (_, index) => `gate${index}`)
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'asked-ahead', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 100, nodes: {
+      source: { id: 'source', type: 'Source', values: {} },
+      ...Object.fromEntries(gates.map((id) => [id, { id, type: 'Gate', values: {} }])),
+    }, links: Object.fromEntries(gates.map((id) => [`to-${id}`, { id: `to-${id}`, from: { node: 'source', port: 'image' }, to: { node: id, port: 'value' } }])),
+    nets: {}, reroutes: {} },
+  }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } },
+    // The last two gates are off the page.
+    ...Object.fromEntries(gates.map((id, index) => [id, { position: { x: index < 28 ? 400 + index * 300 : -5000, y: 0 } }])) } } } } }).document!
+  const built = buildScene({ document, graphId: 'root', resolve, tokens: defaultTokens,
+    measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+  const asked: string[] = []
+  let answer = (): void => undefined
+  const harness = interactionHarness(structuredClone(built), {
+    replacementInputTypes: (_scene, sockets) => new Promise((settle) => {
+      asked.push(sockets[0]!.node)
+      answer = () => settle(sockets.map((socket) =>
+        replacementInputType(built.nodes.find((node) => node.id === socket.node)!, socket.port, socket.replaceBinding)))
+    }),
+  })
+  Object.assign((harness.controller as unknown as { canvas: object }).canvas, { clientWidth: 10_000, clientHeight: 1_000 })
+  const source = built.nodes.find((node) => node.id === 'source')!
+  harness.fire('pointerdown', source.x + source.layout.width, source.y + source.layout.pins.find((pin) => pin.portId === 'latent')!.y)
+  expect(asked).toEqual([])
+  harness.fire('pointermove', 1050, 500)
+  for (let count = 1; count <= 24; count += 1) {
+    expect(asked).toHaveLength(count)
+    answer()
+    await new Promise((settled) => setTimeout(settled, 0))
+  }
+  expect(asked).toHaveLength(24)
+  expect(asked.slice(0, 3)).toEqual(['gate2', 'gate1', 'gate3'])
+  expect(asked).not.toContain('gate28')
+  const targets = (harness.overlays.at(-1) as { dropTargets: ReadonlySet<string> }).dropTargets
+  expect(asked.every((id) => targets.has(dropTargetKey(id, 'value', 'in')))).toBe(true)
+  harness.controller.dispose()
+})

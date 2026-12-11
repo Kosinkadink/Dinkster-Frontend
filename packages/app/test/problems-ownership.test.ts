@@ -5,7 +5,7 @@
  * documents use the same graph ids.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildDinksterRegistry, type ModelPresence } from '@dinkster/client'
+import { buildDinksterRegistry, DinksterConnection, type ModelPresence } from '@dinkster/client'
 import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Tab } from '../src/app-state.js'
 import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -492,6 +492,9 @@ describe('workflow model presence', () => {
   })
 
   it('checks active flattened model fields, not dormant choices, media, selections or digest references', async () => {
+    vi.spyOn(DinksterConnection.prototype, 'checkAssetAvailability').mockResolvedValue([
+      { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
+    ])
     const { backend, tab } = await setup({ 'files.model': 'active.safetensors', media: 'picture.png', selection: 'baked-in',
       digest: { digest: 'blake3:' + 'a'.repeat(64), name: 'stored.safetensors', size: 1, mediaType: 'application/octet-stream', virtualPath: 'models/stored.safetensors' },
       'mode.offline': 'dormant.safetensors',
@@ -503,9 +506,6 @@ describe('workflow model presence', () => {
     await vi.waitFor(() => expect(models(tab).filter((entry) => entry.code === 'model.availability.missing')).toHaveLength(1))
     expect(models(tab)[0]?.data?.['input']).toBe('files.model')
     expect(models(tab)[0]?.data?.['name']).toBe('active.safetensors')
-    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
-      { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
-    ])
     await app.openDocument({ ...tab.store.doc, lineage: 'digest-model-review' }, 'Digest models')
     const reopened = app.activeTab()!
     app.setTabTarget(reopened.id, backend.id)
@@ -1060,6 +1060,8 @@ describe('late async results and dead owners', () => {
   it('blocks a retired session captured-body retry before transport', async () => {
     const { backend, tab } = (await nativeSetup())
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
+    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     const retryWithAssets = vi.fn()
     vi.spyOn(backend.connection, 'submit').mockResolvedValue({
       ok: false,
@@ -1067,10 +1069,12 @@ describe('late async results and dead owners', () => {
       assetsMissing: {
         error: 'assets-missing',
         assets: [{ digest: 'blake3:model', name: 'Model', status: 'missing', sources: [], fetchable: false }],
+        models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }],
       },
       retryWithAssets,
     })
     await app.queueSelection(tab, ['n1'])
+    await app.assetConsent.get()!.reviewModel!(0)
     const request = app.assetConsent.get()
     expect(request).toBeDefined()
     expect((await app.openDocument(CHAIN_DOC, 'replacement'))).toEqual([])

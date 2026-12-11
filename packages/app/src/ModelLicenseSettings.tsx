@@ -43,7 +43,7 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     finally { if (owner === generation) setBusy(false) }
   }
   const categories: readonly ModelLicenseCategory[] = ['commercial', 'non-commercial', 'unknown']
-  const actions: readonly ModelLicenseAction[] = ['allow', 'warn', 'refuse']
+  const actions: readonly ModelLicenseAction[] = ['allow', 'refuse']
   return <Show when={saved()}>{(current) => <section>
     <h4>{message('modelLicenses.title')}</h4>
     <p>{message('modelLicenses.description')}</p>

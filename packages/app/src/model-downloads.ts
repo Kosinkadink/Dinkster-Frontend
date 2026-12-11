@@ -21,7 +21,7 @@ export interface ModelDownloadTask {
   readonly queued: boolean
 }
 
-type Connection = Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'acknowledgeModelLicenses' | 'onModelDownloadsChanged'>>
+type Connection = Pick<DinksterConnection, 'planModelDownload' | 'startModelDownload' | 'fetchModelDownloads' | 'fetchModelDownload' | 'cancelModelDownload'> & Partial<Pick<DinksterConnection, 'onModelDownloadsChanged'>>
 const keyOf = (requirement: ModelDownloadRequirement): string => JSON.stringify([requirement.name, requirement.kind, requirement.asset?.digest])
 const active = (job: ModelDownloadJob): boolean => !['completed', 'cancelled', 'failed'].includes(job.status)
 
@@ -253,18 +253,6 @@ export class ModelDownloadsController {
     const next = this.planning.then(action)
     this.planning = next
     return next
-  }
-
-  async acknowledgeLicense(requirement: ModelDownloadRequirement): Promise<void> {
-    const row = this.row(requirement)
-    if (!row || row.pending || this.disposed || row.plan?.status !== 'consent-required' ||
-      row.plan.licenseDecision?.action !== 'warn' || !this.connection.acknowledgeModelLicenses) return
-    const pending = { ...row, pending: true }
-    if (!this.update(row, pending)) return
-    try {
-      await this.connection.acknowledgeModelLicenses([row.plan.licenseDecision.token])
-      if (this.update(pending, { ...row, pending: false })) await this.review(requirement)
-    } catch (error) { this.update(pending, { ...row, pending: false, error: failureMessage(error) }) }
   }
 
   download(requirements: readonly ModelDownloadRequirement[]): Promise<void> {

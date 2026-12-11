@@ -512,7 +512,7 @@ export function Shell(props: {
         setEditorProjectName(undefined)
         await mounting.catch(() => undefined)
       }
-      clearProjectBrowserState(projectId)
+      await clearProjectBrowserState(projectId)
       if (notify) setNotification({ message: message('projects.delete.elsewhere'), tone: 'info' })
     },
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),

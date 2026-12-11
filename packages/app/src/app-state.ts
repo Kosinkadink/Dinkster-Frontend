@@ -259,6 +259,7 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
+import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, writeRecoveryStorage, type RecoveryStorage } from './workflow-recovery-storage.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
@@ -1906,6 +1907,8 @@ interface PersistedTabs {
   readonly tabs: readonly {
     readonly title: string
     readonly doc: unknown
+    readonly recoveredAt?: number
+    readonly importPending?: true
     readonly documentRevision?: number
     readonly documentDirty?: true
     readonly unsaved?: boolean
@@ -1950,14 +1953,15 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
         : {}),
       tabs: parsed.tabs
         .filter(
-          (t): t is { title: string; doc: unknown; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
-            typeof t === 'object' && t !== null && typeof (t as { title?: unknown }).title === 'string',
+          (t): t is { title: string; doc: unknown; recoveredAt?: number; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
+            typeof t === 'object' && t !== null && typeof (t as { title?: unknown }).title === 'string' && t.importPending !== true,
         )
         .map((t) => {
           const viewState = parseTabViewState(t.viewState)
           return {
             title: t.title,
             doc: t.doc,
+            ...(typeof t.recoveredAt === 'number' && Number.isFinite(t.recoveredAt) ? { recoveredAt: t.recoveredAt } : {}),
             ...(decodeSavedWorkflow(t.savedWorkflow) === undefined ? {} : { savedWorkflow: decodeSavedWorkflow(t.savedWorkflow)! }),
             ...(Number.isSafeInteger(t.savedWorkflowRevision) && t.savedWorkflowRevision! >= 0 ? { savedWorkflowRevision: t.savedWorkflowRevision } : {}),
             ...(typeof t.documentRevision === 'number' && Number.isSafeInteger(t.documentRevision) && t.documentRevision >= 0
@@ -2036,17 +2040,21 @@ function mergePersistedTabs(
     if (state.boardLayout && state.boardLayout.revision >= (boardLayout?.revision ?? -1)) boardLayout = state.boardLayout
   }
   const documents = new Map<string, PersistedTabs['tabs'][number]>()
+  const committedDocumentRevisions = new Map<string, number>()
+  const pendingDocumentRevisions = new Map<string, number>()
   const savedWorkflows = new Map<string, PersistedTabs['tabs'][number]>()
   const viewStates = new Map<string, TabViewState>()
   for (const state of membership === undefined ? states : [...states, membership]) for (const tab of state.tabs) {
     const id = persistedTabId(tab)
     if (!id) continue
+    if (state === states[0]) committedDocumentRevisions.set(id, tab.documentRevision ?? 0)
     if (tab.savedWorkflow !== undefined && (!savedWorkflows.has(id) ||
       (tab.savedWorkflowRevision ?? 0) >= (savedWorkflows.get(id)!.savedWorkflowRevision ?? 0))) savedWorkflows.set(id, tab)
     const mergedViewState = mergeTabViewStates(viewStates.get(id), tab.viewState)
     if (mergedViewState !== undefined) viewStates.set(id, mergedViewState)
     const current = documents.get(id)
     if (!current) {
+      if (tab.documentDirty === true) pendingDocumentRevisions.set(id, tab.documentRevision ?? 0)
       documents.set(id, committedPersistedTab(
         tab,
         (tab.documentRevision ?? 0) + (tab.documentDirty === true ? 1 : 0),
@@ -2055,11 +2063,15 @@ function mergePersistedTabs(
     }
     const incomingRevision = tab.documentRevision ?? 0
     const currentRevision = current.documentRevision ?? 0
+    // Storage enumeration order does not make an older dirty snapshot newer.
+    if (tab.documentDirty === true && incomingRevision < (pendingDocumentRevisions.get(id) ?? -1)) continue
     if (tab.documentDirty === true && persistenceJson(tab.doc) !== persistenceJson(current.doc)) {
       documents.set(id, committedPersistedTab(tab, currentRevision + 1))
+      pendingDocumentRevisions.set(id, incomingRevision)
     } else if (incomingRevision > currentRevision ||
       (incomingRevision === currentRevision && persistenceJson(tab.doc) === persistenceJson(current.doc))) {
       documents.set(id, committedPersistedTab(tab))
+      pendingDocumentRevisions.delete(id)
     }
   }
   const documentCandidateStages = { ...(states[0]?.documentCandidateStages ?? {}) }
@@ -2068,6 +2080,10 @@ function mergePersistedTabs(
     if (!id) continue
     const alreadyCommitted = documentCandidateStages[id] === candidate.stageId
     const current = documents.get(id)
+    // A pagehide edit based on the committed stage is newer than that stage.
+    // Replaying the stage is only needed for snapshots from an older base.
+    const committedRevision = committedDocumentRevisions.get(id)
+    if (alreadyCommitted && committedRevision !== undefined && (pendingDocumentRevisions.get(id) ?? -1) >= committedRevision) continue
     if (!workspace.tabs.some((tab) => persistedTabId(tab) === id)) {
       // A late Close-owned stage contributes its identity, never tab membership.
       if (!incorporatesClosedCandidate?.(candidate, workspace)) continue
@@ -2091,10 +2107,11 @@ function mergePersistedTabs(
       const id = persistedTabId(tab)
       const document = id ? documents.get(id) : undefined
       const saved = id ? savedWorkflows.get(id) : undefined
-      const { unsaved: _unsaved, library: _library, ...membershipTab } = tab
+      const { unsaved: _unsaved, library: _library, recoveredAt: _recoveredAt, ...membershipTab } = tab
       const mergedTab = document ? committedPersistedTab({
         ...membershipTab,
         doc: document.doc,
+        ...(document.recoveredAt === undefined ? {} : { recoveredAt: document.recoveredAt }),
         ...(document.unsaved === undefined ? {} : { unsaved: document.unsaved }),
         ...(document.library === undefined ? {} : { library: document.library }),
         ...(document.documentRevision === undefined ? {} : { documentRevision: document.documentRevision }),
@@ -2124,7 +2141,7 @@ function loadPersistedTabStates(storageKey = scopedStorageKey): {
   const candidates: { key: string; raw: string }[] = []
   const documentCandidates: PersistedDocumentCandidate[] = []
   try {
-    const storage = globalThis.localStorage
+    const storage = recoveryStorage(storageKey(TABS_KEY))
     if (!storage) return { states, candidates, documentCandidates }
     const canonical = parsePersistedTabs(storage.getItem(storageKey(TABS_KEY)))
     if (canonical) states.push(canonical)
@@ -2167,16 +2184,25 @@ export function projectUnsavedWorkflowCount(projectId: string, personId: string)
 function loadWorkspaceOperations(): readonly WorkspaceTabMutation[] {
   const operations: WorkspaceTabMutation[] = []
   try {
-    const storage = globalThis.localStorage
+    const storage = recoveryStorage(tabsKey())
     if (!storage) return operations
+    const recovery = loadPersistedTabStates()
+    const recovered = mergePersistedTabs(recovery.states, recovery.documentCandidates)
     for (let index = 0; index < storage.length; index += 1) {
       const key = storage.key(index)
       if (!key?.startsWith(workspaceOperationPrefix())) continue
       const raw = storage.getItem(key)
       if (!raw) continue
-      const operation = JSON.parse(raw) as WorkspaceTabMutation
+      const operation = JSON.parse(raw) as WorkspaceTabMutation & { importPending?: string[] }
       if (typeof operation.opId === 'string' && key === `${workspaceOperationPrefix()}${operation.opId}`) {
-        operations.push(operation)
+        // A creation journal can precede deferred import replacements. It is
+        // membership evidence, never a substitute for the completed workflow.
+        if (operation.importPending?.some((id) => !recovered?.tabs.some((tab) => persistedTabId(tab) === id))) continue
+        operations.push({ ...operation, additions: operation.additions.map((entry) => {
+          if (!operation.importPending?.includes(entry.id)) return entry
+          const document = loadDocument(recovered!.tabs.find((tab) => persistedTabId(tab) === entry.id)!.doc).document
+          return document === undefined ? entry : { ...entry, document }
+        }) })
       }
     }
   } catch {
@@ -2196,7 +2222,7 @@ export function orderWorkspaceOperations(
 
 function removeWorkspaceOperation(opId: string): void {
   try {
-    globalThis.localStorage?.removeItem(`${workspaceOperationPrefix()}${opId}`)
+    recoveryStorage(tabsKey())?.removeItem(`${workspaceOperationPrefix()}${opId}`)
   } catch {
     // A harmless replay remains if storage is unavailable during cleanup.
   }
@@ -2212,9 +2238,10 @@ function commitPersistedTabs(
   incorporatesClosedCandidate: (candidate: PersistedDocumentCandidate, workspace: PersistedTabs) => boolean,
   queueCommit: (commit: () => Promise<void>) => void,
 ): void {
-  const storage = globalThis.localStorage
+  const storage = recoveryStorage(tabsKey())
   if (!storage) return
   const scope = tabsKey()
+  const staging: Promise<unknown>[] = []
   if (state !== undefined) try {
     // Document staging and retirement share the canonical commit lock.
     for (const tab of state.tabs) {
@@ -2223,20 +2250,20 @@ function commitPersistedTabs(
       const candidate: PersistedDocumentCandidate = { v: 1, stageId: randomWorkspaceId('stage'), tab }
       const document = persistedWorkflowDocument(tab.doc)
       if (!document) return
-      void stage(`${documentCandidatePrefix()}${encodeURIComponent(id)}`, candidate,
-        [{ document, revision: tab.documentRevision ?? 0 }]).catch(() => undefined)
+      staging.push(stage(`${documentCandidatePrefix()}${encodeURIComponent(id)}`, candidate,
+        [{ document, revision: tab.documentRevision ?? 0 }]))
     }
     // pagehide cannot await Web Locks, so leave a synchronous workspace recovery source too.
     const documents = state.tabs.map((tab) => ({ document: persistedWorkflowDocument(tab.doc)!, revision: tab.documentRevision ?? 0 }))
     if (documents.some(({ document }) => !document)) return
     // Preserve dirty documents if pagehide prevents the locked stage from running.
-    void stage(`${tabsCandidatePrefix()}${actorId}`, state, documents).catch(() => undefined)
+    staging.push(stage(`${tabsCandidatePrefix()}${actorId}`, state, documents))
   } catch {
     return
   }
   const commit = async (): Promise<void> => {
     try {
-      if (tabsKey() !== scope || globalThis.localStorage !== storage) return
+      if (tabsKey() !== scope || recoveryStorage(scope) !== storage) return
       const loaded = loadPersistedTabStates()
       const merged = mergePersistedTabs(loaded.states, loaded.documentCandidates, undefined, incorporatesClosedCandidate)
       if (!merged) return
@@ -2246,11 +2273,11 @@ function commitPersistedTabs(
         .filter(({ revision }) => revision <= (merged.workspaceRevision ?? 0))
         .map(({ opId }) => ({ opId, raw: storage.getItem(`${workspaceOperationPrefix()}${opId}`) }))
       const admission = stage(tabsKey(), merged, documents)
-      onCommitted(merged)
-      await admission.then((admitted) => {
+      await admission.then(async (admitted) => {
         const cleanup = (): void => {
-          if (tabsKey() !== scope || globalThis.localStorage !== storage) return
+          if (tabsKey() !== scope || recoveryStorage(scope) !== storage) return
           if (admitted === undefined || storage.getItem(tabsKey()) !== admitted) return
+          onCommitted(merged)
           const retired = operations.filter(({ opId, raw }) =>
             storage.getItem(`${workspaceOperationPrefix()}${opId}`) === raw).map(({ opId }) => opId)
           for (const opId of retired) {
@@ -2265,17 +2292,15 @@ function commitPersistedTabs(
           }
           onRetired(retired, merged)
         }
-        // Network admission must not hold the cross-window lock. Recheck its
-        // exact canonical generation under the lock before retiring sources.
-        if (locks) return locks.request(workspacePersistenceLock(), { mode: 'exclusive' }, cleanup)
         cleanup()
+        await refreshRecoveryStorage(storage)
       }).catch(() => undefined)
     } catch {
       // Storage unavailable/full: tabs still work in-session and journals remain.
     }
   }
-  const locks = globalThis.navigator?.locks
-  queueCommit(commit)
+  if (storage === globalThis.localStorage) queueCommit(commit)
+  else void Promise.all(staging).then(() => queueCommit(commit)).catch(() => undefined)
 }
 
 // ---------------------------------------------------------------------------
@@ -3430,7 +3455,7 @@ export class AppState {
     if (event.key === scopedStorageKey(EXECUTION_RESULTS_STORAGE_KEY) && event.newValue !== null) {
       this.refreshPersistedExecutionResults()
     }
-    if (!this.disposed && ((event.newValue !== null && event.key?.startsWith(tabsCandidatePrefix())) ||
+    if (!this.disposed && (event.key === `${tabsKey()}.changed` || (event.newValue !== null && event.key?.startsWith(tabsCandidatePrefix())) ||
       event.key?.startsWith(documentCandidatePrefix()))) {
       this.reconcilePersistedTabs()
     }
@@ -3890,6 +3915,20 @@ export class AppState {
     }
     const active = persisted !== undefined && tabs.some((t) => t.id === persisted.active) ? persisted.active : (tabs[0]?.id ?? '')
     this.activeTabId.set(active)
+    const incomplete = incompleteRecoveryDocuments(tabsKey()).filter((entry) => {
+      const tab = tabs.find((tab) => tab.id === entry.id)
+      return tab === undefined || persistedWorkflowDigest(tab.store.doc) !== entry.digest
+    })
+    if (incomplete.length > 0) {
+      this.reportProblems(this.recoveryStorageProblemsOwner, [diag('warning', 'command', 'workspace.recovery.restored',
+        incomplete.map((entry) => {
+          if (!tabs.some((tab) => tab.id === entry.id)) return t('workspaceRecovery.missing', { title: entry.title })
+          const saved = persisted?.tabs.find((tab) => persistedTabId(tab) === entry.id)
+          const time = saved?.recoveredAt === undefined ? '' : new Date(saved.recoveredAt).toLocaleString()
+          return t(time ? 'workspaceRecovery.restoredAt' : 'workspaceRecovery.restored', { title: entry.title, time })
+        }).join(' '), { data: { tabIds: incomplete.map((entry) => entry.id),
+          missing: incomplete.some((entry) => !tabs.some((tab) => tab.id === entry.id)) } })])
+    }
     for (const board of persisted?.boards ?? []) {
       this.boardRecovery.set(board.id, board)
       if (board.snapshot !== undefined) {
@@ -4235,9 +4274,12 @@ export class AppState {
   }
 
   private async persistWorkspaceOperation(mutation: WorkspaceTabMutation): Promise<void> {
-    const storage = globalThis.localStorage
+    const storage = recoveryStorage(tabsKey())
     if (!storage) throw new Error('Workspace recovery storage is unavailable')
-    storage.setItem(`${workspaceOperationPrefix()}${mutation.opId}`, persistenceJson(mutation))
+    const importPending = mutation.additions.filter((entry) => [...this.pendingImports.get()]
+      .some((store) => store.doc.lineage === entry.id)).map((entry) => entry.id)
+    await writeRecoveryStorage(storage, `${workspaceOperationPrefix()}${mutation.opId}`,
+      persistenceJson(importPending.length === 0 ? mutation : { ...mutation, importPending }))
   }
 
   private submitWorkspaceTabMutation(mutation: WorkspaceTabMutation): void {
@@ -4303,8 +4345,8 @@ export class AppState {
     const current = this.tabs.get()
     const active = this.activeTabId.get()
     const liveById = new Map(current.filter((tab) => !isReadOnlyTab(tab)).map((tab) => [tab.id, tab]))
-    const incoming = snapshot.tabs.filter((record) => !liveById.has(record.id)).map((record) => {
-      const recovery = this.workspaceRecoveryDocuments.get(record.id)
+    const incoming = snapshot.tabs.map((record) => {
+      const recovery = liveById.has(record.id) ? undefined : this.workspaceRecoveryDocuments.get(record.id)
       // Only enrich replay of the original creation record, not a later shared replacement.
       return recovery !== undefined && JSON.stringify(record.document) === JSON.stringify(recovery.initial)
         ? { ...record, document: recovery.document } : record
@@ -4324,7 +4366,7 @@ export class AppState {
     let publicationChangedTabs = false
     this.applyingWorkspaceTabs = true
     try {
-      for (const record of snapshot.tabs) {
+      for (const record of incoming) {
         let tab = liveById.get(record.id)
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
@@ -5128,6 +5170,9 @@ export class AppState {
       if (this.persistWatchers.has(id)) continue
       const stopNoticeEdits = tab.store.onOp((op) => {
         if (this.tabs.get().find((candidate) => candidate.id === id) !== tab) return
+        if (op.actorId === tab.store.actorId && !op.origin.startsWith('session.') && op.origin !== 'history.replay') {
+          this.clearRestoredRecoveryProblem(id)
+        }
         if (op.patch.some(({ path }) => path.length === 0 || (path[0] === 'graphs' &&
           (path.length <= 2 || (path[2] === 'nodes' &&
             (path.length <= 4 || ['type', 'virtual', 'ext'].includes(String(path[4]))))))))
@@ -5263,6 +5308,8 @@ export class AppState {
           return {
             title: t.title,
             doc: t.store.doc as unknown,
+            recoveredAt: Date.now(),
+            ...([...this.pendingImports.get()].some((store) => store.doc.lineage === t.id) ? { importPending: true as const } : {}),
             unsaved: this.isTabDirty(t.id),
             ...(savedWorkflow === undefined ? {} : { savedWorkflow }),
             savedWorkflowRevision: this.savedWorkflowRevisions.get(t.id) ?? 0,
@@ -5278,18 +5325,27 @@ export class AppState {
     // Close and pagehide must capture recovery before their synchronous boundary.
     // Debounced autosaves still prepare workflow bytes off-thread.
     this.persistencePreparationSequence += 1
-    this.reconcilePersistedTabs(state, synchronous)
+    this.reconcilePersistedTabs(state, synchronous, synchronous)
   }
 
   private persistencePreparationSequence = 0
   private pendingPersistencePreparations = 0
   private pendingPersistedTabsCommits = 0
-  private queuedPersistedTabsCommit: { readonly storage: Storage | undefined; readonly scope: string } | undefined
+  private queuedPersistedTabsCommit: { readonly storage: RecoveryStorage | undefined; readonly scope: string } | undefined
   private readonly recoveryStorageProblemsOwner = Symbol('workspace-recovery-storage')
+
+  private clearRestoredRecoveryProblem(tabId: string, opened = false): void {
+    if (this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner &&
+      problem.code === 'workspace.recovery.restored' &&
+      (problem.data?.['missing'] === true || !opened &&
+        Array.isArray(problem.data?.['tabIds']) && problem.data['tabIds'].includes(tabId)))) {
+      this.clearProblems(this.recoveryStorageProblemsOwner)
+    }
+  }
 
   private readonly workflowPersistenceCodec = new WorkflowPersistenceCodec()
 
-  private reconcilePersistedTabs(state?: PersistedTabs, prepared = false): void {
+  private reconcilePersistedTabs(state?: PersistedTabs, prepared = false, synchronous = false): void {
     if (!prepared && state !== undefined && !this.disposed && typeof Worker !== 'undefined') {
       const storage = globalThis.localStorage
       const scope = tabsKey()
@@ -5311,24 +5367,46 @@ export class AppState {
     let refused = false
     commitPersistedTabs(state, this.workspaceActorId,
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
-      (key, value, _documents) => {
+      async (key, value, _documents) => {
         try {
+          const storage = recoveryStorage(tabsKey())
+          if (!storage) throw new Error('Workflow recovery storage is unavailable')
+          const checkpoint = value === state ? beginRecoveryCheckpoint(storage, key, state.tabs.filter((tab) =>
+            tab.savedWorkflow?.recordId !== undefined || tab.library !== undefined ||
+            Object.values((tab.doc as WorkflowDocument).graphs).some((graph) => Object.keys(graph.nodes).length > 0),
+          ).map((tab) => ({
+            id: persistedTabId(tab)!, title: tab.title, digest: persistedWorkflowDigest(tab.doc as WorkflowDocument),
+          }))) : undefined
+          const completeImport = !state?.tabs.some((tab) => tab.importPending)
           const serialized = persistenceJson(value)
-          globalThis.localStorage?.setItem(key, serialized)
-          const stored = globalThis.localStorage?.getItem(key) ?? undefined
+          // Even if the synchronous bridge is full, IndexedDB may still admit the document.
+          if (value === state && synchronous) {
+            try { stageRefreshRecovery(tabsKey(), key, serialized, completeImport ? checkpoint : undefined) } catch { /* The pending checkpoint survives refresh. */ }
+          }
+          const stored = await writeRecoveryStorage(storage, key, serialized)
+          if (stored === serialized && checkpoint && completeImport) {
+            try { completeRecoveryCheckpoint(storage, checkpoint) } catch { /* Keep the checkpoint when cleanup is unavailable. */ }
+          }
           // The complete recovery source protects this refresh before canonical cleanup runs.
-          if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
-          return Promise.resolve(stored)
-        } catch (error) {
+          if (value === state && stored === serialized && completeImport &&
+            this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).every((tab) => state.tabs.some((saved) => saved.doc === tab.store.doc)) &&
+            this.problems.get().some((problem) =>
+            problem.owner === this.recoveryStorageProblemsOwner && problem.code === 'workspace.recovery.storageFailed')) {
+            this.clearProblems(this.recoveryStorageProblemsOwner)
+          }
+          return stored
+        } catch {
           refused = true
-          if (!this.disposed && (error instanceof Error) &&
-            (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
+          if (!this.disposed) {
+            const unprotected = this.tabs.get().filter((tab) => !isReadOnlyTab(tab) && this.isTabDirty(tab.id) && !this.isEmptyUnsavedTab(tab))
+            if (unprotected.length === 0) return undefined
             this.reportProblems(this.recoveryStorageProblemsOwner, [diag(
-              'error', 'command', 'workspace.recovery.storageFailed',
-              'Browser recovery storage is full or unavailable. Keep this window open and export your workflow. Free browser storage, then edit or save again to retry recovery.',
+              'warning', 'command', 'workspace.recovery.storageFailed',
+              t('workspaceRecovery.storageFailed', { title: unprotected.map((tab) => tab.title).join(', ') }),
+              { data: { tabIds: unprotected.map((tab) => tab.id) } },
             )])
           }
-          return Promise.resolve(undefined)
+          return undefined
         }
       }, (committed) => {
       for (const tab of committed.tabs) {
@@ -5345,7 +5423,8 @@ export class AppState {
         this.schedulePersistTabs()
       }
     }, (retired, committed) => {
-      if (this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner) &&
+      if (this.problems.get().some((problem) => problem.owner === this.recoveryStorageProblemsOwner &&
+        problem.code === 'workspace.recovery.storageFailed') &&
         this.tabs.get().filter((tab) => !isReadOnlyTab(tab)).every((tab) => committed.tabs.some((saved) =>
           persistedTabId(saved) === tab.id && (saved.doc === tab.store.doc || canonicalJson(saved.doc) === canonicalJson(tab.store.doc))))) {
         this.clearProblems(this.recoveryStorageProblemsOwner)
@@ -5360,25 +5439,26 @@ export class AppState {
       return id !== undefined && this.workspaceAuthorityEnabled && !this.tabs.get().some((tab) => tab.id === id) &&
         (workspace.workspaceRevision ?? 0) >= this.workspaceTabRevision
     }, (commit) => {
-      const storage = globalThis.localStorage
+      const storage = recoveryStorage(tabsKey())
+      if (storage === undefined) return
       const scope = tabsKey()
       if (this.queuedPersistedTabsCommit?.storage === storage && this.queuedPersistedTabsCommit.scope === scope) return
       const queued = { storage, scope }
       this.queuedPersistedTabsCommit = queued
       const clear = () => { if (this.queuedPersistedTabsCommit === queued) this.queuedPersistedTabsCommit = undefined }
-      const run = () => {
+      const runPrepared = () => {
         // Sources and acknowledgments are read under the lock, so one queued
         // scan covers every notification before entry, not changes after entry.
         const apply = () => {
           clear()
           this.pendingPersistedTabsCommits += 1
-          // Release the scan lock before admission and its locked cleanup finish.
-          void commit().finally(() => { this.pendingPersistedTabsCommits -= 1 }).catch(() => undefined)
+          // Keep the lock through durable admission and candidate retirement.
+          return commit().finally(() => { this.pendingPersistedTabsCommits -= 1 }).catch(() => undefined)
         }
         if (typeof Worker === 'undefined' || this.disposed) return apply()
         const sources = new Map<string, unknown>()
         const prepare = async (): Promise<void> => {
-          if (globalThis.localStorage !== storage || tabsKey() !== scope || this.disposed) return
+          if (recoveryStorage(scope) !== storage || tabsKey() !== scope || this.disposed) return
           const unread = new Set<string>()
           for (let index = 0; storage && index < storage.length; index += 1) {
             const key = storage.key(index)
@@ -5397,6 +5477,7 @@ export class AppState {
         }
         return prepare().finally(clear)
       }
+      const run = () => refreshRecoveryStorage(storage)?.then(runPrepared) ?? runPrepared()
       const locks = globalThis.navigator?.locks
       if (locks) void locks.request(workspacePersistenceLock(), { mode: 'exclusive' }, run).finally(clear).catch(() => undefined)
       else void Promise.resolve(run()).catch(() => undefined)
@@ -9515,10 +9596,14 @@ export class AppState {
         const diagnostics = this.drainSchemaDiagnostics(legacy ? () => new Promise((resolve) => setTimeout(resolve, 0)) : undefined)
         if (legacy) await diagnostics
       } finally {
-        if (legacy) this.pendingImports.update((pending) => new Set([...pending].filter((store) => store !== tab.store)))
+        if (legacy) {
+          this.pendingImports.update((pending) => new Set([...pending].filter((store) => store !== tab.store)))
+          this.schedulePersistTabs()
+        }
       }
       const current = this.liveTabContinuing(tab.store)
       if (this.disposed || current === undefined) return tab
+      this.clearRestoredRecoveryProblem(current.id, true)
       if (legacy && importBackend?.protocol === 'dinkster') void this.resolveImportedAssets(current, importBackend, digestHints)
       const needsBackend = importVia ?? this.backendForTab(tab)
       if (needsBackend.protocol === 'dinkster' && needsBackend.connection.status.get() === 'connected' &&
@@ -9951,7 +10036,8 @@ export class AppState {
             'info',
             'import',
             'import.assets.autoResolved',
-            `${entry.original} -> ${entry.candidate.virtualPath} (${entry.candidate.digest})`,
+            `${entry.original} -> ${entry.candidate.virtualPath}`,
+            { data: { digest: entry.candidate.digest } },
           )))
         }
       }
@@ -10518,9 +10604,16 @@ export class AppState {
       if (!current || (!sameOwnership && currentSaved?.token !== savedOwnership?.token)) return true
       await this.acknowledgeSavedWorkflow(current, record, backend.baseUrl, sourceDigest, tab.title)
       if (this.disposed || !this.tabs.get().some((candidate) => candidate.id === tab.id && candidate.store === current.store)) return true
+      this.clearRestoredRecoveryProblem(tab.id)
       const unchanged = !this.isTabDirty(tab.id)
       if (unchanged) {
         this.clearAdjustmentNotice(tab.id)
+        const failed = this.problems.get().find((problem) => problem.owner === this.recoveryStorageProblemsOwner &&
+          problem.code === 'workspace.recovery.storageFailed')
+        const ids = failed?.data?.['tabIds']
+        if (Array.isArray(ids) && !this.tabs.get().some((candidate) => ids.includes(candidate.id) && this.isTabDirty(candidate.id))) {
+          this.clearProblems(this.recoveryStorageProblemsOwner)
+        }
       }
       this.showTransientStatus(unchanged
         ? `Saved to ${backend.label} library`
@@ -11067,7 +11160,7 @@ export class AppState {
     const imported = importedDocument === undefined ? result : { ...result, document: importedDocument }
     if (!unavailable) return imported
     return { ...imported, diagnostics: result.diagnostics.map((entry) => entry.code === 'import.schema.missing'
-      ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { detail: entry.message } }
+      ? { ...entry, code: 'import.registry.unreachable', message: `registry could not be reached; ${entry.message}`, data: { ...entry.data, detail: entry.message } }
       : entry) }
   }
 
@@ -13156,7 +13249,7 @@ export class AppState {
       }
       const modelReferences = workflowModelOccurrences(artifact.snapshot, registry.resolve, lookupAnswersOf(backend.lookups))
         .flatMap((occurrence) => occurrence.asset === undefined ? [] : [{ name: occurrence.name, kind: occurrence.kind, asset: occurrence.asset }])
-      const review = (submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown } | { licensesRequired: unknown }>) => new Promise<ExecutionRef | undefined>((resolve, reject) => {
+      const review = (submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown }>) => new Promise<ExecutionRef | undefined>((resolve, reject) => {
         installAssetConsent({ result: submitted, workflowTitle: card.name, modelReferences, slot: this.assetConsent,
           signal: controller.signal, beforeRetry: current, onSettled: () => resolve(undefined),
           modelDownloads: { connection: backend.connection, controller: this.modelDownloadsFor(backend, project),
@@ -13170,18 +13263,11 @@ export class AppState {
         })
       })
       const submitted = await backend.connection.submit(artifact, { ...identity,
-        onModelLicenseRequired: (rejected) => {
-          if (!current()) return
-          advancement = this.settings.get<boolean>('features.seedController.enabled')
-            ? this.boardAdvancementPlan(entry, cardId, artifact) : undefined
-          void review(rejected).catch((error: unknown) => this.reportProblems(GLOBAL_PROBLEMS_OWNER,
-            [diag('error', 'runtime', 'submit.modelLicenseRequired', failureMessage(error))]))
-        },
         previews: resolvePreviewPolicy(artifact.snapshot, artifact.provenance, this.settings.get<PreviewMode>('execution.previews')),
       })
       if (submitted.ok) return install(submitted)
       if (!current()) return undefined
-      if (!('assetsMissing' in submitted) && !('licensesRequired' in submitted)) throw new Error(submitted.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
+      if (!('assetsMissing' in submitted)) throw new Error(submitted.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
       return await review(submitted)
     } catch (error) {
       if (!controller.signal.aborted) throw error
@@ -13370,18 +13456,7 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument)) return
       lease.markPosted()
-      const artifact = result.artifact
-      const project = activeProjectId()
-      const principal = backend.connection.principalGeneration.get()
-      const submitted = await backend.connection.submit(artifact, {
-        onModelLicenseRequired: (rejected) => {
-          if (this.disposed || !this.tabs.get().includes(tab) || tab.store.doc !== compiledDocument ||
-            activeProjectId() !== project || backend.connection.principalGeneration.get() !== principal ||
-            this.backendForTab(tab) !== backend || !this.backends.get().includes(backend)) return
-          const reviewLease = this.retainSubmissionWorld(tab, artifact)
-          this.openAssetConsent(tab, rejected, artifact, this.preparedAdvancement(tab.store, artifact), scope, compiledDocument,
-            modelReferences, backend, sourceDocument, workflowName, reviewLease)
-        },
+      const submitted = await backend.connection.submit(result.artifact, {
         ...(sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
         ...(exportSnapshot !== undefined ? { exportSnapshot } : {}),
@@ -13395,7 +13470,7 @@ export class AppState {
       })
       if (this.disposed) return
       if (!submitted.ok) {
-        if ('assetsMissing' in submitted || 'licensesRequired' in submitted) {
+        if ('assetsMissing' in submitted) {
           // Exact-object check after the await: a closed/replaced tab's late
           // assetsMissing response must not install a consent dialog for a
           // dead session (or clobber one the replacement tab installed).
@@ -13478,7 +13553,7 @@ export class AppState {
 
   private openAssetConsent(
     tab: Tab,
-    submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown } | { licensesRequired: unknown }>,
+    submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown }>,
     artifact: CompileArtifact,
     plan: AdvancementPlan | undefined,
     scope: ExecutionScope,
@@ -13515,7 +13590,7 @@ export class AppState {
       beforeRetry: () =>
         activeProjectId() === project && tabLive() &&
         this.backendForTab(tab) === backend && this.backends.get().includes(backend) &&
-        (('assetsMissing' in submitted && submitted.assetsMissing.models === undefined && modelReferences.length === 0) || tab.store.doc === compiledDocument) &&
+        ((submitted.assetsMissing.models === undefined && modelReferences.length === 0) || tab.store.doc === compiledDocument) &&
         !this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument),
       onSubmitted: (ok) => {
         if (this.disposed) return

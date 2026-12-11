@@ -236,8 +236,8 @@ every core tab once.
   Escape dismissal, keyboard focus wrapping and opener restoration for apps;
   while `pending` it cannot be dismissed, however often Escape is pressed.
 - `ProductList`/`ProductListRow` and `ProductTable` provide bordered data surfaces.
-  Page empty states use `ProductPanelMessage` at the first row's inset. The
-  app-local `ProductEmptyState` adapts its title, hint and action to that block.
+  The app-local `ProductEmptyState` draws plain dim text without a box, with a
+  full stop between its title and hint; optional actions remain available.
   `ProductDialogEmptyState` preserves centered messages only inside dialogs.
   `ProductLoading` is one status region with its label;
   `ProductRunIcon` keeps a supplied Lucide kind icon visible while running,

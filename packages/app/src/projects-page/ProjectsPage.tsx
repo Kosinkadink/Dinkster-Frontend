@@ -82,7 +82,9 @@ import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
 import { clearProjectBrowserState, DEFAULT_PROJECT_ID } from '../projects.js'
-import { readProjectInstallation } from '../shell-route.js'
+import { readProjectInstallation, urlForView } from '../shell-route.js'
+import { desktopBridge } from '../desktop-bridge.js'
+import { ProjectAccountLink } from '../ProjectAccountLink.js'
 import { engineProjectsRead } from '../engine-reads.js'
 import '@dinkster/ui/styles.css'
 import './projects-page.css'
@@ -222,6 +224,11 @@ export function processSource(connection: DinksterConnection = processConnection
       const person = (await connection.fetchPrincipals()).find((principal) => principal.self)
       if (!person) return new Map()
       const { projectUnsavedWorkflowCount } = await import('../app-state.js')
+      const { prepareRecoveryStorage } = await import('../workflow-recovery-storage.js')
+      const { scopedStorageKey } = await import('../projects.js')
+      await Promise.all(projects.map((projectId) => prepareRecoveryStorage(
+        scopedStorageKey('dinkster.openTabs', { projectId, personId: person.principalId }),
+      )))
       return new Map(projects.map((id) => [id, projectUnsavedWorkflowCount(id, person.principalId)]))
     },
     async templates() {
@@ -505,7 +512,13 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </Show>
           <Switch>
             <Match when={place() === 'projects'}>
-              <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
+              <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus}
+                accountConnection={account.status()?.available ? connection : undefined}
+                onOpenWindow={(projectId) => {
+                  const desktop = desktopBridge()
+                  if (desktop) void desktop.openProjectWindow(projectId).catch((error: unknown) => console.error('project window failed', error))
+                  else window.open(urlForView(new URL(window.location.href), { kind: 'editor', projectId }).toString(), '_blank')
+                }} />
             </Match>
             <Match when={place() === 'installations'}>
               <InstallationsView source={source} installationRoot={installationRoot()} onEngine={setEngine} onSetupStatusChange={setSetupStatus} />
@@ -566,6 +579,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
 export function ProjectsView(props: {
   readonly shell: ProjectsPageShell
   readonly source: ProjectsSource
+  readonly accountConnection?: Parameters<typeof ProjectAccountLink>[0]['connection'] | undefined
+  readonly onOpenWindow?: ((projectId: string) => void) | undefined
   /** Told how many projects the list holds once it has read them. */
   readonly onCount?: (count: number) => void
   /** Told the engine's state and the open installation once the page has read them. */
@@ -718,7 +733,7 @@ export function ProjectsView(props: {
     })))
   })
 
-  const [dialog, setDialog] = createSignal<'rename' | 'delete' | 'setup'>()
+  const [dialog, setDialog] = createSignal<'rename' | 'delete' | 'setup' | 'account'>()
   const [logProject, setLogProject] = createSignal<string>()
   const closeDialog = () => {
     setDialog(undefined)
@@ -744,7 +759,7 @@ export function ProjectsView(props: {
     const list = live() ?? []
     const index = list.findIndex((entry) => entry.id === project.id)
     if (props.shell.projectDeleted) await props.shell.projectDeleted(project.id)
-    else clearProjectBrowserState(project.id)
+    else await clearProjectBrowserState(project.id)
     await setProjects((current) => current?.filter((entry) => entry.id !== project.id))
     setChosen((list[index + 1] ?? list[index - 1])?.id)
     closeDialog()
@@ -889,12 +904,20 @@ export function ProjectsView(props: {
                     icon={Ellipsis}
                     iconOnly
                     items={[
+                      ...(props.onOpenWindow ? [{
+                        label: message('projects.menu.openWindow'),
+                        onSelect: () => props.onOpenWindow!(project().id),
+                      }] : []),
                       {
                         label: message('projects.menu.rename'),
                         onSelect: () => {
                           setDialog('rename')
                         },
                       },
+                      ...(props.accountConnection && project().uid ? [{
+                        label: message('projectAccount.title'),
+                        onSelect: () => setDialog('account'),
+                      }] : []),
                       // The default project cannot be deleted, so it has no Delete.
                       ...(project().id === DEFAULT_PROJECT_ID
                         ? []
@@ -1108,6 +1131,13 @@ export function ProjectsView(props: {
             unsavedBoards={props.shell.unsavedBoards?.(project().id) ?? 0}
             read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
+        <Show when={dialog() === 'account' && props.accountConnection} keyed>{(connection) =>
+          <ProjectAccountLink connection={connection} projectId={project().id} onClose={closeDialog} onSaved={(saved) => {
+            void replace(saved)
+            closeDialog()
+            setNotification({ message: message('projectAccount.saved') })
+          }} />
+        }</Show>
       </>
     )
   }

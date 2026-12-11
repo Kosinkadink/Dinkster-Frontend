@@ -793,7 +793,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       await openDock(page, toggle)
       const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
       if (name === 'library') {
-        await expect(state).toHaveText('No saved workflows')
+        await expect(page.getByTestId('dock-zone-left').getByText('No saved workflows', { exact: true })).toBeVisible()
       } else if (name === 'storage') {
         await expect(state).toHaveText('No folders used by this project.')
       } else {
@@ -1071,6 +1071,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
   answer = undefined
   held = new Promise<void>((resolve) => { release = resolve })
   await page.reload()
+  await page.waitForFunction(() => window.__dinksterTest?.app.activeTab() !== undefined)
   const drawn = () => page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const backend = window.__dinksterTest!.app.backendForTab(tab)
@@ -1934,83 +1935,141 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await page.evaluate(() => (window as unknown as { connectionVisual: { dispose(): void } }).connectionVisual.dispose())
 })
 
-test('Project rows preserve names, rename drafts and host actions', async ({ page }) => {
+test('Projects page preserves names, rename drafts and per-project actions', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await boot(page)
   await closeGallery(page)
   await page.evaluate(async () => {
-    const componentPath = '/src/ProjectsDialog.tsx'
+    const componentPath = '/src/projects-page/ProjectsPage.tsx'
     const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
-    const { ProjectsDialog } = await import(componentPath)
+    const solidPath = '/node_modules/.vite/deps/solid-js.js'
+    const { ProjectsView } = await import(componentPath)
     const { render } = await import(rendererPath)
+    const { createSignal } = await import(solidPath)
+    const project = (id: string, name: string) => ({
+      id, name, uid: `${id}-identity`, created: '2026-01-01T00:00:00Z', revision: 1,
+      deleted: false, environment: null, accountProject: null,
+    })
     const records = new Map([
-      ['default', { id: 'default', name: 'Default', revision: 1 }],
-      ['p-studio', { id: 'p-studio', name: 'Studio production with a long descriptive project name', revision: 1 }],
-      ['p-audio', { id: 'p-audio', name: 'Audio experiments', revision: 1 }],
+      ['default', project('default', 'Default')],
+      ['p-studio', project('p-studio', 'Studio production with a long descriptive project name')],
+      ['p-audio', project('p-audio', 'Audio experiments')],
     ])
     const connection = {
       principalGeneration: window.__dinksterTest!.app.backends.get()[0]!.connection.principalGeneration,
-      accountStatus: async () => ({ available: false }),
-      listProjects: async () => ({ items: [...records.values()], cursor: null }),
-      registerProject: async (id: string, name: string) => {
-        const project = records.get(id) ?? { id, name, revision: 1 }
-        records.set(id, project)
-        return project
-      },
-      renameProject: async (id: string, name: string, revision: number) => {
-        const project = { id, name, revision: revision + 1 }
-        records.set(id, project)
-        return project
-      },
+      accountStatus: async () => ({ available: true, signedIn: true, signIn: 'idle' }),
+      accountProjects: async () => ({ issuer: 'https://identity.example.test', projects: [] }),
+      getProject: async (id: string) => records.get(id)!,
     }
+    const installation = { root: '/studio', engine: 'main', name: 'Studio' }
+    let failList = true
+    const source = {
+      listProjects: async () => {
+        if (failList) {
+          failList = false
+          throw new Error('Project list unavailable')
+        }
+        return [...records.values()]
+      },
+      unsavedWorkflows: async () => new Map(),
+      registerProject: async (id: string, name: string) => {
+        const created = project(id, name)
+        records.set(id, created)
+        return created
+      },
+      renameProject: async (entry: ReturnType<typeof project>, name: string) => {
+        const renamed = { ...entry, name, revision: entry.revision + 1 }
+        records.set(entry.id, renamed)
+        return renamed
+      },
+      projectInstallation: async () => installation.root,
+      selectInstallation: async (entry: ReturnType<typeof project>) => entry,
+      installations: async () => ({ all: [installation], projectsFolder: '/studio/projects' }),
+      listWorkflows: async () => [], listOutputs: async () => [], outputAvailability: async () => [],
+      needs: async () => ({ packs: [], extra: [], unknown: [] }),
+      workflowDocument: async () => undefined, definitions: async () => undefined,
+      usage: async () => ({ outputs: 0, bytes: 0 }), openFolder: async () => {},
+    }
+    const [newProject, setNewProject] = createSignal(true)
     const host = document.createElement('section')
-    host.style.cssText = 'position:absolute;top:64px;left:84px;right:24px;bottom:32px;max-width:720px;overflow:auto;z-index:20;background:var(--dinkster-surface-panel)'
+    host.style.cssText = 'position:fixed;inset:0;z-index:100;background:var(--dinkster-surface-panel)'
     host.setAttribute('aria-label', 'Projects fixture')
-    document.querySelector('.canvas-pane')!.append(host)
-    const dispose = render(() => ProjectsDialog({
-      connection,
-      onSwitch: (id: string) => { host.dataset['switched'] = id },
+    document.body.append(host)
+    const dispose = render(() => ProjectsView({
+      source, accountConnection: connection,
+      shell: {
+        view: () => ({ kind: 'projects', newProject: newProject() }),
+        opening: () => undefined, selectedProjectId: () => 'default', editorProjectName: () => undefined,
+        openProject: (id: string) => { host.dataset['switched'] = id },
+        showProjects: (options?: { newProject?: boolean }) => setNewProject(options?.newProject ?? false),
+        returnToEditor: () => {}, cancelOpening: () => {},
+      },
       onOpenWindow: (id: string) => { host.dataset['opened'] = id },
     }), host)
     ;(window as unknown as { disposeProjectsVisual(): void }).disposeProjectsVisual = () => { dispose(); host.remove() }
   })
   const fixture = page.getByRole('region', { name: 'Projects fixture' })
-  const current = fixture.locator('li[data-project-id="default"]')
-  await expect(current).toContainText('Current')
-  await expect(current.getByRole('button', { name: 'Switch', exact: true })).toBeDisabled()
-  const row = fixture.locator('li[data-project-id]').filter({ hasText: 'Studio production with a long descriptive project name' })
-  const id = await row.getAttribute('data-project-id')
+  const listFailure = fixture.getByRole('alert').filter({ hasText: 'Could not load projects' })
+  await expect(listFailure).toBeVisible()
+  const draft = fixture.getByRole('textbox', { name: 'Name', exact: true })
+  await draft.fill('Keep this draft')
+  await listFailure.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(fixture.getByRole('option')).toHaveCount(3)
+  await expect(draft).toHaveValue('Keep this draft')
+  await expect(fixture.getByRole('button', { name: 'Create', exact: true })).toBeEnabled()
+  await draft.fill('')
+  await fixture.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(fixture.getByRole('option').filter({ hasText: 'Default' })).toHaveAttribute('aria-selected', 'true')
+  const row = fixture.getByRole('option').filter({ hasText: 'Studio production with a long descriptive project name' })
+  await row.click()
+  const id = 'p-studio'
   const capture = async (state: string): Promise<void> => {
     for (const [width, height] of [[1440, 900], [900, 700]] as const) {
       await page.setViewportSize({ width, height })
+      if (state === 'actions-dark') {
+        await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
+        await expect(page.getByRole('menuitem')).toHaveText(['Open in new window', 'Rename', 'Account link', 'Delete'])
+      }
       const bounds = await fixture.boundingBox()
-      for (const control of await fixture.locator('button, input').all()) {
+      for (const control of await fixture.locator('button:visible, input:visible').all()) {
         const box = await control.boundingBox()
         expect(box).not.toBeNull()
         expect(box!.x).toBeGreaterThanOrEqual(bounds!.x)
         expect(box!.x + box!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width)
       }
       await page.mouse.move(0, 0)
-      await screenshot(page, `projects-${state}-${width}`)
+      await screenshot(page, `projects-page-${state}-${width}`)
+      await page.screenshot({ path: testInfo.outputPath(`projects-page-${state}-${width}.png`), animations: 'disabled' })
     }
   }
   await capture('ready')
-  await row.getByRole('button', { name: 'Rename', exact: true }).click()
-  const rename = fixture.getByRole('textbox', { name: 'Rename Studio production with a long descriptive project name', exact: true })
+  await capture('actions-dark')
+  await page.getByRole('menuitem', { name: 'Open in new window', exact: true }).click()
+  await expect(fixture).toHaveAttribute('data-opened', id)
+  await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
+  const account = page.getByRole('dialog', { name: 'Account link', exact: true })
+  await expect(account).toContainText('Project: Studio production with a long descriptive project name')
+  await expect(account).toContainText('No account projects are available to link.')
+  await account.getByRole('button', { name: 'Close', exact: true }).click()
+  await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
+  await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  const rename = page.getByRole('dialog', { name: 'Rename project', exact: true }).getByRole('textbox')
   await expect(rename).toBeFocused()
   await rename.fill('Studio renamed with a long descriptive project name')
   await capture('renaming')
   await rename.press('Enter')
-  const renamed = fixture.locator(`li[data-project-id="${id}"]`)
+  const renamed = fixture.getByRole('option').filter({ hasText: 'Studio renamed with a long descriptive project name' })
   await expect(renamed).toContainText('Studio renamed with a long descriptive project name')
-  await renamed.getByRole('button', { name: 'New window', exact: true }).click()
-  await expect(fixture).toHaveAttribute('data-opened', id!)
-  await renamed.getByRole('button', { name: 'Switch', exact: true }).click()
-  await expect(fixture).toHaveAttribute('data-switched', id!)
-  await expect(fixture.getByTestId('projects-create')).toBeDisabled()
-  await fixture.getByRole('textbox', { name: 'New project name', exact: true }).fill('Compositing work')
-  await fixture.getByRole('textbox', { name: 'New project name', exact: true }).press('Enter')
-  await expect(fixture.locator('li[data-project-id]')).toHaveCount(4)
-  await expect(fixture.getByRole('textbox', { name: 'New project name', exact: true })).toBeEmpty()
+  await fixture.getByTestId('projects-open').click()
+  await expect(fixture).toHaveAttribute('data-switched', id)
+  await fixture.getByRole('button', { name: 'New', exact: true }).click()
+  await expect(fixture.getByRole('button', { name: 'Create', exact: true })).toBeDisabled()
+  await fixture.getByRole('textbox', { name: 'Name', exact: true }).fill('Compositing work')
+  await fixture.getByRole('textbox', { name: 'Name', exact: true }).press('Enter')
+  await expect(fixture.locator('[data-project-selection]')).toHaveCount(4)
+  await fixture.getByRole('button', { name: 'New', exact: true }).click()
+  await expect(fixture.getByRole('textbox', { name: 'Name', exact: true })).toBeEmpty()
   await page.evaluate(() => (window as unknown as { disposeProjectsVisual(): void }).disposeProjectsVisual())
 })
 
