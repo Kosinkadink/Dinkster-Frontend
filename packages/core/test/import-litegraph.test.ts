@@ -77,12 +77,14 @@ it.each([
       )
       links = [[1, 1, 1, 2, 0, '*'], [2, 3, 0, 4, 0, '*']]
     }
-    const extra: JsonObject = {}
+    let extra: JsonObject = {}
     if (topology === 'ue') {
       nodes.push({ id: 5, type: 'Anything Everywhere', inputs: [{ name: 'anything', link: 3 }] })
       links = [[2, 1, 1, 4, 0, savedType as Json], [3, 1, 1, 5, 0, savedType as Json]]
-      extra.ue_links = [{ downstream: 4, downstream_slot: 0, upstream: 1, upstream_slot: 1, controller: 5, type: savedType as Json }]
-      extra.links_added_by_ue = [2]
+      extra = {
+        ue_links: [{ downstream: 4, downstream_slot: 0, upstream: 1, upstream_slot: 1, controller: 5, type: savedType as Json }],
+        links_added_by_ue: [2],
+      }
     }
     const imported = importLitegraph({ nodes, links, extra }, (type) => catalog.get(type), undefined, translations)
     expect(errorsOf(imported.diagnostics), topology).toEqual([])
