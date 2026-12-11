@@ -49,7 +49,7 @@ export function UploadDestination(props: {
     const connection = props.connection
     const request = read()
     const load = () => { void page.load(request.settings); void paths.load(request.locations) }
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); load() }))
     untrack(load)
   })
   const writable = () => {

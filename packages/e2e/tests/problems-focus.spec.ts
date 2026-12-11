@@ -80,7 +80,7 @@ test('Open subgraph problems use each occurrence outer input before entering', a
     return Object.fromEntries(renderer.getScene().nodes.filter((node) => node.source?.nodeId === 'target')
       .map((node) => [node.source!.instancePath[0], renderer.getNodeBadgeLayout(node).map((entry) => entry.badge.id)]))
   })).toMatchObject({ bad: expect.arrayContaining(['core.problem.error']), good: [] })
-  await expect(panel.getByRole('group', { name: 'Image detail', exact: true })).toBeVisible()
+  await expect(panel.getByRole('group', { name: 'Detail', exact: true })).toBeVisible()
   await expect(panel.getByRole('group', { name: 'Problem Target', exact: true })).toHaveCount(0)
   await page.screenshot({ path: evidencePath('open-subgraph-problems', 'open.png') })
   const heading = await page.evaluate(() => {
@@ -186,11 +186,12 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     ])
   })
   const panel = page.getByTestId('problems-panel')
+  await panel.locator('[data-group="run"] summary').click()
   const warning = panel.getByTestId('problem-box-line').filter({ hasText: 'Root output warning' })
   const global = panel.getByRole('group').filter({ hasText: 'Workflow-wide notice' })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
-  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in First detail' })
-  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'in Second detail' })
+  const first = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'Inner rule failed in first' })
+  const second = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: 'Inner rule failed in second' })
   for (const occurrence of [undefined, first, second]) {
     if (occurrence !== undefined) {
       await occurrence.click({ button: 'right' })
@@ -202,10 +203,12 @@ test('Problems keeps root refs and workflow-wide notices out of the current subg
     await expect(warning).toHaveCount(1)
     await expect(root).toContainText('Root output warning')
     await expect(global).toHaveCount(1)
-    await expect(global.locator('.dinkster-problem-block-heading')).toHaveText('Workflow')
+    await expect(global.locator('strong')).toHaveText('Workflow')
     await expect(first).toContainText('Inner rule failed in first')
+    await expect(first).toContainText('in Detail pass')
     await expect(first).not.toContainText('Inner rule failed in second')
     await expect(second).toContainText('Inner rule failed in second')
+    await expect(second).toContainText('in Detail pass')
     await expect(second).not.toContainText('Inner rule failed in first')
     const shared = panel.getByRole('group', { name: 'Inner source', exact: true }).filter({ hasText: '2 places' })
     await expect(shared).toContainText('Definition rule failed')
@@ -260,6 +263,7 @@ test('Problems groups shared rule causes and edits their intended fields', async
     ])
   })
   const panel = page.getByTestId('problems-panel')
+  await panel.locator('[data-group="run"] summary').click()
   const shared = panel.getByRole('group', { name: 'Inner source', exact: true })
   const root = panel.getByRole('group', { name: 'Root source', exact: true })
   for (const [view, occurrence] of [['root', undefined], ['first', shared], ['back-to-root', root]] as const) {
@@ -347,7 +351,8 @@ test('a link-only problem selects and centers the anchored link', async ({ page 
       message: 'Target input: connected types do not match', anchor: { link: 'bad' },
     }])
   })
-  await page.getByTestId('problems-panel').getByRole('group')
+  await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
+  await page.getByTestId('problems-panel').getByRole('group', { name: 'Workflow', exact: true })
     .filter({ hasText: 'Target input: connected types do not match' }).click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-link-selection', '1')
   await expect.poll(() => page.evaluate(() => {
@@ -400,8 +405,9 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
   })
 
   const panel = page.getByTestId('problems-panel')
-  const error = panel.getByRole('group', { name: 'Problem Source' })
-  const warning = panel.getByRole('group', { name: 'Problem Target' })
+  await panel.locator('[data-group="run"] summary').click()
+  const error = panel.locator('[data-group="run"]').getByRole('group', { name: 'Problem Source' })
+  const warning = panel.locator('[data-group="run"]').getByRole('group', { name: 'Problem Target' })
   await expect(error).toContainText('A long selectable browser proof error message.')
   await expect(warning).toContainText('Warning with nested guidance.')
   // Codes, hints and tracebacks are for bug reports: Copy details carries them, the panel does not draw them.
@@ -440,19 +446,17 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
     const { registerCatalog, setLocale } = await import(i18nModule)
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
-      'problems.scope.workflow': '[Arbeitsablauf]',
-      'problems.scope.selection': '[Auswahl]',
       'problems.action.showOnCanvas': '[Auf Leinwand zeigen]',
       'problems.action.copyDetails': '[Details kopieren]',
     })
     setLocale('de-DE')
   }, { i18nModule: new URL(i18nModule!, page.url()).href })
-  await expect(panel.getByRole('radio', { name: '[Arbeitsablauf]' })).toBeChecked()
-  await expect(panel.getByRole('radio', { name: '[Auswahl]' })).toBeVisible()
+  await expect(panel).toHaveAttribute('aria-label', '[Probleme]')
   await expect(panel).toHaveAttribute('data-locale-identity', 'panel')
   await expect(error).toHaveAttribute('data-locale-identity', 'error')
   await expect(error).toContainText('A long selectable browser proof error message.')
-  await expect(panel).toContainText('raw-pack: RawNode - raw compatibility refusal')
+  await expect(panel).toContainText('raw-pack: raw compatibility refusal')
+  await expect(panel).not.toContainText('RawNode')
   await expect.poll(() => page.evaluate(() => document.getSelection()?.toString() ?? '')).toContain('A long selectable browser proof error message.')
   await page.waitForTimeout(50)
   expect(objectInfoRequests).toBe(objectInfoRequestsBeforeLocaleChange)
@@ -486,6 +490,7 @@ test('Problems locale, text selection, Copy details, and canvas activation remai
 })
 
 test('pointing at a pin with a problem opens nothing; the message is in the node\'s box', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'target'))).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'target')!

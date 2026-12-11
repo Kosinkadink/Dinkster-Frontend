@@ -78,8 +78,11 @@ function problemPanelApp(graphId: string, nodes: readonly NodeData[]): AppState 
     registryForTab: () => undefined, missingWorkflowModels: () => undefined, diagnosticFocus: coreSignal(undefined),
     problemReveal: coreSignal(undefined),
     runProblems: coreSignal(undefined),
+    solveDiagnosticsLoading: coreSignal(false),
     workflowDependenciesChanged: coreSignal(0),
     comparisonCompilesChanged: coreSignal(0),
+    modelDownloadTasks: coreSignal(new Map()),
+    projectNeedsReview: coreSignal(undefined),
   } as unknown as AppState
 }
 

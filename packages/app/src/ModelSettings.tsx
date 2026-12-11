@@ -122,7 +122,7 @@ export function ModelSettings(props: {
     setRemoving(undefined)
     resetForm()
     void backendUrl
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); if (!busy()) void load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); if (!busy()) void load() }))
     onCleanup(() => { generation++; read++ })
     untrack(() => {
       refresh()

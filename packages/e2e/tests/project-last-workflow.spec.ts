@@ -160,7 +160,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   let person = 'alice'
   let homeAvailable = true
   let reachable = true
-  let statusGate: Promise<void> | undefined
+  let homeState: 'ready' | 'starting' = 'ready'
   let submissions = 0
   page.on('request', request => {
     if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/jobs') submissions++
@@ -177,7 +177,6 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('**/supervisor/**', async route => {
     const path = new URL(route.request().url()).pathname
-    if (path === '/supervisor/status') await statusGate
     if (!reachable) return route.abort('connectionrefused')
     const project = projects.find(candidate => path === `/supervisor/projects/${candidate.id}/installation`)
     if (project) return route.fulfill({ json: { root: installationRoot, project } })
@@ -187,7 +186,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
     return route.fulfill({ json: path.endsWith('/installations')
       ? { installations: ['/installs/test', '/installs/second'].map(root => ({ root, frontend: { wire: 2, selected: null, available: true } })) }
       : path.includes('/setup') ? { activeJob: null }
-        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: 'ready', installations: 2, open: { root: openedRoot, engine: 'main' } } })
+        : { protocol: 1, ...(homeAvailable ? { role: 'home' } : {}), state: homeState, installations: 2, open: { root: openedRoot, engine: 'main' } } })
   })
   await page.route('**/api/**', async route => {
     if (!reachable) return route.abort('connectionrefused')
@@ -311,8 +310,8 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(page.locator('.tab')).toHaveCount(1)
   await expect(page.locator('.tab.active')).toContainText('Selected saved workflow')
   await expect(page.locator('.canvas-stage-toolbar')).toBeVisible()
-  await expect(page.getByTestId('queue-button')).toBeVisible()
-  await expect(page.getByTestId('queue-button')).toBeDisabled()
+  await expect(page.getByTestId('engine-run-control').getByText('Starting', { exact: true }).last()).toBeVisible()
+  await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('graph-canvas')).toHaveCount(0)
   tablesGate = undefined
   releaseTables()
@@ -400,6 +399,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.tabs.get().map(tab => (tab.store.doc as unknown as WorkflowDocument).meta?.description))).toEqual([
     'Background unsaved contents', 'Selected unsaved contents',
   ])
+  await expect(page.getByTestId('canvas-opening')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('dirty-preserved.png') })
 
   // A failed focus read must not replace this editor or any of its unsaved tabs.
@@ -407,13 +407,14 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await page.clock.setFixedTime(new Date('2026-12-01T12:00:00Z'))
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is restarting')
+  await expect(page.getByTestId('engine-run-control')).toContainText('Starting')
   await expect(page.getByTestId('app-shell-page')).toHaveCount(0)
   await expect(page.locator('.tab')).toContainText(['Unsaved background', 'Unsaved selected'])
-  await expect(page.getByTestId('queue-button')).toBeEnabled()
-  await page.getByTestId('queue-button').click()
+  await expect(page.getByTestId('queue-button')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('engine-reconnecting.png') })
+  await page.evaluate(() => { void window.__dinksterTest!.app.queue(window.__dinksterTest!.app.activeTab()!) })
   const refusal = page.getByRole('alert').filter({ hasText: 'Run refused' })
-  await expect(refusal).toContainText('Dinkster is restarting. Run again when it is back.')
+  await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
   expect(submissions).toBe(0)
   await refusal.getByRole('button', { name: 'Dismiss notification' }).evaluate(button => {
     button.addEventListener('click', () => setTimeout(() => {
@@ -424,27 +425,29 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   })
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
+  reachable = true
+  homeState = 'starting'
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByTestId('engine-run-control')).toContainText('Restarting')
+  await page.screenshot({ path: testInfo.outputPath('engine-restarting.png') })
+  reachable = false
   await page.clock.setFixedTime(new Date('2026-12-01T12:01:01Z'))
-  await expect(page.getByRole('alert')).toContainText('Dinkster is not answering')
-  const retry = page.getByRole('alert').getByRole('button', { name: 'Try again' })
-  let releaseStatus!: () => void
-  statusGate = new Promise<void>(resolve => { releaseStatus = resolve })
-  await retry.click()
-  await expect(retry).toHaveAttribute('aria-busy', 'true')
-  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
-  statusGate = undefined
-  releaseStatus()
-  await expect(retry).not.toHaveAttribute('aria-busy', 'true')
-  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
-  await page.getByRole('alert').getByRole('button', { name: 'Dismiss error' }).click()
+  await expect(page.getByTestId('engine-run-control')).toHaveText('Not responding')
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(page.getByTestId('status-bar').getByRole('status')).toHaveText('Dinkster is not answering')
-  await page.getByTestId('queue-button').click()
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .filter(problem => problem.code === 'engine.notResponding').length)).toBe(1)
+  await page.screenshot({ path: testInfo.outputPath('engine-not-responding.png') })
+  await page.evaluate(() => { void window.__dinksterTest!.app.queue(window.__dinksterTest!.app.activeTab()!) })
   await expect(refusal).toContainText('Dinkster is not answering. Run again when it is back.')
   expect(submissions).toBe(0)
   await refusal.getByRole('button', { name: 'Dismiss notification' }).click()
   await expect(refusal).toHaveCount(0)
+  homeState = 'ready'
   reachable = true
+  await expect(page.getByTestId('queue-button')).toBeEnabled()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
+    .filter(problem => problem.code === 'engine.notResponding').length)).toBe(0)
   await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is not answering')
   await expect(page.getByRole('alert')).toHaveCount(0)
   expect(await page.evaluate(() => (window as unknown as { retainedEditor: unknown }).retainedEditor === window.__dinksterTest!.app)).toBe(true)
@@ -456,7 +459,7 @@ test(`Projects Open preserves ${scenario}`, async ({ page }, testInfo) => {
   await expect(page.getByTestId('projects-open')).toBeVisible()
   reachable = false
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
-  await expect(page.getByTestId('projects-page').getByText('Dinkster is restarting', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('projects-page').getByText('reconnecting', { exact: true })).toBeVisible()
   await expect(page.getByRole('option')).toHaveCount(2)
   await expect(page.getByRole('option').filter({ hasText: 'Mountain lanterns' })).toBeVisible()
   await page.getByTestId('projects-open').click()

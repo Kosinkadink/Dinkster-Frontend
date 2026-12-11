@@ -391,7 +391,7 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
+    if (firstLoadFailed()) return { ...common, kind: 'error', message: error()?.message }
     if (loading() && pageLoad.value() === undefined) return (props.immediateLoading || pageLoad.loading()) ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
@@ -400,6 +400,7 @@ export function CollectionPanel(props: {
   }
 
   const firstLoadFailed = (): boolean => error() !== undefined && visibleItems().length === 0
+    && (pageLoad.value() === undefined || pageLoad.value()?.error !== undefined)
   const inlineReadStatus = (): boolean => props.keepControlsOnError === true || source()?.loadingLabel !== undefined
   const showCount = (): boolean => props.hideCount !== true && !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
@@ -467,29 +468,33 @@ export function CollectionPanel(props: {
     setLoading(true)
     setError(undefined)
     if (!append) setPageOwner(undefined)
-    const reading = pageLoad.load(() => requestWithDeadline(async (signal) => {
-      const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
-        onPage: (page: CollectionPage) => queueMicrotask(() => {
-          if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
-          batch(() => {
-            setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
-            setTotal(undefined)
-          })
-        }),
-      } satisfies CollectionPageRequest
-      const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
-      if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
-      request.signal.throwIfAborted()
-      let page = await src.page(request)
-      const refreshed = [...page.items]
-      // Refresh the loaded range, not just its first page, so readers do not lose later rows.
-      while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+    const reading = pageLoad.load(async () => {
+      if (src.ready !== undefined) await src.ready
+      req.signal.throwIfAborted()
+      return requestWithDeadline(async (signal) => {
+        const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
+          onPage: (page: CollectionPage) => queueMicrotask(() => {
+            if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
+            batch(() => {
+              setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
+              setTotal(undefined)
+            })
+          }),
+        } satisfies CollectionPageRequest
+        const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
+        if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
         request.signal.throwIfAborted()
-        page = await src.page({ ...request, cursor: page.cursor })
-        refreshed.push(...page.items)
-      }
-      return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
-    }), { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
+        let page = await src.page(request)
+        const refreshed = [...page.items]
+        // Refresh the loaded range, not just its first page, so readers do not lose later rows.
+        while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+          request.signal.throwIfAborted()
+          page = await src.page({ ...request, cursor: page.cursor })
+          refreshed.push(...page.items)
+        }
+        return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
+      })
+    }, { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
     if (!append && changed) {
       const kept = untrack(pageLoad.value)
       batch(() => {
@@ -1086,7 +1091,7 @@ export function CollectionPanel(props: {
         </nav>
       </Show>
 
-      <Show when={!inlineReadStatus() && error() !== undefined && visibleItems().length > 0}>
+      <Show when={error() !== undefined && !firstLoadFailed() && (!inlineReadStatus() || visibleItems().length === 0)}>
         <div class="collection-continuation-error">
           <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>

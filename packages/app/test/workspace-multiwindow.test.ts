@@ -713,6 +713,28 @@ describe('AppState multi-window workspace', () => {
     expect(app.problems.get().filter((problem) => problem.code === 'workspace.authority.failed')).toEqual([])
   })
 
+  it('does not report a superseded document attachment as a workspace failure', async () => {
+    const app = createEditableApp()
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    const first = app.openDocument(workflow(), 'First open')
+    await Promise.resolve()
+    const original = workflow()
+    const replacement = {
+      ...original,
+      graphs: { ...original.graphs, g0: {
+        ...original.graphs.g0!,
+        nodes: { n1: { ...original.graphs.g0!.nodes.n1!, title: 'Replacement document' } },
+      } },
+    }
+    await Promise.all([first, app.openDocument(replacement, 'Second open')])
+    await drainTasks()
+    const tab = app.tabs.get().find((candidate) => candidate.id === replacement.lineage)!
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.title).toBe('Replacement document')
+    expect('status' in tab.store && (tab.store.status as { get(): string }).get()).toBe('live')
+    expect(app.problems.get().filter((problem) => problem.code === 'workspace.authority.failed')).toEqual([])
+  })
+
   it('keeps a local edit made while authority promotion is opening', async () => {
     const authority = new SharedWorkerDocumentAuthority()
     const renderers: MemoryPort[] = []

@@ -1,21 +1,30 @@
 import { createHash } from 'node:crypto'
 import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type: 'json' }
-import { expect, nativeTest as test, openRailPanel, selectProductOption } from './fixtures.js'
+import { expect, nativeTest as test, openRailPanel } from './fixtures.js'
 
 for (const entry of ['search', 'import', 'browser-import'] as const) {
-  for (const scope of entry === 'browser-import' ? ['read-only'] as const : ['every-project', 'only-project'] as const) {
-    test(`${entry} pack action retains ${scope} consent and enables only the current project`, async ({ page }, info) => {
+  for (const scope of entry === 'browser-import' ? ['read-only'] as const
+    : entry === 'import' ? ['every-project', 'only-project', 'closed-workflow'] as const : ['every-project', 'only-project'] as const) {
+    test(scope === 'closed-workflow' ? 'closing the last workflow discards its pending pack installation'
+      : `${entry} pack action retains ${scope} consent and enables only the current project`, async ({ page }, info) => {
       let activated = false
       let extras: string[] = []
       let revision = 1
       let preparations = 0
       let applications = 0
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      let releasePreparation!: () => void
+      const preparationHeld = new Promise<void>((resolve) => { releasePreparation = resolve })
+      let preparationReturned!: () => void
+      const preparationDone = new Promise<void>((resolve) => { preparationReturned = resolve })
       const source = 'a'.repeat(32)
       const environment = () => activated && scope === 'only-project' ? 'b'.repeat(32) : source
       const project = () => ({ id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
         created: '2026-01-01T00:00:00Z', revision, deleted: false, packs: { extra: extras }, accountProject: null,
         environment: { id: environment(), lastSnapshot: null, lastRunAt: null } })
-      const sibling = { ...project(), id: 'sibling', uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457', name: 'Sibling', packs: { extra: ['image-tools'] } }
+      const sibling = { ...project(), id: 'sibling', uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457', name: 'Sibling', packs: { extra: ['image-tools'] },
+        environment: { id: source, lastSnapshot: '1', lastRunAt: '2026-01-01T00:00:00Z' } }
       const wire = { ...catalog.nodes['comfy.EmptyImage'], displayName: 'Catalog Image', pack: 'image-tools', signature: 'image-v1' }
       const body = JSON.stringify({ packName: 'image-tools', version: '1.2.0', schemas: [{ nodeType: 'image.catalog', schemaVersion: 1,
         schemaWireVersion: 2, schemaSignature: 'image-v1', schema: wire }] })
@@ -26,6 +35,7 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
       await page.route('/api/principals', (route) => route.fulfill({ json: [
         { principalId: 'alice', kind: 'person', categories: {}, self: true },
       ] }))
+      await page.route('/api/library?*', (route) => route.fulfill({ json: { records: [], cursor: null } }))
       await page.routeWebSocket('**/api/events?*', () => {})
       await page.route('/api/nodes*', (route) => route.fulfill({ json: { ...catalog, epoch: activated ? 2 : 1,
         packs: extras.length > 0 ? { 'image-tools': { displayName: 'Image Tools', version: '1.2.0' } } : {},
@@ -48,15 +58,17 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
       await page.route('/api/projects/sibling/needs', (route) => route.fulfill({ json: {
         packs: [], extra: ['image-tools'], unknown: [], installed: [],
       } }))
-      await page.route('/api/packs/install/prepare', (route) => {
+      await page.route('/api/packs/install/prepare', async (route) => {
         preparations++
-        expect(route.request().postDataJSON()).toEqual({ packs: [{ pack: 'image-tools', version: '1.2.0' }], scope })
+        expect(route.request().postDataJSON()).toEqual({ packs: [{ pack: 'image-tools', version: '1.2.0' }],
+          scope: preparations === 1 ? 'every-project' : scope })
+        if (scope === 'closed-workflow') await preparationHeld
         return route.fulfill({ json: { preparation: 'retained', state: 'ready',
           progress: { sequence: 1, stage: 'retaining-review', completed: 1, total: 1 }, result: {
             confirmation: 'retained-token', plan: { format: 'dinkster.project-pack-plan/1',
               packChanges: [{ pack: 'image-tools', kind: 'added', sourceChanged: true, dependenciesChanged: false }] },
             review: 'Install Image Tools 1.2.0', expiresInSeconds: 900,
-          } } })
+          } } }).finally(preparationReturned)
       })
       await page.route('/api/packs/install/apply', (route) => {
         expect(route.request().postDataJSON()).toEqual({ confirmation: 'retained-token' })
@@ -94,27 +106,40 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
             links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } }, view: { graphs: {} },
           }, 'Saved import')
         })
-        const initial = page.getByTestId('project-needs')
-        await expect(initial).toBeVisible()
-        await initial.getByRole('button', { name: 'Close', exact: true }).click()
+        if (entry === 'browser-import') {
+          const initial = page.getByTestId('project-needs')
+          await expect(initial).toBeVisible()
+          await initial.getByRole('button', { name: 'Close', exact: true }).click()
+        }
         await openRailPanel(page, 'Problems')
-        const report = page.getByTestId('imported-packs-report')
-        await expect(report).toContainText('LegacyImage')
+        const report = page.getByTestId('problems-panel').locator('[data-group="packs"]')
+        await expect(report).toContainText('image-tools')
+        await expect(report).not.toContainText('g0/n0')
         await page.screenshot({ path: info.outputPath('before-project-review.png') })
-        await report.locator('[data-pack="image-tools"]').getByRole('button', { name: 'Review this pack', exact: true }).click()
-        await expect(page.getByTestId('project-needs')).toBeVisible()
-        await page.getByTestId('project-needs').getByRole('button', { name: 'Close', exact: true }).click()
-        await page.screenshot({ path: info.outputPath('problems-after-review.png') })
-        await expect(report).not.toContainText('The action could not be completed.')
-        await report.getByRole('button', { name: 'Review all missing packs', exact: true }).click()
+        await report.getByRole('button', { name: entry === 'browser-import' ? 'Review this pack' : 'Install', exact: true }).click()
       }
-      const needs = page.getByTestId('project-needs')
+      const needs = entry === 'browser-import' ? page.getByTestId('project-needs')
+        : page.getByTestId('problems-panel').locator('[data-group="packs"]')
       await expect(needs).toBeVisible()
-      await expect(needs).toContainText('image-tools')
+      if (scope === 'closed-workflow') {
+        await expect.poll(() => preparations).toBe(1)
+        await page.evaluate(() => {
+          const app = window.__dinksterTest!.app
+          for (const tab of [...app.tabs.get()]) app.closeTab(tab.id)
+        })
+        releasePreparation()
+        await preparationDone
+        await expect(needs).toHaveCount(0)
+        await expect(page.getByTestId('problems-panel')).not.toContainText('Preparing installation review')
+        expect(errors).toEqual([])
+        expect(applications).toBe(0)
+        expect(extras).toEqual([])
+        return
+      }
       await expect(page.getByTestId('problems-panel')).not.toContainText('The action could not be completed.')
-      expect(preparations).toBe(0)
       expect(applications).toBe(0)
       if (entry === 'browser-import') {
+        expect(preparations).toBe(0)
         await expect(needs.getByRole('combobox')).toHaveCount(0)
         await expect(needs.getByRole('button', { name: 'Review installation', exact: true })).toBeEnabled()
         await needs.getByRole('button', { name: 'Close', exact: true }).click()
@@ -122,18 +147,16 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
         await page.screenshot({ path: info.outputPath('problems-after-review-all.png') })
         return
       }
-      await expect(needs.getByRole('button', { name: 'Review installation', exact: true })).toBeDisabled()
+      if (entry === 'search') await needs.getByRole('button', { name: 'Install', exact: true }).click()
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.registry.get()?.schemas.has('image.catalog') === false)).toBe(true)
-      await page.screenshot({ path: info.outputPath('project-review-scope-required.png') })
-      await selectProductOption(page, needs.getByRole('combobox'), scope)
-      await needs.getByRole('button', { name: 'Review installation', exact: true }).click()
-      await expect(needs).toContainText('Install Image Tools 1.2.0')
-      if (scope === 'every-project') await expect(needs).toContainText('Sibling')
-      else await expect(needs).not.toContainText('Sibling')
+      await expect(needs.getByRole('combobox')).toHaveCount(0)
+      await expect(page.getByTestId('project-needs')).toHaveCount(0)
+      await expect(needs).toContainText('Installing it changes the environment that Sibling also use.')
       await page.screenshot({ path: info.outputPath('retained-project-review.png') })
-      await needs.getByRole('button', { name: 'Confirm installation', exact: true }).click()
+      await needs.getByRole('button', { name: scope === 'only-project' ? 'Install separately' : 'Install', exact: true }).click()
+      await expect.poll(() => extras).toEqual(['image-tools'])
       await expect(needs).toHaveCount(0)
-      expect(preparations).toBe(1)
+      expect(preparations).toBe(scope === 'only-project' ? 2 : 1)
       expect(applications).toBe(1)
       expect(extras).toEqual(['image-tools'])
       expect(sibling.packs.extra).toEqual(['image-tools'])
