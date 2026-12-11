@@ -13156,7 +13156,7 @@ export class AppState {
       }
       const modelReferences = workflowModelOccurrences(artifact.snapshot, registry.resolve, lookupAnswersOf(backend.lookups))
         .flatMap((occurrence) => occurrence.asset === undefined ? [] : [{ name: occurrence.name, kind: occurrence.kind, asset: occurrence.asset }])
-      const review = (submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown } | { licensesRequired: unknown }>) => new Promise<ExecutionRef | undefined>((resolve, reject) => {
+      const review = (submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown }>) => new Promise<ExecutionRef | undefined>((resolve, reject) => {
         installAssetConsent({ result: submitted, workflowTitle: card.name, modelReferences, slot: this.assetConsent,
           signal: controller.signal, beforeRetry: current, onSettled: () => resolve(undefined),
           modelDownloads: { connection: backend.connection, controller: this.modelDownloadsFor(backend, project),
@@ -13170,18 +13170,11 @@ export class AppState {
         })
       })
       const submitted = await backend.connection.submit(artifact, { ...identity,
-        onModelLicenseRequired: (rejected) => {
-          if (!current()) return
-          advancement = this.settings.get<boolean>('features.seedController.enabled')
-            ? this.boardAdvancementPlan(entry, cardId, artifact) : undefined
-          void review(rejected).catch((error: unknown) => this.reportProblems(GLOBAL_PROBLEMS_OWNER,
-            [diag('error', 'runtime', 'submit.modelLicenseRequired', failureMessage(error))]))
-        },
         previews: resolvePreviewPolicy(artifact.snapshot, artifact.provenance, this.settings.get<PreviewMode>('execution.previews')),
       })
       if (submitted.ok) return install(submitted)
       if (!current()) return undefined
-      if (!('assetsMissing' in submitted) && !('licensesRequired' in submitted)) throw new Error(submitted.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
+      if (!('assetsMissing' in submitted)) throw new Error(submitted.diagnostics.map((diagnostic) => diagnostic.message).join('; '))
       return await review(submitted)
     } catch (error) {
       if (!controller.signal.aborted) throw error
@@ -13370,18 +13363,7 @@ export class AppState {
       // once the current document has entered the unsupported combination.
       if (this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument)) return
       lease.markPosted()
-      const artifact = result.artifact
-      const project = activeProjectId()
-      const principal = backend.connection.principalGeneration.get()
-      const submitted = await backend.connection.submit(artifact, {
-        onModelLicenseRequired: (rejected) => {
-          if (this.disposed || !this.tabs.get().includes(tab) || tab.store.doc !== compiledDocument ||
-            activeProjectId() !== project || backend.connection.principalGeneration.get() !== principal ||
-            this.backendForTab(tab) !== backend || !this.backends.get().includes(backend)) return
-          const reviewLease = this.retainSubmissionWorld(tab, artifact)
-          this.openAssetConsent(tab, rejected, artifact, this.preparedAdvancement(tab.store, artifact), scope, compiledDocument,
-            modelReferences, backend, sourceDocument, workflowName, reviewLease)
-        },
+      const submitted = await backend.connection.submit(result.artifact, {
         ...(sourceDocument === undefined ? {} : { sourceDocument: sourceDocument.sourceDocument }),
         workflowName,
         ...(exportSnapshot !== undefined ? { exportSnapshot } : {}),
@@ -13395,7 +13377,7 @@ export class AppState {
       })
       if (this.disposed) return
       if (!submitted.ok) {
-        if ('assetsMissing' in submitted || 'licensesRequired' in submitted) {
+        if ('assetsMissing' in submitted) {
           // Exact-object check after the await: a closed/replaced tab's late
           // assetsMissing response must not install a consent dialog for a
           // dead session (or clobber one the replacement tab installed).
@@ -13478,7 +13460,7 @@ export class AppState {
 
   private openAssetConsent(
     tab: Tab,
-    submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown } | { licensesRequired: unknown }>,
+    submitted: Extract<DinksterSubmitResult, { assetsMissing: unknown }>,
     artifact: CompileArtifact,
     plan: AdvancementPlan | undefined,
     scope: ExecutionScope,
@@ -13515,7 +13497,7 @@ export class AppState {
       beforeRetry: () =>
         activeProjectId() === project && tabLive() &&
         this.backendForTab(tab) === backend && this.backends.get().includes(backend) &&
-        (('assetsMissing' in submitted && submitted.assetsMissing.models === undefined && modelReferences.length === 0) || tab.store.doc === compiledDocument) &&
+        ((submitted.assetsMissing.models === undefined && modelReferences.length === 0) || tab.store.doc === compiledDocument) &&
         !this.wire15ModeChangeBlocksSubmission(tab, scope, compiledDocument),
       onSubmitted: (ok) => {
         if (this.disposed) return

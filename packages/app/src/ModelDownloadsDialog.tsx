@@ -19,7 +19,7 @@ import type { ModelSettingsState } from '@dinkster/client'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { ModelProvider } from './ModelProvider.js'
-import { ModelLicenseFacts } from './ModelLicenseReview.js'
+import { ModelLicenseFacts } from './ModelLicenseFacts.js'
 import { modelDownloadTotals } from './model-downloads.js'
 import { useSignal } from './solid-adapter.js'
 
@@ -161,11 +161,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       }
     }
     if (plan?.status === 'consent-required' && plan.licenseDecision && !plan.licenseDecision.permitted) return {
-      ...base, state: 'needs', reason: message(plan.licenseDecision.action === 'refuse' ? 'modelLicenses.refusedOne' : 'modelLicenses.warningOne'),
-      ...(plan.licenseDecision.action === 'refuse' ? {} : { action: {
-        icon: Check, label: message('modelLicenses.acknowledge'), disabled: row.pending,
-        onClick: () => { void props.request.modelDownloadController?.acknowledgeLicense(row.requirement) },
-      } }),
+      ...base, state: 'needs', reason: message('modelLicenses.refusedOne'),
       details: <div class="dinkster-model-download-facts"><ProductFacts label={row.requirement.name} items={[
         { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
         { label: message('modelDownloads.license'), value: plan.license },
