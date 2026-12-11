@@ -148,10 +148,12 @@ test('Projects counts only this browser and person recoverable unsaved workflows
   await expect(page.locator('.tab')).toHaveCount(5)
   await home(page)
   await expect(row('Bookshop diorama')).toContainText('5 unsaved workflows')
-  await page.evaluate(() => {
-    localStorage.removeItem('dinkster.person.alice.p.mountains.openTabs')
-    window.dispatchEvent(new StorageEvent('storage', { key: 'dinkster.person.alice.p.mountains.openTabs' }))
-  })
+  await openProject(page, 'Mountain lanterns')
+  await page.locator('.tab.active').hover()
+  await page.locator('.tab.active').getByTestId('tab-close').click()
+  await page.getByRole('dialog', { name: 'Close "Draft 1"?' })
+    .getByRole('button', { name: 'Close and discard' }).click()
+  await home(page)
   await expect(row('Mountain lanterns')).not.toContainText('unsaved')
 })
 
