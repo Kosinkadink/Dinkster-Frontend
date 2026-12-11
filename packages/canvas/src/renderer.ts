@@ -4854,7 +4854,7 @@ export class CanvasRenderer {
   setRenamingNetLabel(sceneId: string | undefined): void {
     if (this.renamingNetLabel === sceneId) return
     this.renamingNetLabel = sceneId
-    this.requestRender()
+    this.invalidate()
   }
 
   /**
