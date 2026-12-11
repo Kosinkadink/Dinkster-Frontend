@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, type JSX } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, type JSX } from 'solid-js'
 import { RequestFailure, type DinksterConnection, type FolderRemovalPreview, type ModelLocationChildren, type ModelSettingsState, type MountDescriptor, type MountLocations, type MountSettings, type MountScanProgress } from '@dinkster/client'
 import { canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { formatByteProgress, formatByteSize, semanticTokensForTheme } from '@dinkster/core'
@@ -236,12 +236,9 @@ export function StorageFolders(props: {
     setDeleting(undefined)
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
+    untrack(() => { void load() })
   })
-  createEffect(() => {
-    props.connection
-    principal()()
-    if (visible()) untrack(() => { void load() })
-  })
+  createEffect(on(visible, (shown) => { if (shown) void load() }, { defer: true }))
   createEffect(() => {
     const request = props.focus
     if (request === undefined) return
