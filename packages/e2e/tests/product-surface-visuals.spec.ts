@@ -776,6 +776,12 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).registry.get() !== undefined
   })).toBe(true)
+  await openDock(page, 'storage-sidebar-toggle')
+  await expect(page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')).toHaveText('No folders used by this project.')
+  await openRail(page, 'Runs')
+  await chooseRunScope(page, 'all')
+  await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
+  recover = false
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const status = app.backendForTab(app.activeTab()!).connection.status as unknown as { set(value: string): void }
@@ -788,6 +794,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
       if (name === 'library') {
         await expect(state).toHaveText('No saved workflows')
+      } else if (name === 'storage') {
+        await expect(state).toHaveText('No folders used by this project.')
       } else {
         await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Try again' : `Could not load ${name} Try again`)
         await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
@@ -799,6 +807,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await openRail(page, 'Runs')
     await chooseRunScope(page, 'all')
     await expect(page.getByTestId('runs-panel')).toContainText('No runs yet')
+    await expect(page.getByTestId('runs-panel')).toContainText('Could not load runs')
     await page.screenshot({ path: testInfo.outputPath(`engine-disconnected-runs-${width}.png`), animations: 'disabled' })
   }
 })

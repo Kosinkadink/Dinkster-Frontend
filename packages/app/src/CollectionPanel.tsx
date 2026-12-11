@@ -391,7 +391,7 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
+    if (firstLoadFailed()) return { ...common, kind: 'error', message: error()?.message }
     if (loading() && pageLoad.value() === undefined) return (props.immediateLoading || pageLoad.loading()) ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
@@ -400,6 +400,7 @@ export function CollectionPanel(props: {
   }
 
   const firstLoadFailed = (): boolean => error() !== undefined && visibleItems().length === 0
+    && (pageLoad.value() === undefined || pageLoad.value()?.error !== undefined)
   const inlineReadStatus = (): boolean => props.keepControlsOnError === true || source()?.loadingLabel !== undefined
   const showCount = (): boolean => props.hideCount !== true && !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
@@ -1090,7 +1091,7 @@ export function CollectionPanel(props: {
         </nav>
       </Show>
 
-      <Show when={!inlineReadStatus() && error() !== undefined && visibleItems().length > 0}>
+      <Show when={error() !== undefined && !firstLoadFailed() && (!inlineReadStatus() || visibleItems().length === 0)}>
         <div class="collection-continuation-error">
           <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>
