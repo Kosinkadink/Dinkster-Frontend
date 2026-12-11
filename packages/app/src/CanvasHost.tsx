@@ -11178,6 +11178,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           })
         })
         const mediaPicture = () => {
+          docTick()
           const at = valueTarget()
           if (!at || !['core.crop', 'core.trim', 'core.shape', 'core.regions'].includes(at.current.row.viewId)) return undefined
           const node = at.tab.store.doc.graphs[at.target.graphId]?.nodes[at.target.nodeId]
