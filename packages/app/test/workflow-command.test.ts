@@ -30,6 +30,26 @@ it('leaves execution corrections alone for view changes but checks value changes
   expect(value.analysis?.afterNumberFixes).toHaveLength(1)
 })
 
+it('reports a refused drop when moving a frame into another use would make it recursive', async () => {
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'refused-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 2, nodes: {
+      first: { id: 'first', type: '#body', values: {} }, second: { id: 'second', type: '#body', values: {} },
+    }, links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 0, nodes: {}, links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+  }, view: { graphs: { root: { nodes: {
+    first: { position: { x: 0, y: 0 }, frame: { open: true, width: 300, height: 300 } },
+    second: { position: { x: 600, y: 0 }, frame: { open: true, width: 500, height: 500 } },
+  } }, body: { nodes: {} } } } }).document!
+  const result = await workflowCommand({ document, schemas: new Map(), typeDisplayNames: undefined,
+    typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] }, locale: 'en', seedControllerEnabled: false,
+    graphId: 'root', path: [], invocation: { command: 'node.drop', params: {
+      positions: { first: { x: 700, y: 100 } }, point: { x: 750, y: 150 },
+    } },
+  }, ({ method, args }) => method === 'measure' ? String(args[0]).length * 7 : undefined)
+  expect(result.ok).toBe(false)
+  expect(result.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.message.length > 0)).toBe(true)
+})
+
 it('uses measured drop bounds only while the edit preserves the node size', async () => {
   const schema: NodeSchema = { type: 'plain', displayName: 'Plain', category: 'test', source: 'v3', isOutputNode: false, body: [] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'geometry-control', root: 'root',

@@ -173,17 +173,22 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       positions: Parameters<typeof planNodeDrop>[2]; point: Parameters<typeof planNodeDrop>[3]
     } & NonNullable<Parameters<typeof planNodeDrop>[6]>
     const scene = buildScene(sceneInput(input.document, input.graphId))
+    let refusal: readonly Diagnostic[] = []
     const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate) => {
       const tx = createTransactionBuilder(input.document, requested.actor)
       const diagnostics = executeCommand(commands.get(candidate.command)!, input.document, candidate.params, tx, {
         kind: 'initial', schemaResolverFor: () => base,
       })
-      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
+        refusal = diagnostics
+        return
+      }
       let stagedScene: ReturnType<typeof buildScene> | undefined
       return { document: tx.current,
         get scene() { return stagedScene ??= buildScene(sceneInput(tx.current, input.graphId)) } }
     }, requested.actor, params, base)
-    if (planned === undefined) return { ok: false, diagnostics: [] }
+    if (planned === undefined) return { ok: false, diagnostics: refusal.length > 0 ? refusal
+      : [diag('error', 'command', 'node.drop.refused', 'This selection cannot move across this frame boundary.')] }
     const { invocation, ...selected } = planned
     requested = invocation
     selection = selected
