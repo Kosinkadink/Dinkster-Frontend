@@ -59,8 +59,6 @@ export interface AssetConsentRequest {
   readonly assets: readonly MissingAsset[]
   readonly busy: boolean
   readonly retry?: (digests: readonly string[]) => Promise<void>
-  readonly enableLocation?: (location: string) => Promise<void>
-  readonly enablingLocation?: string
 }
 
 export interface ImportAssetReference {
@@ -189,6 +187,12 @@ export function installAssetConsent(p: {
       return true
     })
     const remainingAssets = assets.filter((asset) => !exact.some((requirement) => requirement.asset?.digest === asset.digest))
+    if (requirements.length === 0 && result && 'assetsMissing' in result && p.result) {
+      clearIfOwned()
+      p.onRejected(result.diagnostics)
+      settle()
+      return
+    }
     transfers?.ensure(requirements, result !== undefined)
     const currentModels = (): readonly ModelConsentState[] => requirements.flatMap((requirement) => {
       const row = transfers?.rows.get().find((row) => row.requirement.name === requirement.name && row.requirement.kind === requirement.kind &&
@@ -262,7 +266,7 @@ export function installAssetConsent(p: {
       await transfers.download(indices.flatMap((index) => owner.models?.[index]?.requirement ? [owner.models[index]!.requirement] : []))
       if (owned() && p.beforeRetry && !p.beforeRetry()) clearIfOwned()
     }
-    const retry = async (digests: readonly string[], location?: string): Promise<void> => {
+    const retry = async (digests: readonly string[]): Promise<void> => {
       if (!result || !p.result) return
       // Only this stage's CURRENT request may start a retry, and only once:
       // a stale closure (dialog replaced between render and click, or a
@@ -271,14 +275,13 @@ export function installAssetConsent(p: {
       const current = p.slot.get()
       if (settled || p.signal?.aborted || current === undefined || current !== owner || current !== chain || current.busy) return
       if (current.models?.some((entry) => entry.pending || (entry.plan?.status !== 'local' && entry.job?.status !== 'completed'))) return
-      if (location !== undefined && (!p.enableLocation || !current.assets.some((asset) => asset.disabledLocations?.includes(location)))) return
       if (current.models?.length && remainingAssets.length) {
         if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         install(assets, models, result, false)
         return
       }
       inFlight = true
-      const busy: AssetConsentRequest = { ...current, busy: true, ...(location !== undefined ? { enablingLocation: location } : {}) }
+      const busy: AssetConsentRequest = { ...current, busy: true }
       owner = busy
       chain = busy
       p.slot.set(busy)
@@ -286,11 +289,6 @@ export function installAssetConsent(p: {
         if (p.beforeRetry !== undefined && !p.beforeRetry()) {
           clearIfOwned()
           return
-        }
-        if (location !== undefined) {
-          await p.enableLocation!(location)
-          if (!owned() || p.signal?.aborted) return
-          if (p.beforeRetry !== undefined && !p.beforeRetry()) { clearIfOwned(); return }
         }
         const retried = 'retryWithLicenses' in result ? await result.retryWithLicenses(() =>
           owned() && !p.signal?.aborted && (p.beforeRetry?.() ?? true)) : await result.retryWithAssets(digests.filter((digest) =>
@@ -345,7 +343,6 @@ export function installAssetConsent(p: {
         ...(p.enableLocation ? { enableModelLocation: (index: number, location: string) => modelAction(index, 'enable', request, location) } : {}),
         ...(p.unhideModel ? { showModel: (index: number) => modelAction(index, 'show', request) } : {}),
       } : {}),
-      ...(p.enableLocation && result ? { enableLocation: (location: string) => retry([], location) } : {}),
     }
     owner = request
     chain = request

@@ -1060,6 +1060,8 @@ describe('late async results and dead owners', () => {
   it('blocks a retired session captured-body retry before transport', async () => {
     const { backend, tab } = (await nativeSetup())
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
+    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     const retryWithAssets = vi.fn()
     vi.spyOn(backend.connection, 'submit').mockResolvedValue({
       ok: false,
@@ -1067,10 +1069,12 @@ describe('late async results and dead owners', () => {
       assetsMissing: {
         error: 'assets-missing',
         assets: [{ digest: 'blake3:model', name: 'Model', status: 'missing', sources: [], fetchable: false }],
+        models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }],
       },
       retryWithAssets,
     })
     await app.queueSelection(tab, ['n1'])
+    await app.assetConsent.get()!.reviewModel!(0)
     const request = app.assetConsent.get()
     expect(request).toBeDefined()
     expect((await app.openDocument(CHAIN_DOC, 'replacement'))).toEqual([])

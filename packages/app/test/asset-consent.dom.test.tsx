@@ -3,7 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest'
 import { asConnectionId, createSignal } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, parseAssetsMissingRejection, type ModelDownloadJob, type ModelDownloadSpace, type ModelSettingsState, type WebSocketLike } from '@dinkster/client'
 import type { AppState } from '../src/app-state.js'
-import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
+import { ModelReviewDialogs } from '../src/ModelReviewDialogs.js'
 import { installAssetConsent, type AssetConsentRequest } from '../src/dialog-requests.js'
 import { ModelDownloadsController } from '../src/model-downloads.js'
 
@@ -18,7 +18,7 @@ it('dismisses a refused model without leaving a modal over the editor', async ()
       source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }] })
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <AssetConsentDialog app={{ assetConsent: slot } as AppState} />, root)
+  const unmount = render(() => <ModelReviewDialogs app={{ assetConsent: slot } as AppState} />, root)
   try {
     expect(root.querySelector('[data-testid="model-license-review"]')).not.toBeNull()
     expect(root.textContent).not.toContain('Continue')
@@ -112,7 +112,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
   const controller = new ModelDownloadsController(connection, 'studio')
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <AssetConsentDialog app={{ assetConsent: slot } as AppState} />, root)
+  const unmount = render(() => <ModelReviewDialogs app={{ assetConsent: slot } as AppState} />, root)
   const open = () => installAssetConsent({ models: requirements, slot, modelDownloads: { connection, project: 'studio', controller } })
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent === text)!
   const rows = () => [...root.querySelectorAll<HTMLElement>('.dinkster-model-download-row')]
@@ -240,7 +240,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
   }
 })
 
-it('offers Run only after selectable models are ready, then keeps pack and media consent separate', async () => {
+it('offers Run only after selectable models are ready without opening another asset dialog', async () => {
   const assetConsent = createSignal<AssetConsentRequest | undefined>(undefined)
   const requirement = { name: 'missing.safetensors', kind: 'model/vae' }
   let failPlan = false
@@ -254,7 +254,7 @@ it('offers Run only after selectable models are ready, then keeps pack and media
   }
   const root = document.createElement('div')
   document.body.append(root)
-  const unmount = render(() => <AssetConsentDialog app={{ assetConsent } as AppState} />, root)
+  const unmount = render(() => <ModelReviewDialogs app={{ assetConsent } as AppState} />, root)
   try {
     installAssetConsent({ models: [requirement], slot: assetConsent, modelDownloads: { connection, project: 'default' } })
     await vi.waitFor(() => expect(root.textContent).toContain('has every model it needs.'))
@@ -299,14 +299,8 @@ it('offers Run only after selectable models are ready, then keeps pack and media
     ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Run')!.click()
     await Promise.resolve()
     expect(root.querySelector('.dinkster-model-download-row')).toBeNull()
-    expect(root.querySelectorAll('[data-testid="asset-consent-row"]')).toHaveLength(2)
-    expect(root.textContent).toContain(media.name)
-    expect(root.textContent).toContain(provider.name)
-    expect(root.textContent).not.toContain(requirement.name)
+    expect(root.querySelector('dialog')).toBeNull()
     expect(retryWithAssets).not.toHaveBeenCalled()
-    root.querySelector<HTMLButtonElement>('[data-testid="asset-consent-acquire"]')!.click()
-    await Promise.resolve()
-    expect(retryWithAssets).toHaveBeenCalledExactlyOnceWith([media.digest, provider.digest])
   } finally {
     assetConsent.set(undefined)
     unmount()
