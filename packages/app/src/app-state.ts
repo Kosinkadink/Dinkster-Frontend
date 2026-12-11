@@ -8211,7 +8211,7 @@ export class AppState {
         if (!prepared.ok) return prepared
       }
     }
-    if ((origin === 'input' || origin === 'settlement') && evaluated?.ok && evaluated.invocation !== undefined) {
+    if (planned === undefined && (origin === 'input' || origin === 'settlement') && evaluated?.ok && evaluated.invocation !== undefined) {
       const result = evaluated
       invocation = { ...evaluated.invocation,
         ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }

@@ -179,7 +179,9 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         kind: 'initial', schemaResolverFor: () => base,
       })
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
-      return { document: tx.current, scene: buildScene(sceneInput(tx.current, input.graphId)) }
+      let stagedScene: ReturnType<typeof buildScene> | undefined
+      return { document: tx.current,
+        get scene() { return stagedScene ??= buildScene(sceneInput(tx.current, input.graphId)) } }
     }, requested.actor, params, base)
     if (planned === undefined) return { ok: false, diagnostics: [] }
     const { invocation, ...selected } = planned
