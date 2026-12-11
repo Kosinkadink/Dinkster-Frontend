@@ -138,15 +138,25 @@ class BrowserRecoveryStorage implements RecoveryStorage {
     if (this.discarded) return undefined
     const checkpoint = { key: `${this.scope}.pending.${encodeURIComponent(key)}`,
       token: JSON.stringify({ id: `${Date.now()}:${++this.checkpointSequence}`, tabs }) }
-    try { this.local.setItem(checkpoint.key, checkpoint.token) } catch {
-      // A full settings quota must not prevent the document's IndexedDB write.
-      return undefined
+    try {
+      this.local.setItem(checkpoint.key, checkpoint.token)
+      // An earlier fallback must not mask this window's newer shared marker.
+      try { globalThis.sessionStorage?.removeItem(checkpoint.key) } catch { /* The shared marker is protected. */ }
+    } catch {
+      // A small window-local marker can survive when neither the settings
+      // quota nor the full refresh snapshot has room for the latest document.
+      try { globalThis.sessionStorage.setItem(checkpoint.key, checkpoint.token) } catch {
+        // A refused marker must not prevent the document's IndexedDB write.
+        return undefined
+      }
     }
     return checkpoint
   }
 
   complete(checkpoint: RecoveryCheckpoint): void {
     if (this.local.getItem(checkpoint.key) === checkpoint.token) this.local.removeItem(checkpoint.key)
+    const session = globalThis.sessionStorage
+    if (session?.getItem(checkpoint.key) === checkpoint.token) session.removeItem(checkpoint.key)
   }
 
   stageRefresh(key: string, value: string, checkpoint?: RecoveryCheckpoint): void {
@@ -263,19 +273,21 @@ export function completeRecoveryCheckpoint(storage: RecoveryStorage, checkpoint:
 
 export function incompleteRecoveryDocuments(scope: string): readonly RecoveryDocument[] {
   const documents = new Map<string, RecoveryDocument>()
-  try {
-    const local = globalThis.localStorage
-    for (let index = 0; local && index < local.length; index += 1) {
-      const key = local.key(index)
-      if (!key?.startsWith(`${scope}.pending.`)) continue
-      try {
-        const value = JSON.parse(local.getItem(key) ?? '{}') as { tabs?: RecoveryDocument[] }
-        if (!Array.isArray(value.tabs)) continue
-        for (const tab of value.tabs) if (typeof tab?.id === 'string' && typeof tab.title === 'string' && typeof tab.digest === 'string') {
-          documents.set(tab.id, tab)
-        }
-      } catch { /* An older checkpoint has no document identity. */ }
-    }
-  } catch { /* Browser settings may be inaccessible. */ }
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = globalThis[name]
+      for (let index = 0; storage && index < storage.length; index += 1) {
+        const key = storage.key(index)
+        if (!key?.startsWith(`${scope}.pending.`)) continue
+        try {
+          const value = JSON.parse(storage.getItem(key) ?? '{}') as { tabs?: RecoveryDocument[] }
+          if (!Array.isArray(value.tabs)) continue
+          for (const tab of value.tabs) if (typeof tab?.id === 'string' && typeof tab.title === 'string' && typeof tab.digest === 'string') {
+            documents.set(tab.id, tab)
+          }
+        } catch { /* An older checkpoint has no document identity. */ }
+      }
+    } catch { /* One browser store may be inaccessible while the other is readable. */ }
+  }
   return [...documents.values()]
 }

@@ -9,7 +9,7 @@ import { MAX_SCALE, MIN_SCALE } from '@dinkster/canvas'
 import * as core from '@dinkster/core'
 import { AppState } from '../src/app-state.js'
 import { createAppState } from '../src/project-editor.js'
-import { IDBFactory, IDBKeyRange } from 'fake-indexeddb'
+import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
 import seedSubgraph from '../../core/fixtures/workflows/seed-subgraph.json'
@@ -97,6 +97,29 @@ describe('open-tab persistence', () => {
     editableApps.push(restored)
     expect(restored.tabs.get().find((entry) => entry.id === tab.id)?.store.doc).toEqual(expected)
     expect(restored.problems.get().some((problem) => problem.code === 'workspace.recovery.storageFailed')).toBe(false)
+    await vi.waitFor(() => expect(sessionStorage.getItem(`${TABS_KEY}.refresh`)).toBeNull())
+
+    local.setItem = () => { throw new DOMException('Settings quota exceeded', 'QuotaExceededError') }
+    const sessionWrite = sessionStorage.setItem.bind(sessionStorage)
+    sessionStorage.setItem = (key, value) => {
+      if (value.length > 1024) throw new DOMException('Session quota exceeded', 'QuotaExceededError')
+      sessionWrite(key, value)
+    }
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Disk quota exceeded', 'QuotaExceededError')
+    })
+    const current = restored.tabs.get().find((entry) => entry.id === tab.id)!
+    expect((await restored.dispatchTo(current, { command: 'node.setTitle', params: {
+      graphId: current.store.doc.root, nodeId: 'n0', title: 'Refused edit',
+    } })).ok).toBe(true)
+    restored.flushPersistTabs(true)
+    await vi.waitFor(() => expect(restored.problems.get().some((problem) => problem.code === 'workspace.recovery.storageFailed')).toBe(true))
+    window.dispatchEvent(new Event('pagehide'))
+    restored.dispose()
+    const older = prepareWorkflowApp(await createAppState())
+    editableApps.push(older)
+    expect(older.tabs.get().find((entry) => entry.id === tab.id)?.store.doc).toEqual(expected)
+    expect(older.problems.get().some((problem) => problem.code === 'workspace.recovery.restored')).toBe(true)
   })
 
   it.each(['unsaved', 'saved'] as const)('restores Boards and %s workflows without a reload warning and keeps closed Boards closed', async (state) => {
