@@ -1,7 +1,7 @@
-import { buildScene, defaultTokens, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, defaultTokens, planNodeDrop, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
-  applyStoredProblemFixes, asNodeId, coreCommandRegistry, diag, DocumentStore, documentNodeResolver, documentResolver,
+  applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
   occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type Diagnostic, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
@@ -49,6 +49,7 @@ export interface WorkflowEditAnalysis {
 export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>> & {
   readonly analysis?: WorkflowEditAnalysis
   readonly invocation?: CommandInvocation
+  readonly selection?: Omit<NonNullable<ReturnType<typeof planNodeDrop>>, 'invocation'>
 }
 
 /** Commands, start states, geometry and invariant checks run with captured host measurements. */
@@ -156,7 +157,27 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     return { command, result }
   }
   // Session history belongs to the caller, not the detached evaluation store.
-  const { historyGroup: _historyGroup, ...requested } = input.invocation
+  const { historyGroup: _historyGroup, ...submitted } = input.invocation
+  let requested = submitted
+  let selection: WorkflowCommandResult['selection']
+  if (requested.command === 'node.drop') {
+    const params = requested.params as unknown as {
+      positions: Parameters<typeof planNodeDrop>[2]; point: Parameters<typeof planNodeDrop>[3]
+    } & NonNullable<Parameters<typeof planNodeDrop>[6]>
+    const scene = buildScene(sceneInput(input.document, input.graphId))
+    const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate) => {
+      const tx = createTransactionBuilder(input.document, requested.actor)
+      const diagnostics = executeCommand(commands.get(candidate.command)!, input.document, candidate.params, tx, {
+        kind: 'initial', schemaResolverFor: () => base,
+      })
+      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
+      return { document: tx.current, scene: buildScene(sceneInput(tx.current, input.graphId)) }
+    }, requested.actor, params, base)
+    if (planned === undefined) return { ok: false, diagnostics: [] }
+    const { invocation, ...selected } = planned
+    requested = invocation
+    selection = selected
+  }
   const { command: invocation, result } = dispatch(requested)
   if (!result.ok) return result
   let analysis: WorkflowEditAnalysis | undefined
@@ -164,7 +185,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     if (result.forward.every((operation) => operation.path[0] === 'view')) {
       analysis = { parts: [], beforeNumberFixes: [], afterNumberFixes: [],
         ...(invocation === requested ? {} : { edit: { invocation, numberFixes: [] } }) }
-      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis, invocation }
+      return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, analysis, invocation,
+        ...(selection === undefined ? {} : { selection }) }
     }
     const schemas = input.actionSchemasAvailable === false ? new Map<string, NodeSchema>() : input.schemas
     const actionBase = Object.assign((type: string) => schemas.get(type), {
@@ -260,5 +282,6 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     }
   }
   return { ok: true, forward: result.forward, inverse: result.inverse, diagnostics: result.diagnostics, invocation,
+    ...(selection === undefined ? {} : { selection }),
     ...(analysis === undefined ? {} : { analysis }) }
 }

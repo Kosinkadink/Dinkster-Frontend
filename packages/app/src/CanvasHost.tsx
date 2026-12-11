@@ -30,7 +30,6 @@ import {
   hoveredNodeAt,
   InteractionController,
   commandForScene,
-  planNodeDrop,
   linkDropDestination,
   placementDestination,
   frameInsertionGrowthCommands,
@@ -4471,41 +4470,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const releasePresentation = renderer.retainGesturePresentation()
       try {
         const before = tab.store.doc
-        if (invocation.command === 'node.drop' && sceneBuildInput !== undefined) {
-          const reg = props.app.registryForTab(tab)
-          const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
-            reroutes?: Record<string, { x: number; y: number }>; groups?: Record<string, { x: number; y: number }>;
-            boundary?: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>>; netViews?: JsonObject[] }
-          const planned = planNodeDrop(gestureScene, before, params.positions, params.point, (candidate) => {
-            const tx = createTransactionBuilder(before, tab.store.allocationActor)
-            const diagnostics = executeCommand(coreCommandRegistry().get(candidate.command)!, before, candidate.params, tx, {
-              kind: 'initial', schemaResolverFor: () => (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type),
-            })
-            if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return
-            const resolve = documentResolver(tx.current, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
-            return { document: tx.current, scene: buildScene({ ...sceneBuildInput!, document: tx.current, resolve,
-              occurrenceView: occurrenceDynamicView(tx.current, resolve, viewInstancePath(tab) ?? []),
-            }) }
-          }, tab.store.allocationActor, params, (type) => props.app.virtualNodeSchema(type) ?? reg?.resolve(type))
-          if (planned === undefined) return { ok: false, diagnostics: [] }
-          const outcome = await props.app.dispatchEditInBackground(tab, planned.invocation, logGestureRefusal)
-          if (outcome.ok) await waitForPresentation(tab, target.isCurrent)
-          if (outcome.ok) target.selectNodes(planned.nodeIds, planned.rerouteIds, planned.groupIds)
-          else if (target.isCurrent()) showGestureRefusal(outcome.diagnostics)
-          if (outcome.ok && target.isCurrent())
-            showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
-          return outcome
-        }
-        const outcome = await props.app.dispatchEditInBackground(tab, commandForScene(gestureScene, invocation, tab.store.doc), logGestureRefusal)
+        const command = invocation.command === 'node.drop' ? invocation : commandForScene(gestureScene, invocation, before)
+        const outcome = await props.app.dispatchEditInBackground(tab, command, logGestureRefusal)
         if (outcome.ok) await waitForPresentation(tab, target.isCurrent)
         if (!outcome.ok && target.isCurrent()) {
           if (pin === undefined) showGestureRefusal(outcome.diagnostics)
           else showWireRefusal(outcome.diagnostics, pin)
         }
         if (outcome.ok && target.isCurrent()) {
+          if (outcome.selection !== undefined)
+            target.selectNodes(outcome.selection.nodeIds, outcome.selection.rerouteIds, outcome.selection.groupIds)
           showUnusedPinNotices(props.app, tab, before, outcome.doc, path)
           const resolve = props.app.registryForTab(tab)?.resolve
-          if (resolve !== undefined) showInactiveKindNotices(props.app, tab, before, outcome.doc, path, resolve)
+          if (resolve !== undefined && invocation.command !== 'node.drop')
+            showInactiveKindNotices(props.app, tab, before, outcome.doc, path, resolve)
         }
         return outcome
       } finally {

@@ -7933,7 +7933,7 @@ export class AppState {
       const failure = diagnostics[0]
       if (failure !== undefined) this.editFailure.set({ tabId: tab.id, message: failure.message })
     },
-    view: SubmittedEditView = { stack: tab.graphStack.get(), path: tab.instancePath.get(), companions: [...this.editCompanions] }): Promise<CommandOutcome> {
+    view: SubmittedEditView = { stack: tab.graphStack.get(), path: tab.instancePath.get(), companions: [...this.editCompanions] }): Promise<CommandOutcome & { readonly selection?: WorkflowCommandResult['selection'] }> {
     if (isReadOnlyTab(tab)) return Promise.resolve(this.dispatchTo(tab, invocation, reportFailure))
     const restored = this.restoringPendingEdits.delete(invocation) ? this.pendingEditAuthority.get(invocation)! : undefined
     const order = restored?.order ?? ++this.pendingEditOrder
@@ -7954,9 +7954,9 @@ export class AppState {
     const current = (): boolean => !this.disposed && this.tabs.get().includes(tab) && tab.store === store
     const authority = { cancelled: false, current, order, view }
     this.pendingEditAuthority.set(invocation, authority)
-    let accept!: (outcome: CommandOutcome) => void
+    let accept!: (outcome: CommandOutcome & { readonly selection?: WorkflowCommandResult['selection'] }) => void
     let reject!: (error: unknown) => void
-    const accepted = new Promise<CommandOutcome>((resolve, refuse) => { accept = resolve; reject = refuse })
+    const accepted = new Promise<CommandOutcome & { readonly selection?: WorkflowCommandResult['selection'] }>((resolve, refuse) => { accept = resolve; reject = refuse })
     let complete: (() => Promise<CommandOutcome>) | undefined
     const removePending = (): void => this.inputJournal.update((pending) => {
       const next = new Map(pending)
@@ -7995,7 +7995,7 @@ export class AppState {
           }
           if (outcome.ok && prepared.ok) {
             removePending()
-            accept(outcome)
+            accept({ ...outcome, ...(prepared.selection === undefined ? {} : { selection: prepared.selection }) })
             if (outcome.forward.some((operation) => operation.path[0] !== 'view')) {
               const accepted = outcome
               const completion = { ...prepared.invocation ?? invocation,
@@ -8074,6 +8074,7 @@ export class AppState {
   async prepareEditInBackground(tab: Tab, invocation: CommandInvocation, origin: 'edit' | 'automatic' | 'input' | 'settlement' = 'edit',
     submittedView?: SubmittedEditView, beforeEdit?: WorkflowDocument): Promise<PreparedDocumentDispatch & {
     readonly invocation?: CommandInvocation
+    readonly selection?: WorkflowCommandResult['selection']
     readonly analysis?: { readonly parts: WorkflowEditAnalysis['parts']; readonly numberFixes: readonly StoredNumberFix[] }
   }> {
     if (isReadOnlyTab(tab)) return this.refuseFrozenEdit(tab)
@@ -8169,7 +8170,20 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { evaluated = result; if (result.analysis !== undefined) analysis = result.analysis; return result })
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => evaluate(document, command, origin === 'edit')).catch((error) => {
+    // A scene gesture becomes a replayable command before entering session history.
+    const drop = invocation.command === 'node.drop' ? await evaluate(document, { ...invocation,
+      ...(store.allocationActor === undefined ? {} : { actor: store.allocationActor }) }, origin === 'edit').catch((error) => {
+        if (!current()) return stale()
+        throw error
+      }) : undefined
+    if (!current()) return stale()
+    if (drop !== undefined) {
+      if (!drop.ok) return { ok: false, diagnostics: drop.diagnostics }
+      if (drop.invocation === undefined) return stale()
+      invocation = { ...drop.invocation, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
+    }
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => drop === undefined
+      ? evaluate(document, command, origin === 'edit') : Promise.resolve(drop)).catch((error) => {
       if (!current()) return stale()
       throw error
     })
@@ -8220,6 +8234,7 @@ export class AppState {
     const candidate = prepared
     const editAnalysis = analysis
     return Object.freeze({ ...candidate, invocation,
+      ...(evaluated?.selection === undefined ? {} : { selection: evaluated.selection }),
       analysis: { parts: analysis?.parts ?? [], numberFixes },
       commit: (): CommandOutcome => {
         if (!current()) return stale()
