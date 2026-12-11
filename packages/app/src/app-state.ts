@@ -4652,6 +4652,7 @@ export class AppState {
       if (saved) this.applySavedWorkflow(replacement, saved)
     } catch (error) {
       session?.close()
+      if (signal.aborted) return
       this.reportProblems(tab.id, [diag(
         'error',
         'command',
