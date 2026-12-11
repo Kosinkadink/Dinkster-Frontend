@@ -11240,7 +11240,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 return inputId === undefined || fixed(part) ? []
                   : [[inputId, value]]
               }))
-              if (Object.keys(written).length) void props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
+              if (Object.keys(written).length) return props.app.dispatchEditInBackground(at.tab, withMaterializeFrames(at.target.graphId, at.target.nodeId,
                 live.field.materialize, { command: 'node.setValues', params: { graphId: at.target.graphId, nodeId: at.target.nodeId, values: written } }))
             },
           }
