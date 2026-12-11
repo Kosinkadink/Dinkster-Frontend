@@ -7,6 +7,8 @@ import { asGraphDefId, asLineageId, asNodeId, setLocale, type WorkflowDocument }
 import { AppState, type Tab } from '../src/app-state.js'
 import { FixesNotice } from '../src/FixesNotice.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
+import { adjustmentNoticeStatus, type AdjustmentNoticeInput } from '../src/adjustment-replay.js'
+import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 
 const nodesNamed = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, index) => {
   const id = `n${index + 1}`
@@ -51,6 +53,7 @@ afterEach(() => {
   document.body.replaceChildren()
   setLocale('en')
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   localStorage.clear()
 })
 
@@ -167,6 +170,39 @@ describe('the notice of the editor\'s own fixes', () => {
     expect(root.querySelector('.dinkster-fixes-title')?.textContent).toBe('3 things were adjusted')
     unmount()
     app.dispose()
+  })
+
+  it('keeps Undo disabled until its current eligibility arrives, then restores the recorded nodes', async () => {
+    const { app, tab, root, unmount } = await openOutdated(3)
+    unmount()
+    const replies: (() => void)[] = []
+    vi.stubGlobal('Worker', class {
+      onmessage: ((event: { data: unknown }) => void) | null = null
+      onerror = null
+      private snapshots = new WorkflowWorkerReceiver()
+      postMessage(data: { id: number } & WorkflowWorkerSnapshot<AdjustmentNoticeInput>) {
+        if (data.releaseLineage !== undefined) return
+        const input = this.snapshots.receive(data)
+        replies.push(() => this.onmessage?.({ data: { id: data.id, result: adjustmentNoticeStatus(input) } }))
+      }
+      terminate() {}
+    })
+    const stop = render(() => <FixesNotice app={app} tab={tab} />, root)
+    try {
+      expect(button(root, 'Undo')!.disabled).toBe(true)
+      button(root, 'Undo')!.click()
+      expect(types(tab)).toEqual(Array(3).fill('Current'))
+      button(root, 'Review')!.click()
+      expect(rows(root)).toHaveLength(3)
+      await vi.waitFor(() => expect(replies.length).toBeGreaterThan(0))
+      replies.shift()!()
+      expect(button(root, 'Undo')!.disabled).toBe(false)
+      button(root, 'Undo')!.click()
+      expect(types(tab)).toEqual(Array(3).fill('Previous'))
+    } finally {
+      stop()
+      app.dispose()
+    }
   })
 
   it('explains a refused Undo in its announced notice and keeps Review available', async () => {

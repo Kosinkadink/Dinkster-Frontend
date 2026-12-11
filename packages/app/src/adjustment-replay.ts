@@ -1,10 +1,38 @@
 import {
   boundaryItems, buildGraphConnectivity, documentNodeResolver, effectiveOccurrenceTopology, elaborateInterface,
   elabInputsOf, elabOutputsOf, isPortEndpoint, jsonSameValue, occurrenceDynamicView, replayHistoryOps,
-  resolveOccurrenceLinkEndpoint, type GraphDef, type HistorySnapshot, type Json, type JsonObject,
+  resolveOccurrenceLinkEndpoint, type GraphDef, type HistorySnapshot, type Json, type JsonObject, type NodeSchema,
   type LinkEndpoint, type NodeId, type PatchOp, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
-import type { Adjustment, AdjustmentNotice } from './app-state.js'
+import type { Adjustment, AdjustmentNotice, AdjustmentNoticeState } from './app-state.js'
+
+export interface AdjustmentNoticeInput {
+  readonly document: WorkflowDocument
+  readonly history: HistorySnapshot
+  readonly notice: AdjustmentNotice
+  readonly revision: number
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly editorRoles: ReadonlyMap<string, NodeSchema>
+  readonly schemasAvailable: boolean
+  readonly typeAcceptance: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+}
+
+/** Eligibility is advisory; Undo and Redo validate the live document again on click. */
+export function adjustmentNoticeStatus(input: AdjustmentNoticeInput): AdjustmentNoticeState {
+  if (input.notice.refusedAt === input.revision) return 'refused'
+  if (holdsRecorded(input.document, input.notice.undone?.redo ?? input.notice.records.flatMap((record) => record.forward))) return 'undone'
+  const replay = adjustmentUndoReplay(input.document, input.history, input.notice)
+  if (replay === undefined) return 'refused'
+  const resolve = Object.assign((type: string) => input.schemas.get(type), {
+    typeAcceptance: () => input.typeAcceptance,
+    forEditorRole: (role: string) => input.editorRoles.get(role),
+  })
+  try {
+    return adjustmentWiresSurvive(input.document, input.notice, replay.restored, resolve, input.schemasAvailable) ? 'ready' : 'refused'
+  } catch {
+    return 'refused'
+  }
+}
 
 export const holdsRecorded = (document: WorkflowDocument, ops: readonly PatchOp[]): boolean => {
   try {
