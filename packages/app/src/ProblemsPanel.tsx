@@ -402,7 +402,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
         : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
         actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(projectBackend()
-          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: projectBackend() ? Check : Eye,
+          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: projectBackend() ? undefined : Eye,
           disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
             props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))

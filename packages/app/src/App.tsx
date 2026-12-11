@@ -2129,11 +2129,15 @@ export function App(props: {
     return resolveImportedNodePacks(tab.store.doc, registry?.resolve ?? (() => undefined), registry?.packs)
   }
   const problemsIndicator = (): PanelIndicator | undefined => {
-    const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
+    const review = projectNeedsReview()
+    const projectPacks = review !== undefined && isProjectBackend(review.backend.baseUrl, review.project.id) ? review.changes : []
+    const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info' &&
+      !(diagnostic.code === 'project.needs' && projectPacks.length > 0))
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
       : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
-    const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
+    const missingPackCount = new Set([...importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack),
+      ...projectPacks.map((change) => change.pack)]).size
     if (lines.length === 0 && missingPackCount === 0) return undefined
     const severity = lines.some((line) => line.kind === 'error')
       ? 'error'

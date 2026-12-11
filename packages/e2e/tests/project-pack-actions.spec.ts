@@ -112,6 +112,9 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
         const report = page.getByTestId('problems-panel').locator('[data-group="packs"]')
         await expect(report).toContainText('image-tools')
         await expect(report).not.toContainText('g0/n0')
+        await expect(page.getByTestId('dock-zone-right').locator('[role="tab"][data-tab-id="problems"]')
+          .getByTestId('panel-indicator').locator('[aria-hidden="true"]')).toHaveText('1')
+        await expect(page.getByTestId('status-problems')).toHaveText('1 problem')
         await page.screenshot({ path: info.outputPath('before-project-review.png'), animations: 'disabled' })
         await report.getByRole('button', { name: 'Install', exact: true }).click()
       }
