@@ -116,6 +116,49 @@ import { canvasPaintTokens } from './tokens.js'
 
 export type IconNode = readonly (readonly [string, Readonly<Record<string, string>>])[]
 
+/** The Repeat choice mark, shared by the wall button and its choices. */
+export function paintRepeatChoice(ctx: CanvasRenderingContext2D, value: string, x: number, y: number, width: number, color: string): void {
+  const paint = canvasPaintTokens.region
+  ctx.save()
+  ctx.strokeStyle = color
+  ctx.lineWidth = paint.glyphStroke
+  ctx.lineCap = 'butt'
+  const leftMany = value === 'element' || value === 'flatten' || value === 'last'
+  const rightMany = value === 'gather' || value === 'compact' || value === 'flatten'
+  const middle = x + width / 2
+  const line = (x1: number, y1: number, x2: number, y2: number): void => {
+    ctx.beginPath()
+    ctx.moveTo(x1, y1)
+    ctx.lineTo(x2, y2)
+    ctx.stroke()
+  }
+  if (value === 'broadcast') line(x + paint.markInset, y, x + width - paint.markInset, y)
+  else {
+    const gap = paint.markLineGap
+    line(middle, y - gap, middle, y + gap)
+    for (const side of ['left', 'right'] as const) {
+      const many = side === 'left' ? leftMany : rightMany
+      for (const level of many ? [-1, 0, 1] : [0]) {
+        ctx.save()
+        if (value === 'last' && side === 'left' && level < 1) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
+        if (value === 'compact' && side === 'right' && level === 0) ctx.setLineDash([paint.glyphStroke, paint.glyphStroke])
+        const edge = side === 'left' ? x + paint.markInset : x + width - paint.markInset
+        if (value === 'last' && side === 'left' && level === 1) {
+          ctx.beginPath()
+          ctx.moveTo(edge, y + gap)
+          ctx.lineTo(middle - paint.markInset, y + gap)
+          ctx.lineTo(middle - paint.markInset, y)
+          ctx.lineTo(middle, y)
+          ctx.stroke()
+        } else line(edge, y + level * gap, side === 'left' && value === 'last'
+          ? middle - paint.markInset : middle, y + level * gap)
+        ctx.restore()
+      }
+    }
+  }
+  ctx.restore()
+}
+
 export const BOARD_MINIMAP_ICONS: Record<Exclude<BoardItemKind, 'section'>, IconNode> = {
   workflow: Workflow,
   blueprint: DraftingCompass,

@@ -274,7 +274,7 @@ nativeTest('frame Repeat ignores leaving lists and entered choices edit only tha
   }, port)
   const scalar = await point('scalar')
   await page.mouse.click(scalar.x, scalar.y)
-  const picker = page.getByTestId('combo-dropdown')
+  const picker = page.getByRole('listbox')
   await expect(picker).toBeVisible()
   await expect(picker).not.toContainText("join the rounds' lists")
   await picker.getByText('last value', { exact: true }).click()

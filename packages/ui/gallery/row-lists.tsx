@@ -22,6 +22,7 @@ import {
   canvasTypePaintForTheme,
   createRegistryPainter,
   defaultTokens,
+  presentedType,
   type DesignTokens,
   type LayoutRow,
   type Scene,
@@ -41,6 +42,7 @@ import {
   CanvasRowPopup,
   CanvasSidePart,
   ProductButton,
+  ProductRepeatChoiceLabel,
   ProductSection,
   canvasListLayout,
   canvasListBox,
@@ -802,8 +804,41 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
 export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
   const registry = createWidgetRegistry()
   registerCoreWidgets(widgetRegistrationDoors(registry))
+  const repeatColor = presentedType(defaultTokens, { kind: 'concrete', name: 'INT' }).color
   return (
     <>
+    <ProductSection title="Repeat pin choices">
+      <div class="dinkster-canvas-examples">
+      <For each={[
+        { label: 'out', options: [
+          { value: 'gather', label: 'collect into a list' },
+          { value: 'compact', label: 'collect, skipping empty rounds' },
+          { value: 'flatten', label: "join the rounds' lists" },
+          { value: 'last', label: 'last value' },
+        ] },
+        { label: 'in', options: [
+          { value: 'element', label: 'each item' },
+          { value: 'broadcast', label: 'same every time' },
+        ] },
+      ]}>{(list) => {
+        const [saved, setSaved] = createSignal(0)
+        const [highlight, setHighlight] = createSignal(0)
+        return <figure class="dinkster-canvas-example"><div class="dinkster-canvas-example-stage dinkster-canvas-popup-stage">
+          <CanvasRowList rowWidth={340} place="right" filter={false}
+          label={list.label} inputLabel={`Repeat ${list.label}`} query="" onQuery={() => {}}
+          options={list.options.map((option, index) => ({ key: option.value, label: option.label, saved: saved() === index,
+            labelContent: <ProductRepeatChoiceLabel {...option} color={repeatColor} shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} /> }))}
+          highlight={highlight()} onHighlight={setHighlight} onPick={setSaved}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setHighlight((current) => Math.max(0, Math.min(list.options.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))))
+            } else if (event.key === 'Enter') { event.preventDefault(); setSaved(highlight()) }
+          }} />
+        </div></figure>
+      }}</For>
+      </div>
+    </ProductSection>
     <For each={groups}>
       {(group) => (
         <ProductSection title={group.title}>
