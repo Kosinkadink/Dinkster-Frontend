@@ -5,7 +5,9 @@ import { DEFAULT_PROJECT_ID, initializeProjectScope, migrateBrowserProjects, sco
 import { prepareRecoveryStorage } from './workflow-recovery-storage.js'
 
 export async function createAppState(): Promise<AppState> {
-  await prepareRecoveryStorage(scopedStorageKey('dinkster.openTabs'))
+  const scope = scopedStorageKey('dinkster.openTabs')
+  await prepareRecoveryStorage(scope)
+  if (scopedStorageKey('dinkster.openTabs') !== scope) throw new Error('Project changed while opening workflow recovery')
   return new AppState()
 }
 

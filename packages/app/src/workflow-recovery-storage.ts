@@ -5,6 +5,7 @@ const RECORDS = 'records'
 export type RecoveryStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>
 
 const stores = new WeakMap<Storage, Map<string, BrowserRecoveryStorage>>()
+const preparations = new WeakMap<Storage, Map<string, Promise<void>>>()
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -38,6 +39,7 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   private records = new Map<string, string>()
   private writes: Promise<unknown> = Promise.resolve()
   private notification = 0
+  private discarded = false
 
   constructor(readonly local: Storage, readonly scope: string) {}
 
@@ -47,6 +49,7 @@ class BrowserRecoveryStorage implements RecoveryStorage {
 
   refresh(): Promise<void> {
     const refresh = this.writes.catch(() => undefined).then(async () => {
+      if (this.discarded) return
       this.records = await transaction('readonly', store => {
         const records = new Map<string, string>()
         const cursor = store.openCursor(IDBKeyRange.bound([this.scope, ''], [this.scope, '\uffff']))
@@ -71,16 +74,19 @@ class BrowserRecoveryStorage implements RecoveryStorage {
 
   write(key: string, value: string): Promise<string> {
     const write = this.writes.catch(() => undefined).then(async () => {
+      if (this.discarded) throw new Error('Project recovery was discarded')
       await transaction('readwrite', store => {
         store.put(value, [this.scope, key])
         return () => undefined
       })
       this.records.set(key, value)
-      const session = globalThis.sessionStorage
-      if (session?.getItem(`${this.scope}.refreshKey`) === key && session.getItem(`${this.scope}.refresh`) === value) {
-        session.removeItem(`${this.scope}.refresh`)
-        session.removeItem(`${this.scope}.refreshKey`)
-      }
+      // Session cleanup cannot turn an admitted durable write into a failure.
+      try {
+        const session = globalThis.sessionStorage
+        const raw = session?.getItem(`${this.scope}.refresh`)
+        const snapshot = raw ? JSON.parse(raw) as { key: string; value: string } : undefined
+        if (snapshot?.key === key && snapshot.value === value) session?.removeItem(`${this.scope}.refresh`)
+      } catch { /* A retained snapshot is safe to replay. */ }
       this.changed(key)
       return value
     })
@@ -103,18 +109,27 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   }
 
   async discard(): Promise<void> {
+    this.discarded = true
     await this.writes.catch(() => undefined)
     this.records.clear()
+  }
+
+  stageRefresh(key: string, value: string): void {
+    if (this.discarded) return
+    const session = globalThis.sessionStorage
+    if (session === undefined) throw new Error('Workflow refresh storage is unavailable')
+    session.setItem(`${this.scope}.refresh`, JSON.stringify({ key, value }))
   }
 }
 
 /** Called only after the project's live editor has been disposed. */
 export async function clearRecoveryStorage(matches: (key: string) => boolean, local: Storage): Promise<void> {
+  await Promise.all([...(preparations.get(local) ?? [])]
+    .filter(([scope]) => matches(scope)).map(([, pending]) => pending.catch(() => undefined)))
   const byScope = stores.get(local)
   if (byScope) for (const [scope, storage] of byScope) {
     if (!matches(scope)) continue
     await storage.discard()
-    byScope.delete(scope)
   }
   const session = globalThis.sessionStorage
   if (session) for (const key of Array.from({ length: session.length }, (_, index) => session.key(index))) {
@@ -137,6 +152,16 @@ export async function clearRecoveryStorage(matches: (key: string) => boolean, lo
 export async function prepareRecoveryStorage(scope: string): Promise<void> {
   const local = globalThis.localStorage
   if (local === undefined || typeof indexedDB === 'undefined') return
+  const pending = preparations.get(local) ?? new Map<string, Promise<void>>()
+  preparations.set(local, pending)
+  const existing = pending.get(scope)
+  if (existing) return existing
+  const initialization = initializeRecoveryStorage(scope, local)
+  pending.set(scope, initialization)
+  try { await initialization } finally { pending.delete(scope) }
+}
+
+async function initializeRecoveryStorage(scope: string, local: Storage): Promise<void> {
   const byScope = stores.get(local) ?? new Map<string, BrowserRecoveryStorage>()
   stores.set(local, byScope)
   const storage = byScope.get(scope) ?? new BrowserRecoveryStorage(local, scope)
@@ -152,12 +177,14 @@ export async function prepareRecoveryStorage(scope: string): Promise<void> {
   }
   const session = globalThis.sessionStorage
   const raw = session?.getItem(`${scope}.refresh`)
-  const key = session?.getItem(`${scope}.refreshKey`)
-  if (raw != null && key != null && recoveryKey(scope, key)) {
-    await storage.write(key, raw)
+  if (raw != null) {
+    const snapshot = JSON.parse(raw) as { key: string; value: string }
+    if (typeof snapshot.key !== 'string' || typeof snapshot.value !== 'string' || !recoveryKey(scope, snapshot.key)) {
+      throw new Error('Workflow refresh snapshot is unreadable')
+    }
+    await storage.write(snapshot.key, snapshot.value)
     if (session?.getItem(`${scope}.refresh`) === raw) {
       session.removeItem(`${scope}.refresh`)
-      session.removeItem(`${scope}.refreshKey`)
     }
   }
   byScope.set(scope, storage)
@@ -180,9 +207,6 @@ export function writeRecoveryStorage(storage: RecoveryStorage, key: string, valu
 
 /** pagehide cannot await IndexedDB; one window-local snapshot bridges that boundary. */
 export function stageRefreshRecovery(scope: string, key: string, value: string): void {
-  if (!(recoveryStorage(scope) instanceof BrowserRecoveryStorage)) return
-  const session = globalThis.sessionStorage
-  if (session === undefined) throw new Error('Workflow refresh storage is unavailable')
-  session.setItem(`${scope}.refreshKey`, key)
-  session.setItem(`${scope}.refresh`, value)
+  const storage = recoveryStorage(scope)
+  if (storage instanceof BrowserRecoveryStorage) storage.stageRefresh(key, value)
 }
