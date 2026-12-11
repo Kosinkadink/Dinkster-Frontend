@@ -18,6 +18,40 @@ afterEach(() => {
 })
 
 describe('ProductSelect', () => {
+  it('keeps choices through refresh failure and exposes Refresh to keyboard users', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [state, setState] = createSignal('ready')
+    const [value, setValue] = createSignal('red')
+    const dispose = render(() => <SharedProductSelect value={value()} onSelect={setValue}
+      options={['red', 'green'].map((value) => ({ value, label: value }))}
+      refresh={{ label: 'Refresh', pendingLabel: 'Refreshing...', errorLabel: 'Could not refresh',
+        pending: state() === 'pending', error: state() === 'error', onRefresh: () => setState('pending') }} />, root)
+    try {
+      const trigger = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
+      trigger.click()
+      const refresh = document.querySelector<HTMLButtonElement>('.dinkster-select-refresh button')!
+      key(trigger, 'Tab')
+      expect(document.activeElement).toBe(refresh)
+      refresh.click()
+      expect(document.activeElement).toBe(trigger)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('Refreshing...')
+      const green = document.querySelector<HTMLElement>('[data-option-id="green"]')!
+      green.click()
+      expect(value()).toBe('red')
+      setState('error')
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('Could not refresh')
+      expect(green.getAttribute('aria-disabled')).toBe('false')
+      green.click()
+      expect(value()).toBe('green')
+      trigger.click()
+      key(trigger, 'Tab')
+      key(document.activeElement!, 'Escape')
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger)
+    } finally { dispose() }
+  })
+
   it('toggles multiple saved choices in order without closing and retains refused choices', async () => {
     const root = document.createElement('form')
     document.body.append(root)

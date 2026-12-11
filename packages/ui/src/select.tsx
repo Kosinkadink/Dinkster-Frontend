@@ -17,10 +17,11 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import File from 'lucide-solid/icons/file'
 import Film from 'lucide-solid/icons/film'
 import Image from 'lucide-solid/icons/image'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
-import { ProductIcon, ProductTextInput } from './controls.js'
+import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
 import { createProductMenuPresence } from './motion.js'
@@ -122,6 +123,14 @@ export function ProductSelect(
     readonly 'data-testid'?: string | undefined
     readonly name?: string
     readonly placeholder?: string
+    readonly refresh?: {
+      readonly label: string
+      readonly pendingLabel: string
+      readonly errorLabel: string
+      readonly pending: boolean
+      readonly error: boolean
+      readonly onRefresh: () => void
+    }
   } & (
       | {
           readonly editable: true
@@ -148,6 +157,7 @@ export function ProductSelect(
     'name',
     'editable',
     'placeholder',
+    'refresh',
     'id',
     'disabled',
     'ref',
@@ -167,8 +177,9 @@ export function ProductSelect(
   const presence = createProductMenuPresence(() => (open() ? true : undefined))
   const [active, setActive] = createSignal(-1)
   const [pending, setPending] = createSignal(false)
+  const choicesPending = () => pending() || local.refresh?.pending === true
   const pointer = createListPointer((index) => {
-    if (!pending() && !local.disabled) setActive(index)
+    if (!choicesPending() && !local.disabled) setActive(index)
   })
   const optionsByValue = createMemo(
     () => new Map(local.options.map((option) => [option.value, option])),
@@ -191,7 +202,9 @@ export function ProductSelect(
     generation++
   })
   let trigger!: HTMLButtonElement | HTMLInputElement
+  let surface!: HTMLDivElement
   let list!: HTMLDivElement
+  let refreshButton: HTMLButtonElement | undefined
   let typed = ''
   let typedAt = 0
   const enabled = (index: number) =>
@@ -205,14 +218,20 @@ export function ProductSelect(
       : local.options.findIndex((option) => !option.disabled)
   }
   const place = () => {
-    if (!trigger || !list) return
+    if (!trigger || !surface || !list) return
     const rect = trigger.getBoundingClientRect()
     const detailed = local.options.some((option) => option.detail !== undefined)
-    if (detailed) list.style.width = 'max-content'
-    const width = detailed ? Math.max(rect.width, list.offsetWidth) : rect.width
+    if (detailed) surface.style.width = 'max-content'
+    const width = detailed
+      ? Math.max(rect.width, surface.offsetWidth)
+      : rect.width
     const placed = placeFloatingSurface({
       anchor: rect,
-      surface: { width, height: list.scrollHeight + 2 },
+      surface: {
+        width,
+        height:
+          surface.scrollHeight + list.scrollHeight - list.clientHeight + 2,
+      },
       bounds: {
         left: 0,
         top: 0,
@@ -225,7 +244,7 @@ export function ProductSelect(
       maxHeight: 280,
       preferredHeight: 160,
     })
-    Object.assign(list.style, {
+    Object.assign(surface.style, {
       left: `${placed.left}px`,
       top: `${placed.top}px`,
       width: `${placed.width}px`,
@@ -265,7 +284,7 @@ export function ProductSelect(
     })
   }
   const show = (index = initial()) => {
-    if (local.disabled || !local.options.length) return
+    if (local.disabled || (!local.options.length && !local.refresh)) return
     pointer.keyboard()
     setActive(index)
     setOpen(true)
@@ -284,7 +303,7 @@ export function ProductSelect(
     focusTrigger()
   }
   const pick = async (index: number) => {
-    if (pending() || local.disabled || !enabled(index)) return
+    if (choicesPending() || local.disabled || !enabled(index)) return
     const next = local.options[index]!.value
     if (
       (local.selectedValues === undefined && next === value()) ||
@@ -332,6 +351,17 @@ export function ProductSelect(
   const keydown = (event: KeyboardEvent) => {
     pointer.keyboard()
     if (event.key === 'Tab') {
+      if (
+        open() &&
+        local.refresh &&
+        !event.shiftKey &&
+        refreshButton &&
+        !refreshButton.disabled
+      ) {
+        event.preventDefault()
+        refreshButton.focus()
+        return
+      }
       close()
       return
     }
@@ -342,7 +372,7 @@ export function ProductSelect(
       focusTrigger()
       return
     }
-    if (pending() || local.disabled) {
+    if (choicesPending() || local.disabled) {
       event.preventDefault()
       return
     }
@@ -407,6 +437,7 @@ export function ProductSelect(
   createEffect(() => {
     const options = local.options
     const selected = local.selectedValues ?? value()
+    void [local.refresh?.pending, local.refresh?.error]
     if (local.disabled) close()
     if (!open()) return
     if (!enabled(active()) && !(local.editable && active() === -1))
@@ -434,7 +465,7 @@ export function ProductSelect(
         open() &&
         event.target instanceof Node &&
         !trigger.contains(event.target) &&
-        !list.contains(event.target)
+        !surface.contains(event.target)
       )
         close()
     }
@@ -557,17 +588,11 @@ export function ProductSelect(
       <Show when={presence.value()}>
         <Portal mount={trigger.closest('dialog') ?? document.body}>
           <div
-            ref={list}
-            id={listId}
-            role="listbox"
-            aria-multiselectable={
-              local.selectedValues === undefined ? undefined : true
-            }
+            ref={surface}
             class="floating-surface dinkster-select-list"
             data-closing={presence.closing() ? '' : undefined}
             inert={presence.closing()}
             aria-hidden={presence.closing() || undefined}
-            aria-busy={pending()}
             on:wheel={{ handleEvent: pointer.wheel, capture: true }}
             onPointerLeave={pointer.leave}
             onPointerDown={(event) => {
@@ -575,57 +600,114 @@ export function ProductSelect(
               event.preventDefault()
               event.stopPropagation()
             }}
-            onScroll={() => pointer.scroll(list)}
             data-density={
               trigger.closest('[data-density]')?.getAttribute('data-density') ??
               undefined
             }
-            aria-label={button['aria-label']}
-            aria-labelledby={
-              button['aria-labelledby'] ??
-              (button['aria-label'] ? undefined : triggerId())
-            }
           >
-            <For each={[...optionsByValue().keys()]}>
-              {(optionValue, index) => {
-                const option = () => optionsByValue().get(optionValue)!
-                return (
-                  <div
-                    id={optionId(index())}
-                    data-option-id={optionValue}
-                    role="option"
-                    class="dinkster-canvas-list-option"
-                    aria-selected={isSelected(optionValue)}
-                    aria-disabled={option().disabled === true || pending()}
-                    data-active={pointer.visible() && index() === active()}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onPointerMove={(event) => {
-                      if (enabled(index())) pointer.move(event, index())
-                    }}
-                    onClick={() => pick(index())}
-                  >
-                    <span class="dinkster-canvas-list-copy">
-                      <span class="dinkster-canvas-list-label">
-                        {option().labelContent ?? option().label}
-                      </span>
-                    </span>
-                    <Show when={option().detail}>
-                      {(detail) => (
-                        <span class="dinkster-metadata dinkster-select-detail">
-                          {detail()}
+            <div
+              ref={list}
+              id={listId}
+              role="listbox"
+              onScroll={() => pointer.scroll(list)}
+              aria-busy={choicesPending()}
+              aria-multiselectable={
+                local.selectedValues === undefined ? undefined : true
+              }
+              data-refreshing={local.refresh?.pending ? '' : undefined}
+              aria-label={button['aria-label']}
+              aria-labelledby={
+                button['aria-labelledby'] ??
+                (button['aria-label'] ? undefined : triggerId())
+              }
+            >
+              <For each={[...optionsByValue().keys()]}>
+                {(optionValue, index) => {
+                  const option = () => optionsByValue().get(optionValue)!
+                  return (
+                    <div
+                      id={optionId(index())}
+                      data-option-id={optionValue}
+                      role="option"
+                      class="dinkster-canvas-list-option"
+                      aria-selected={isSelected(optionValue)}
+                      aria-disabled={
+                        option().disabled === true || choicesPending()
+                      }
+                      data-active={pointer.visible() && index() === active()}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onPointerMove={(event) => {
+                        if (enabled(index())) pointer.move(event, index())
+                      }}
+                      onClick={() => pick(index())}
+                    >
+                      <span class="dinkster-canvas-list-copy">
+                        <span class="dinkster-canvas-list-label">
+                          {option().labelContent ?? option().label}
                         </span>
-                      )}
-                    </Show>
-                    <Show when={isSelected(optionValue)}>
-                      <Check
-                        class="dinkster-canvas-list-check"
-                        aria-hidden="true"
-                      />
-                    </Show>
-                  </div>
-                )
-              }}
-            </For>
+                      </span>
+                      <Show when={option().detail}>
+                        {(detail) => (
+                          <span class="dinkster-metadata dinkster-select-detail">
+                            {detail()}
+                          </span>
+                        )}
+                      </Show>
+                      <Show when={isSelected(optionValue)}>
+                        <Check
+                          class="dinkster-canvas-list-check"
+                          aria-hidden="true"
+                        />
+                      </Show>
+                    </div>
+                  )
+                }}
+              </For>
+            </div>
+            <Show when={local.refresh}>
+              {(refresh) => (
+                <div class="dinkster-select-refresh">
+                  <span
+                    role="status"
+                    class="dinkster-select-refresh-status"
+                    data-error={
+                      refresh().error && !refresh().pending ? '' : undefined
+                    }
+                  >
+                    {refresh().pending
+                      ? refresh().pendingLabel
+                      : refresh().error
+                        ? refresh().errorLabel
+                        : ''}
+                  </span>
+                  <ProductButton
+                    ref={(element) => {
+                      refreshButton = element
+                    }}
+                    disabled={refresh().pending || pending() || local.disabled}
+                    onClick={() => {
+                      focusTrigger()
+                      refresh().onRefresh()
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        close()
+                        focusTrigger()
+                      } else if (event.key === 'Tab') {
+                        if (event.shiftKey) event.preventDefault()
+                        else close()
+                        focusTrigger()
+                      }
+                    }}
+                  >
+                    <ProductIcon icon={RotateCw} />
+                    {refresh().label}
+                  </ProductButton>
+                </div>
+              )}
+            </Show>
             <ProductScrollbar target={() => list} />
           </div>
         </Portal>
