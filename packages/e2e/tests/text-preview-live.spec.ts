@@ -128,4 +128,8 @@ test('completed text previews preserve exact strings after running and reloading
     throw error
   }
   await page.screenshot({ path: testInfo.outputPath('reloaded-text-previews.png') })
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'node.setValue', params: { graphId: 'g0', nodeId: 'decimalInput', inputId: 'value', value: 29 },
+  }))
+  await expect.poll(rendered).toEqual({ ...expectedRendered, decimal: { text: '29', state: 'estimate' } })
 })

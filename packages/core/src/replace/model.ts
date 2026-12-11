@@ -7,9 +7,9 @@
  *
  * Shape: one rule migrates one source node type. Its cases are evaluated
  * top-down against the source node's document state (connections + stored
- * values); the FIRST matching case wins and the last case must be
- * unconditional (the required fallback). "If an input is missing do X,
- * otherwise Y" is exactly one guard pair.
+ * values); the FIRST matching case wins. If no case matches, the source
+ * node stays unchanged. "If an input is missing do X, otherwise Y" is
+ * exactly one guard pair.
  *
  * The vocabulary is deliberately minimal and grows additively (like the
  * workflow format): merge/split widget transforms and programmatic migrators
@@ -25,7 +25,7 @@ import { isReplacementJoins, type ReplacementJoin } from './import-model.js'
 // ---------------------------------------------------------------------------
 
 export type ReplacementPredicate =
-  /** Always true - the required fallback case uses this (or omits `when`). */
+  /** Always true - an unconditional fallback uses this (or omits `when`). */
   | { readonly kind: 'always' }
   /** A link or net sink targets this source input. */
   | { readonly kind: 'inputConnected'; readonly input: string }
@@ -206,7 +206,7 @@ export interface ReplacementRule {
   readonly migration?: {
     readonly historicalInputs: readonly string[]
   }
-  /** Evaluated top-down; the LAST case must be unconditional. */
+  /** Evaluated top-down; no matching case leaves the source unchanged. */
   readonly cases: readonly ReplacementCase[]
 }
 
@@ -595,11 +595,7 @@ const isCase = (v: unknown): v is ReplacementCase => {
   return true
 }
 
-/**
- * Structural validation of a rule that arrived as Json. Beyond field shapes
- * it enforces the fallback contract: the last case must be unconditional
- * ('always' or omitted `when`), so evaluation can never fall off the end.
- */
+/** Structural validation of a rule that arrived as Json. */
 export const isReplacementRule = (v: unknown): v is ReplacementRule => {
   if (!isObj(v)) return false
   if ('kind' in v) return false
@@ -619,7 +615,5 @@ export const isReplacementRule = (v: unknown): v is ReplacementRule => {
       new Set(historicalInputs).size !== historicalInputs.length
     ) return false
   }
-  if (!Array.isArray(v.cases) || v.cases.length === 0 || !v.cases.every(isCase)) return false
-  const last = v.cases[v.cases.length - 1] as ReplacementCase
-  return last.when === undefined || last.when.kind === 'always'
+  return Array.isArray(v.cases) && v.cases.length > 0 && v.cases.every(isCase)
 }

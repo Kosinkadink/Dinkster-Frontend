@@ -50,6 +50,11 @@ export interface SyntheticWorkflowOptions {
    * directly. Adds no executable nodes; exercises nested flattening.
    */
   readonly subgraphDepth?: number
+  /**
+   * Chain body node. `blur` is a type the engine serves with replacement
+   * rules, so size checks see the work those rules add. Default `scale`.
+   */
+  readonly body?: 'scale' | 'blur'
 }
 
 const GRID = { x0: 80, y0: 80, colX: 320, rowY: 260 }
@@ -85,11 +90,9 @@ export function syntheticWorkflow(options: SyntheticWorkflowOptions): unknown {
       } else if (i === chainLength - 1) {
         nodes[id] = { id, type: SYNTHETIC_IMAGE_NODES.preview, values: {} }
       } else {
-        nodes[id] = {
-          id,
-          type: SYNTHETIC_IMAGE_NODES.scale,
-          values: { upscale_method: 'nearest-exact', scale_by: 1.0 },
-        }
+        nodes[id] = options.body === 'blur'
+          ? { id, type: SYNTHETIC_IMAGE_NODES.blur, values: { blur_radius: 1, sigma: 1.0 } }
+          : { id, type: SYNTHETIC_IMAGE_NODES.scale, values: { upscale_method: 'nearest-exact', scale_by: 1.0 } }
       }
       if (prev !== undefined) {
         const last = i === chainLength - 1

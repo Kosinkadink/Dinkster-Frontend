@@ -10,7 +10,7 @@ import { useAppMessage } from './locale.js'
  * A preview's Volume button. Pressing it opens a slider above it; a press
  * anywhere else or Escape closes it. Zero is muted, and the icon says so.
  */
-export function MediaVolume(props: { readonly value: number; readonly onInput: (value: number) => void }) {
+export function MediaVolume(props: { readonly value: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(false)
   let root: HTMLDivElement | undefined
@@ -32,6 +32,7 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
       button?.focus()
     }}>
       <ProductIconButton ref={button} fill="outline" label={message('mediaPlayer.volume')}
+        disabled={props.disabled}
         icon={props.value <= 0 ? VolumeX : props.value < 0.5 ? Volume1 : Volume2}
         aria-expanded={open()} onClick={() => setOpen(!open())} />
       <Show when={open()}>

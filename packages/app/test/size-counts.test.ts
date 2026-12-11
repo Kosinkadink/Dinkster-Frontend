@@ -1,0 +1,137 @@
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+import {
+  coreCommandRegistry, countWork, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
+  syntheticWorkflow, typeAcceptanceFromDinksterWire,
+  type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
+} from '@dinkster/core'
+import { scanWorkflowProblems } from '../src/workflow-problem-scan.js'
+import { workflowScenes, type WorkflowScenesInput } from '../src/workflow-scenes.js'
+
+const fixture = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../core/${path}`, import.meta.url), 'utf8'))
+const catalog = fixture('fixtures/recorded-edits-catalog.json') as DinksterNodesPayload
+const schemas = new Map<string, NodeSchema>([
+  ...Object.entries(fixture('test/fixtures/synthetic-schemas.json') as Record<string, NodeSchema>),
+  ...parseDinksterNodes(catalog).schemas,
+])
+const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
+
+/**
+ * The most each kind of work may be done after an edit to one node, whatever
+ * the size of the workflow. An edit touches the node and its wired neighbours,
+ * and each is asked for by the picture and the problem scan.
+ * The picture reads wiring from three graphs it derives (the shown wires, the
+ * wires as an occurrence sees them and the solver's) and the scan from a fourth.
+ */
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, scenes: 1, nodeLayouts: 20 }
+
+/**
+ * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
+ * Only a workflow with subgraphs still solves types and builds wiring tables once per reader of each definition.
+ */
+const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'nodeLayouts']
+const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = [...OVER_LIMIT, 'typeSolves', 'wiringIndexes']
+
+function generated(nodes: number): WorkflowDocument {
+  return loadDocument(syntheticWorkflow({ chains: nodes / 10, chainLength: 10, body: 'blur' })).document!
+}
+
+function imported(): WorkflowDocument {
+  const translations = [...schemas.values()].flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ schema, rule })))
+  return importLitegraph(fixture('fixtures/workflows/minimax-h3-animation.json') as JsonObject, (type) => schemas.get(type),
+    undefined, translations, schemas.values()).document!
+}
+
+/** What the background works out for one accepted document: the picture, then the problem scan. */
+function serve(document: WorkflowDocument, memory: ElaborationMemory): { readonly counts: Readonly<WorkCounts>; readonly drawn: number; readonly unknown: number } {
+  const input: WorkflowScenesInput = {
+    document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
+    live: false, onlyCurrent: true, current: { path: [], graphId: document.root, presentation: {} },
+  }
+  const { result, counts } = countWork(() => {
+    memory.activate(document, schemas)
+    const scenes = workflowScenes(input, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined)
+      .map((entry) => entry.scene)
+    scanWorkflowProblems({ document, schemas, typeDisplayNames: undefined, typeAcceptance }, { lookupAnswers: () => undefined, fileFacts: () => undefined })
+    return scenes
+  })
+  const nodes = result.flatMap((scene) => scene.nodes)
+  return { counts, drawn: nodes.length, unknown: nodes.filter((node) => node.missingSchema === true).length }
+}
+
+/** One-node edits. Moves are left out: the page paints them without asking the background for a picture. */
+function edits(document: WorkflowDocument, few: boolean): readonly (readonly [string, CommandInvocation])[] {
+  const graphId = document.root
+  const graph = document.graphs[graphId]!
+  const ids = Object.keys(graph.nodes)
+  const nodeId = ids[Math.floor(ids.length / 2)]!
+  const valued = Object.values(graph.nodes).find((node) => Object.values(node.values).some((value) => typeof value === 'number'))!
+  const [inputId, value] = Object.entries(valued.values).find(([, held]) => typeof held === 'number')!
+  const link = Object.values(graph.links)[Math.floor(Object.keys(graph.links).length / 2)]!
+  const all: (readonly [string, CommandInvocation])[] = [
+    ['set a value', { command: 'node.setValue', params: { graphId, nodeId: valued.id, inputId, value: (value as number) + 1 } }],
+    ['disconnect a wire', { command: 'link.disconnect', params: { graphId, linkId: link.id } }],
+    ['rename', { command: 'node.setTitle', params: { graphId, nodeId, title: 'Renamed' } }],
+    ['minimize', { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: true } }],
+    ['resize', { command: 'view.setNodeSize', params: { graphId, nodeId, size: { width: 420, height: 300 } } }],
+    ['color', { command: 'view.setNodeColor', params: { graphId, nodeId, color: '#335577' } }],
+    ['bypass', { command: 'node.setMode', params: { graphId, nodeIds: [nodeId], mode: 'bypassed' } }],
+    ['add a node', { command: 'node.add', params: { graphId, type: 'dinkster.image.image_blur', position: { x: 0, y: -400 }, values: { blur_radius: 1, sigma: 1 } } }],
+    ['delete', { command: 'node.remove', params: { graphId, nodeIds: [nodeId] } }],
+  ]
+  return few ? all.slice(0, 2) : all
+}
+
+// Each picture of the 2,000-node workflow takes seconds, so it gets the two edits that change what nodes accept.
+// The imported workflow has ten nodes this catalog does not declare: four notes, which the app
+// draws itself, two LineArtPreprocessor from a pack no engine build serves, and four
+// VHS_VideoCombine, whose replacement is newer than the recorded catalog.
+describe.each([
+  ['generated, 100 nodes', () => generated(100), false, 0, OVER_LIMIT],
+  ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
+  ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
+] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
+  let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts } | undefined
+  const measured = (): NonNullable<typeof rows> => {
+    if (rows !== undefined) return rows
+    const document = make()
+    const memory = new ElaborationMemory(false)
+    const open = serve(document, memory)
+    const store = new DocumentStore(document, coreCommandRegistry())
+    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, scenes: 0, nodeLayouts: 0 }
+    for (const [label, invocation] of edits(document, few)) {
+      const outcome = store.dispatch(invocation)
+      if (!outcome.ok) throw new Error(`${label} was refused: ${JSON.stringify(outcome.diagnostics)}`)
+      const { counts } = serve(store.doc, memory)
+      for (const kind of Object.keys(worst) as (keyof WorkCounts)[]) worst[kind] = Math.max(worst[kind], counts[kind])
+    }
+    return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst }
+  }
+
+  it('draws every node', { timeout: 120_000 }, () => {
+    const { drawn, unknown, nodes } = measured()
+    expect({ drawn, unknown }).toEqual({ drawn: nodes, unknown: undeclared })
+  })
+
+  for (const kind of Object.keys(LIMITS) as (keyof WorkCounts)[]) {
+    const check = over.includes(kind) ? it.fails : it
+    check(`${kind} stays within ${LIMITS[kind]}`, { timeout: 120_000 }, () => {
+      expect(measured().worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
+    })
+  }
+
+  it('reports the counts', { timeout: 120_000 }, () => {
+    console.log(`work after one edit, ${name}: ${JSON.stringify(measured().worst)}`)
+  })
+})
+
+it('works out only the graphs the page does not already show', () => {
+  const document = imported()
+  new ElaborationMemory(false).activate(document, schemas)
+  const { result, counts } = countWork(() => workflowScenes({
+    document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
+    live: false, current: { path: [], graphId: document.root },
+  }, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined))
+  expect(result.map((entry) => entry.scene.graphId)).not.toContain(document.root)
+  expect(counts.scenes).toBe(Object.keys(document.graphs).length - 1)
+})

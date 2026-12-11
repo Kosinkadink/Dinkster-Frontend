@@ -107,6 +107,7 @@ import {
   type VirtualNodeRenderModel,
   type WidgetSpec,
   type WorkflowDocument,
+  noteWork,
 } from '@dinkster/core'
 import {
   connectedPortKey,
@@ -165,26 +166,13 @@ export function moveFrameOrigin(frame: NonNullable<SceneNode['frame']>, dx: numb
   return moved
 }
 
-/** The socket stays occupied, but its current driver does not constrain the replacement wire. */
+/**
+ * The socket stays occupied, but its current driver does not constrain the replacement wire.
+ * Answered only where the scene was built: each answer can solve the graph again, so nothing
+ * works these out ahead of the wire that needs one.
+ */
 export function replacementInputType(node: SceneNode, port: string, replaceBinding = false): TypeExpr | undefined {
-  return (replaceBinding ? node.replacementBindingInputTypes : node.replacementInputTypes)?.[port] ??
-    (node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding))
-}
-
-/** Materialize lazy replacement answers before a worker's scene crosses structured clone. */
-export function withReplacementInputTypes(scene: Scene): Scene {
-  return { ...scene, nodes: scene.nodes.map((node) => ({ ...node,
-    replacementInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
-      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
-      const type = replacementInputType(node, pin.portId)
-      return type === undefined ? [] : [[pin.portId, type]]
-    })),
-    replacementBindingInputTypes: Object.fromEntries(node.layout.pins.flatMap((pin) => {
-      if (pin.direction !== 'in' || (pin.matchVariable === undefined && pin.dynamicSlot === undefined)) return []
-      const type = replacementInputType(node, pin.portId, true)
-      return type === undefined ? [] : [[pin.portId, type]]
-    })),
-  })) }
+  return node.elaborated && replacementTypesByInterface.get(node.elaborated)?.(port, replaceBinding)
 }
 
 const snapshotGraph = (graph: GraphDef): Readonly<Record<string, unknown>> => Object.fromEntries(
@@ -434,8 +422,6 @@ export interface SceneNode {
   readonly virtual?: VirtualNodeRenderModel
   /** Full effective interface, including inputs hidden by presentation state. */
   readonly elaborated?: ElaboratedInterface
-  readonly replacementInputTypes?: Readonly<Record<string, TypeExpr>>
-  readonly replacementBindingInputTypes?: Readonly<Record<string, TypeExpr>>
   /**
    * Every field row of a minimized node or of a node with a folded section,
    * laid out open with its sections unfolded, so a problem on a field the
@@ -444,6 +430,8 @@ export interface SceneNode {
   readonly fieldRows?: readonly LayoutRow[]
   /** Schema declares live previews or an output intended for preview. */
   readonly previewCapable?: true
+  /** Resolved output kind, including a Preview node's connected type. */
+  readonly previewType?: TypeExpr
   /** A declared body editor is the open node's preview. */
   readonly previewInBody?: true
   /** False forbids a separate Preview region, including minimized result strips. */
@@ -1058,6 +1046,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 }
 
 export function buildScene(input: BuildSceneInput, projectFrames = true): Scene {
+  noteWork('scenes')
   const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
   const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
     ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {
@@ -1705,6 +1694,10 @@ function buildSceneWithPrimitives(
     const previewOutputs = elaborated === undefined ? [] : elabOutputsOf(elaborated)
       .filter((item) => item.kept === undefined && item.wireable !== false && item.spec.preview === true)
       .map((item) => item.spec)
+    const previewOutput = previewOutputs.find((output) => output.type.kind === 'variable') ??
+      (previewOutputs.length === 1 ? previewOutputs[0] : undefined)
+    const previewType = previewOutput === undefined ? undefined
+      : solvedTypes.portTypeOf(asNodeId(node.id), 'output', previewOutput.id) ?? previewOutput.type
     const sceneNode: SceneNode = {
       id: node.id,
       x: pos.x,
@@ -1717,14 +1710,15 @@ function buildSceneWithPrimitives(
       ...(schema !== undefined && hasPreviewSurface(schema)
         ? { previewCapable: true as const }
         : {}),
+      ...(previewType === undefined ? {} : { previewType }),
       ...(schema?.previewSection === false ? { previewSection: false as const } : {}),
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
         : {}),
-      ...(previewOutputs.length > 0 && previewOutputs.every((output) => canonicalTypeIdOf(output.type) === 'AUDIO')
+      ...(canonicalTypeIdOf(previewType ?? { kind: 'wildcard' }) === 'AUDIO'
         ? { audioPreview: true as const }
         : {}),
-      ...(previewOutputs.some((output) => canonicalTypeIdOf(output.type) === 'VIDEO')
+      ...(canonicalTypeIdOf(previewType ?? { kind: 'wildcard' }) === 'VIDEO'
         ? { videoPreview: true as const }
         : {}),
       ...(previewOutputs.some((output) => output.type.kind === 'concrete' && output.type.name === 'STRING')

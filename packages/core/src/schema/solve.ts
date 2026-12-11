@@ -57,6 +57,7 @@ import { messageName, messageParts, messagePlainText, names, type MessageName, t
 import { boundaryItems, type GraphDef, type LinkData, type NodeData } from '../format/document.js'
 import { asPortId, isPortEndpoint, portRefKey, type LinkId, type NodeId, type PortRef } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
+import { noteWork } from '../work-counts.js'
 import { buildRerouteIndex, traceEndpointAll } from '../reroute.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaValue } from '../mirror/formula.js'
 import { admittedInputType, assetCoercible, atomNamesOf, catalogAdmittedTypeIds, catalogTypesCompatible, coercionTargetsOf, containsRecord, recordConnectionProblem, typesCompatible } from './type-relations.js'
@@ -470,6 +471,7 @@ function solvePreparedGraphTypes(
   options: SolveOptions,
   prepared: ReturnType<typeof prepareGraphTypes>,
 ): SolveResult {
+  noteWork('typeSolves')
   const { connectivityOf, nodePorts, inactiveOutputs, optionalOutputs, failInputs, wholeListInputs,
     inputLabels, fileRows, outputLabels, dormantInputs, schemas, countInputs, countOutputs, countPaths,
     nodeTitles, knownOutputs, selectors } = prepared

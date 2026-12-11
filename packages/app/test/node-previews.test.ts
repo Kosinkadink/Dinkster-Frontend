@@ -524,6 +524,26 @@ describe('peekSource negative cache', () => {
   const values = {} as DinksterValuesClient
   const candidates = [{ node: 'n1', output: 'image' }]
 
+  it('keeps the displayed kind on empty media without requesting a rendition', async () => {
+    for (const descriptor of [
+      { typeId: 'IMAGE', fingerprint: 'image', meta: { shape: [0, 64, 96, 3] } },
+      { typeId: 'MASK', fingerprint: 'mask', meta: { shape: [0, 64, 96] } },
+      { typeId: 'VIDEO', fingerprint: 'video', meta: { effective: { frame_count: 0 } } },
+      { typeId: 'list<IMAGE>', fingerprint: 'list', length: 0 },
+    ]) {
+      const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+        if (new URL(url).searchParams.has('rendition')) throw new Error('An empty value has no picture')
+        return Response.json({ available: true, descriptor, renditions: [] })
+      } })
+      const l = loader()
+      try {
+        const preview = await l.peekSource(client, exec({}), candidates, 'scene')!.load()
+        expect(preview).toMatchObject({ kind: 'value', typeId: descriptor.typeId,
+          value: { kind: 'message', message: 'Nothing to show.', empty: true } })
+      } finally { l.dispose() }
+    }
+  })
+
   it('pages every image of a list in item-then-batch order with its own dimensions', async () => {
     const shapes = [[2, 32, 48, 3], [1, 64, 96, 3], [3, 80, 120, 3]]
     const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
@@ -687,6 +707,7 @@ describe('peekSource negative cache', () => {
       expect(source).toBeDefined()
       await expect(source!.load()).resolves.toEqual({
         image: bitmap,
+        typeId: 'comfy.IMAGE',
         mime: 'image/png',
         src: 'blob:image',
         download: { src: 'blob:image', name: 'image.png' },
@@ -792,6 +813,46 @@ describe('deriveNodePreviewSurface frame-ring animation', () => {
     selectedAsset: undefined,
     loader: l,
     outputKey: 'n1',
+  })
+
+  it('keeps the selected output kind while its picture loads after another output is unavailable', async () => {
+    let start!: () => void
+    let release!: () => void
+    const started = new Promise<void>((resolve) => { start = resolve })
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const descriptor = { typeId: 'MASK', fingerprint: 'mask', meta: { shape: [1, 29, 17] } }
+    const values = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+      const query = new URL(url)
+      if (query.searchParams.get('outputId') === 'video') return Response.json({ available: false, reason: 'not-retained', error: 'Not retained' }, { status: 404 })
+      if (!query.searchParams.has('rendition')) return Response.json({ available: true, descriptor,
+        renditions: [{ kind: 'png', mime: 'image/png', default: true }] })
+      start()
+      await held
+      return new Response(new Uint8Array([1, 2]), { headers: { 'Content-Type': 'image/png' } })
+    } })
+    const schema: NodeSchema = { type: 'test.media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: false, body: [
+      { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true },
+      { kind: 'output', id: 'mask', type: { kind: 'concrete', name: 'MASK' }, preview: true },
+    ] }
+    const e = { ...exec({}), nodes: { n1: { state: 'done' as const, outputs: {
+      video: { typeId: 'VIDEO' }, mask: { typeId: 'MASK' },
+    } } } }
+    const l = loader()
+    const args = { ...surfaceArgs(e, l, false), schema, values, runtimeIdsOf: () => ['n1'], frozen: true }
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 17, height: 29 })))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mask')
+    try {
+      deriveNodePreviewSurface(args)
+      await started
+      expect(deriveNodePreviewSurface(args).preview).toMatchObject({ status: 'loading', typeId: 'MASK', kind: 'image' })
+      release()
+      await vi.waitFor(() => expect(deriveNodePreviewSurface(args).preview).toMatchObject({ typeId: 'MASK', width: 17, height: 29 }))
+    } finally {
+      release()
+      l.dispose()
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows only the selected scoped output text, including stored group members', () => {
@@ -1001,6 +1062,9 @@ describe('represented asset source precedence', () => {
     expect(surface.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(surface.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
     expect(surface.executedOutput).toBeUndefined()
+    const changed = deriveNodePreviewSurface({ ...args(['current']), exactProducer: () => false })
+    expect(changed.source).toMatchObject({ key: selectedSource.key, outputId: 'image' })
+    expect(changed.preview).toEqual({ ...decoded, count: 1, state: 'estimate' })
   })
 
   it('marks downstream edited pictures before running while leaving the chosen file unmarked', () => {

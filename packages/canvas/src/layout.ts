@@ -62,6 +62,7 @@ import {
   type WidgetKind,
   type WidgetParts,
   type WidgetSpec,
+  noteWork,
 } from '@dinkster/core'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 
@@ -648,6 +649,8 @@ export interface NodeLayout {
   readonly titleSuffix?: string
   readonly rows: readonly LayoutRow[]
   readonly pins: readonly PinLayout[]
+  /** Index before which the declaration places its preview; absent keeps it at the bottom. */
+  readonly previewRowIndex?: number
   /** Room after the last body line for its transient button results, before output surfaces. */
   readonly trailingButtonNoticeHeight?: number
   /** Body rows are hidden while title, compact preview, and endpoint anchors remain visible. */
@@ -938,6 +941,35 @@ const projectedBoxes = (
   }
 }
 
+/** Move the automatic preview surface into the declaration's ordered rows. */
+export function positionDeclaredPreview(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
+  const index = layout.previewRowIndex
+  const region = layout.preview ?? layout.textOutput
+  if (index === undefined || layout.minimized || region === undefined || index >= layout.rows.length) return layout
+  const y = layout.rows[index]!.y
+  if (region.y < y) return layout
+  const shifted = shiftRowsAfterPreview(layout, region.height + tokens.previewGap)
+  return {
+    ...shifted,
+    ...(layout.preview === undefined ? {} : { preview: { ...layout.preview, y } }),
+    ...(layout.textOutput === undefined ? {} : { textOutput: { ...layout.textOutput, y } }),
+  }
+}
+
+function shiftRowsAfterPreview(layout: NodeLayout, delta: number): NodeLayout {
+  const index = layout.previewRowIndex
+  if (index === undefined || index >= layout.rows.length) return layout
+  const y = layout.rows[index]!.y
+  return {
+    ...layout,
+    rows: layout.rows.map((row, i) => i < index ? row : {
+      ...row, y: row.y + delta, ...('top' in row ? { top: row.top + delta } : {}),
+    }),
+    pins: layout.pins.map((pin) => pin.y < y ? pin : { ...pin, y: pin.y + delta }),
+    ...(layout.boxes === undefined ? {} : { boxes: layout.boxes.map((box) => box.first < index ? box : { ...box, y: box.y + delta }) }),
+  }
+}
+
 /** Reserve the one-line preview surface available before execution. */
 export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
   if (layout.preview !== undefined) return layout
@@ -965,10 +997,9 @@ export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignToken
   const activeHeight = layout.height > layout.minHeight
     ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
     : defaultActiveHeight
-  const bodyExtra = Math.max(0, activeHeight - defaultActiveHeight)
-  const activePanelHeight = activeHeight - baseHeight - tokens.previewGap - bodyExtra
+  const activePanelHeight = activeHeight - baseHeight - tokens.previewGap
   const minHeight = baseHeight + tokens.previewGap + compactHeight
-  const height = minHeight + bodyExtra
+  const height = minHeight
   const rows = ownHeightRows(layout, tokens)
   return {
     ...layout,
@@ -1151,14 +1182,16 @@ export function projectNodeLayoutHeight(
       height,
       preview: {
         ...layout.preview,
-        y: layout.minHeight - tokens.previewCaptionHeight - tokens.padBottom + extra,
+        y: layout.previewRowIndex === undefined || layout.previewRowIndex >= layout.rows.length
+          ? layout.minHeight - tokens.previewCaptionHeight - tokens.padBottom + extra
+          : layout.preview.y,
         height: tokens.previewCaptionHeight,
       },
     }
   }
   if (layout.preview !== undefined) {
     return {
-      ...layout,
+      ...shiftRowsAfterPreview(layout, height - layout.height),
       height,
       preview: {
         ...layout.preview,
@@ -1168,7 +1201,7 @@ export function projectNodeLayoutHeight(
   }
   if (layout.textOutput !== undefined && layout.textOutput.folded !== true) {
     return {
-      ...layout,
+      ...shiftRowsAfterPreview(layout, height - layout.height),
       height,
       textOutput: {
         ...layout.textOutput,
@@ -1303,6 +1336,7 @@ export function layoutNode(
   widgetMeasure: WidgetMeasure,
   options: LayoutOptions = {},
 ): NodeLayout {
+  noteWork('nodeLayouts')
   /** A box the elaborated interface declares. */
   interface BoxDecl {
     readonly id: string
@@ -1324,7 +1358,7 @@ export function layoutNode(
   /** A whole member's grip before its place is known. */
   type PendingGrip = Omit<MemberGrip, 'gripX'>
   interface PendingRow {
-    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus'
+    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus' | 'preview'
     /** Keys of the declared boxes around the row, outermost first. */
     boxes: readonly string[]
     input?: PortSlot
@@ -1581,6 +1615,10 @@ export function layoutNode(
   /** Top-level boxes that hold a row other than an output. */
   const holdsMoreThanOutputs = new Set<string>()
   for (const item of items) {
+    if (item.kind === 'preview') {
+      pending.push({ kind: 'preview', boxes: [] })
+      continue
+    }
     if (item.kind === 'section' || item.kind === 'box') {
       const decl = decls.get(item.kind === 'section' ? item.spec.id : item.id)!
       hold(decl.parents)
@@ -2037,7 +2075,8 @@ export function layoutNode(
     row.kind === 'widget' && row.widget!.viewId === 'core.text' && !row.widget!.inactive &&
       lines.get(row)!.find((sibling) => sibling.widget?.viewId === 'core.text' && !sibling.widget.inactive) === row,
   ).slice(-1)
-  const stackInsets = rowStackInsets(pending[0]?.kind, pending.at(-1)?.kind, tokens)
+  const stackKinds = pending.flatMap((row) => row.kind === 'preview' ? [] : [row.kind])
+  const stackInsets = rowStackInsets(stackKinds[0], stackKinds.at(-1), tokens)
 
   /**
    * Vertical placement. A row's field sits `verticalInset` inside its slot,
@@ -2056,6 +2095,7 @@ export function layoutNode(
     let flexibleIndex = 0
     let noticeHeight = 0
     let trailingNoticeHeight = 0
+    let previewRowIndex: number | undefined
     let y = tokens.headerHeight + stackInsets.top
     let slack = 0
     // Room under the last thing placed before the outline closing below it:
@@ -2125,6 +2165,11 @@ export function layoutNode(
     }
     for (const row of pending) {
       trailingNoticeHeight = 0
+      if (row.kind === 'preview') {
+        close(0)
+        previewRowIndex = rows.length
+        continue
+      }
       if (row.header !== undefined) {
         const decl = row.header
         enter(row.boxes)
@@ -2332,7 +2377,7 @@ export function layoutNode(
     }
     const endsInBox = open.length > 0
     close(0)
-    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight }
+    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight, previewRowIndex }
   }
 
   const natural = place(0, 0)
@@ -2379,7 +2424,8 @@ export function layoutNode(
   // Width: pure function of content. A row in boxes needs its insets too.
   const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
   const titleRenamed = title !== schema.displayName
-  const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
+  const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') +
+    (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
@@ -2454,14 +2500,12 @@ export function layoutNode(
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
 
-  // Manual override: width may shrink to the global floor (content
-  // truncates), height may only grow (rows never compress). The floor grows
-  // with the nesting, so the innermost field is never narrower than a field
-  // on a node of the least width.
+  // Resizing keeps the measured title and row words readable. The floor
+  // also grows with nesting and shared fields; rows never compress.
   const depthExtra = (fieldInset(fieldDepth) - fieldInset(0)) * 2
   const columns = Math.max(1, ...[...lines.values()].map((line) => line.length))
   const cellGap = canvasPaintTokens.node.lineCellGap
-  const minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
+  let minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
@@ -2473,7 +2517,8 @@ export function layoutNode(
     const { size: _size, minimized: _minimized, ...rest } = options
     width = Math.max(width, layoutNode(schema, node, tokens, measure, widgetMeasure, { ...rest, allBoxesOpen: true }).width)
   }
-  width = Math.max(minWidth, width)
+  minWidth = Math.max(minWidth, width)
+  width = minWidth
   const minHeight = naturalHeight
   const sizeOverride = options.size
   if (sizeOverride) {
@@ -2638,6 +2683,7 @@ export function layoutNode(
     ...(elaborated.titleSuffix !== undefined ? { titleSuffix: elaborated.titleSuffix } : {}),
     rows,
     pins,
+    ...(placed.previewRowIndex === undefined ? {} : { previewRowIndex: placed.previewRowIndex }),
     ...(placed.trailingNoticeHeight > 0 ? { trailingButtonNoticeHeight: placed.trailingNoticeHeight } : {}),
     ...(boxes.length > 0 ? { boxes } : {}),
     ...(layoutLines.length > 0 ? { lines: layoutLines } : {}),

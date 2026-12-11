@@ -46,7 +46,7 @@ import {
   boundaryItems,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
-import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, withReplacementInputTypes, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
+import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
@@ -507,7 +507,7 @@ it('keeps duplicate wall pins individually targetable and fans their wires witho
   }
 })
 
-it('fits closed subgraph titles beside their controls and preserves hand-set widths', () => {
+it('fits closed subgraph titles beside their controls when resized or minimized', () => {
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [
       { kind: 'input', id: 'value', type: { kind: 'concrete', name: 'INT' }, optional: false },
@@ -548,11 +548,11 @@ it('fits closed subgraph titles beside their controls and preserves hand-set wid
       expect(store.dispatch({ command: 'view.setNodeSize', params: {
         graphId: 'root', nodeId: 'frame0', size: { width: defaultTokens.nodeMinWidth, height: 0 },
       } }).ok).toBe(true)
-      expect(build().layout.width).toBe(defaultTokens.nodeMinWidth)
+      expect(build().layout.width).toBe(before.layout.width)
       expect(store.dispatch({ command: 'view.setNodeCollapsed', params: {
         graphId: 'root', nodeIds: ['frame0'], collapsed: true,
       } }).ok).toBe(true)
-      expect(build().layout.width).toBe(defaultTokens.nodeMinWidth)
+      expect(build().layout.width).toBe(before.layout.width)
     }
   }
 })
@@ -2121,8 +2121,7 @@ describe('buildScene', () => {
       expect(pin.matchConstraint).toEqual(declared.type)
     }
     expect(scene.links[0]!.typeName).toBe('IMAGE')
-    const transferred = structuredClone(withReplacementInputTypes(scene))
-    expect(replacementInputType(transferred.nodes.find((node) => node.id === 'match')!, 'in')).toEqual({
+    expect(replacementInputType(scene.nodes.find((node) => node.id === 'match')!, 'in')).toEqual({
       kind: 'variable', templateId: 'T',
       allowedTypes: [{ kind: 'concrete', name: 'IMAGE' }, { kind: 'concrete', name: 'MASK' }],
     })

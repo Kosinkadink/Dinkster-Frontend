@@ -2243,6 +2243,16 @@ const viewSetNodeSize: CommandDefinition = {
   },
 }
 
+const viewInitializePreviewSize: CommandDefinition = {
+  id: 'view.initializePreviewSize',
+  history: 'omit',
+  run(doc, params, tx, context) {
+    if (isObj(params) && typeof params.graphId === 'string' && typeof params.nodeId === 'string' &&
+        doc.view.graphs[params.graphId]?.nodes[params.nodeId]?.size !== undefined) return []
+    return viewSetNodeSize.run(doc, params, tx, context)
+  },
+}
+
 // ---------------------------------------------------------------------------
 // view.setNodeVideo {graphId, nodeId, video: {loop, muted, autoplay}}
 // ---------------------------------------------------------------------------
@@ -3331,6 +3341,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewSetSubgraphFrame,
   viewSetNodeCollapsed,
   viewSetNodeSize,
+  viewInitializePreviewSize,
   viewSetNodeColor,
   viewSetNodeVideo,
   viewSetWidgetRepresentation,

@@ -861,7 +861,6 @@ describe('sizing', () => {
     expect(layout).toMatchObject({
       minimized: true,
       width: 400,
-      minWidth: defaultTokens.nodeMinWidth,
       height: defaultTokens.headerHeight + defaultTokens.padBottom,
       rows: [],
     })
@@ -1123,6 +1122,7 @@ describe('in-node preview region', () => {
     })
     const compact = withCompactPreviewRegion(base, defaultTokens)
     const active = withPreviewRegion(compact, defaultTokens)
+    expect(compact.height).toBe(natural.height + defaultTokens.previewGap + defaultTokens.previewCaptionHeight)
     expect(compact.rows[0]!.height).toBe(natural.rows[0]!.height)
     expect(active.rows).toEqual(compact.rows)
     expect(active.preview?.height).toBe(defaultTokens.previewDefaultHeight + defaultTokens.previewCaptionHeight + 90)
