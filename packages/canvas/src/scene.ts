@@ -1008,7 +1008,7 @@ export function updateSceneNodeValues(
 
 /** Use the rendered layout when persisting a definition's initial panel positions. */
 export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPositionResolver> {
-  const scene = buildScene(input)
+  const scene = buildScene(input, false)
   const position = (side: 'inputs' | 'outputs') => {
     const panel = scene.boundaryNodes.find((node) => node.side === side)!
     return { position: { x: panel.x, y: panel.y }, width: panel.layout.width }
@@ -1016,7 +1016,7 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
   return { inputs: position('inputs'), outputs: position('outputs') }
 }
 
-export function buildScene(input: BuildSceneInput): Scene {
+export function buildScene(input: BuildSceneInput, projectFrames = true): Scene {
   const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
   const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
     ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {
@@ -1024,13 +1024,14 @@ export function buildScene(input: BuildSceneInput): Scene {
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
     })
   return buildSceneWithPrimitives(input,
-    documentPrimitiveResolver(input.document, input.resolve, typeSolver), projectionSolver)
+    documentPrimitiveResolver(input.document, input.resolve, typeSolver), projectionSolver, projectFrames)
 }
 
 function buildSceneWithPrimitives(
   input: BuildSceneInput,
   resolvePrimitive: ReturnType<typeof documentPrimitiveResolver>,
   projectionSolver: ReturnType<typeof occurrenceTypeSolver>,
+  projectFrames = true,
 ): Scene {
   const def: GraphDef | undefined = input.document.graphs[input.graphId]
   const typeAcceptance = input.resolve.typeAcceptance?.()
@@ -2930,7 +2931,8 @@ function buildSceneWithPrimitives(
       scene: result,
     })
   }
-  return projectSubgraphFrames(input, result, resolvePrimitive, projectionSolver)
+  // Entered boundary panels belong to this graph; projected child frames never alter them.
+  return projectFrames ? projectSubgraphFrames(input, result, resolvePrimitive, projectionSolver) : result
 }
 
 /** Grow edited frames around moving children without translating their other contents. */
