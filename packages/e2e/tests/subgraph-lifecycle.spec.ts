@@ -107,7 +107,11 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .find((node) => node.id === 'loop')?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'items')?.derivedValue)).toBe('broadcast')
-  await page.getByTestId('canvas-fit-view').click()
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'loop')!
+    renderer.setViewport({ x: 60 - node.x, y: 100 - node.y, scale: 1 })
+  })
   await page.screenshot({ path: testInfo.outputPath('frame-input-after-entered-choice.png') })
 })
 
