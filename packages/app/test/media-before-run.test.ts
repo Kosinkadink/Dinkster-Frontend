@@ -122,8 +122,9 @@ describe('media before a run', () => {
     const edit = videoFramesEdit({ field: (part) => values[part], choice: (id) => id === 'fit_to' ? 'custom' : 'every-nth' })!
     const fitted = applyMediaEdits({ width: 28, height: 20, frameCount: 50, fps: 10 }, [edit])
     expect(fitted).toMatchObject({ width: 28, height: 21, frames: [2, 4, 6, 8, 10, 12, 14, 16] })
-    const model = videoFramesEdit({ field: (part) => ({ ...values, start_frame: 0, frame_count: 0,
-      'pick.nth': 1 })[part], choice: (id) => id === 'fit_to' ? 'Wan' : 'every-nth',
+    const model = videoFramesEdit({ field: (part) => ({ start_frame: 0, frame_count: 0,
+      fps: 0, width: 0, height: 0 } as Record<string, number>)[part],
+      choice: (id) => id === 'fit_to' ? 'Wan' : 'every-frame',
       params: { fit_rules: { Wan: [8, 4, 1] } } })!
     const wan = applyMediaEdits({ width: 1920, height: 1080, frameCount: 50, fps: 10 }, [model])
     expect(wan).toMatchObject({ width: 1920, height: 1080 })

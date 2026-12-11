@@ -6,7 +6,7 @@ import { App } from './App.js'
 import { projectsPage, Shell, type ShellNavigation } from './Shell.js'
 import { readHomeStatus, readInstallationFrontends, readProjectInstallation, type HomeStatus } from './shell-route.js'
 import { AppState, isReadOnlyTab } from './app-state.js'
-import { currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
+import { createAppState, currentProjectPerson, recoverBrowserProjectId, restoreProjectEditor } from './project-editor.js'
 import { createBootIndicatorElement, startBootIndicator } from './boot-indicator.js'
 import { desktopBridge } from './desktop-bridge.js'
 import { bindLocale, bindPersistedLocale } from './locale.js'
@@ -154,10 +154,10 @@ async function startProjectEditor(
   if (home === undefined || home.state === 'ready') {
     const person = await currentProjectPerson()
     initializeProjectScope(projectId, person)
-    return (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, new AppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })).dispose
+    return (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, await createAppState(), { restoreProject: true, ...(onFrame ? { onFrame } : {}) })).dispose
   }
   initializeProjectScope(projectId, `opening-${uuidv4()}`)
-  const pending = new AppState()
+  const pending = await createAppState()
   const original = pending.activeTab()!
   let current = pending
   let disposeEditor = (await startEditor(host, desktopLocale, desktopWindow, shell, projectName, pending, { shareWorkspace: false })).dispose
@@ -177,7 +177,7 @@ async function startProjectEditor(
       const active = pending.activeTabId.get()
       disposeEditor()
       initializeProjectScope(projectId, person)
-      current = new AppState()
+      current = await createAppState()
       restored = true
       try {
         await restoreProjectEditor(current)
@@ -185,7 +185,7 @@ async function startProjectEditor(
         if (disposed) return
         // A worker failure must not strand the cold editor or its typed work.
         console.warn('Shared project recovery unavailable', error)
-        current = new AppState()
+        current = await createAppState()
       }
       if (disposed) return
       const recovered = current.tabs.get()
@@ -224,9 +224,10 @@ async function startEditor(
   desktopWindow: Parameters<typeof App>[0]['desktopWindow'],
   shell: ShellNavigation | undefined,
   projectName?: string,
-  app: AppState = new AppState(),
+  app: AppState | undefined = undefined,
   options: { readonly shareWorkspace?: boolean; readonly stillWanted?: () => boolean; readonly restoreProject?: boolean; readonly onFrame?: (dispose: () => void) => void } = {},
 ): Promise<{ readonly app: AppState; readonly dispose: () => void }> {
+  app ??= await createAppState()
   if (options.shareWorkspace !== false) app.deferPendingEditsUntilWorkspace()
   const disposeLocale = bindLocale(app.settings, document.documentElement, navigator.language, desktopLocale)
   // Browser tests reach the app as soon as it exists; they wait for

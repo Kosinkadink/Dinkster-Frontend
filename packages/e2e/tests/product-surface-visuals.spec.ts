@@ -1071,6 +1071,7 @@ test('A reopened workflow draws from the kept node definitions until the real on
   answer = undefined
   held = new Promise<void>((resolve) => { release = resolve })
   await page.reload()
+  await page.waitForFunction(() => window.__dinksterTest?.app.activeTab() !== undefined)
   const drawn = () => page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
     const backend = window.__dinksterTest!.app.backendForTab(tab)

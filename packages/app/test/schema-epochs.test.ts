@@ -176,7 +176,10 @@ describe('schema_changed epoch invalidation', () => {
     ])
     if (!available) {
       expect(document.graphs.g0!.nodes.n1!.ext!['importer.rawWidgetValues']).toEqual(['retained during outage'])
-      expect(app.problems.get()).toContainEqual(expect.objectContaining({ code: 'import.registry.unreachable', message: expect.stringContaining('StringLength') }))
+      const warning = app.problems.get().find((entry) => entry.code === 'import.registry.unreachable')!
+      expect(warning.message).toContain('StringLength')
+      expect(warning.message).not.toContain('node 1')
+      expect(warning.data?.sourceNodeId).toBe(1)
       expect(app.activeTab()!.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Still editable' } }).ok).toBe(true)
     }
   })

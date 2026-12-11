@@ -133,9 +133,11 @@ export function videoFramesEdit({ field, choice, params }: MediaEditorParts): Ex
   const start = number('start_frame'), count = number('frame_count'), fps = number('fps')
   const width = number('width'), height = number('height')
   if (start === undefined || count === undefined || fps === undefined || width === undefined || height === undefined) return undefined
-  const kind = choice('pick') ?? choice('frames.pick') ?? 'every-nth'
+  const kind = choice('pick') ?? choice('frames.pick') ?? 'every-frame'
   let pick: FramePick
-  if (kind === 'every-nth') {
+  if (kind === 'every-frame') {
+    pick = { kind: 'every-nth', nth: 1 }
+  } else if (kind === 'every-nth') {
     const nth = number('pick.nth')
     if (nth === undefined) return undefined
     pick = { kind, nth }

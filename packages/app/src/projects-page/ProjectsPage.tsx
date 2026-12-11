@@ -222,6 +222,11 @@ export function processSource(connection: DinksterConnection = processConnection
       const person = (await connection.fetchPrincipals()).find((principal) => principal.self)
       if (!person) return new Map()
       const { projectUnsavedWorkflowCount } = await import('../app-state.js')
+      const { prepareRecoveryStorage } = await import('../workflow-recovery-storage.js')
+      const { scopedStorageKey } = await import('../projects.js')
+      await Promise.all(projects.map((projectId) => prepareRecoveryStorage(
+        scopedStorageKey('dinkster.openTabs', { projectId, personId: person.principalId }),
+      )))
       return new Map(projects.map((id) => [id, projectUnsavedWorkflowCount(id, person.principalId)]))
     },
     async templates() {
@@ -744,7 +749,7 @@ export function ProjectsView(props: {
     const list = live() ?? []
     const index = list.findIndex((entry) => entry.id === project.id)
     if (props.shell.projectDeleted) await props.shell.projectDeleted(project.id)
-    else clearProjectBrowserState(project.id)
+    else await clearProjectBrowserState(project.id)
     await setProjects((current) => current?.filter((entry) => entry.id !== project.id))
     setChosen((list[index + 1] ?? list[index - 1])?.id)
     closeDialog()
