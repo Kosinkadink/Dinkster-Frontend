@@ -62,6 +62,7 @@ import {
   type WidgetKind,
   type WidgetParts,
   type WidgetSpec,
+  noteWork,
 } from '@dinkster/core'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 
@@ -1303,6 +1304,7 @@ export function layoutNode(
   widgetMeasure: WidgetMeasure,
   options: LayoutOptions = {},
 ): NodeLayout {
+  noteWork('nodeLayouts')
   /** A box the elaborated interface declares. */
   interface BoxDecl {
     readonly id: string
