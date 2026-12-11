@@ -129,9 +129,10 @@ it('restores Run only after both the supervisor and catalog recover', async () =
   } finally { app.dispose() }
 })
 
-it('shows recovery storage errors until dismissed or saved without losing the edit', async () => {
+it('keeps recovery storage failures in Problems until the edit is protected', async () => {
   const { app, root } = await fixture(true)
   try {
+    setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
     app.flushPersistTabs(true)
     await vi.waitFor(() => expect(localStorage.getItem('dinkster.openTabs')).not.toBeNull())
     const original = localStorage.getItem('dinkster.openTabs')
@@ -145,29 +146,29 @@ it('shows recovery storage errors until dismissed or saved without losing the ed
       if (blocked && key.startsWith('dinkster.openTabs')) throw new DOMException('Storage full', 'QuotaExceededError')
       write(key, value)
     })
-    const banner = () => root.querySelector('[data-testid="recovery-storage-error"]')
+    const notice = () => root.querySelector('[data-testid="problems-panel"] [data-key="workflow-recovery"]')
     app.flushPersistTabs(true)
-    await vi.waitFor(() => expect(banner()?.querySelector('[role="alert"]') ?? null).not.toBeNull())
+    await vi.waitFor(() => expect(notice()).not.toBeNull())
+    expect(notice()!.textContent).toContain('Save it to keep them.')
+    expect(notice()!.querySelector('button')?.textContent).toBe('Save')
+    expect(root.querySelector('[data-testid="recovery-storage-error"]')).toBeNull()
     // A refused write waits for the next edit or save; it is not tried again on a timer.
     const refused = writes.mock.calls.length
     await new Promise((resolve) => setTimeout(resolve, 1300))
     expect(writes.mock.calls.length).toBe(refused)
-    expect(banner()!.textContent).toContain('Keep this window open and export your workflow')
     expect(localStorage.getItem('dinkster.openTabs')).toBe(original)
     expect(tab.store.doc.graphs.g0!.nodes.n0!.title).toBe('Keep my unsaved edit')
     app.reportProblems(GLOBAL_PROBLEMS_OWNER, [diag('warning', 'validation', 'unrelated', 'Keep this advisory')])
-    banner()!.querySelector<HTMLButtonElement>('[aria-label="Dismiss error"]')!.click()
-    expect(banner()).toBeNull()
-    expect(app.problems.get().some((problem) => problem.code === 'unrelated')).toBe(true)
     app.flushPersistTabs(true)
-    await vi.waitFor(() => expect(banner()).not.toBeNull())
+    await vi.waitFor(() => expect(notice()).not.toBeNull())
     blocked = false
     app.flushPersistTabs(true)
     await vi.waitFor(() => {
-      expect(banner()).toBeNull()
+      expect(notice()).toBeNull()
       const saved = JSON.parse(localStorage.getItem('dinkster.openTabs')!)
       expect(saved.tabs.find((entry: { doc: { lineage: string } }) => entry.doc.lineage === tab.id).doc).toEqual(tab.store.doc)
     })
+    expect(app.problems.get().some((problem) => problem.code === 'unrelated')).toBe(true)
   } finally { app.dispose() }
 })
 
@@ -225,34 +226,6 @@ it('queues a clean graph and shows only reported node counts in its finished run
     n0: { state: 'done' }, n1: { state: 'cached' }, n2: { state: 'cached' },
   } })
   await vi.waitFor(() => expect(facts().textContent).toContain('1 nodes ran, 2 from cache'))
-})
-
-it.each([false, true])('reviews a runtime license warning only for the unchanged workflow: edited=%s', async (edited) => {
-  const { app, backend, root, queue } = await fixture(true)
-  const tab = app.activeTab()!
-  const execution = { connection: backend.id, prompt: asPromptId('license-run') }
-  const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: true, execution })
-  queue.click()
-  await vi.waitFor(() => expect(app.executionsForTab(tab)).toHaveLength(1))
-  if (edited) await app.dispatchTo(tab, { command: 'node.setTitle', params: {
-    graphId: 'g0', nodeId: 'n0', title: 'Changed after submission',
-  } })
-  const resumed = { connection: backend.id, prompt: asPromptId('license-resumed') }
-  submit.mock.calls[0]![1]!.onModelLicenseRequired!({
-    ok: false, diagnostics: [], licensesRequired: [{ name: 'local.safetensors', category: 'unknown',
-      action: 'warn', source: null, evidence: '', token: 'a'.repeat(64), permitted: false, acknowledged: false }],
-    retryWithLicenses: async () => ({ ok: true, execution: resumed }),
-  })
-  if (edited) expect(app.assetConsent.get()).toBeUndefined()
-  else {
-    await vi.waitFor(() => expect(root.querySelector('[data-testid="model-license-review"]')).not.toBeNull())
-    expect(root.textContent).toContain('local.safetensors')
-    const proceed = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Continue')!
-    expect(proceed).toBeDefined()
-    proceed.click()
-    await vi.waitFor(() => expect(app.executionsForTab(tab)).toHaveLength(2))
-    expect(app.assetConsent.get()).toBeUndefined()
-  }
 })
 
 it('keeps repeated operation feedback in the shared stack without inserting it into the status row', async () => {

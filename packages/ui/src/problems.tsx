@@ -15,6 +15,8 @@ import { messagePlainText, type MessageParts } from '@dinkster/core'
 export interface ProductProblemBlock {
   readonly key: string
   readonly group?: string
+  /** A workspace notice has no node target and must remain readable in full. */
+  readonly notice?: boolean
   /** The node's name; a subgraph node is named as a subgraph. */
   readonly title: string | MessageParts
   /** Where the node is, such as its subgraph; its marked names are drawn as names. */
@@ -110,7 +112,11 @@ export function ProductProblems(props: {
           }} onFocusOut={() => queueMicrotask(() => {
             setFocused(card.contains(document.activeElement) || card.querySelector('[aria-expanded="true"]') !== null)
           })}>
-          <Show when={shown()}><ProductContextMenu
+          <Show when={shown()}><Show when={!block().notice} fallback={
+            <div class="dinkster-problem-block" data-key={key} data-notice>
+              <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
+            </div>
+          }><ProductContextMenu
           label={messagePlainText(block().title)}
           onActivate={() => props.onActivate(block())}
           items={[
@@ -124,7 +130,7 @@ export function ProductProblems(props: {
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
             </>} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
-          </ProductContextMenu>
+          </ProductContextMenu></Show>
           {props.details?.(block())}</Show>
         </div>
       }}</For>

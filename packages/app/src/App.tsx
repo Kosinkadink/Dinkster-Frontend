@@ -3072,8 +3072,7 @@ export function App(props: {
         if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
         else {
           app.dispose()
-          clearProjectBrowserState(project)
-          location.assign('/')
+          void clearProjectBrowserState(project).then(() => location.assign('/'))
         }
       })
     }
@@ -3920,16 +3919,6 @@ export function App(props: {
             </ModalSurface>
           )
         }}
-      </Show>
-
-      <Show when={problems().find((problem) => problem.code === 'workspace.recovery.storageFailed')} keyed>
-        {(problem) => (
-          <div class="dinkster-root" data-testid="recovery-storage-error">
-            <ProductErrorBanner onDismiss={() => app.clearProblems(problem.owner)}>
-              {problem.message}
-            </ProductErrorBanner>
-          </div>
-        )}
       </Show>
 
       <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>

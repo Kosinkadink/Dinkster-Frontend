@@ -1470,7 +1470,16 @@ interface UncheckedTargets {
   readonly distant: Set<string>
   readonly asking: Map<string, Promise<void>>
   readonly scan: () => Set<string>
+  /** Nodes asked about ahead of the wire, shared by every scan of one drag. */
+  readonly ahead: { asked: number; waiting: boolean }
 }
+
+/**
+ * The most nodes one wire drag asks about before the wire reaches them. Each
+ * question can solve the graph's types again in the background, so the count
+ * is fixed and does not grow with the workflow.
+ */
+const ASK_AHEAD_LIMIT = 24
 
 export interface InteractionHost {
   /** Resolve after the accepted picture is installed, or the command is refused. */
@@ -1888,6 +1897,7 @@ export class InteractionController {
   private readonly drivenInputs = new WeakMap<Scene, Set<string>>()
   private unchecked: Pick<UncheckedTargets, 'sockets' | 'distant'> | undefined
   private lastLinkMove: PointerEvent | undefined
+  private lastLinkPoint: { x: number; y: number } | undefined
   /** The pointer that owns the active gesture; all other pointers are ignored
    * until it completes or cancels. Set whenever pointer capture is taken. */
   private activePointerId: number | undefined
@@ -4048,7 +4058,7 @@ export class InteractionController {
     this.unchecked = unchecked
     try {
       const keys = scan()
-      if (unchecked.sockets.size > 0) this.uncheckedTargets.set(keys, { ...unchecked, asking: new Map(), scan })
+      if (unchecked.sockets.size > 0) this.uncheckedTargets.set(keys, { ...unchecked, asking: new Map(), scan, ahead: { asked: 0, waiting: false } })
       return keys
     } finally {
       this.unchecked = outer
@@ -4099,7 +4109,7 @@ export class InteractionController {
       const scanned = this.scanTargets(unchecked.scan)
       const next = new Set([...targets, ...scanned])
       const remaining = this.uncheckedTargets.get(scanned)
-      if (remaining !== undefined) this.uncheckedTargets.set(next, { ...remaining, asking: unchecked.asking })
+      if (remaining !== undefined) this.uncheckedTargets.set(next, { ...remaining, asking: unchecked.asking, ahead: unchecked.ahead })
       for (const gesture of new Set([g, this.gesture])) {
         if (gesture.kind !== 'link' || gesture.dropTargets !== targets) continue
         gesture.dropTargets = next
@@ -4111,6 +4121,37 @@ export class InteractionController {
     }, () => { unchecked.asking.delete(nodeId) })
     unchecked.asking.set(nodeId, answer)
     return answer
+  }
+
+  /**
+   * While a wire is dragged, ask about the unchecked nodes on screen, nearest
+   * the pointer first and one question at a time, so a question about the
+   * node under the wire never waits behind more than one of these.
+   */
+  private askAhead(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, w: { x: number; y: number }): void {
+    const unchecked = this.uncheckedTargets.get(g.dropTargets)
+    if (unchecked === undefined || unchecked.ahead.waiting || unchecked.ahead.asked >= ASK_AHEAD_LIMIT) return
+    const from = this.renderer.toWorld(0, 0)
+    const to = this.renderer.toWorld(this.canvas.clientWidth, this.canvas.clientHeight)
+    let nearest: { readonly id: string; readonly distance: number } | undefined
+    for (const node of scene.nodes) {
+      if (!unchecked.sockets.has(node.id) || unchecked.asking.has(node.id)) continue
+      if (!(node.x < to.x && node.x + node.layout.width > from.x && node.y < to.y && node.y + node.layout.height > from.y)) continue
+      const distance = Math.hypot(node.x + node.layout.width / 2 - w.x, node.y + node.layout.height / 2 - w.y)
+      if (nearest === undefined || distance < nearest.distance) nearest = { id: node.id, distance }
+    }
+    const asking = nearest === undefined ? undefined : this.askReplacements(g, scene, nearest.id)
+    if (asking === undefined) return
+    const { ahead } = unchecked
+    ahead.asked += 1
+    ahead.waiting = true
+    void asking.then(() => {
+      ahead.waiting = false
+      const current = this.gesture
+      if (current.kind === 'link' && this.uncheckedTargets.get(current.dropTargets)?.ahead === ahead && this.renderer.getScene() === scene) {
+        this.askAhead(current, scene, this.lastLinkPoint ?? w)
+      }
+    })
   }
 
   /** The node whose sockets a wire at this point could land on. */
@@ -4928,6 +4969,8 @@ export class InteractionController {
         if (unchecked !== undefined) {
           const under = (hit.kind === 'pin' || hit.kind === 'widgetTap' ? hit.node : this.nodeOfBodyHit(hit))?.id ?? hovered
           if (under !== undefined) void this.askReplacements(g, scene, under)
+          this.lastLinkPoint = w
+          this.askAhead(g, scene, w)
         }
         const wire = g
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }

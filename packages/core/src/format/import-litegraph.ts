@@ -2055,7 +2055,9 @@ function importLitegraphGraph(
     }
 
     if (schema === undefined) {
-      diags.push(imp('warning', 'import.schema.missing', `node ${n.id} ('${n.type}'): no such node type is installed; widget values kept raw for review`))
+      diags.push(imp('warning', 'import.schema.missing', `node '${n.type}': no such node type is installed; widget values kept raw for review`, {
+        data: { sourceNodeId: n.id },
+      }))
       if (widgetValues !== undefined) ext['importer.rawWidgetValues'] = widgetValues as Json
       if (widgetValues !== undefined && !Array.isArray(widgetValues)) {
         values = Object.fromEntries(Object.entries(widgetValues))
