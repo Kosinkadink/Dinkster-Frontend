@@ -279,6 +279,7 @@ async function startEditor(
   try {
     await opening
   } catch (error) {
+    app.recordHostLog('error', 'startup', error instanceof Error ? error.stack ?? error.message : String(error))
     dispose()
     throw error
   }
