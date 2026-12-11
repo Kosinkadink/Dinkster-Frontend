@@ -40,7 +40,7 @@ export function createReplacementRegistry(): ReplacementRegistry {
             severity: 'error',
             origin: 'schema',
             code: 'replace.rule.invalid',
-            message: 'replacement rule rejected: malformed shape (see ReplacementRule; the last case must be unconditional)',
+            message: 'replacement rule rejected: malformed shape (see ReplacementRule)',
           } satisfies Diagnostic,
         ]
       }
