@@ -793,7 +793,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       await openDock(page, toggle)
       const state = page.getByTestId('dock-zone-left').locator('.dinkster-panel-message:visible')
       if (name === 'library') {
-        await expect(state).toHaveText('No saved workflows')
+        await expect(page.getByTestId('dock-zone-left').getByText('No saved workflows', { exact: true })).toBeVisible()
       } else if (name === 'storage') {
         await expect(state).toHaveText('No folders used by this project.')
       } else {
