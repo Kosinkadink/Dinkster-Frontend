@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
-import Info from 'lucide-solid/icons/info'
+import Server from 'lucide-solid/icons/server'
 import Box from 'lucide-solid/icons/box'
 import { ProductButton } from './controls.js'
 import { ProductDisclosure } from './account.js'
@@ -143,7 +143,7 @@ export function ProductProblems(props: {
               setClosed((previous) => { const next = new Set(previous); if (open) next.delete(key); else next.add(key); return next })
               if (open) setOpened((previous) => new Set([...previous, key]))
             }} title={<><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
-              <Info class="dinkster-problem-group-icon" aria-hidden="true" />
+              <Server class="dinkster-problem-group-icon" aria-hidden="true" />
             </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
               <div ref={scroll} class="dinkster-problem-group-list">{rows(() => members().map((block) => block.key))}</div>
               <ProductScrollbar target={() => scroll} />

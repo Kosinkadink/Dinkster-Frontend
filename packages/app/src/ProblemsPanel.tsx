@@ -399,15 +399,19 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     return action === undefined || action.disabled ? undefined : { label: action.label, icon: action.icon, run: () => void runFix(action) }
   }
 
-  const packBlocks = (): ProductProblemBlock[] => missingPacks().map(([pack, nodes]) => ({
-    key: `pack:${pack}`, group: 'packs', title: packDisplayName(pack),
-    lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
-      : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
-      actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(nativeProject()
-        ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? Check : Eye,
-        disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
-          props.app.projectPackInstallations.has(props.app.backendForTab(props.app.activeTab()!)) }] }],
-  }))
+  const packBlocks = (): ProductProblemBlock[] => {
+    const tab = tabs().find((candidate) => candidate.id === activeTabId())
+    if (tab === undefined) return []
+    return missingPacks().map(([pack, nodes]) => ({
+      key: `pack:${pack}`, group: 'packs', title: packDisplayName(pack),
+      lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
+        : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
+        actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(nativeProject()
+          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? Check : Eye,
+          disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
+            props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
+    }))
+  }
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>

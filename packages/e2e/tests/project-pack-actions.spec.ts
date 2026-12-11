@@ -3,13 +3,21 @@ import catalog from '../../core/fixtures/dinkster-nodes-comfy.json' with { type:
 import { expect, nativeTest as test, openRailPanel } from './fixtures.js'
 
 for (const entry of ['search', 'import', 'browser-import'] as const) {
-  for (const scope of entry === 'browser-import' ? ['read-only'] as const : ['every-project', 'only-project'] as const) {
-    test(`${entry} pack action retains ${scope} consent and enables only the current project`, async ({ page }, info) => {
+  for (const scope of entry === 'browser-import' ? ['read-only'] as const
+    : entry === 'import' ? ['every-project', 'only-project', 'closed-workflow'] as const : ['every-project', 'only-project'] as const) {
+    test(scope === 'closed-workflow' ? 'closing the last workflow discards its pending pack installation'
+      : `${entry} pack action retains ${scope} consent and enables only the current project`, async ({ page }, info) => {
       let activated = false
       let extras: string[] = []
       let revision = 1
       let preparations = 0
       let applications = 0
+      const errors: string[] = []
+      page.on('pageerror', (error) => errors.push(error.message))
+      let releasePreparation!: () => void
+      const preparationHeld = new Promise<void>((resolve) => { releasePreparation = resolve })
+      let preparationReturned!: () => void
+      const preparationDone = new Promise<void>((resolve) => { preparationReturned = resolve })
       const source = 'a'.repeat(32)
       const environment = () => activated && scope === 'only-project' ? 'b'.repeat(32) : source
       const project = () => ({ id: 'default', uid: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', name: 'Film',
@@ -50,16 +58,17 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
       await page.route('/api/projects/sibling/needs', (route) => route.fulfill({ json: {
         packs: [], extra: ['image-tools'], unknown: [], installed: [],
       } }))
-      await page.route('/api/packs/install/prepare', (route) => {
+      await page.route('/api/packs/install/prepare', async (route) => {
         preparations++
         expect(route.request().postDataJSON()).toEqual({ packs: [{ pack: 'image-tools', version: '1.2.0' }],
           scope: preparations === 1 ? 'every-project' : scope })
+        if (scope === 'closed-workflow') await preparationHeld
         return route.fulfill({ json: { preparation: 'retained', state: 'ready',
           progress: { sequence: 1, stage: 'retaining-review', completed: 1, total: 1 }, result: {
             confirmation: 'retained-token', plan: { format: 'dinkster.project-pack-plan/1',
               packChanges: [{ pack: 'image-tools', kind: 'added', sourceChanged: true, dependenciesChanged: false }] },
             review: 'Install Image Tools 1.2.0', expiresInSeconds: 900,
-          } } })
+          } } }).finally(preparationReturned)
       })
       await page.route('/api/packs/install/apply', (route) => {
         expect(route.request().postDataJSON()).toEqual({ confirmation: 'retained-token' })
@@ -112,6 +121,21 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
       const needs = entry === 'browser-import' ? page.getByTestId('project-needs')
         : page.getByTestId('problems-panel').locator('[data-group="packs"]')
       await expect(needs).toBeVisible()
+      if (scope === 'closed-workflow') {
+        await expect.poll(() => preparations).toBe(1)
+        await page.evaluate(() => {
+          const app = window.__dinksterTest!.app
+          for (const tab of [...app.tabs.get()]) app.closeTab(tab.id)
+        })
+        releasePreparation()
+        await preparationDone
+        await expect(needs).toHaveCount(0)
+        await expect(page.getByTestId('problems-panel')).not.toContainText('Preparing installation review')
+        expect(errors).toEqual([])
+        expect(applications).toBe(0)
+        expect(extras).toEqual([])
+        return
+      }
       await expect(page.getByTestId('problems-panel')).not.toContainText('The action could not be completed.')
       expect(applications).toBe(0)
       if (entry === 'browser-import') {
