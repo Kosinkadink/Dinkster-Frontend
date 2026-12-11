@@ -1731,6 +1731,9 @@ export function NodeOutputPager(props: {
           data-actions-after={fit().actionsAfter ? '' : undefined}
           data-download-without-room={fit().hideDownload ? '' : undefined}
           data-open-without-room={fit().hideOpen ? '' : undefined}
+          data-rate-without-room={fit().hideRate ? '' : undefined}
+          data-count-without-room={fit().hideCount ? '' : undefined}
+          data-arrows-without-room={fit().hideArrows ? '' : undefined}
           style={{ left: `${fit().left}px`, right: `${fit().padRight}px`, height: `${defaultTokens.previewCaptionHeight}px`, font: previewHeadingFonts().detail }}
           onFocusIn={(event) => {
             const target = event.target as Element
@@ -1839,25 +1842,51 @@ function pictureHeadingFit(
 ): {
   readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number
   readonly hideDownload: boolean; readonly hideOpen: boolean
+  readonly hideLabel: boolean; readonly hideRate: boolean; readonly hideCount: boolean; readonly hideArrows: boolean
 } {
   const fonts = previewHeadingFonts()
   const label = previewHeadingTextWidth('Preview', fonts.label)
   const countWidth = count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined
   const spacing = canvasPaintTokens.preview.caption.controls
-  // Play and the frame rate field sit beside the chevrons when a batch can play.
-  const play = playable ? defaultTokens.previewCaptionHeight - spacing.buttonInset * 2 + FRAME_RATE_FIELD_WIDTH + spacing.gap * 2 : 0
+  const button = defaultTokens.previewCaptionHeight - spacing.buttonInset * 2
+  const hidden = { hideLabel: false, hideRate: false, hideCount: false, hideArrows: false }
   const controls = (actions: boolean) => {
     const measured = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: actions && download, open: actions && open })
-    return { start: measured.start, width: measured.width + play }
+    if (!playable) return measured
+    const items = [
+      button,
+      ...(hidden.hideArrows ? [] : [button, button]),
+      ...(hidden.hideCount || countWidth === undefined ? [] : [countWidth + spacing.countPadding * 2]),
+      ...(hidden.hideRate ? [] : [FRAME_RATE_FIELD_WIDTH]),
+      ...(actions && download ? [button] : []),
+      ...(actions && open ? [button] : []),
+    ]
+    return {
+      start: measured.start - (hidden.hideLabel ? label + canvasPaintTokens.preview.caption.gap : 0),
+      width: items.reduce((sum, width) => sum + width, 0) + (items.length - 1) * spacing.gap + spacing.buttonInset,
+    }
+  }
+  // Keep the fold arrow and Play at every width; rate, count and arrows give
+  // way only after the word, without making the node wider.
+  if (playable) {
+    for (const part of ['hideLabel', 'hideRate', 'hideCount', 'hideArrows'] as const) {
+      const rest = controls(false)
+      if (rest.start + rest.width <= width) break
+      hidden[part] = true
+    }
   }
   const rest = controls(false)
+  if (hidden.hideLabel) {
+    return { left: rest.start, detail: undefined, actionsAfter: false, padRight: 0,
+      ...hidden, hideDownload: download, hideOpen: open }
+  }
   const withActions = controls(true)
   const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
   const fits = (space: number) => [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= space)
   const detail = fits(room)
   const actions = withActions.width - rest.width
-  const all = { hideDownload: false, hideOpen: false }
+  const all = { ...hidden, hideDownload: false, hideOpen: false }
   if (!shown || actions === 0 || (detail !== undefined && fits(room - actions) === detail)) {
     return { left: rest.start, detail, actionsAfter: false, padRight: 0, ...all }
   }
@@ -1867,6 +1896,7 @@ function pictureHeadingFit(
   // A focused button keeps its place, so keyboard focus is never on a hidden one.
   const dropOpenFirst = downloadFocused && download && open
   const shownActions = {
+    ...hidden,
     hideDownload: download && (dropOpenFirst ? fitting === 0 : fitting < buttons),
     hideOpen: open && (dropOpenFirst ? fitting < buttons : fitting === 0),
   }
@@ -4059,7 +4089,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries([
       ...visibleOutputPreviewKeys().flatMap((key) => {
         const item = outputImagePreviewFor(key)
-        return item?.heading === undefined ? [] : [[item.id, true as const]]
+        if (item?.heading === undefined) return []
+        const fit = pictureHeadingFit(item.output.count, item.output.index, false, false, false,
+          item.heading.size, item.heading.color, item.preview.width, false,
+          item.output.count > 1 && item.play !== undefined)
+        return [[item.id, !fit.hideLabel]]
       }),
       ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
       ...visibleValuePreviewIds().map((id) => [id, true as const]),
