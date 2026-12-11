@@ -726,6 +726,7 @@ describe('workflow asset presence', () => {
     expect(tab.store.revision).toBe(0)
     const empty = app.addBackend('http://empty:8000', 'Empty library', false, 'dinkster')!
     if (empty.protocol !== 'dinkster') throw new Error('native backend required')
+    empty.registry.set(buildDinksterRegistry(empty.id, nodesPayload))
     vi.spyOn(empty.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(empty.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'missing' },
@@ -784,6 +785,7 @@ describe('workflow asset presence', () => {
     await callStarted(paths)
     const empty = app.addBackend('http://empty:8000', 'Empty library', false, 'dinkster')!
     if (empty.protocol !== 'dinkster') throw new Error('native backend required')
+    empty.registry.set(buildDinksterRegistry(empty.id, nodesPayload))
     vi.spyOn(empty.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(empty.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'missing' },
@@ -826,6 +828,7 @@ describe('workflow asset presence', () => {
     })
     const empty = app.addBackend('http://empty:8000', 'Empty library', false, 'dinkster')!
     if (empty.protocol !== 'dinkster') throw new Error('native backend required')
+    empty.registry.set(buildDinksterRegistry(empty.id, nodesPayload))
     vi.spyOn(empty.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(empty.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'available' },
@@ -868,9 +871,17 @@ describe('workflow asset presence', () => {
     backend.connection.ingest({ type: 'library_changed' })
     await vi.waitFor(() => expect(check.mock.calls.length).toBeGreaterThan(beforeRefresh))
     expect(shownCodes(tab.id)).toContain('asset.availability.missing')
+    backend.composition.set({ done: 1, total: 2, phase: 'packs' })
     refreshed.resolve([
       { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
     ])
+    await refreshed.promise
+    await Promise.resolve()
+    expect(shownCodes(tab.id)).toContain('asset.availability.missing')
+    check.mockResolvedValue([
+      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
+    ])
+    backend.composition.set(undefined)
     await vi.waitFor(() => expect(shownCodes(tab.id)).not.toContain('asset.availability.missing'))
     expect(shownCodes(tab.id)).toContain('unrelated.notice')
     expect(JSON.stringify(tab.store.doc)).toBe(before)
