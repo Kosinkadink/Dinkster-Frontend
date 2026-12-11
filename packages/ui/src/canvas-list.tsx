@@ -17,6 +17,7 @@ import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
 import { ProductButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
+import { ProductImage } from './image.js'
 import {
   CanvasRowField,
   canvasSideLayout,
@@ -549,7 +550,7 @@ export function CanvasItemStrip(props: {
       <button type="button" class="dinkster-item-strip-item" aria-label={props.itemLabel(index())}
         aria-current={index() === props.index ? 'true' : undefined} data-group-start={item.groupStart ? 'true' : undefined}
         onClick={() => props.onPick(index())}>
-        <Show when={item.src} fallback={<span class="dinkster-item-strip-pending" />}>{(src) => <img src={src()} alt="" draggable={false} />}</Show>
+        <Show when={item.src} fallback={<span class="dinkster-item-strip-pending" />}>{(src) => <ProductImage place="viewer" src={src()} alt="" loading="eager" />}</Show>
       </button>
     }</For>
   </div>
