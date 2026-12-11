@@ -313,6 +313,7 @@ export function documentNodeResolver(
   const definitionResolve = documentResolver(doc, base)
   const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
   const checkingAbsence = new Set<string>()
+  const graphIndices = new Map<GraphDef, { reroutes: RerouteIndex; connectivity: ReturnType<typeof buildGraphConnectivity> }>()
   const incomingOf = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined) => {
     const graph = doc.graphs[graphId]
     if (graph === undefined) return []
@@ -339,14 +340,19 @@ export function documentNodeResolver(
       return sources.some((source) => {
         const sourceGraph = doc.graphs[source.graphId]
         if (sourceGraph === undefined) return false
-        return traceEndpointAll(sourceGraph, source.endpoint, buildRerouteIndex(sourceGraph)).some((trace) => {
+        let indices = graphIndices.get(sourceGraph)
+        if (indices === undefined) {
+          indices = { reroutes: buildRerouteIndex(sourceGraph), connectivity: buildGraphConnectivity(sourceGraph) }
+          graphIndices.set(sourceGraph, indices)
+        }
+        return traceEndpointAll(sourceGraph, source.endpoint, indices.reroutes).some((trace) => {
           if (trace.kind !== 'output') return false
           const producer = sourceGraph.nodes[trace.ref.node]
           if (producer === undefined) return false
           if (producer.mode === 'muted') return true
           const schema = resolveNode(source.graphId, producer, source.instancePath)
           if (schema === undefined) return false
-          const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
+          const elaborated = elaborateInterface(schema, producer, indices.connectivity(producer.id))
           const outputs = elabOutputsOf(elaborated).filter((output) => output.wireable !== false)
           const outputIndex = outputs.findIndex((output) => output.address.port === trace.ref.port)
           const output = outputs[outputIndex]
