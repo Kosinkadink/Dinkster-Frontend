@@ -2439,7 +2439,7 @@
   "settings.canvas.scrollBehavior.option.zoom": "缩放",
   "settings.canvas.smoothWheelZoom.description": "在滚轮缩放步进之间短暂平滑过渡。关闭后立即缩放。减少动态效果时也使用立即缩放。",
   "settings.canvas.smoothWheelZoom.name": "平滑滚轮缩放",
-  "settings.diagnostics.frameRate.description": "显示页面动画帧率及每个一秒采样区间内最慢的帧间隔。这不是 GPU 呈现帧率或画布绘制耗时。",
+  "settings.diagnostics.frameRate.description": "显示画布每秒绘制次数、最慢的帧间隔和应用工作峰值。空闲时保留上次读数并变暗。这不是 GPU 呈现帧率。",
   "settings.diagnostics.frameRate.name": "显示帧率",
   "settings.execution.mirrorPreviews.description": "能算出结果的节点无需运行即可显示结果。",
   "settings.execution.mirrorPreviews.name": "运行前显示结果",

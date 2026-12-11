@@ -1,64 +1,94 @@
-import { createSignal, onCleanup, onMount } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import type { CanvasPaint } from '@dinkster/canvas'
 import { useAppMessage } from './locale.js'
 
-/** Page cadence and peak canvas callback work in each one-second sample. */
-export function FrameRateStatus(props: { frameWork?: () => Readonly<{ started: number; ended: number }> | undefined } = {}) {
+/** Canvas cadence and callback work, observed without requesting frames. */
+export function FrameRateStatus(props: { onPaint?: ((listener: (paint: CanvasPaint) => void) => () => void) | undefined } = {}) {
   const message = useAppMessage()
-  const [sample, setSample] = createSignal<{ fps: number; slowest: number; work: number | undefined }>()
+  const [sample, setSample] = createSignal<{ fps: number; slowest: number; work: number }>()
+  const [held, setHeld] = createSignal(true)
+  const [visible, setVisible] = createSignal(!document.hidden)
   onMount(() => {
-    let frame: number | undefined
+    const visibility = () => setVisible(!document.hidden)
+    document.addEventListener('visibilitychange', visibility)
+    onCleanup(() => document.removeEventListener('visibilitychange', visibility))
+  })
+  createEffect(() => {
+    const subscribe = props.onPaint
+    setSample(undefined)
+    setHeld(true)
+    if (!visible() || subscribe === undefined) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let pointerDown = false
+    let continuing = false
     let previous: number | undefined
     let start: number | undefined
     let intervals = 0
     let slowest = 0
     let peakWork = 0
-    let lastWork: ReturnType<NonNullable<typeof props.frameWork>>
     const reset = () => {
       previous = start = undefined
       intervals = slowest = peakWork = 0
-      lastWork = props.frameWork?.()
-      setSample(undefined)
     }
-    const tick = (timestamp: number) => {
-      frame = undefined
-      if (document.hidden) return
-      const work = props.frameWork?.()
-      if (work !== lastWork) {
-        if (work !== undefined) peakWork = Math.max(peakWork, work.ended - work.started)
-        lastWork = work
+    const publish = () => {
+      if (intervals > 0 && previous !== undefined && start !== undefined && previous > start) {
+        setSample({ fps: Math.round(intervals * 1000 / (previous - start)), slowest, work: peakWork })
       }
+    }
+    const finish = () => {
+      timer = undefined
+      // A held gesture or scheduled animation can stall without becoming idle.
+      if (pointerDown || continuing) return
+      publish()
+      setHeld(true)
+      reset()
+    }
+    const endSoon = () => {
+      clearTimeout(timer)
+      timer = setTimeout(finish, 100)
+    }
+    const unsubscribe = subscribe(({ timestamp, work, continuing: next }) => {
+      continuing = next
+      setHeld(false)
       if (previous !== undefined) {
         intervals++
         slowest = Math.max(slowest, timestamp - previous)
       }
+      peakWork = Math.max(peakWork, work.ended - work.started)
       start ??= timestamp
       previous = timestamp
-      const elapsed = timestamp - start
-      if (elapsed >= 1000) {
-        setSample({ fps: Math.round(intervals * 1000 / elapsed), slowest, work: work === undefined ? undefined : peakWork })
+      if (timestamp - start >= 1000) {
+        publish()
         start = timestamp
         intervals = slowest = peakWork = 0
       }
-      frame = requestAnimationFrame(tick)
+      endSoon()
+    })
+    const down = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('canvas.graph-canvas')) pointerDown = true
     }
-    const visibility = () => {
-      if (frame !== undefined) cancelAnimationFrame(frame)
-      frame = undefined
-      reset()
-      if (!document.hidden) frame = requestAnimationFrame(tick)
+    const up = () => {
+      pointerDown = false
+      if (previous !== undefined) endSoon()
     }
-    visibility()
-    document.addEventListener('visibilitychange', visibility)
+    window.addEventListener('pointerdown', down, true)
+    window.addEventListener('pointerup', up, true)
+    window.addEventListener('pointercancel', up, true)
+    window.addEventListener('blur', up)
     onCleanup(() => {
-      if (frame !== undefined) cancelAnimationFrame(frame)
-      document.removeEventListener('visibilitychange', visibility)
+      clearTimeout(timer)
+      unsubscribe()
+      window.removeEventListener('pointerdown', down, true)
+      window.removeEventListener('pointerup', up, true)
+      window.removeEventListener('pointercancel', up, true)
+      window.removeEventListener('blur', up)
     })
   })
-  return <span data-testid="frame-rate" aria-live="off">
+  return <span class="status-frame-rate" data-testid="frame-rate" data-held={held() ? '' : undefined} aria-live="off">
     {sample() ? message('shell.status.frameRate', {
       fps: sample()!.fps,
       slowest: sample()!.slowest.toFixed(1),
-      work: sample()!.work?.toFixed(1) ?? '-',
+      work: sample()!.work.toFixed(1),
     }) : message('shell.status.frameRateMeasuring')}
   </span>
 }
