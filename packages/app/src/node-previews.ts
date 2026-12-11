@@ -1377,7 +1377,12 @@ export function createPreviewLoader(deps: {
             if (listShapes.size >= PREVIEW_CACHE_MAX) listShapes.delete(listShapes.keys().next().value!)
             listShapes.set(baseKey, { count: result.count!, ...(result.nesting === undefined ? {} : { starts: result.nesting.starts }) })
           }
-          const decoded = videoInspection === undefined ? preview : { ...preview, kind: 'video' as const, videoInspection }
+          const decoded = videoInspection === undefined ? preview : {
+            ...preview, kind: 'video' as const, videoInspection,
+            ...(videoInspection.width === undefined || videoInspection.height === undefined ? {} : {
+              width: videoInspection.width, height: videoInspection.height,
+            }),
+          }
           peekAttribution.set(decoded, { runtimeId: result.node, outputId: result.output })
           return decoded
         },
