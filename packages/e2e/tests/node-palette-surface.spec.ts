@@ -283,16 +283,23 @@ test('paste, palette placement and double click use the innermost frame body', a
           await page.mouse.dblclick(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
           await expect(page.getByTestId('node-palette')).toBeVisible()
           const palette = page.getByTestId('node-palette')
+          await page.getByTestId('palette-search').fill('Body')
           await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(0)
+          await page.getByTestId('palette-search').fill('Other ancestor')
           await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(0)
+          await page.getByTestId('palette-search').fill('Leaf')
           await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(target.nested ? 0 : 1)
+          await page.getByTestId('palette-search').fill('Unrelated')
           await expect(palette.getByRole('option', { name: 'Unrelated subgraph', exact: true })).toHaveCount(1)
           await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
         } else {
           await openPalette(page, true)
           const palette = page.getByTestId('node-palette')
+          await page.getByTestId('palette-search').fill('Body')
           await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(1)
+          await page.getByTestId('palette-search').fill('Other ancestor')
           await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(1)
+          await page.getByTestId('palette-search').fill('Leaf')
           await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(1)
         }
         await page.getByTestId('palette-search').fill('Amount')
@@ -504,7 +511,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   const openingTop = (await palette.boundingBox())!.y
   const openingFieldTop = (await input.boundingBox())!.y
   await input.fill('Palette in:IMAGE')
-  await expect(listbox.getByRole('option')).toHaveCount(31)
+  await expect(listbox.getByRole('group', { name: 'Nodes 31', exact: true })).toBeVisible()
   const fullBounds = (await palette.boundingBox())!
   expect(fullBounds.y).toBe(openingTop)
   expect((await input.boundingBox())!.y).toBe(openingFieldTop)
