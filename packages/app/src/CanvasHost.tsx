@@ -10111,6 +10111,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             scene.nodes.some((node) => node.frame !== undefined)) return undefined
         return groupItemGeometry(scene)
       },
+      acceptedScene: (document, graphId) => {
+        const tab = activeTab()
+        if (tab === undefined || displayedScenePending || sceneBuildContext?.sourceDocument !== document || scene.graphId !== graphId ||
+            sceneBuildContext.key !== `${tab.id}:${graphId}` || sceneBuildContext.pathKey !== (viewInstancePath(tab) ?? []).join('/') ||
+            sceneBuildContext.registry !== (registry() ?? keptRegistry()) || sceneBuildContext.locale !== locale().tag ||
+            sceneBuildContext.extensionRevision !== props.app.extensionRevision.get()) return undefined
+        return scene
+      },
       deleteSelection,
       selectAll: () => controller.selectAll(),
       setSelectedMode: (mode) => {

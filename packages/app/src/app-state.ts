@@ -1274,6 +1274,7 @@ export interface CanvasBridge {
   readonly selectedNodes: () => readonly string[]
   readonly groupMembers: (graphId: string, groupId: string) => readonly string[] | undefined
   readonly groupGeometry?: (document: WorkflowDocument, graphId: string) => ReturnType<import('@dinkster/core').GroupGeometryResolver> | undefined
+  readonly acceptedScene?: (document: WorkflowDocument, graphId: string) => import('@dinkster/canvas').Scene | undefined
   readonly frameWork?: () => Readonly<{ started: number; ended: number }> | undefined
   /** App-level actions live here so commands do not reach into renderer internals. */
   readonly deleteSelection: () => void | Promise<void>
@@ -8220,6 +8221,8 @@ export class AppState {
       const previous = completing === undefined ? beforeEdit
         : applyOps(document as unknown as Json, completing.inverse) as unknown as WorkflowDocument
       const groupGeometry = this.canvasBridge.get()?.groupGeometry?.(document, stack.at(-1) ?? document.root)
+      const dropScene = command.command === 'node.drop'
+        ? this.canvasBridge.get()?.acceptedScene?.(document, stack.at(-1) ?? document.root) : undefined
       return { document, ...(previous === undefined ? {} : { beforeEdit: previous }),
         ...(origin !== 'settlement' ? {} : { completionCommands: companions.flatMap((companion) => companion(tab, invocation, document) ?? []) }),
         schemas, virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])), invocation: command,
@@ -8227,6 +8230,7 @@ export class AppState {
         locale, seedControllerEnabled, moveNodesAsideForSubgraphs,
         moveReplacementNodes: origin === 'automatic' && document.ext?.['importer.comfyWorkflow'] !== undefined,
         graphId: stack.at(-1) ?? document.root, path,
+        ...(dropScene === undefined ? {} : { dropScene }),
         ...(groupGeometry === undefined ? {} : { groupGeometry }),
         diagnostics: this.problems.get().filter((problem) => problem.owner === tab.id),
         analyzeEdit: completeEdit, completeEdit, keptNumberCauses: kept, actionSchemasAvailable: activeRegistry !== undefined,

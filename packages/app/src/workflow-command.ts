@@ -1,4 +1,4 @@
-import { buildScene, defaultTokens, planNodeDrop, type BuildSceneInput, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
@@ -25,6 +25,7 @@ export interface WorkflowCommandInput {
   readonly moveReplacementNodes?: boolean
   readonly graphId: string
   readonly path: readonly string[]
+  readonly dropScene?: Scene
   readonly groupGeometry?: ReturnType<import('@dinkster/core').GroupGeometryResolver>
   readonly diagnostics?: readonly Diagnostic[]
   readonly analyzeEdit?: boolean
@@ -56,7 +57,7 @@ export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>
 export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
   setLocale(input.locale)
   if (input.beforeEdit !== undefined) {
-    const { beforeEdit, groupGeometry: _groupGeometry, ...current } = input
+    const { beforeEdit, groupGeometry: _groupGeometry, dropScene: _dropScene, ...current } = input
     const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read)
     if (!applied.ok) return applied
     const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
@@ -172,7 +173,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const params = requested.params as unknown as {
       positions: Parameters<typeof planNodeDrop>[2]; point: Parameters<typeof planNodeDrop>[3]
     } & NonNullable<Parameters<typeof planNodeDrop>[6]>
-    const scene = buildScene(sceneInput(input.document, input.graphId))
+    const scene = input.dropScene ?? buildScene(sceneInput(input.document, input.graphId))
+    retainFrameSceneInput(scene, () => sceneInput(input.document, input.graphId))
     let refusal: readonly Diagnostic[] = []
     const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate, document) => {
       const tx = createTransactionBuilder(document, requested.actor)
