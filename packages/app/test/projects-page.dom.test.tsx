@@ -1564,7 +1564,7 @@ it('renames the selected project at the revision it read', async () => {
 
 it('keeps the Delete consequence and selected project after a refused deletion', async () => {
   const data = source(projects)
-  data.deleteProject = async () => { throw new RequestFailure('DELETE', '/api/projects/test', 409, 'Project changed. Try again.') }
+  data.deleteProject = async () => { throw new RequestFailure('DELETE', '/api/projects/private-id', 500, 'DELETE /api/projects/private-id: HTTP 500') }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
@@ -1575,7 +1575,8 @@ it('keeps the Delete consequence and selected project after a refused deletion',
   button('Delete project')!.click()
   await settle()
   expect(document.querySelector('dialog .dinkster-description')?.textContent).toBe(consequence)
-  expect(document.querySelector('dialog')?.textContent).toContain('Project changed. Try again.')
+  expect(document.querySelector('dialog')?.textContent).toContain('This project could not be deleted. Try again.')
+  expect(document.querySelector('dialog')?.textContent).not.toContain('/api/projects/private-id')
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   button('Cancel')!.click()
   await settle()
@@ -2225,7 +2226,8 @@ it.each(['found', 'unconfirmed'] as const)('restores only the shown replacement 
     expect(posts).toBe(0)
     const dialog = () => document.querySelector('dialog')
     expect(dialog()!.querySelector('h2')!.textContent).toMatch(/^Restore to .*2026/)
-    expect(dialog()!.textContent).toContain(`Changes the software in ${stable.root}, used by 23 projects.`)
+    expect(dialog()!.textContent).toContain('Changes the software in Stable, used by 23 projects.')
+    expect(dialog()!.textContent).not.toContain(stable.root)
     // The recorded 1.7 is gone; the only replacement is shown as plain text and is what Restore approves.
     const cells = [...dialog()!.querySelectorAll('tbody td')].map((cell) => cell.textContent)
     expect(cells).toEqual(['Dinkster1.7 is no longer available', '2.0', '1.8'])
