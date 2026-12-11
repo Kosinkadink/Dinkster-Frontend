@@ -174,9 +174,9 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     } & NonNullable<Parameters<typeof planNodeDrop>[6]>
     const scene = buildScene(sceneInput(input.document, input.graphId))
     let refusal: readonly Diagnostic[] = []
-    const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate) => {
-      const tx = createTransactionBuilder(input.document, requested.actor)
-      const diagnostics = executeCommand(commands.get(candidate.command)!, input.document, candidate.params, tx, {
+    const planned = planNodeDrop(scene, input.document, params.positions, params.point, (candidate, document) => {
+      const tx = createTransactionBuilder(document, requested.actor)
+      const diagnostics = executeCommand(commands.get(candidate.command)!, document, candidate.params, tx, {
         kind: 'initial', schemaResolverFor: () => base,
       })
       if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {

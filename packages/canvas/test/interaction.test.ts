@@ -4640,9 +4640,9 @@ describe('heterogeneous selection movement', () => {
       if (invocation.command !== 'node.drop') return store.dispatch(commandForScene(currentScene, invocation, current))
       const params = invocation.params as { positions: Record<string, { x: number; y: number }>; point: { x: number; y: number };
         boundary?: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>>; netViews?: JsonObject[] }
-      const planned = planNodeDrop(currentScene, current, params.positions, params.point, (candidate) => {
-        const tx = createTransactionBuilder(current)
-        const diagnostics = executeCommand(registry.get(candidate.command)!, current, candidate.params, tx, { kind: 'initial' })
+      const planned = planNodeDrop(currentScene, current, params.positions, params.point, (candidate, document) => {
+        const tx = createTransactionBuilder(document)
+        const diagnostics = executeCommand(registry.get(candidate.command)!, document, candidate.params, tx, { kind: 'initial' })
         expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
         return { document: tx.current, scene: sceneOf(tx.current) }
       }, undefined, params, resolve)

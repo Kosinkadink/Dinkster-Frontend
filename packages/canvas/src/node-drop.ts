@@ -21,7 +21,7 @@ export function planNodeDrop(
   document: WorkflowDocument,
   positions: Readonly<Record<string, { readonly x: number; readonly y: number }>>,
   point: { readonly x: number; readonly y: number },
-  stage: (invocation: CommandInvocation) => { readonly document: WorkflowDocument; readonly scene: Scene } | undefined,
+  stage: (invocation: CommandInvocation, document: WorkflowDocument) => { readonly document: WorkflowDocument; readonly scene: Scene } | undefined,
   actor?: string,
   selection: {
     readonly reroutes?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
@@ -69,7 +69,7 @@ export function planNodeDrop(
   const append = (invocation: CommandInvocation): boolean => {
     if (invocation.command === 'batch') commands.push(...(invocation.params as unknown as { invocations: CommandInvocation[] }).invocations)
     else commands.push(invocation)
-    const next = stage(batch())
+    const next = stage({ ...invocation, ...(actor === undefined ? {} : { actor }) }, current.document)
     if (next === undefined) return false
     current = next
     return true
