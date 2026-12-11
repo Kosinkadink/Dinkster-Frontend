@@ -305,17 +305,24 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   const changed = new Set<string>(Object.values(before.graphs).filter((graph) =>
     !jsonSameValue(graph.boundary as unknown as Json, after.graphs[graph.id]?.boundary as unknown as Json)).map((graph) => graph.id))
   if (changed.size === 0) return room
+  // Crossing gestures already carry their compensating geometry.
+  const unmeasured = new Set(Object.entries(before.view.graphs).flatMap(([graphId, view]) =>
+    Object.entries(view.nodes).flatMap(([nodeId, node]) => {
+      const body = subgraphDefIdOf(before.graphs[graphId]?.nodes[nodeId]?.type ?? '')
+      return node.frame?.open === true && body !== undefined && changed.has(body) &&
+        jsonSameValue(node as unknown as Json, after.view.graphs[graphId]?.nodes[nodeId] as unknown as Json)
+        ? [JSON.stringify([graphId, nodeId])] : []
+    })))
+  if (unmeasured.size === 0) return room
   const growth = new Map<string, CommandInvocation>()
   for (const [graphId, view] of Object.entries(before.view.graphs)) {
     if (!Object.values(view.nodes).some((node) => node.frame?.open === true)) continue
     const scene = buildScene(input(before, graphId))
     const frames = new Set(scene.nodes.filter((node) => {
-      if (node.frame === undefined || !changed.has(node.frame.graphId)) return false
+      if (node.frame === undefined) return false
       const sourceGraph = node.source?.graphId ?? graphId
       const sourceId = node.source?.nodeId ?? node.id
-      // Crossing gestures already carry their compensating geometry.
-      return jsonSameValue(before.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json,
-        after.view.graphs[sourceGraph]?.nodes[sourceId] as unknown as Json)
+      return unmeasured.has(JSON.stringify([sourceGraph, sourceId]))
     }).map((node) => node.id))
     for (const command of frameBoundaryGrowthCommands(scene, after, frames)) {
       const params = command.params as JsonObject
