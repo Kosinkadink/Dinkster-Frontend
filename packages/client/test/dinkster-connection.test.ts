@@ -4108,6 +4108,51 @@ describe('workflow library wire', () => {
       vi.unstubAllGlobals()
     }
   })
+  it('renews an expiring upload proof without announcing a policy change unless renewal fails', async () => {
+    vi.useFakeTimers()
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => jsonResponse(200, { proof: 'private-proof' }))
+    let leases = 0
+    let catalogReads = 0
+    let renewable = true
+    let received: RequestInit | undefined
+    const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/local-upload-challenge')) return renewable
+          ? jsonResponse(200, { challenge: 'challenge', port: 54321 }) : jsonResponse(403, {})
+        if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: `capability-${++leases}`, expiresIn: 300 })
+        if (url.endsWith('/api/nodes')) {
+          catalogReads += 1
+          return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+            uploadLimits: {}, uploadLimitsPartial: true, uploadLimitsDefault: {} }))
+        }
+        received = init
+        return jsonResponse(201, { digest: DIGEST })
+      },
+    })
+    try {
+      await conn.fetchSchemas()
+      const generation = conn.uploadPolicyGeneration.get()
+      const reads = catalogReads
+      await vi.advanceTimersByTimeAsync(270000)
+      expect(leases).toBe(2)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation)
+      expect(catalogReads).toBe(reads)
+      await conn.uploadAsset('bytes')
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe('capability-2')
+      renewable = false
+      await vi.advanceTimersByTimeAsync(270000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation + 1)
+      await vi.advanceTimersByTimeAsync(600000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation + 1)
+    } finally {
+      conn.disconnect()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
   it.each([true, false, 400, 403])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
     const browser = { location: { origin: 'https://editor.example' } }
     Object.assign(browser, { top: browser, self: browser })
