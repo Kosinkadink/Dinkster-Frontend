@@ -45,9 +45,9 @@ function loadSchemas(app: AppState): void {
 describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
-  afterEach(() => { app.dispose(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+  afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-  it.each([false, true])('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
+  it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
     const catalog = { ...payload, packs: {
       previews: { version: '2', displayName: 'Previews' },
@@ -64,7 +64,24 @@ describe('native open-time replacement', () => {
     } }
     backend.registry.set(buildDinksterRegistry(backend.id, catalog))
     const complete = backend.registry.get()!
-    if (deferred) backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {} }))
+    if (deferred === true) backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {} }))
+    if (deferred === 'pending' || deferred === 'preparation') vi.useFakeTimers()
+    if (deferred === 'pending') backend.schemaState.set({ status: 'loading' })
+    let release!: () => void
+    let started!: () => void
+    const blocked = new Promise<void>((resolve) => { started = resolve })
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    const prepare = app.prepareEditInBackground.bind(app)
+    let held = false
+    if (deferred === 'preparation') vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+      const result = await prepare(...args)
+      if (!held && (args[1].command === 'node.replace' || args[1].command === 'batch')) {
+        held = true
+        started()
+        await gate
+      }
+      return result
+    })
     const source = document()
     const imported = { 'importer.comfyTranslation': { sourceClass: 'ComfyPreview', pack: 'previews' } }
     const saved = { ...source, environment: { nodes: {
@@ -102,15 +119,31 @@ describe('native open-time replacement', () => {
         { kind: 'output', id: 'result', binds: { kind: 'port', node: 'converted', port: 'output' } },
       ] },
     } } }
-    expect(await app.openDocument(saved, 'Saved import')).toEqual([])
+    const opened = app.openDocument(saved, 'Saved import')
+    if (deferred === 'preparation') {
+      await blocked
+      backend.schemaState.set({ status: 'loading' })
+      release()
+    }
+    expect(await opened).toEqual([])
     const tab = app.activeTab()!
-    if (deferred) {
+    if (deferred === true) {
       expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
       backend.registry.set(complete)
     }
+    if (deferred === 'pending' || deferred === 'preparation') {
+      await vi.runAllTimersAsync()
+      expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('RetiredPreview')
+      expect(tab.store.dispatch({ command: 'node.setValue', params: {
+        graphId: 'g0', nodeId: 'first', inputId: 'amount', value: 97,
+      } }).ok).toBe(true)
+      backend.schemaState.set({ status: 'ready' })
+      vi.useRealTimers()
+    }
     await vi.waitFor(() => expect(app.adjustmentNoticeState(tab.id)).toBe('ready'))
     const graph = tab.store.doc.graphs.g0!
-    expect(graph.nodes.first).toMatchObject({ type: 'Preview', title: 'My preview', values: { input: 29 } })
+    expect(graph.nodes.first).toMatchObject({ type: 'Preview', title: 'My preview',
+      values: { input: deferred === 'pending' || deferred === 'preparation' ? 97 : 29 } })
     expect(graph.links.edited!.to).toEqual({ node: 'first', port: 'input' })
     expect(tab.store.doc.view.graphs.g0!.nodes.first!.position).toEqual({ x: 100, y: 100 })
     expect(graph.nodes.second).toEqual(saved.graphs.g0.nodes.second)
