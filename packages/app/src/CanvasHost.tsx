@@ -8288,10 +8288,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // The Inputs panel's fields fold out on the panel; one wired outside the subgraph keeps its wired look.
       const panel = renderer.getScene().boundaryNodes.find((bnode) => bnode.side === 'inputs' && bnode.fields !== undefined)
       const panelFace = panel === undefined ? undefined : boundaryFieldNode(panel)
+      const drivenInputs = new Set(scene.links.flatMap((link) =>
+        link.drivesValue !== false && link.to.kind === 'port' ? [JSON.stringify([link.to.node, link.to.port])] : []))
       const editorWires: EditorWires = {
         wired: (nodeId, inputId) => nodeId === panelFace?.id ? Object.hasOwn(panel!.fields!.wired, inputId)
-          : companionInputs.get(nodeId)?.has(inputId) === true || scene.links.some((link) =>
-            link.drivesValue !== false && link.to.kind === 'port' && link.to.node === nodeId && link.to.port === inputId),
+          : companionInputs.get(nodeId)?.has(inputId) === true || drivenInputs.has(JSON.stringify([nodeId, inputId])),
         carried: (nodeId, valueKey) => nodeId === panelFace?.id ? panel!.fields!.wired[valueKey]?.value : companionDisplays[nodeId]?.[valueKey]?.value,
       }
       refreshPresentationNodes()

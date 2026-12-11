@@ -143,7 +143,7 @@ describe('deriveCompanions: literals', () => {
     ;(root.nodes['source']!.values as Record<string, number>)['value'] = 127
     expect(display('root', []).sink?.value).toEqual({ value: 127 })
     expect(display('root', []).peer?.value).toEqual({ value: 201 })
-    delete (root.links as Record<string, unknown>)['incoming']
+    Object.assign(root, { links: Object.fromEntries(Object.entries(root.links).filter(([id]) => id !== 'incoming')) })
     expect(display('root', []).sink?.value).toEqual({ value: 41 })
     expect(root.nodes['sink']!.values).toEqual({ value: 83 })
   })
