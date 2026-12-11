@@ -272,7 +272,7 @@ function routeCommandForScene(
   if (command === 'node.drop' && object(params.positions) && object(params.point) &&
       typeof params.point.x === 'number' && typeof params.point.y === 'number') {
     const destination = nodeDropDestination(scene, { x: params.point.x, y: params.point.y }, Object.keys(params.positions))
-    if (destination === undefined) return { command: 'batch', params: { invocations: [] } }
+    if (destination === undefined) return invocation
     const ids = Object.keys(params.positions)
     const changesOwner = ids.some((id) => {
       const node = scene.nodes.find((node) => node.id === id)

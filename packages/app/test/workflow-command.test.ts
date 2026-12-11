@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { applyOps, loadDocument, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
-import { buildScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
+import { applyOps, documentResolver, loadDocument, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 
 it('leaves execution corrections alone for view changes but checks value changes', async () => {
@@ -40,14 +40,18 @@ it('reports a refused drop when moving a frame into another use would make it re
     first: { position: { x: 0, y: 0 }, frame: { open: true, width: 300, height: 300 } },
     second: { position: { x: 600, y: 0 }, frame: { open: true, width: 500, height: 500 } },
   } }, body: { nodes: {} } } } }).document!
+  const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => undefined), tokens: defaultTokens,
+    measure: (text) => text.length * 7, widgetMeasure: () => undefined })
   const result = await workflowCommand({ document, schemas: new Map(), typeDisplayNames: undefined,
     typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] }, locale: 'en', seedControllerEnabled: false,
-    graphId: 'root', path: [], invocation: { command: 'node.drop', params: {
-      positions: { first: { x: 700, y: 100 } }, point: { x: 750, y: 150 },
-    } },
+    graphId: 'root', path: [], invocation: commandForScene(scene, { command: 'node.drop', params: {
+      graphId: 'root', positions: { first: { x: 700, y: 100 } }, point: { x: 750, y: 150 },
+    } }, document),
   }, ({ method, args }) => method === 'measure' ? String(args[0]).length * 7 : undefined)
   expect(result.ok).toBe(false)
-  expect(result.diagnostics.some((diagnostic) => diagnostic.severity === 'error' && diagnostic.message.length > 0)).toBe(true)
+  expect(result.diagnostics).toContainEqual(expect.objectContaining({
+    severity: 'error', code: 'node.drop.refused', message: expect.stringContaining('frame boundary'),
+  }))
 })
 
 it('uses measured drop bounds only while the edit preserves the node size', async () => {
