@@ -3806,10 +3806,11 @@ it('replaces a wall driver through its bend without adding an input and restores
       body: [{ kind: 'input', id: 'value', type: variable, optional: false }, { kind: 'output', id: 'value', type: variable }] },
   }
   const resolve = (type: string) => schemas[type]
-  for (const entered of [false, true]) {
+  for (const repeat of [false, true]) for (const entered of [false, true]) {
     const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'wall-bend-swap', root: 'root', graphs: {
       root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: {
-        source: { id: 'source', type: 'Source', values: {} }, box: { id: 'box', type: '#sub', values: {} },
+        source: { id: 'source', type: 'Source', values: {} }, box: { id: 'box', type: '#sub', values: { $times: 2 },
+          ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
       }, links: { feed: { id: 'feed', from: { node: 'source', port: 'image' }, to: { node: 'box', port: 'value' } } }, nets: {}, reroutes: {} },
       sub: { id: 'sub', name: 'Tools', nextOrdinal: 1, nodes: {
         gate: { id: 'gate', type: 'Gate', values: {} }, local: { id: 'local', type: 'Source', values: {} },
