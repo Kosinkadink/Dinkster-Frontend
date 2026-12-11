@@ -1252,6 +1252,20 @@ export const typeIdDisplayLabel = (typeId: string, names?: TypeDisplayNames): st
   return typeAtomDisplayLabel(typeId, names)
 }
 
+const PREVIEW_KIND_WORDS: Readonly<Record<string, string>> = {
+  IMAGE: 'image', MASK: 'mask', VIDEO: 'video', AUDIO: 'audio',
+  INT: 'number', FLOAT: 'number', STRING: 'text', COMBO: 'text', BOOLEAN: 'yes/no',
+}
+
+/** Plain kind words shared by preview headings and value rows. */
+export const previewKindLabel = (typeId: string, names?: TypeDisplayNames): string => {
+  const inner = parseListTypeId(typeId)
+  if (inner !== undefined) return `list<${previewKindLabel(inner, names)}>`
+  if (Object.hasOwn(PREVIEW_KIND_WORDS, typeId)) return PREVIEW_KIND_WORDS[typeId]!
+  const label = typeIdDisplayLabel(typeId, names)
+  return label === typeId ? typeId.replaceAll('_', ' ').toLowerCase() : label
+}
+
 /** Stable fallback color for unlisted data types. */
 export function typeColor(tokens: DesignTokens, typeName: string): string {
   // A structured type colors as its base element type ('list<IMAGE>' and
