@@ -332,6 +332,10 @@ export interface WidgetDescriptorSpec {
   readonly textCompletions?: TextCompletionsSpec
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
+  /** The other number field; exactly one zero keeps the pair's shape. */
+  readonly shapePair?: string
+  /** A known readout beside the zero label, never a stored value. */
+  readonly autoValue?: FormulaSpec
   /**
    * Fields declared as a formula the editor works out or a lookup the host
    * calls, in place of the literal in `options` or `textCompletions`. None of

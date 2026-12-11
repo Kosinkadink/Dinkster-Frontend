@@ -3,6 +3,36 @@ import { applyOps, documentResolver, loadDocument, type CommandInvocation, type 
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 
+it('keeps a declared shape pair closed when its auto side is edited, in one reversible edit', async () => {
+  const schema: NodeSchema = { type: 'paired', displayName: 'Paired', category: 'test', source: 'v3', isOutputNode: false, body: [
+    ...['wide', 'tall'].map((id, index) => ({ kind: 'input' as const, id, optional: false, type: { kind: 'concrete' as const, name: 'INT' },
+      widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, shapePair: index === 0 ? 'tall' : 'wide' } })),
+  ] }
+  for (const [values, edit, expected] of [
+    [{ wide: 512, tall: 0 }, { inputId: 'tall', value: 333 }, { wide: 0, tall: 333 }],
+    [{ wide: 0, tall: 333 }, { inputId: 'wide', value: 257 }, { wide: 257, tall: 0 }],
+    [{ wide: 512, tall: 0 }, { inputId: 'wide', value: 257 }, { wide: 257, tall: 0 }],
+    [{ wide: 512, tall: 288 }, { inputId: 'tall', value: 333 }, { wide: 512, tall: 333 }],
+    [{ wide: 0, tall: 0 }, { inputId: 'tall', value: 333 }, { wide: 0, tall: 333 }],
+  ] as const) {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shape-pair', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { node: { id: 'node', type: schema.type, values } }, links: {}, nets: {}, reroutes: {} } },
+      view: { graphs: { root: { nodes: { node: { position: { x: 40, y: 80 } } } } } },
+    }).document!
+    const input: WorkflowCommandInput = { document, schemas: new Map([[schema.type, schema]]),
+      typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+      locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [],
+      invocation: { command: 'node.setValue', params: { graphId: 'root', nodeId: 'node', ...edit } },
+    }
+    const result = await workflowCommand(input)
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error('The number edit failed')
+    const changed = applyOps(document as unknown as Json, result.forward) as unknown as WorkflowDocument
+    expect(changed.graphs['root']!.nodes['node']!.values).toEqual(expected)
+    expect(applyOps(changed as unknown as Json, result.inverse)).toEqual(document)
+  }
+})
+
 it('leaves execution corrections alone for view changes but checks value changes', async () => {
   const schema: NodeSchema = { type: 'bounded', displayName: 'Bounded', category: 'test', source: 'v3', isOutputNode: false, body: [
     { kind: 'input', id: 'amount', optional: false, type: { kind: 'concrete', name: 'INT' },

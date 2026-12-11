@@ -1,7 +1,7 @@
 import { buildScene, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
-  applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
+  allRowsOf, applyStoredProblemFixes, asNodeId, buildGraphConnectivity, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, effectiveWidgetDefault, elaborateInterface, elabInputsOf, executeCommand,
   occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type Diagnostic, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
@@ -119,6 +119,31 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     return store
   }
   const dispatch = (command: CommandInvocation) => {
+    const pairEdit = (edit: CommandInvocation): CommandInvocation => {
+      const params = edit.params as JsonObject | undefined
+      if (edit.command === 'batch' && Array.isArray(params?.invocations)) return { ...edit,
+        params: { ...params, invocations: (params.invocations as unknown as CommandInvocation[]).map(pairEdit) as unknown as Json[] } }
+      if (edit.command !== 'node.setValue' || typeof params?.graphId !== 'string' || typeof params.nodeId !== 'string'
+        || typeof params.inputId !== 'string' || typeof params.value !== 'number' || params.value <= 0) return edit
+      const graph = input.document.graphs[params.graphId]
+      const node = graph?.nodes[params.nodeId]
+      const schema = node === undefined ? undefined : base(node.type)
+      if (graph === undefined || node === undefined || schema === undefined) return edit
+      if (!allRowsOf(schema.body).some((row) => row.kind === 'input' && row.widget?.shapePair !== undefined)) return edit
+      const connections = buildGraphConnectivity(graph)(asNodeId(node.id))
+      const rows = elabInputsOf(elaborateInterface(schema, node, connections))
+      const row = rows.find((row) => row.spec.id === params.inputId)
+      const pair = row?.spec.widget?.shapePair
+      if (pair === undefined || connections.isInputConnected(params.inputId) || connections.isInputConnected(pair)) return edit
+      const other = rows.find((row) => row.spec.id === pair)
+      if (other?.spec.widget?.shapePair !== params.inputId || row?.spec.widget === undefined) return edit
+      const previous = node.values[params.inputId] ?? effectiveWidgetDefault(row.spec.widget)
+      const otherValue = node.values[pair] ?? effectiveWidgetDefault(other.spec.widget)
+      if (previous !== 0 || typeof otherValue !== 'number' || otherValue <= 0) return edit
+      return { ...edit, command: 'node.setValues', params: { graphId: params.graphId, nodeId: params.nodeId,
+        values: { [params.inputId]: params.value, [pair]: 0 } } }
+    }
+    command = pairEdit(command)
     if (command.actor !== undefined) {
       const prepared = commands.get(command.command)?.prepareForSharedReplay?.(input.document, command.params,
         { kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }, command.actor)

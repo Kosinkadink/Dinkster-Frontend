@@ -608,7 +608,11 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'shapePair', 'autoValue'], where, diags)
+      if (descriptor['shapePair'] !== undefined && !isRowId(descriptor['shapePair'])) {
+        throw new Error(`${where}.shapePair must name another number field`)
+      }
+      if (descriptor['autoValue'] !== undefined) wireFormula(descriptor['autoValue'], `${where}.autoValue`)
       for (const key of ['min', 'max', 'step', 'offset']) {
         const value = descriptor[key]
         const finiteNumber = typeof value === 'number' && Number.isFinite(value)
@@ -907,6 +911,8 @@ function widgetFor(
       offset?: unknown
       special?: unknown
       reason?: unknown
+      shapePair?: unknown
+      autoValue?: unknown
       alpha?: unknown
     }
     if (descriptor.type === 'REPRESENTATIONS') {
@@ -1208,6 +1214,8 @@ function widgetFor(
         return {
           widgetType: numericKind,
           options,
+          ...(typeof descriptor.shapePair === 'string' ? { shapePair: descriptor.shapePair } : {}),
+          ...(descriptor.autoValue === undefined ? {} : { autoValue: wireFormula(descriptor.autoValue, `${nodeType}.${id} widget.autoValue`) }),
           ...(Object.keys(looked).length > 0 ? { looked } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),
         }

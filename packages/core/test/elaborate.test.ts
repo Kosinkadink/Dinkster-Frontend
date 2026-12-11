@@ -1353,6 +1353,27 @@ describe('automatic values', () => {
     })
   })
 
+  it('resolves a declared shape pair and its zero readout from the existing input facts', () => {
+    const schema = schemaOf([
+      socketInput('picture', 'IMAGE'),
+      { kind: 'choice', id: 'size', required: true, shared: [], options: [{ key: 'pixels', rows: [
+        intInput('wide', { widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, shapePair: 'tall',
+          autoValue: { formula: 'round(width(picture) * tall / height(picture))' } } }),
+        intInput('tall', { widget: { widgetType: 'INT', default: 0, options: { special: [{ value: 0, label: 'auto' }] }, shapePair: 'wide',
+          autoValue: { formula: 'round(height(picture) * wide / width(picture))' } } }),
+      ] }] },
+    ])
+    const node = { values: {} }
+    const rows = (facts?: { width: number; height: number }) => elabInputsOf(elaborateInterface(schema, node, connectedInputs('picture'), {
+      inputFacts: (path) => path === 'picture' ? facts : undefined,
+    })).filter((row) => row.spec.widget?.shapePair !== undefined)
+    expect(rows({ width: 1920, height: 1080 }).map((row) => [row.spec.widget!.shapePair, row.spec.widget!.options['autoValue']]))
+      .toEqual([['size.tall', undefined], ['size.wide', 288]])
+    expect(rows({ width: 800, height: 1200 })[1]!.spec.widget!.options['autoValue']).toBe(768)
+    expect(rows()[1]!.spec.widget!.options['autoValue']).toBeUndefined()
+    expect(node.values).toEqual({})
+  })
+
   it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {
     const video = { digest: `blake3:${'a'.repeat(64)}`, name: 'clip.mp4', size: 12, mediaType: 'video/mp4', virtualPath: '' }
     const image = { ...video, digest: `blake3:${'b'.repeat(64)}`, name: 'image.png', mediaType: 'image/png' }

@@ -292,7 +292,9 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const automatic = value === undefined ? row.automatic : undefined
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
-    const resolved: Json = value !== undefined ? value : automatic !== undefined ? automatic.value
+    const pairedAuto = numeric && row.spec.shapePair !== undefined && (value ?? row.spec.default) === 0
+    const knownAuto = pairedAuto && typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : undefined
+    const resolved: Json = knownAuto !== undefined ? knownAuto : value !== undefined ? value : automatic !== undefined ? automatic.value
       : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)
     if (!args.labelHidden && openerIconOf(row, tokens) !== undefined) {
       const summary = compactSummary(view, resolved, row.spec)
@@ -308,7 +310,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // A setting looked for upstream and not found is an ordinary empty field.
     if (unsetNumber && value === undefined && automatic === undefined && row.upstreamSetting !== true) ctx.globalAlpha *= paint.connectedOpacity
     // The same word as the open field's mark, in the current language.
-    const valueWord = row.kept !== undefined ? INACTIVE_ROW_LABEL : automatic !== undefined ? translate('automaticField.auto') : undefined
+    const valueWord = row.kept !== undefined ? INACTIVE_ROW_LABEL : knownAuto !== undefined ? formatWidgetValue(0, row.spec)
+      : automatic !== undefined ? translate('automaticField.auto') : undefined
     const automaticDot = row.kept === undefined && automatic?.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
     const wordReserve = valueWord === undefined ? 0 : measureWidth(ctx, valueWord) + paint.valueWordGap + automaticDot
     // Draw the shared row chrome (label) then let the view draw its content.
@@ -652,11 +655,12 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               const placeholder = style['placeholder'] === true
               // A dragged plain number shows its moving value in the accent; a slider shows its fill instead.
               const draggedValue = inRow && args.dragging === true && !declaredSlider && role === 'widgetValue'
-              // A value with a word before it ("auto", or a kept row's word) is dimmed with its word, as a placeholder is.
+              // A shape pair keeps its known number bright; its "auto" label stays dim.
               const wholeRecord = row.recordSelection !== undefined && row.recordSelection.depth > 0 &&
                 run === translate('canvas.record.wholeRecord')
               ctx.fillStyle = placeholder || wholeRecord ? tokens.colors.label : draggedValue ? tokens.colors.widgetAffordanceActive
-                : warning ? tokens.colors.warningMark : marked ? tokens.colors.label : tokens.colors.value
+                : warning ? tokens.colors.warningMark : (marked || pairedAuto) && knownAuto === undefined
+                  ? tokens.colors.label : tokens.colors.value
               if (placeholder) ctx.font = `italic ${ctx.font}`
               ctx.beginPath()
               ctx.rect(alignRight ? zoneRight - zoneWidth : px + reserveLeft, clipTop, zoneWidth, clipBottom - clipTop)
