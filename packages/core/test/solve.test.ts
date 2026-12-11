@@ -1295,10 +1295,11 @@ describe('type choice MatchType binding', () => {
       for (const consumer of [false, true]) {
         const def = defOf({
           nodes: { src: { type: 'ImageSrc' }, matched: matched('image'),
-            peer: matched('mask'), sink: { type: 'ImageSink' } },
+            peer: matched('mask'), sink: { type: 'ImageSink' }, free: { type: 'Pickle' } },
           links: {
             ...(driver === 'link' ? { incoming: { from: ['src', 'out'] as [string, string], to: ['matched', 'source'] as [string, string] } } : {}),
             ...(consumer ? { outgoing: { from: ['matched', 'out'] as [string, string], to: ['sink', 'in'] as [string, string] } } : {}),
+            ...(consumer ? { freeOutgoing: { from: ['free', 'out'] as [string, string], to: ['sink', 'in'] as [string, string] } } : {}),
           },
           nets: driver === 'net' ? { images: { source: ['src', 'out'], sinks: [['matched', 'source']] } } : {},
         })
@@ -1310,6 +1311,9 @@ describe('type choice MatchType binding', () => {
           }] } : {}),
         })
         const before = { ...visits }
+        expect(solved.replacementInputTypeOf(n('free'), 'in')).toEqual(
+          consumer ? { kind: 'concrete', name: 'IMAGE' } : T('T', ['IMAGE', 'LATENT']))
+        expect(visits.constraint).toBe(before.constraint)
         if (driver === 'projected') {
           expect(solved.replacementInputTypeOf(n('matched'), 'source')).toEqual({ kind: 'concrete', name: 'IMAGE' })
         }

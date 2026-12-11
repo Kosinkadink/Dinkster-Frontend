@@ -1735,6 +1735,14 @@ function solvePreparedGraphTypes(
       const removesBinding = removeProjectedBinding && (options.projectedInputs?.some(({ to }) => displaced(to)) ?? false)
       const key = JSON.stringify([node, port, removesBinding])
       if (replacementTypes.has(key)) return replacementTypes.get(key)
+      const unbindsChoice = nodePorts.find((entry) => entry.node === node)?.slots.some((item) =>
+        item.address.port === port && item.origin.kind === 'slot' && item.origin.selected !== undefined &&
+        item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) ?? false
+      if (!removesBinding && !unbindsChoice &&
+          !Object.values(def.links).some((link) => displaced(link.to)) &&
+          !Object.values(def.nets).some((net) => net.sinks.some(displaced))) {
+        return portTypeOf(node, 'input', port)
+      }
       // Replacing a driver changes constraints, not the elaborated sockets.
       // Reuse this graph's declaration indexes, with independent solve state.
       const next = solvePreparedGraphTypes({ ...def,
