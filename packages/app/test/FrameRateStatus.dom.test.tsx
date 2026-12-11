@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { expect, it, vi } from 'vitest'
-import type { CanvasPaint } from '@dinkster/canvas'
+import type { CanvasFrame } from '@dinkster/canvas'
 import { FrameRateStatus } from '../src/FrameRateStatus.js'
 
 it('observes painted cadence without idle work, retaining gesture stalls and excluding idle and hidden gaps', () => {
@@ -8,13 +8,13 @@ it('observes painted cadence without idle work, retaining gesture stalls and exc
   const request = vi.fn()
   vi.stubGlobal('requestAnimationFrame', request)
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
-  let listener: ((paint: CanvasPaint) => void) | undefined
-  const onPaint = (next: (paint: CanvasPaint) => void) => {
+  let listener: ((frame: CanvasFrame) => void) | undefined
+  const onFrame = (next: (frame: CanvasFrame) => void) => {
     listener = next
     return () => { listener = undefined }
   }
-  const tick = (timestamp: number, duration = 0, continuing = false) => {
-    listener?.({ timestamp, work: { started: timestamp + 1, ended: timestamp + 1 + duration }, continuing })
+  const tick = (timestamp: number, duration = 0, continuing = false, painted = true) => {
+    listener?.({ timestamp, work: { started: timestamp + 1, ended: timestamp + 1 + duration }, continuing, painted })
   }
   const root = document.createElement('div')
   const canvas = document.createElement('canvas')
@@ -23,7 +23,7 @@ it('observes painted cadence without idle work, retaining gesture stalls and exc
   document.body.append(root)
   const status = document.createElement('div')
   root.append(status)
-  const dispose = render(() => <FrameRateStatus onPaint={onPaint} />, status)
+  const dispose = render(() => <FrameRateStatus onFrame={onFrame} />, status)
   const readout = () => status.querySelector('span')!
   try {
     expect(status.textContent).toBe('Measuring frame rate...')
@@ -52,6 +52,16 @@ it('observes painted cadence without idle work, retaining gesture stalls and exc
     tick(30000, 12)
     vi.advanceTimersByTime(100)
     expect(status.textContent).toBe('20 FPS / slowest 80.0 ms / work peak 8.0 ms')
+    tick(31000, 2, true)
+    tick(31020, 3, true)
+    vi.advanceTimersByTime(100)
+    expect(readout().hasAttribute('data-held')).toBe(false)
+    // Canceling an animation can leave a final callback that paints nothing.
+    tick(31040, 9, false, false)
+    vi.advanceTimersByTime(100)
+    expect(readout().hasAttribute('data-held')).toBe(true)
+    expect(status.textContent).toBe('50 FPS / slowest 20.0 ms / work peak 3.0 ms')
+    expect(vi.getTimerCount()).toBe(0)
     hidden.mockReturnValue(true)
     document.dispatchEvent(new Event('visibilitychange'))
     tick(49000)

@@ -988,9 +988,10 @@ function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown
   }
 }
 
-export interface CanvasPaint {
+export interface CanvasFrame {
   readonly timestamp: number
   readonly work: Readonly<{ started: number; ended: number }>
+  readonly painted: boolean
   readonly continuing: boolean
 }
 
@@ -1027,7 +1028,7 @@ export class CanvasRenderer {
   private paintEnded = -Infinity
   private paintDuration = 0
   private frameWork: Readonly<{ started: number; ended: number }> | undefined
-  private readonly paintListeners = new Set<(paint: CanvasPaint) => void>()
+  private readonly frameListeners = new Set<(frame: CanvasFrame) => void>()
   private disposed = false
   private hasRunningNodes = false
   private reducedMotion = false
@@ -2949,7 +2950,7 @@ export class CanvasRenderer {
     this.sceneReplacedListeners.clear()
     this.presentationListeners.clear()
     this.viewportListeners.clear()
-    this.paintListeners.clear()
+    this.frameListeners.clear()
     this.clearGraphTiles()
     this.graphTileSurface = undefined
     this.dynamicTileSurface = undefined
@@ -2965,9 +2966,9 @@ export class CanvasRenderer {
     return this.frameWork
   }
 
-  onPaint(listener: (paint: CanvasPaint) => void): () => void {
-    this.paintListeners.add(listener)
-    return () => this.paintListeners.delete(listener)
+  onFrame(listener: (frame: CanvasFrame) => void): () => void {
+    this.frameListeners.add(listener)
+    return () => this.frameListeners.delete(listener)
   }
 
   private loop(timestamp: number): void {
@@ -3021,9 +3022,9 @@ export class CanvasRenderer {
     }
     if (this.dirty || animateExecution || animateStructure || this.viewportAnimation) this.scheduleFrame()
     this.frameWork = { started, ended: performance.now() }
-    if (painted && this.paintListeners.size > 0) {
-      const paint: CanvasPaint = { timestamp, work: this.frameWork, continuing: this.rafId !== undefined }
-      for (const listener of this.paintListeners) listener(paint)
+    if (this.frameListeners.size > 0) {
+      const frame: CanvasFrame = { timestamp, work: this.frameWork, painted, continuing: this.rafId !== undefined }
+      for (const listener of this.frameListeners) listener(frame)
     }
   }
 

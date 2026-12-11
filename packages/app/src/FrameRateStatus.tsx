@@ -1,9 +1,9 @@
 import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
-import type { CanvasPaint } from '@dinkster/canvas'
+import type { CanvasFrame } from '@dinkster/canvas'
 import { useAppMessage } from './locale.js'
 
 /** Canvas cadence and callback work, observed without requesting frames. */
-export function FrameRateStatus(props: { onPaint?: ((listener: (paint: CanvasPaint) => void) => () => void) | undefined } = {}) {
+export function FrameRateStatus(props: { onFrame?: ((listener: (frame: CanvasFrame) => void) => () => void) | undefined } = {}) {
   const message = useAppMessage()
   const [sample, setSample] = createSignal<{ fps: number; slowest: number; work: number }>()
   const [held, setHeld] = createSignal(true)
@@ -14,7 +14,7 @@ export function FrameRateStatus(props: { onPaint?: ((listener: (paint: CanvasPai
     onCleanup(() => document.removeEventListener('visibilitychange', visibility))
   })
   createEffect(() => {
-    const subscribe = props.onPaint
+    const subscribe = props.onFrame
     setSample(undefined)
     setHeld(true)
     if (!visible() || subscribe === undefined) return
@@ -47,8 +47,12 @@ export function FrameRateStatus(props: { onPaint?: ((listener: (paint: CanvasPai
       clearTimeout(timer)
       timer = setTimeout(finish, 100)
     }
-    const unsubscribe = subscribe(({ timestamp, work, continuing: next }) => {
+    const unsubscribe = subscribe(({ timestamp, work, painted, continuing: next }) => {
       continuing = next
+      if (!painted) {
+        if (!continuing && previous !== undefined) endSoon()
+        return
+      }
       setHeld(false)
       if (previous !== undefined) {
         intervals++
