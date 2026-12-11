@@ -26,6 +26,7 @@ import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
 import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
+import { ProductImage } from './image.js'
 
 export interface ProductSelectOption {
   readonly value: string
@@ -54,11 +55,6 @@ export function ProductAssetField(
     'kind',
     'thumbnail',
   ])
-  const [failed, setFailed] = createSignal(false)
-  createEffect(() => {
-    local.thumbnail
-    setFailed(false)
-  })
   const icon = () =>
     local.kind === 'image'
       ? Image
@@ -75,21 +71,12 @@ export function ProductAssetField(
       data-empty={local.name === undefined ? '' : undefined}
     >
       <span class="dinkster-asset-field-picture" aria-hidden="true">
-        <Show
-          when={
-            !failed() && local.kind !== 'audio' ? local.thumbnail : undefined
-          }
+        <ProductImage
+          src={local.kind !== 'audio' ? local.thumbnail : undefined}
+          alt=""
+          loading="eager"
           fallback={<ProductIcon icon={icon()} />}
-        >
-          {(src) => (
-            <img
-              src={src()}
-              alt=""
-              decoding="async"
-              onError={() => setFailed(true)}
-            />
-          )}
-        </Show>
+        />
       </span>
       <ProductMiddleText text={local.name ?? local.placeholder} />
       <ProductIcon icon={ChevronDown} />
