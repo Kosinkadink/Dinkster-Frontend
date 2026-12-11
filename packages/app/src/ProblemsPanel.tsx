@@ -18,7 +18,7 @@ import { ProductButton } from './ProductControls.js'
 import { PackPreparationStatus } from './PackPreparationStatus.js'
 import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
-import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
+import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
 import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
@@ -86,9 +86,9 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
   const modelDownloadsChanged = useSignal(props.app.modelDownloadTasks)
   const projectNeeds = useSignal(props.app.projectNeedsReview)
-  const nativeProject = () => {
+  const projectBackend = () => {
     const tab = props.app.activeTab()
-    return tab !== undefined && isNativeProjectBackend(props.app.backendForTab(tab).baseUrl, activeProjectId())
+    return tab !== undefined && isProjectBackend(props.app.backendForTab(tab).baseUrl, activeProjectId())
   }
   const installFailure = (error: unknown) => error instanceof Error && !(error instanceof PackInstallError || error instanceof RequestFailure)
     ? error.message : failureMessage(error)
@@ -108,7 +108,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       packs.set(node.pack, nodes)
     }
     const review = projectNeeds()
-    if (review !== undefined && isNativeProjectBackend(review.backend.baseUrl, review.project.id)) {
+    if (review !== undefined && isProjectBackend(review.backend.baseUrl, review.project.id)) {
       for (const { pack } of review.changes) {
         if (!packs.has(pack)) packs.set(pack, [])
       }
@@ -176,7 +176,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         props.app.backendForTab(live) === backend && live.store.revision === revision &&
         canonicalJson(live.store.doc) === document
     }
-    const managed = isNativeProjectBackend(backend.baseUrl, activeProjectId())
+    const managed = isProjectBackend(backend.baseUrl, activeProjectId())
     const request: PackInstallReview = { current, phase: 'planning', managed, ...(selectedPack === undefined ? {} : { pack: selectedPack }) }
     preparationController?.abort()
     clearTimeout(expiry)
@@ -194,22 +194,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         if (versions.size !== 1 || !version) throw new Error(message('problems.importedPacks.versionConflict'))
         return { pack, version }
       })
-      if (isProjectBackend(backend.baseUrl, activeProjectId())) {
+      if (managed) {
         await props.app.checkProjectNeeds(backend, packs, () => install() === request && current())
         if (install() === request && current()) {
           const needs = props.app.projectNeedsReview.get()
           if (needs?.backend !== backend || !needs.current()) throw new Error(message('projectNeeds.changed'))
-          if (managed) {
-            if (needs.changes.length === 0) {
-              await props.app.enableReviewedProjectPacks(needs)
-              if (install() === request) setInstall(undefined)
-              return
-            }
-            await prepareManaged(needs, selectedPack, 'every-project', current, controller)
+          if (needs.changes.length === 0) {
+            await props.app.enableReviewedProjectPacks(needs)
+            if (install() === request) setInstall(undefined)
             return
           }
-          setInstall(undefined)
-          props.app.modalPanel.set('')
+          await prepareManaged(needs, selectedPack, 'every-project', current, controller)
         }
         return
       }
@@ -260,7 +255,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const listedDiagnostics = createMemo(() => {
     return [...new Set([...props.diagnostics(), ...packDiagnostics(), ...(runDiagnostics() ?? [])])]
       .filter((entry) => entry.code !== 'project.needsCheck' &&
-        !(entry.code === 'project.needs' && projectNeeds()?.changes.length && nativeProject()))
+        !(entry.code === 'project.needs' && projectNeeds()?.changes.length && projectBackend()))
   })
   const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
   const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
@@ -406,8 +401,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       key: `pack:${pack}`, group: 'packs', title: packDisplayName(pack),
       lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
         : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
-        actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(nativeProject()
-          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? Check : Eye,
+        actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(projectBackend()
+          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: projectBackend() ? Check : Eye,
           disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
             props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
@@ -484,7 +479,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             activateProblem(props.app, diagnostic, typeof input === 'string' ? { openAssetInput: input } : {})
           }
         }} />
-      <Show when={missingPacks().length > 0 && !nativeProject()}>
+      <Show when={missingPacks().length > 0 && !projectBackend()}>
         <section class="problems-group imported-packs-report" data-testid="imported-packs-report" data-severity="warning">
           <Show when={install()?.plan}>{(plan) => (
             <div class="problem-detail" data-testid="pack-install-review">

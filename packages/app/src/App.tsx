@@ -90,7 +90,7 @@ import { ProjectsDialog } from './ProjectsDialog.js'
 import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
-  isNativeProjectBackend,
+  isProjectBackend,
   type DesktopPanelPlacement,
   type DesktopWindowContext,
   type DesktopWindowLayout,
@@ -608,7 +608,7 @@ export function App(props: {
   const projectNeedsReview = useSignal(app.projectNeedsReview)
   createEffect(() => {
     const review = projectNeedsReview()
-    if (review?.requested !== undefined && review.changes.length > 0 && isNativeProjectBackend(review.backend.baseUrl, review.project.id)) {
+    if (review?.requested !== undefined && review.changes.length > 0 && isProjectBackend(review.backend.baseUrl, review.project.id)) {
       setPanelOpen(app.panels, app.dock, 'problems', 'right', true)
     }
   })
@@ -3909,7 +3909,7 @@ export function App(props: {
       <Show when={searchOpen()}><UniversalSearch app={app} /></Show>
       <Show when={nodeInstallRequest()} keyed>{(request) => <NodeInstallPrompt app={app} request={request} />}</Show>
       <Show when={nodeInstallRequest() === undefined && modalPanel() === '' ? projectNeedsReview() : undefined} keyed>{(review) =>
-        <Show when={review.changes.length === 0 || !isNativeProjectBackend(review.backend.baseUrl, review.project.id)}>
+        <Show when={review.changes.length === 0 || !isProjectBackend(review.backend.baseUrl, review.project.id)}>
           <ProjectNeedsPrompt app={app} review={review} />
         </Show>
       }</Show>
