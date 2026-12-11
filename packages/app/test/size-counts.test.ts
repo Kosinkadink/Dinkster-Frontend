@@ -21,8 +21,10 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * The most each kind of work may be done after an edit to one node, whatever
  * the size of the workflow. An edit touches the node and its wired neighbours,
  * and each is asked for by the picture, its socket types and the problem scan.
+ * The picture reads wiring from three graphs it derives (the shown wires, the
+ * wires as an occurrence sees them and the solver's) and the scan from a fourth.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 2, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, scenes: 1, nodeLayouts: 20 }
 
 /** Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here. */
 const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'typeSolves', 'wiringIndexes', 'nodeLayouts']

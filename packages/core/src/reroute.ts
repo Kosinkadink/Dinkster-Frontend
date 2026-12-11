@@ -23,7 +23,7 @@
  */
 
 import type { GraphDef, LinkData } from './format/document.js'
-import { noteWork } from './work-counts.js'
+import { oncePerGraph } from './once-per-graph.js'
 import { boundaryItems, type BoundaryItem } from './format/document.js'
 import {
   isRerouteRef,
@@ -113,8 +113,9 @@ export function rerouteInputTargets(def: GraphDef, reroute: string): readonly Po
 }
 
 /** Build a {@link RerouteIndex} for one definition (single pass over links). */
-export function buildRerouteIndex(def: GraphDef): RerouteIndex {
-  noteWork('wiringIndexes')
+export const buildRerouteIndex: (def: GraphDef) => RerouteIndex = oncePerGraph(rerouteIndexOf, (index) => index)
+
+function rerouteIndexOf(def: GraphDef): RerouteIndex {
   const driverOf = new Map<string, LinkData>()
   const successorsOf = new Map<string, LinkData[]>()
   const inputDriverOf = new Map<string, LinkData>()
