@@ -91,37 +91,42 @@ describe.each([
   ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
   ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
 ] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
-  let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts } | undefined
-  const measured = (): NonNullable<typeof rows> => {
-    if (rows !== undefined) return rows
+  let rows: Promise<{ readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts }> | undefined
+  // Test builds check every node's interface against one worked out from nothing, which makes each
+  // pass over the 2,000-node workflow take seconds. The pause between passes lets the test worker
+  // report in; without it the worker stays silent past the runner's 60-second limit on a slow machine.
+  const reportIn = (): Promise<void> => new Promise((resume) => setTimeout(resume, 0))
+  const measured = (): NonNullable<typeof rows> => rows ??= (async () => {
     const document = make()
     const memory = new ElaborationMemory(false)
     const open = serve(document, memory)
+    await reportIn()
     const store = new DocumentStore(document, coreCommandRegistry())
     const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, scenes: 0, nodeLayouts: 0 }
     for (const [label, invocation] of edits(document, few)) {
       const outcome = store.dispatch(invocation)
       if (!outcome.ok) throw new Error(`${label} was refused: ${JSON.stringify(outcome.diagnostics)}`)
       const { counts } = serve(store.doc, memory)
+      await reportIn()
       for (const kind of Object.keys(worst) as (keyof WorkCounts)[]) worst[kind] = Math.max(worst[kind], counts[kind])
     }
-    return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst }
-  }
+    return { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst }
+  })()
 
-  it('draws every node', { timeout: 120_000 }, () => {
-    const { drawn, unknown, nodes } = measured()
+  it('draws every node', { timeout: 120_000 }, async () => {
+    const { drawn, unknown, nodes } = await measured()
     expect({ drawn, unknown }).toEqual({ drawn: nodes, unknown: undeclared })
   })
 
   for (const kind of Object.keys(LIMITS) as (keyof WorkCounts)[]) {
     const check = over.includes(kind) ? it.fails : it
-    check(`${kind} stays within ${LIMITS[kind]}`, { timeout: 120_000 }, () => {
-      expect(measured().worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
+    check(`${kind} stays within ${LIMITS[kind]}`, { timeout: 120_000 }, async () => {
+      expect((await measured()).worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
     })
   }
 
-  it('reports the counts', { timeout: 120_000 }, () => {
-    console.log(`work after one edit, ${name}: ${JSON.stringify(measured().worst)}`)
+  it('reports the counts', { timeout: 120_000 }, async () => {
+    console.log(`work after one edit, ${name}: ${JSON.stringify((await measured()).worst)}`)
   })
 })
 
