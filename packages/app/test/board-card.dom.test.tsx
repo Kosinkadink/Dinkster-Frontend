@@ -609,14 +609,16 @@ it('edits a node choice and follows its branch on cards and in App View without 
   } finally { dispose(); app.dispose() }
 })
 
-it('saves each multi-choice tick on cards and App View without changing the saved source', async () => {
+it.each([false, true])('saves each multi-choice tick on cards and App View without changing the saved source (remote=%s)', async (remote) => {
   const schema: NodeSchema = { type: 'Materials', displayName: 'Materials', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'materials', optional: false, type: { kind: 'list', element: { kind: 'concrete', name: 'STRING' } },
-      widget: { widgetType: 'MULTI_COMBO', options: { options: ['Wood', 'Glass', 'Metal'], chip: true } } }],
+      widget: { widgetType: 'MULTI_COMBO', options: { options: ['Wood', 'Glass', 'Metal'], chip: true },
+        ...(remote ? { remote: { route: '/api/choices/materials', refreshButton: true, controlAfterRefresh: 'first' as const } } : {}) } }],
   }
   const app = createWorkflowApp([schema])
   app.settings.set('features.appView.enabled', true)
   const backend = app.backends.get()[0]!
+  const remoteChoices = vi.spyOn(backend.scopedClient, 'remoteChoices').mockResolvedValue(['Wood', 'Glass', 'Metal'])
   const input = { graphId: 'g0', nodeId: 'n0', inputId: 'materials' }
   const source = { format: 'dinkster-workflow' as const, formatVersion: 1 as const, lineage: 'materials-source', root: 'g0',
     graphs: { g0: { id: 'g0', name: 'Materials', nodes: { n0: { id: 'n0', type: schema.type, values: { materials: ['Wood', 'Glass', 'Wood'] } } },
@@ -637,7 +639,7 @@ it('saves each multi-choice tick on cards and App View without changing the save
   }, root)
   const open = async () => {
     root.querySelector<HTMLButtonElement>('[data-testid="exposed-multi-choice"]')!.click()
-    await vi.waitFor(() => expect(document.querySelector('[role="listbox"]')).not.toBeNull())
+    await vi.waitFor(() => expect([...document.querySelectorAll('[role="option"]')].some((option) => option.textContent?.trim() === 'Metal')).toBe(true))
   }
   const choose = async (name: string) => {
     const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')]
@@ -675,6 +677,24 @@ it('saves each multi-choice tick on cards and App View without changing the save
     await choose('Metal')
     await choose('Wood')
     await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual([]))
+    if (remote) {
+      const refresh = () => document.querySelector<HTMLButtonElement>('.dinkster-select-refresh button')!
+      remoteChoices.mockRejectedValueOnce(new Error('Offline'))
+      refresh().click()
+      await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Could not refresh'))
+      await choose('Glass')
+      let resolve!: (values: readonly string[]) => void
+      remoteChoices.mockImplementationOnce(() => new Promise((done) => { resolve = done }))
+      refresh().click()
+      await vi.waitFor(() => expect(document.querySelector('.dinkster-select-refresh-status')?.textContent).toBe('Refreshing...'))
+      await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'materials', value: ['Glass', 'Metal'] } })
+      resolve(['Wood', 'Glass', 'Metal'])
+      await vi.waitFor(() => expect(refresh().disabled).toBe(false))
+      expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Glass', 'Metal'])
+      refresh().click()
+      await vi.waitFor(() => expect(app.activeTab()!.store.doc.graphs['g0']!.nodes['n0']!.values['materials']).toEqual(['Wood']))
+      expect(root.querySelector('[data-testid="exposed-multi-choice"]')?.getAttribute('aria-expanded')).toBe('true')
+    }
   } finally { dispose(); app.dispose() }
 })
 

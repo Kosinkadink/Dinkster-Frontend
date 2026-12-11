@@ -123,14 +123,17 @@ export function ProductSelect(
     readonly 'data-testid'?: string | undefined
     readonly name?: string
     readonly placeholder?: string
-    readonly refresh?: {
-      readonly label: string
-      readonly pendingLabel: string
-      readonly errorLabel: string
-      readonly pending: boolean
-      readonly error: boolean
-      readonly onRefresh: () => void
-    }
+    readonly onOpen?: ((stillWanted: () => boolean) => void) | undefined
+    readonly refresh?:
+      | {
+          readonly label: string
+          readonly pendingLabel: string
+          readonly errorLabel: string
+          readonly pending: boolean
+          readonly error: boolean
+          readonly onRefresh: () => void
+        }
+      | undefined
   } & (
       | {
           readonly editable: true
@@ -157,6 +160,7 @@ export function ProductSelect(
     'name',
     'editable',
     'placeholder',
+    'onOpen',
     'refresh',
     'id',
     'disabled',
@@ -284,10 +288,17 @@ export function ProductSelect(
     })
   }
   const show = (index = initial()) => {
-    if (local.disabled || (!local.options.length && !local.refresh)) return
+    if (
+      local.disabled ||
+      (!local.options.length && !local.refresh && !local.onOpen)
+    )
+      return
+    const opening = !open()
     pointer.keyboard()
     setActive(index)
     setOpen(true)
+    const owner = generation
+    if (opening) local.onOpen?.(() => live && open() && generation === owner)
     queueMicrotask(place)
   }
   const accept = (next: string, notify = true) => {
