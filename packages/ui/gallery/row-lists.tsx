@@ -213,11 +213,10 @@ const defaultLink = { key: 'default', value: 'portrait', link: true }
 const presetSide: SideContent = { facts: [defaultLink], help: PRESET_HELP }
 const missingSide: SideContent = {
   problem: 'Not in the current list. Kept until you choose another.',
-  facts: [{ key: 'saved', value: 'portrait-old' }, defaultLink],
+  facts: [{ key: 'saved', value: 'portrait-old', transient: true }, defaultLink],
   help: PRESET_HELP,
 }
 const refresh = ['Refresh']
-const refreshing = [{ label: 'Refresh', disabled: true }] as const
 
 const groups: readonly { readonly title: string; readonly examples: readonly ListExample[] }[] = [
   {
@@ -299,16 +298,16 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         caption: 'Loading options. The stored value stays; nothing can be chosen until these arguments have an answer. Refresh waits for it.',
         node: 'preset',
         open: 'preset',
-        list: { options: [], status: { tone: 'busy', text: 'Loading options' }, actions: refreshing },
+        list: { options: [], status: { tone: 'busy', text: 'Loading options' } },
         side: presetSide,
       },
       {
         id: 'refresh',
         title: 'Refresh in progress',
-        caption: 'The earlier answer for these same arguments stays selectable while it refreshes, and filtering still works. The message sits under the list beside Refresh, so the options do not move.',
+        caption: 'The earlier answer for these same arguments stays selectable while it refreshes, and filtering still works. The message sits under the list, so the options do not move.',
         node: 'preset',
         open: 'preset',
-        list: { options: presets(), highlight: 0, status: { tone: 'busy', text: 'Refreshing options' }, actions: refreshing },
+        list: { options: presets(), highlight: 0, status: { tone: 'busy', text: 'Refreshing options' } },
         side: presetSide,
       },
       {
@@ -353,7 +352,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         caption: 'Category changed from photo to drawing while photo was loading. The late photo answer is kept for photo and not shown here.',
         node: 'preset',
         open: 'preset',
-        list: { options: [], status: { tone: 'busy', text: 'Loading options' }, actions: refreshing },
+        list: { options: [], status: { tone: 'busy', text: 'Loading options' } },
         side: presetSide,
       },
       {
@@ -709,7 +708,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const nodeBelow = ((node.y + node.layout.height) * s - screen.y) / zoom + MARGIN / 2
     const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
     const layout: CanvasListLayout = example().list === undefined
-      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
+      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
       : canvasListLayout(screen, bounds, listSize(), sideSize(), s)
     return { row, rowWidth: screen.width / zoom, screen, ...layout }
   }

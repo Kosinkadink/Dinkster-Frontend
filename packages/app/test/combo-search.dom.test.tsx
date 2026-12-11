@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppState, Tab } from '../src/app-state.js'
 import { COMBO_RENDER_CAP, comboMenuEntries, filterComboOptions } from '../src/combo-search.js'
 import { WidgetEditor, type WidgetEditorState } from '../src/WidgetEditor.js'
+import { provideRowListLookups, type RowListLookupState } from '../src/editors/InRowListEditor.js'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { coreCommandRegistry, DocumentStore, elabInputsOf, elaborateInterface, loadDocument, type NodeSchema } from '@dinkster/core'
 
@@ -694,6 +695,45 @@ describe('combo search', () => {
     expect(active?.textContent).toBe('match-b')
     expect(active?.getAttribute('aria-selected')).toBe('true')
     mounted.unmount()
+  })
+
+  it('declared choices offer Refresh only after an answer and retain Default through empty and failed answers', async () => {
+    const [state, setState] = createSignal<RowListLookupState>({ kind: 'loading' })
+    provideRowListLookups(() => ({ state, refresh: () => setState({ kind: 'loading' }) }))
+    const mounted = mountEditor({ ...editorState({ widgetType: 'COMBO', options: {}, default: 'fallback' }, 'saved'),
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'saved' },
+    })
+    try {
+      await flushMicrotasks()
+      const filter = mounted.root.querySelector('input')
+      expect(mounted.root.textContent).toContain('Loading options')
+      expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
+      setState({ kind: 'ready', options: [{ value: 'saved', label: 'Saved option' }], refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[role="option"][aria-selected="true"]')?.textContent).toBe('Saved option')
+      expect(mounted.root.querySelector('[data-action="refresh"]')?.textContent).toBe('Refresh')
+      setState({ kind: 'ready', options: [], refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.textContent).toContain('No options available')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-messages')?.textContent).toContain('Savedsaved')
+      mounted.root.querySelector<HTMLButtonElement>('[data-action="refresh"]')!.click()
+      expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
+      setState({ kind: 'unavailable', reason: 'failed', refreshing: false })
+      await flushMicrotasks()
+      expect(mounted.root.querySelector('[data-action="retry"]')?.textContent).toBe('Try again')
+      expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
+      expect(mounted.root.querySelector('input')).toBe(filter)
+      expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
+      mounted.root.querySelector<HTMLButtonElement>('.dinkster-canvas-side-link')!.click()
+      await flushMicrotasks()
+      expect(mounted.dispatchEditTo).toHaveBeenCalledWith(expect.anything(), {
+        command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'choice', value: 'fallback' },
+      })
+    } finally {
+      mounted.unmount()
+      provideRowListLookups(undefined)
+    }
   })
 
   it('remote choices use the in-row loading, refresh and retry path without changing the saved value', async () => {

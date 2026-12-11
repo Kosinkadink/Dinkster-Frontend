@@ -7469,7 +7469,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const editorDriven = editorNode !== undefined && editorRow?.kind === 'widget' && rowIsDriven(editorNode.id, editorRow)
       if (widgetEditorAnchorAlive(ed, fieldNodes, tab.id, graphId, reg?.mergeableTypes, documentUnchanged) &&
         !editorDriven && inRowValueKept(ed, tab.store.doc) &&
-        (ed?.spec?.widgetType !== 'MULTI_COMBO' || ed.tab.store === tab.store)) {
+        (ed?.viewId !== 'core.multiSelect' || ed.tab.store === tab.store)) {
         // A workspace promotion replaces the Tab wrapper. Rebind in place so
         // the keyed editor keeps its draft and commits to the live store.
         ed!.tab = tab
@@ -8992,7 +8992,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         graphId: currentGraphId(tab),
         nodeId: node.id,
         valueKey: row.valueKey,
-        ...(!driven && (row.spec.widgetType === 'COMBO' || row.spec.widgetType === 'MULTI_COMBO') ? {
+        ...(!driven && (row.viewId === 'core.select' || row.viewId === 'core.multiSelect') ? {
           readout: { label: row.name ?? row.label,
             value: storedValue === undefined ? stored : widgetValueText(widgetRegistry(), row.viewId, storedValue, row.spec) ?? stored,
             choice: true },

@@ -88,11 +88,11 @@ type Zone = { readonly kind: 'list' } | { readonly kind: 'action'; readonly id: 
  * on the row. A stored value missing from the options is kept and marked in
  * the side part, never added as an option.
  */
-export const InRowListImplementation: Component<WidgetEditorImplementationProps> = (props) => {
+export const InRowListImplementation: Component<WidgetEditorImplementationProps & { multiple?: boolean }> = (props) => {
   const host = props.editor
   const ed = host.ed
   const spec = ed.spec!
-  const multi = spec.widgetType === 'MULTI_COMBO'
+  const multi = props.multiple === true
   const inRow = ed.inRow!
   const bounds = visibleCanvas(host.boundary)
   const message = useAppMessage()
@@ -300,8 +300,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
     // After a failure, Try again stands where Refresh stood.
     const tryAgain = (state?.kind === 'stale' || state?.kind === 'unavailable') && !state.refreshing
     if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain &&
-      (remote === undefined || spec.remote?.refreshButton === true && !refreshing()))
-      list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, disabled: refreshing(), onClick: () => lookup.refresh() })
+      !refreshing() && (remote === undefined || spec.remote?.refreshButton === true))
+      list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, onClick: () => lookup.refresh() })
     if (editable) list.push({ id: 'edit', label: message('choiceList.edit'), icon: Pencil, onClick: () => { inRow.handOff?.(); setAuthoring(true) } })
     return list
   })
@@ -497,7 +497,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps>
           </CanvasListSideLink>
         ),
       }]),
-      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true }] : []),
+      ...(missing() ? [{ key: message('fieldSide.fieldSaved'), value: multi ? formatWidgetValue(selectedValues(), spec) : String(stored), unbounded: true, transient: true }] : []),
       // Shown only while the highlighted option is cut short, so the side part
       // keeps no empty room; known names reserve the widest of them meanwhile.
       ...(cut() === undefined ? [] : [{ key: message('choiceList.highlighted'), value: cut()!.label, unbounded: true,
