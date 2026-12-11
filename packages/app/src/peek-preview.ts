@@ -265,7 +265,7 @@ export async function fetchPeekRendition(
     let visited = 0
     const firstItem = async (element: readonly number[], peek: ValuePeekResult): Promise<{ element: readonly number[]; peek: ValuePeekResult } | undefined> => {
       if (!peek.available || peek.descriptor.length === undefined) return { element, peek }
-      if (element.length >= 32) return undefined
+      if (element.length >= 32) throw Object.assign(new Error('List preview has too many levels'), { negativeCache: true })
       for (let index = 0; index < peek.descriptor.length; index++) {
         if (++visited > 4096) throw Object.assign(new Error('List preview has too many items'), { negativeCache: true })
         const child = [...element, index]
@@ -276,6 +276,10 @@ export async function fetchPeekRendition(
     }
     const first = await firstItem([], rootPeek)
     if (first === undefined) {
+      const empty = { ...rootPeek.descriptor, length: 0 }
+      if (emptyMediaKind(empty) !== undefined) return {
+        bytes: new ArrayBuffer(0), mime: '', node: c.node, output: c.output, empty,
+      }
       negativeCache = false
       continue
     }

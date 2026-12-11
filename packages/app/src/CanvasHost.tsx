@@ -8314,7 +8314,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
         const content = previews[node.id]
-        const media = node.audioPreview === true && content?.src === undefined && content?.audio === undefined
+        const media = node.audioPreview === true && (content === undefined || content.status === 'loading') && content?.src === undefined && content?.audio === undefined
           ? { ...content, kind: 'audio' as const } : content
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row.

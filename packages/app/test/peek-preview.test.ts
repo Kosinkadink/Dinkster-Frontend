@@ -203,12 +203,15 @@ describe('fetchPeekRendition', () => {
       { typeId: 'MASK', fingerprint: 'empty-mask', meta: { shape: [0, 64, 96] } },
       { typeId: 'VIDEO', fingerprint: 'empty-video', meta: { effective: { frame_count: 0 } } },
       { typeId: 'list<IMAGE>', fingerprint: 'empty-list', length: 0 },
+      { typeId: 'list<list<IMAGE>>', fingerprint: 'empty-nested-list', length: 2 },
     ]) {
       const result = await fetchPeekRendition({
-        peek: async () => ({ available: true, descriptor, renditions: [png] }),
+        peek: async (query) => ({ available: true,
+          descriptor: query.element === undefined ? descriptor : { typeId: 'list<IMAGE>', fingerprint: 'inner', length: 0 },
+          renditions: [png] }),
         rendition: async () => { throw new Error('An empty value has no picture to render') },
       }, 'job', [{ node: 'preview', output: 'out' }])
-      expect(result.empty).toEqual(descriptor)
+      expect(result.empty).toEqual(descriptor.length === 2 ? { ...descriptor, length: 0 } : descriptor)
     }
   })
 

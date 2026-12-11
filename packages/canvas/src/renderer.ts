@@ -5846,7 +5846,7 @@ export class CanvasRenderer {
           if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
           ctx.restore()
-        } else if (preview.status !== undefined && contentDetail) {
+        } else if (preview.status !== undefined && contentDetail && !(node.audioPreview === true && preview.status === 'loading')) {
           // A page of a list output that is loading or failed.
           ctx.fillStyle = t.colors.label
           ctx.font = `${t.fontSize}px ${t.fontFamily}`
