@@ -121,6 +121,30 @@ async function openPalette(page: Page, edge = false): Promise<void> {
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
 
+test('places a node in a fresh workflow before its first scene is ready', async ({ page }) => {
+  let release!: () => void
+  const sceneReady = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/workflow-scenes-worker-entry.ts*', async (route) => {
+    await sceneReady
+    await route.continue()
+  })
+  try {
+    await installPaletteFixture(page)
+    await openPalette(page)
+    const search = page.getByTestId('palette-search')
+    await search.fill('Palette image producer')
+    await search.press('Enter')
+    await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
+    await expect.poll(() => page.evaluate(() => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      return Object.values(doc.graphs[doc.root]!.nodes).map((node) => node.type)
+    })).toEqual(['PaletteImageProducer'])
+  } finally {
+    release()
+  }
+  await expect(page.getByText('1 nodes, 1 selected', { exact: true })).toBeVisible()
+})
+
 test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
   let empty = false
   const chosen = { digest: `blake3:${'b'.repeat(64)}`, name: 'z-newest.png', size: 27,
