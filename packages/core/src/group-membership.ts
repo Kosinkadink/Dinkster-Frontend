@@ -68,6 +68,8 @@ export function groupMembershipAfter(
   invocation: CommandInvocation,
   geometryFor: GroupGeometryResolver,
 ): GroupMembership {
+  // No surviving container can own an item, regardless of its measured bounds.
+  if (Object.keys(after.view.graphs[graphId]?.groups ?? {}).length === 0) return empty()
   const moved = Object.fromEntries(kinds.map((kind) => [kind, new Set<string>()])) as Record<keyof GroupMembership, Set<string>>
   let drawsGroup = false
   const collect = (command: CommandInvocation): void => {
