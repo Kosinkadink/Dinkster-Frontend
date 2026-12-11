@@ -1,5 +1,4 @@
-import { For, Show, createEffect, createSignal, createUniqueId, on, type JSX } from 'solid-js'
-import Check from 'lucide-solid/icons/check'
+import { Show, createEffect, createSignal, createUniqueId, on, type JSX } from 'solid-js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { CanvasEditorChoiceList } from './canvas-editor.js'
 import { ProductFieldError, ProductIcon } from './controls.js'
@@ -121,9 +120,7 @@ export function CanvasTargetBox(props: {
 }) {
   const prefixId = createUniqueId()
   const problemId = createUniqueId()
-  const legacyListboxId = createUniqueId()
-  const optionId = (index: number) => `${legacyListboxId}-${index}`
-  const [listboxId, setListboxId] = createSignal(legacyListboxId)
+  const [listboxId, setListboxId] = createSignal<string>()
   const [query, setQuery] = createSignal('')
   const shown = () => props.options.map((option, index) => ({ option, index }))
     .filter(({ option }) => option.label.toLowerCase().includes(query().toLowerCase()))
@@ -133,13 +130,6 @@ export function CanvasTargetBox(props: {
   const prefixBlocked = () => props.frozen === true || props.prefixWired === true || props.prefixReadOnly === true || props.prefixDisabled === true
   let mountButton: HTMLButtonElement | undefined
   createEffect(on(() => props.listOpen, (open, wasOpen) => { if (open && !wasOpen) setQuery('') }))
-  createEffect(() => {
-    if (!mountButton || props.inNode) return
-    const index = props.highlight
-    if (props.listOpen && index !== undefined && props.options[index] !== undefined)
-      mountButton.setAttribute('aria-activedescendant', optionId(index))
-    else mountButton.removeAttribute('aria-activedescendant')
-  })
   const value = (): JSX.Element => {
     if (props.mountText !== undefined) return <span class="dinkster-canvas-target-value-text">{props.mountText}</span>
     switch (props.mounts) {
@@ -190,21 +180,6 @@ export function CanvasTargetBox(props: {
           <span class="dinkster-canvas-target-value">{value()}</span>
         </button>
         <Show when={props.listOpen && ready() && !mountBlocked()}>
-          <Show when={props.inNode} fallback={
-            <div id={legacyListboxId} class="dinkster-canvas-target-list" role="listbox" aria-label={props.words.mount}>
-              <For each={props.options}>{(option, index) =>
-                <div id={optionId(index())} class="dinkster-canvas-target-option" role="option"
-                  aria-selected={option.id === props.mount} aria-disabled={option.unavailable === true}
-                  data-active={props.highlight === index()} data-unavailable={option.unavailable === true}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onPointerMove={() => { if (props.highlight !== index()) props.onHighlight?.(index()) }}
-                  onClick={() => { if (option.unavailable !== true && props.frozen !== true) props.onPick?.(index()) }}>
-                  <span class="dinkster-canvas-target-option-label">{option.label}</span>
-                  <Show when={option.id === props.mount}><Check class="dinkster-canvas-target-check" aria-hidden="true" /></Show>
-                </div>
-              }</For>
-            </div>
-          }>
           <CanvasEditorChoiceList anchor={mountButton!} onClose={() => { if (props.listOpen) props.onToggleList?.() }}
             look="flat-title" label={props.words.mount} inputLabel={props.words.mount}
             query={query()} onQuery={(text) => { setQuery(text); const first = shown()[0]; if (first) props.onHighlight?.(first.index) }}
@@ -233,7 +208,6 @@ export function CanvasTargetBox(props: {
                 if (entry) props.onHighlight?.(entry.index)
               }
             }} />
-          </Show>
         </Show>
       </div>
       <Show when={props.mountProblem}>

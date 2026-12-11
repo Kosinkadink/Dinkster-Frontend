@@ -583,7 +583,7 @@ test('wheel input over drawn bars scrolls their own surface', async ({ page }) =
   await candidate.hover()
   await expect(candidate).toHaveAttribute('data-active', 'true')
   const candidateText = (await candidate.textContent())!.trim()
-  const inside = (await choices.locator('.dinkster-scrollbar[data-axis="y"]').boundingBox())!
+  const inside = (await choices.locator('xpath=following-sibling::div[@data-axis="y"]').boundingBox())!
   const pageBefore = await page.evaluate(() => document.scrollingElement!.scrollTop)
   await page.mouse.move(inside.x + inside.width / 2, inside.y + inside.height / 2)
   await page.mouse.wheel(0, 151)

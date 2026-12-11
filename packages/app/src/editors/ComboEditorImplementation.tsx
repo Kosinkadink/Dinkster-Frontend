@@ -58,7 +58,7 @@ export function createRemoteCombo(props: WidgetEditorImplementationProps, multi 
             const currentGeneration = props.editor.app.widgetValueMutationGeneration(ed.tab, target.graphId, target.nodeId, target.inputId)
             if (current === expected && currentGeneration === generation && (expectedDraft === undefined || expectedDraft === draftGeneration())) {
               const selected = control === 'first' ? result[0]! : result[result.length - 1]!
-              props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi)
+              props.commitCommand(withMaterializeFrames(target.graphId, target.nodeId, ed.target.kind === 'input' ? ed.target.materialize : undefined, { command: 'node.setValue', params: { ...target, value: multi ? [selected] : selected } }), multi && ed.inRow === undefined)
             }
           } else if (refresh) return props.editor.app.completeComboRefresh(plan, result)
         },
@@ -155,7 +155,7 @@ export function createComboChoices(props: {
     })
   }
   if (spec.remote && props.loadOnMount !== false) load()
-  return { remote, availableOptions, load, loading: choices.loading }
+  return { remote, availableOptions, load, loading: choices.loading, pending: choices.pending }
 }
 
 export const createComboImplementation = (multi: boolean): Component<WidgetEditorImplementationProps> => (props) => {
