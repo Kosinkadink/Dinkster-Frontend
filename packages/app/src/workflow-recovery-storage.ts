@@ -3,6 +3,7 @@ const DATABASE = 'dinkster-workflow-recovery'
 const RECORDS = 'records'
 
 export type RecoveryStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>
+export interface RecoveryCheckpoint { readonly key: string; readonly token: string }
 
 const stores = new WeakMap<Storage, Map<string, BrowserRecoveryStorage>>()
 const preparations = new WeakMap<Storage, Map<string, Promise<void>>>()
@@ -39,6 +40,7 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   private records = new Map<string, string>()
   private writes: Promise<unknown> = Promise.resolve()
   private notification = 0
+  private checkpointSequence = 0
   private discarded = false
 
   constructor(readonly local: Storage, readonly scope: string) {}
@@ -114,11 +116,24 @@ class BrowserRecoveryStorage implements RecoveryStorage {
     this.records.clear()
   }
 
-  stageRefresh(key: string, value: string): void {
+  checkpoint(key: string): RecoveryCheckpoint | undefined {
+    if (this.discarded) return undefined
+    const checkpoint = { key: `${this.scope}.pending.${encodeURIComponent(key)}`,
+      token: `${Date.now()}:${++this.checkpointSequence}` }
+    this.local.setItem(checkpoint.key, checkpoint.token)
+    return checkpoint
+  }
+
+  complete(checkpoint: RecoveryCheckpoint): void {
+    if (this.local.getItem(checkpoint.key) === checkpoint.token) this.local.removeItem(checkpoint.key)
+  }
+
+  stageRefresh(key: string, value: string, checkpoint?: RecoveryCheckpoint): void {
     if (this.discarded) return
     const session = globalThis.sessionStorage
     if (session === undefined) throw new Error('Workflow refresh storage is unavailable')
-    session.setItem(`${this.scope}.refresh`, JSON.stringify({ key, value }))
+    session.setItem(`${this.scope}.refresh`, JSON.stringify({ key, value, checkpoint }))
+    if (checkpoint) this.complete(checkpoint)
   }
 }
 
@@ -178,11 +193,12 @@ async function initializeRecoveryStorage(scope: string, local: Storage): Promise
   const session = globalThis.sessionStorage
   const raw = session?.getItem(`${scope}.refresh`)
   if (raw != null) {
-    const snapshot = JSON.parse(raw) as { key: string; value: string }
+    const snapshot = JSON.parse(raw) as { key: string; value: string; checkpoint?: RecoveryCheckpoint }
     if (typeof snapshot.key !== 'string' || typeof snapshot.value !== 'string' || !recoveryKey(scope, snapshot.key)) {
       throw new Error('Workflow refresh snapshot is unreadable')
     }
     await storage.write(snapshot.key, snapshot.value)
+    if (snapshot.checkpoint?.key.startsWith(`${scope}.pending.`)) storage.complete(snapshot.checkpoint)
     if (session?.getItem(`${scope}.refresh`) === raw) {
       session.removeItem(`${scope}.refresh`)
     }
@@ -206,7 +222,15 @@ export function writeRecoveryStorage(storage: RecoveryStorage, key: string, valu
 }
 
 /** pagehide cannot await IndexedDB; one window-local snapshot bridges that boundary. */
-export function stageRefreshRecovery(scope: string, key: string, value: string): void {
+export function stageRefreshRecovery(scope: string, key: string, value: string, checkpoint?: RecoveryCheckpoint): void {
   const storage = recoveryStorage(scope)
-  if (storage instanceof BrowserRecoveryStorage) storage.stageRefresh(key, value)
+  if (storage instanceof BrowserRecoveryStorage) storage.stageRefresh(key, value, checkpoint)
+}
+
+export function beginRecoveryCheckpoint(storage: RecoveryStorage, key: string): RecoveryCheckpoint | undefined {
+  return storage instanceof BrowserRecoveryStorage ? storage.checkpoint(key) : undefined
+}
+
+export function completeRecoveryCheckpoint(storage: RecoveryStorage, checkpoint: RecoveryCheckpoint): void {
+  if (storage instanceof BrowserRecoveryStorage) storage.complete(checkpoint)
 }

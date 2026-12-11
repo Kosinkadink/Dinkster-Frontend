@@ -259,7 +259,7 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
-import { recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, writeRecoveryStorage, type RecoveryStorage } from './workflow-recovery-storage.js'
+import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, writeRecoveryStorage, type RecoveryStorage } from './workflow-recovery-storage.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
@@ -5308,17 +5308,23 @@ export class AppState {
       () => [...this.workspaceAcknowledgedOperations].map(([opId, revision]) => ({ opId, revision })),
       async (key, value, _documents) => {
         try {
-          const serialized = persistenceJson(value)
-          if (value === state && synchronous) stageRefreshRecovery(tabsKey(), key, serialized)
           const storage = recoveryStorage(tabsKey())
           if (!storage) throw new Error('Workflow recovery storage is unavailable')
+          const checkpoint = value === state ? beginRecoveryCheckpoint(storage, key) : undefined
+          const serialized = persistenceJson(value)
+          // Even if the synchronous bridge is full, IndexedDB may still admit the document.
+          if (value === state && synchronous) {
+            try { stageRefreshRecovery(tabsKey(), key, serialized, checkpoint) } catch { /* The pending checkpoint survives refresh. */ }
+          }
           const stored = await writeRecoveryStorage(storage, key, serialized)
+          if (stored === serialized && checkpoint) {
+            try { completeRecoveryCheckpoint(storage, checkpoint) } catch { /* Keep the checkpoint when cleanup is unavailable. */ }
+          }
           // The complete recovery source protects this refresh before canonical cleanup runs.
           if (value === state && stored === serialized) this.clearProblems(this.recoveryStorageProblemsOwner)
           return stored
-        } catch (error) {
-          if (!this.disposed && (error instanceof Error) &&
-            (error.name === 'QuotaExceededError' || error.name === 'SecurityError')) {
+        } catch {
+          if (!this.disposed) {
             this.reportProblems(this.recoveryStorageProblemsOwner, [diag(
               'error', 'command', 'workspace.recovery.storageFailed',
               'Browser recovery storage is full or unavailable. Keep this window open and export your workflow. Free browser storage, then edit or save again to retry recovery.',
