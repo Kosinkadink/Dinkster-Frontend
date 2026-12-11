@@ -49,6 +49,7 @@ import {
   ProductField,
   ProductFieldError,
   ProductIcon,
+  ProductImage,
   ProductMenu,
   createPageLoad,
   retainedPageRead,
@@ -1067,7 +1068,7 @@ export function ProjectsView(props: {
                         tooltip={missing() ? message('projects.outputs.missing') : availability() === undefined
                           ? availabilityPage.error() ? undefined : message('projects.facts.reading') : installation() ? undefined : unavailable()}
                         picture={availability() === 'available' && output.asset.mediaType.startsWith('image/') && !pictureFailed()
-                          ? <img src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" onError={() => setPictureFailed(true)} />
+                          ? <ProductImage src={`/api/assets/${encodeURIComponent(output.asset.digest)}/preview`} alt="" loading="lazy" draggable onError={() => setPictureFailed(true)} />
                           : undefined}
                         empty={
                           <>

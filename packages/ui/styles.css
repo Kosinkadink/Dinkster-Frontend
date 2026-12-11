@@ -1349,6 +1349,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-tile-picture { position: relative; display: block; aspect-ratio: 2 / 1; overflow: hidden; background: var(--dinkster-surface-canvas); }
 .dinkster-tile-grid[data-size='narrow'] .dinkster-tile-picture { aspect-ratio: 8 / 5; }
 .dinkster-tile-picture > :is(img, canvas, video) { display: block; width: 100%; height: 100%; }
+.dinkster-tile-picture > .dinkster-result-picture { border-radius: 0; }
 .dinkster-tile-empty { display: grid; place-content: center; justify-items: center; gap: var(--dinkster-space-4); height: 100%; padding: var(--dinkster-space-8); color: var(--dinkster-text-muted); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); text-align: center; overflow-wrap: anywhere; }
 .dinkster-tile-empty > span { min-height: var(--dinkster-type-metadata-line); }
 .dinkster-tile:disabled .dinkster-tile-empty > span { color: var(--dinkster-text-primary); }
