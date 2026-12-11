@@ -28,7 +28,7 @@ export class WorkflowCommandWorker {
 
   evaluate(input: () => WorkflowCommandInput, read: (query: ViewRead) => unknown): Promise<WorkflowCommandResult> {
     if (typeof Worker === 'undefined') return Promise.resolve().then(() => workflowCommand(input(), read))
-    return this.request(input, read) as Promise<WorkflowCommandResult>
+    return this.request(input, read, false) as Promise<WorkflowCommandResult>
   }
 
   scan(input: ProblemInput, reads: Pick<ActionViewHost, 'lookupAnswers' | 'fileFacts'>): Promise<WorkflowProblems> {
@@ -38,7 +38,7 @@ export class WorkflowCommandWorker {
       : reads.lookupAnswers?.(...query.args as Parameters<NonNullable<ActionViewHost['lookupAnswers']>>)) as Promise<WorkflowProblems>
   }
 
-  private request(input: () => WorkflowEvaluationInput, read: (query: ViewRead) => unknown): Promise<WorkflowEvaluationResult> {
+  private request(input: () => WorkflowEvaluationInput, read: (query: ViewRead) => unknown, afterPaint = true): Promise<WorkflowEvaluationResult> {
     const id = ++this.nextId
     return new Promise((resolve, reject) => {
       const send = (): void => {
@@ -108,15 +108,17 @@ export class WorkflowCommandWorker {
           pending.lineage = lineage
           pending.kind = kind
           // Refresh answers from this request's host; only the questions survive an edit.
-          const known = dependencies.get(kind)
-          const answers = known === undefined ? undefined : new Map(known.map((query) => [query.key, read(query)]))
+          const known = dependencies.get(kind) ?? [...new Map([...dependencies.values()].flat()
+            .filter((query) => 'invocation' in captured || query.method === 'file' || query.method === 'lookup')
+            .map((query) => [query.key, query])).values()]
+          const answers = new Map(known.map((query) => [query.key, read(query)]))
           this.sender.send(this.worker, id, captured, answers)
         } catch (error) {
           this.dispose(error instanceof Error ? error : new Error(String(error)))
         }
       }
       this.pending.set(id, { read, resolve, reject, retry: send, retried: false })
-      if (typeof requestAnimationFrame === 'undefined') send()
+      if (!afterPaint || typeof requestAnimationFrame === 'undefined') send()
       else this.frames.set(id, requestAnimationFrame(() => {
         this.frames.delete(id)
         this.timers.set(id, setTimeout(send, 0))

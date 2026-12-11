@@ -50,6 +50,11 @@ const isInterface = (type) =>
   type.getSymbol()?.getName() === 'ElaboratedInterface' ||
   (type.isUnionOrIntersection() && type.types.some(isInterface))
 const isMap = (type) => maps.has(type.getSymbol()?.getName())
+const retiredPaintNames = new Set([
+  'withPendingSceneEdits',
+  'pendingEdits',
+  'interimEdits',
+])
 let failures = 0
 for (const path of files) {
   const source = program.getSourceFile(path)
@@ -59,6 +64,11 @@ for (const path of files) {
     failures++
   }
   const visit = (node) => {
+    if (ts.isIdentifier(node) && retiredPaintNames.has(node.text))
+      report(
+        node,
+        'paint the accepted scene and gesture; do not restore edit predictions',
+      )
     if (
       path !== implementation &&
       (ts.isNewExpression(node) || ts.isTypeReferenceNode(node))

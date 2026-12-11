@@ -552,15 +552,18 @@ describe('reconnect capability invalidation', () => {
 })
 
 describe('composition narration and pack failures', () => {
-  it('composition_complete triggers the same epoch-gated refresh', async () => {
+  it('publishes the completed catalog when composition finishes during a partial catalog read', async () => {
     backend.registry.set(reg(backend, 1))
-    const fetchSpy = vi
-      .spyOn(backend.connection, 'fetchSchemas')
+    let rejectPartial!: (error: Error) => void
+    vi.spyOn(backend.connection, 'fetchSchemas')
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPartial = reject }))
       .mockResolvedValue(reg(backend, 3))
-    push(backend, { type: 'composition_complete', epoch: 3 })
+    push(backend, { type: 'schema_changed', epoch: 3 })
     await flush()
-    expect(fetchSpy).toHaveBeenCalledTimes(1)
-    expect(backend.registry.get()?.epoch).toBe(3)
+    push(backend, { type: 'composition_complete', epoch: 3 })
+    rejectPartial(new EngineNotReadyError('starting'))
+    await vi.waitFor(() => expect(backend.registry.get()?.epoch).toBe(3))
+    expect(backend.schemaState.get().status).toBe('ready')
   })
 
   it('composition_progress narrates in the activity log without touching executions', () => {

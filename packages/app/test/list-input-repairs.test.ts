@@ -4,6 +4,7 @@ import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { listInputActions, type ListInputRepair } from '../src/list-input-repairs.js'
 import { problemBoxLines } from '../src/problem-box.js'
 import { problemBoxViewLines } from '../src/NodeProblemBox.js'
+import { problemFields } from '../src/problem-fields.js'
 
 const integer = { kind: 'concrete', types: ['INT'] }
 const list = { kind: 'list', element: integer }
@@ -247,6 +248,13 @@ describe('list input repair actions', () => {
     const diagnostic = { ...refusal()!, ...(nested ? { anchor: { ...refusal()!.anchor,
       occurrence: { instancePath: path, node: 'target' } } } : {}) } as Diagnostic
     expect(diagnostic).toBeDefined()
+    const problems = [{ kind: 'error' as const, row: 'value', diagnostic }]
+    const fields = problemFields({ document: tab.store.doc, schemas: new Map(schemas.map((schema) => [schema.type, schema])),
+      groups: [{ key: 'target', graphId: graphAtPath(tab.store.doc).id, nodeId: 'target', instancePath: path, lines: problems }] }).get('target')!
+    const shownActions = (listRepairs: typeof fields.listRepairs) => problemBoxLines(problems, fields.rows, (row) => row, undefined,
+      { document: tab.store.doc, resolve, listRepairs })[0]!.actions
+    expect(shownActions(new Map())).toEqual([])
+    expect(shownActions(fields.listRepairs)).toEqual(scalar ? ['put-in-list'] : ['repeat-items', 'use-one-item'])
     if (boundary) {
       const lines = problemBoxLines([{ kind: 'error', row: 'value', diagnostic }],
         [{ key: 'value', name: 'Value', field: false }], (row) => row, undefined,

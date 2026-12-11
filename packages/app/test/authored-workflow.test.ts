@@ -1,11 +1,12 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
-import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop } from '@dinkster/canvas'
+import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks } from '@dinkster/core'
+import { buildScene, CanvasRenderer, defaultTokens } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
 import { AppState } from '../src/app-state.js'
+import { canvasMeasures } from '../src/canvas-measures.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemFixIsImmediate, problemFixLabel, problemFixMessage } from '../src/problem-fixes.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
@@ -74,22 +75,19 @@ it.each([false, true])('keeps the empty Repeat walls fixed after its last node m
   const tab = app.activeTab()!
   const resolve = app.registryForTab(tab)!.resolve
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
-    resolve: documentResolver(document, resolve), tokens: defaultTokens, measure: (text) => text.length * 7,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    resolve: documentResolver(document, resolve), tokens: defaultTokens,
+    ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
   expect((await app.dispatchEditInBackground(tab, { command: 'link.connect', params: {
     graphId: 'root', from: { node: 'moving', port: 'image' }, to: { node: 'sink', port: 'images' },
   } })).ok).toBe(true)
   const drop = async (id: string, x: number, y: number) => {
-    const before = tab.store.doc
-    const plan = planNodeDrop(sceneOf(before), before, { [id]: { x, y } }, { x: x + 50, y: y + 13 }, (invocation) => {
-      const tx = createTransactionBuilder(before, tab.store.allocationActor)
-      const diagnostics = executeCommand(coreCommandRegistry().get(invocation.command)!, before, invocation.params, tx,
-        { kind: 'initial', schemaResolverFor: () => resolve })
-      expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
-      return { document: tx.current, scene: sceneOf(tx.current) }
-    }, tab.store.allocationActor, {}, resolve)
-    expect(plan).toBeDefined()
-    expect((await app.dispatchEditInBackground(tab, plan!.invocation)).ok).toBe(true)
+    const result = await app.dispatchEditInBackground(tab, { command: 'node.drop', params: {
+      positions: { [id]: { x, y } }, point: { x: x + 50, y: y + 13 },
+    } })
+    expect(result.ok).toBe(true)
+    const selected = sceneOf(tab.store.doc).nodes.filter((node) => result.selection?.nodeIds.includes(node.id))
+    expect(selected.map((node) => ({ x: node.x, y: node.y, type: node.node.type })))
+      .toEqual([{ x, y, type: 'EmptyImage' }])
   }
   await drop('moving', 850, 220)
   const inside = tab.store.doc
@@ -854,8 +852,10 @@ it('waits for pending background wire commits before compiling a run', async () 
   const started = new Promise<void>((resolve) => { began = resolve })
   vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
     prepare(invocation, async (...args) => {
-      began()
-      await blocked
+      if (invocation.historyGroup?.continuation === true) {
+        began()
+        await blocked
+      }
       return evaluate(...args)
     }))
 
@@ -864,10 +864,10 @@ it('waits for pending background wire commits before compiling a run', async () 
     params: { graphId: 'root', from: { node: 'wrap', port: 'out' }, to: { node: 'preview', port: 'images' } },
   })
   await started
+  expect((await connect).ok).toBe(true)
   const queued = app.queue(tab)
   expect(submitted).toHaveLength(0)
   release()
-  expect((await connect).ok).toBe(true)
   await queued
 
   expect(app.problems.get().filter((entry) => entry.code === 'compile.input.missing')).toEqual([])

@@ -140,6 +140,25 @@ describe('combo search', () => {
     } finally { mounted.unmount() }
   })
 
+  it('keeps an open list on its row when the node moves', async () => {
+    vi.useFakeTimers()
+    const [rect, setRect] = createSignal({ x: 20, y: 20, width: 180, height: 24 })
+    const mounted = mountEditor({
+      ...editorState({ widgetType: 'COMBO', options: { options: ['one', 'two'] } }, 'one'),
+      get rect() { return rect() },
+      inRow: { look: 'flat-title', nodeTop: 0, nodeBottom: 100, storedAtOpen: 'one' },
+    })
+    await vi.advanceTimersByTimeAsync(100)
+    const field = mounted.root.querySelector<HTMLElement>('[data-testid="widget-editor"]')!
+    expect([field.style.left, field.style.top]).toEqual(['19px', '19px'])
+    setRect({ x: 80, y: 50, width: 180, height: 24 })
+    await flushMicrotasks()
+    expect(mounted.root.querySelector('[data-testid="widget-editor"]')).toBe(field)
+    expect([field.style.left, field.style.top]).toEqual(['79px', '49px'])
+    expect([...field.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['one', 'two'])
+    mounted.unmount()
+  })
+
   it('opens Repeat choices without a field or header and stores a keyboard pick as one undo', async () => {
     const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'repeat-menu', root: 'g0',
       graphs: {

@@ -46,9 +46,8 @@ export function widgetEditorTarget(
  * editors read and write), not inputId: dynamic rows elaborate the two
  * differently. An editor row matches its view and named parts instead of
  * the input it writes. Multiline STRING input drafts survive document changes and
- * reconcile at commit. A field open in its row survives document changes,
- * such as a finishing run advancing a seed, while its row stays where the
- * field is drawn. ASSET staging can also survive document changes, but its
+ * reconcile at commit. A field open in its row follows that row through
+ * geometry changes. ASSET staging can also survive document changes, but its
  * multi-select decision must remain stable. Other drafts require an
  * unchanged document.
  */
@@ -66,14 +65,12 @@ export function widgetEditorAnchorAlive(
   if (target.kind === 'local') return true
   const matched = widgetEditorTarget(ed, nodes)
   if (matched === undefined) return false
-  const { node, row } = matched
+  const { row } = matched
   if (ed.inRow !== undefined) {
     // A selector's choice lives on its row, not in the node's values, so a
     // change from elsewhere shows here.
     if (target.selector !== undefined && !jsonSameValue((row.derivedValue ?? null) as Json, (ed.initial ?? null) as Json)) return false
-    const width = row.width ?? node.layout.width - row.inset * 2
-    return ed.rect.x === node.x + row.inset && ed.rect.width === width &&
-      ed.rect.y + ed.rect.height / 2 === node.y + row.y + row.height / 2
+    return true
   }
   if (ed.multiline && ed.spec?.widgetType === 'STRING') return true
   if (ed.spec?.widgetType !== 'ASSET') return documentUnchanged

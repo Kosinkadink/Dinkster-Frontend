@@ -2101,6 +2101,46 @@ describe('group commands (view-only)', () => {
     expect(undone.nodes.n2!.position).toEqual({ x: 100, y: 100 })
   })
 
+  it('moves current group members when a queued drag captured older membership', () => {
+    const initial = makeStore().doc
+    const store = makeStore({ ...initial, view: { graphs: { g0: {
+      nodes: { n1: { position: { x: 900, y: 800 } }, n2: { position: { x: 70, y: 90 } } },
+      groups: {
+        grp0: { id: 'grp0', title: 'Outer', bounds },
+        grp1: { id: 'grp1', title: 'Inner', bounds: { x: 40, y: 60, width: 200, height: 150 } },
+      },
+      groupSeq: 2,
+      groupMembership: { nodes: { n2: 'grp1' }, groups: { grp1: 'grp0' }, reroutes: {}, boundary: {} },
+    } } } })
+    const before = store.doc
+    expect(store.dispatch({ command: 'view.moveGroup', params: {
+      graphId: 'g0', groupId: 'grp0', bounds: { x: 200, y: -50 },
+      positions: { n1: { x: 250, y: 0 } },
+    } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.nodes.n1!.position).toEqual({ x: 900, y: 800 })
+    expect(store.doc.view.graphs.g0!.nodes.n2!.position).toEqual({ x: 270, y: 40 })
+    expect(store.doc.view.graphs.g0!.groups!.grp1!.bounds).toEqual({ x: 240, y: 10, width: 200, height: 150 })
+    const moved = store.doc
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(moved)
+
+    expect(store.undo()).toBe(true)
+    expect(store.dispatch({ command: 'selection.move', params: {
+      graphId: 'g0', groups: { grp0: { x: 200, y: -50 } },
+      nodes: { n1: { x: 1100, y: 750 } },
+    } }).ok).toBe(true)
+    expect(store.doc.view.graphs.g0!.nodes.n1!.position).toEqual({ x: 1100, y: 750 })
+    expect(store.doc.view.graphs.g0!.nodes.n2!.position).toEqual({ x: 270, y: 40 })
+    expect(store.doc.view.graphs.g0!.groups!.grp1!.bounds).toEqual({ x: 240, y: 10, width: 200, height: 150 })
+    const selectionMoved = store.doc
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+    expect(store.redo()).toBe(true)
+    expect(store.doc).toEqual(selectionMoved)
+  })
+
   it('view.setGroupBounds resizes; rejects non-positive size', () => {
     const store = makeStore()
     expect(createGroup(store).ok).toBe(true)

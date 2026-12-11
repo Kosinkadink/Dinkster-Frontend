@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -32,6 +32,7 @@ import {
   boundaryFieldNode,
   boundarySceneId,
   GROUP_HEADER_HEIGHT,
+  moveFrameOrigin,
   previewFoldedOf,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
@@ -39,7 +40,6 @@ import {
   sceneEndId,
   scenePaintOrder,
   structuralEqual,
-  withPendingSceneEdits,
   type Scene,
   type SceneBoundaryNode,
   type SceneGroup,
@@ -990,7 +990,6 @@ function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown
 
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private pendingEdits: readonly CommandInvocation[] = []
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private connectedInputPins: ReadonlySet<string> = new Set()
   /**
@@ -1092,7 +1091,83 @@ export class CanvasRenderer {
     this.requestRender()
   }
 
+  private readonly releasedGestures = new Set<symbol>()
+  private sceneAfterGestures: { scene: Scene; animate: boolean } | undefined
+
+  /** Keep the released geometry available to both paint and the next pointer. */
+  retainGesturePresentation(): () => void {
+    const overlay = this.overlay
+    if (overlay.dragOffsets === undefined && overlay.resizePreview === undefined &&
+        overlay.groupDragOffset === undefined && overlay.groupResizeGhost === undefined) return () => {}
+    const token = Symbol()
+    this.releasedGestures.add(token)
+    this.sceneAfterGestures ??= { scene: this.baseScene, animate: false }
+    const move = <T extends { x: number; y: number }>(item: T, id: string): T => {
+      const offset = overlay.dragOffsets?.get(id)
+      return offset === undefined ? item : { ...item, x: item.x + offset.dx, y: item.y + offset.dy }
+    }
+    const paintedNodes = this.scene.nodes.map((node) => this.nodeForPaint(node))
+    const deltas = new Map(paintedNodes.map((node, index) => [node.id, {
+      dx: node.x - this.scene.nodes[index]!.x, dy: node.y - this.scene.nodes[index]!.y,
+    }]))
+    const rebaseSource = <T extends { readonly source?: { readonly frameId: string; readonly offsetX: number; readonly offsetY: number } }>(item: T): T => {
+      const delta = item.source === undefined ? undefined : deltas.get(item.source.frameId)
+      if (delta === undefined || delta.dx === 0 && delta.dy === 0) return item
+      return { ...item, source: { ...item.source!, offsetX: item.source!.offsetX + delta.dx, offsetY: item.source!.offsetY + delta.dy } }
+    }
+    const scene: Scene = { ...this.scene,
+      nodes: paintedNodes.map((node) => {
+        const rebased = rebaseSource(node)
+        const delta = deltas.get(node.id)!
+        return node.frame === undefined || delta.dx === 0 && delta.dy === 0 ? rebased
+          : { ...rebased, frame: moveFrameOrigin(node.frame, delta.dx, delta.dy) }
+      }),
+      links: this.scene.links.map((link) => {
+        const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+        const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
+        return rebaseSource({ ...link, x1: from.x, y1: from.y, x2: to.x, y2: to.y })
+      }),
+      reroutes: this.scene.reroutes.map((item) => rebaseSource(move(item, item.id))),
+      netStubs: this.scene.netStubs.map((item) => {
+        const pin = overlay.dragOffsets?.get(item.nodeId) ?? ZERO_OFFSET
+        const body = overlay.netViewSelection?.has(item.id) ? overlay.dragOffsets?.get(item.id) ?? ZERO_OFFSET
+          : item.authoredAbsolute === true ? ZERO_OFFSET : pin
+        return { ...item, x: item.x + body.dx, y: item.y + body.dy, pinX: item.pinX + pin.dx, pinY: item.pinY + pin.dy }
+      }),
+      boundaryNodes: this.scene.boundaryNodes.map((item) => move(item, boundarySceneId(item.side))),
+      groups: this.scene.groups.map((item) => {
+        const moved = rebaseSource(move(item, item.id))
+        const drag = overlay.groupDragOffset
+        const resize = overlay.groupResizeGhost
+        return resize?.groupId === item.id ? { ...moved, x: resize.x, y: resize.y, width: resize.width, height: resize.height }
+          : drag?.groupId === item.id ? { ...moved, x: moved.x + drag.dx, y: moved.y + drag.dy } : moved
+      }),
+    }
+    const { dragOffsets: _drag, resizePreview: _resize, groupDragOffset: _groupDrag,
+      groupResizeGhost: _groupResize, ...rest } = overlay
+    // Retained drag tiles still contain the source geometry beneath the moving surface.
+    this.invalidateNodeTiles(this.dynamicOverlayIds(overlay))
+    this.overlay = rest
+    this.baseScene = scene
+    this.replacePaintScene(scene)
+    this.refreshSceneGeometry()
+    return () => {
+      if (!this.releasedGestures.delete(token) || this.releasedGestures.size > 0) return
+      const next = this.sceneAfterGestures
+      this.sceneAfterGestures = undefined
+      if (next !== undefined) this.setScene(next.scene, next.animate)
+    }
+  }
+
   setScene(scene: Scene, animate = false): void {
+    if (this.releasedGestures.size > 0) {
+      if (scene.graphId === this.scene.graphId) {
+        this.sceneAfterGestures = { scene, animate }
+        return
+      }
+      this.releasedGestures.clear()
+      this.sceneAfterGestures = undefined
+    }
     const previous = this.scene
     const withoutCounts = (value: Scene): Scene => ({ ...value,
       nodes: value.nodes.map(node => ({ ...node, layout: { ...node.layout,
@@ -1103,7 +1178,7 @@ export class CanvasRenderer {
     const countsOnly = !structuralEqual(this.baseScene, scene) &&
       structuralEqual(withoutCounts(this.baseScene), withoutCounts(scene))
     this.baseScene = scene
-    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(scene, this.pendingEdits)))
+    this.replacePaintScene(this.sceneWithBodyRegions(scene))
     // Captured pin geometry remains valid when only value-count metadata changes.
     if (countsOnly) return
     if (!animate || this.reducedMotion) {
@@ -1378,14 +1453,6 @@ export class CanvasRenderer {
 
   getScene(): Scene {
     return this.scene
-  }
-
-  /** Pending input changes paint and hit testing, never accepted scene ownership or gesture lifetime. */
-  setPendingEdits(edits: readonly CommandInvocation[]): void {
-    if (edits === this.pendingEdits || (edits.length === 0 && this.pendingEdits.length === 0)) return
-    this.pendingEdits = edits
-    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, edits)))
-    this.refreshSceneGeometry()
   }
 
   private measureCtx: CanvasRenderingContext2D | null | undefined
@@ -2309,7 +2376,7 @@ export class CanvasRenderer {
     this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
+        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2334,7 +2401,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
+        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2546,7 +2613,7 @@ export class CanvasRenderer {
       const nextNode = nextScene.nodes[index]!
       if (nextDynamicIds.has(nextNode.id) && prevDynamicIds.has(nextNode.id)) continue
       if (prevNode === nextNode) continue
-      const moved = Math.abs(nextNode.x - prevNode.x) > 1e-2 || Math.abs(nextNode.y - prevNode.y) > 1e-2
+      const moved = nextNode.x !== prevNode.x || nextNode.y !== prevNode.y
       if (moved || !sameNodeTilePaintWithoutPosition(prevNode, nextNode)) {
         if (!prevDynamicIds.has(prevNode.id)) prevInvalidateIds.add(prevNode.id)
         if (!nextDynamicIds.has(nextNode.id)) nextInvalidateIds.add(nextNode.id)
@@ -2582,10 +2649,10 @@ export class CanvasRenderer {
       if (wasDynamic && isDynamic) continue
       if (prevLink === nextLink && wasDynamic === isDynamic) continue
       const moved =
-        Math.abs(nextLink.x1 - prevLink.x1) > 1e-2 ||
-        Math.abs(nextLink.y1 - prevLink.y1) > 1e-2 ||
-        Math.abs(nextLink.x2 - prevLink.x2) > 1e-2 ||
-        Math.abs(nextLink.y2 - prevLink.y2) > 1e-2
+        nextLink.x1 !== prevLink.x1 ||
+        nextLink.y1 !== prevLink.y1 ||
+        nextLink.x2 !== prevLink.x2 ||
+        nextLink.y2 !== prevLink.y2
       if (wasDynamic !== isDynamic || moved || !sameLinkTilePaintWithoutPosition(prevLink, nextLink)) {
         if (!wasDynamic) {
           prevInvalidateIds.add(prevFromId)
@@ -2810,6 +2877,8 @@ export class CanvasRenderer {
 
   dispose(): void {
     this.cancelViewportAnimation()
+    this.releasedGestures.clear()
+    this.sceneAfterGestures = undefined
     clearTimeout(this.detailSettleTimer)
     clearTimeout(this.scaleSettleTimer)
     this.scaleSettleTimer = undefined

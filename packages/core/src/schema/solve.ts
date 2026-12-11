@@ -1727,21 +1727,39 @@ function solvePreparedGraphTypes(
     }
   }
 
+  const replacementTypes = new Map<string, TypeExpr | undefined>()
   return {
     resolutionOf: (node, templateId) => vars.resolutionOf(varKeyOf(node, templateId)),
     replacementInputTypeOf: (node, port, removeProjectedBinding = false) => {
       const displaced = (to: LinkData['to']) => isPortEndpoint(to) && to.node === node && to.port === port
+      const removesBinding = removeProjectedBinding && (options.projectedInputs?.some(({ to }) => displaced(to)) ?? false)
+      const key = JSON.stringify([node, port, removesBinding])
+      if (replacementTypes.has(key)) return replacementTypes.get(key)
+      const unbindsChoice = nodePorts.find((entry) => entry.node === node)?.slots.some((item) =>
+        item.address.port === port && item.origin.kind === 'slot' && item.origin.selected !== undefined &&
+        item.origin.typeTemplateId !== undefined && item.origin.variants !== undefined) ?? false
+      const declared = declaredPortTypes.get(node)?.inputs.get(port)
+      // A fixed declaration cannot change when its driver is removed. Inspect
+      // the declaration before selected-slot bindings substitute its variables.
+      if (!unbindsChoice && declared !== undefined && !hasVariable(declared)) return portTypeOf(node, 'input', port)
+      if (!removesBinding && !unbindsChoice &&
+          !Object.values(def.links).some((link) => displaced(link.to)) &&
+          !Object.values(def.nets).some((net) => net.sinks.some(displaced))) {
+        return portTypeOf(node, 'input', port)
+      }
       // Replacing a driver changes constraints, not the elaborated sockets.
       // Reuse this graph's declaration indexes, with independent solve state.
       const next = solvePreparedGraphTypes({ ...def,
         links: Object.fromEntries(Object.entries(def.links).filter(([, link]) => !displaced(link.to))),
         nets: Object.fromEntries(Object.entries(def.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter((sink) => !displaced(sink)) }])),
       }, resolve, { ...options,
-        ...(removeProjectedBinding && options.projectedInputs !== undefined
+        ...(removesBinding && options.projectedInputs !== undefined
           ? { projectedInputs: options.projectedInputs.filter(({ to }) => !displaced(to)) } : {}),
         unboundSlot: (id, key) => id === node && key === port,
       }, prepared)
-      return next.portTypeOf(node, 'input', port)
+      const type = next.portTypeOf(node, 'input', port)
+      replacementTypes.set(key, type)
+      return type
     },
     portTypeOf,
     incomingCardinalityOf,

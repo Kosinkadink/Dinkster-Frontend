@@ -191,10 +191,13 @@ export type DocumentPrimitiveResolver = (
   instancePath?: readonly NodeId[],
 ) => EffectivePrimitiveSpec | undefined
 
-export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaResolver): DocumentPrimitiveResolver {
+export function documentPrimitiveResolver(
+  doc: WorkflowDocument,
+  base: SchemaResolver,
+  typeSolver = occurrenceTypeSolver(doc, base),
+): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
   let consumers: readonly FedConsumer[] | undefined
-  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
   const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
@@ -202,7 +205,7 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
     if (!shape) return undefined
     const key = JSON.stringify([graphId, node.id, instancePath ?? null])
     if (cache.has(key)) return cache.get(key)
-    consumers ??= compileImpl({ query: 'fedFields', document: doc, resolve: base }, true).consumers
+    consumers ??= compileImpl({ query: 'fedFields', document: doc, resolve: base }, true, typeSolver).consumers
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()
@@ -277,8 +280,7 @@ export function documentPrimitiveResolver(doc: WorkflowDocument, base: SchemaRes
     let effectiveShape = shape
     if (shape.value.widget === undefined && shape.value.type.kind !== 'concrete' &&
       ![...fed.values()].some(({ input }) => input.widget !== undefined)) {
-      typeSolver ??= occurrenceTypeSolver(doc, base)
-      const types = [...paths.values()].map((path) => typeSolver!.solve(graphId, path)?.result.portTypeOf(node.id, 'output', shape.output.id))
+      const types = [...paths.values()].map((path) => typeSolver.solve(graphId, path)?.result.portTypeOf(node.id, 'output', shape.output.id))
       const type = types[0]
       if (type !== undefined && canonicalTypeIdOf(type) !== undefined && types.every((other) => other !== undefined && canonicalTypeIdOf(other) === canonicalTypeIdOf(type))) {
         effectiveShape = { ...shape, value: { ...shape.value, type } }
@@ -313,6 +315,7 @@ export function documentNodeResolver(
   const definitionResolve = documentResolver(doc, base)
   const cache = new Map<string, { readonly schema: NodeSchema | undefined; readonly displaySchema: NodeSchema | undefined; readonly diagnostics: readonly Diagnostic[] }>()
   const checkingAbsence = new Set<string>()
+  const graphIndices = new Map<GraphDef, { reroutes: RerouteIndex; connectivity: ReturnType<typeof buildGraphConnectivity> }>()
   const incomingOf = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined) => {
     const graph = doc.graphs[graphId]
     if (graph === undefined) return []
@@ -339,14 +342,19 @@ export function documentNodeResolver(
       return sources.some((source) => {
         const sourceGraph = doc.graphs[source.graphId]
         if (sourceGraph === undefined) return false
-        return traceEndpointAll(sourceGraph, source.endpoint, buildRerouteIndex(sourceGraph)).some((trace) => {
+        let indices = graphIndices.get(sourceGraph)
+        if (indices === undefined) {
+          indices = { reroutes: buildRerouteIndex(sourceGraph), connectivity: buildGraphConnectivity(sourceGraph) }
+          graphIndices.set(sourceGraph, indices)
+        }
+        return traceEndpointAll(sourceGraph, source.endpoint, indices.reroutes).some((trace) => {
           if (trace.kind !== 'output') return false
           const producer = sourceGraph.nodes[trace.ref.node]
           if (producer === undefined) return false
           if (producer.mode === 'muted') return true
           const schema = resolveNode(source.graphId, producer, source.instancePath)
           if (schema === undefined) return false
-          const elaborated = elaborateInterface(schema, producer, buildGraphConnectivity(sourceGraph)(producer.id))
+          const elaborated = elaborateInterface(schema, producer, indices.connectivity(producer.id))
           const outputs = elabOutputsOf(elaborated).filter((output) => output.wireable !== false)
           const outputIndex = outputs.findIndex((output) => output.address.port === trace.ref.port)
           const output = outputs[outputIndex]
@@ -663,10 +671,11 @@ interface CompileTraversalResult {
  * A would-run artifact must be DISCARDED and never submitted.
  */
 function compileImpl(input: CompileInput, wouldRun: boolean): CompileTraversalResult
-function compileImpl(input: FedFieldsQuery, wouldRun: boolean): { consumers: readonly FedConsumer[] }
+function compileImpl(input: FedFieldsQuery, wouldRun: boolean, typeSolver?: ReturnType<typeof occurrenceTypeSolver>): { consumers: readonly FedConsumer[] }
 function compileImpl(
   input: CompileInput | FedFieldsQuery,
   wouldRun: boolean,
+  typeSolver?: ReturnType<typeof occurrenceTypeSolver>,
 ): CompileTraversalResult | { consumers: readonly FedConsumer[] } {
   const doc = input.document
   const queryingSources = 'query' in input
@@ -691,7 +700,6 @@ function compileImpl(
   const emitAbsentInputs = options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_ABSENT_INPUT) ?? false
   const emitRegions = options?.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_REGIONS) ?? false
   const diags: Diagnostic[] = []
-  let typeSolver: ReturnType<typeof occurrenceTypeSolver> | undefined
   function solvedTypesOf(graphId: string, instancePath: readonly NodeId[]): ReturnType<typeof solveGraphTypes> | undefined {
     typeSolver ??= occurrenceTypeSolver(doc, resolve)
     return typeSolver.solve(graphId, instancePath)?.result
