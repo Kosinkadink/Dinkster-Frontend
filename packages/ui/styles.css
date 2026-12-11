@@ -1202,8 +1202,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-asset-field { width: 100%; min-width: 0; }
 .dinkster-asset-field > .dinkster-middle-text { flex: 1; }
 .dinkster-asset-field[data-empty] { color: var(--dinkster-text-disabled); }
-.dinkster-asset-field-picture { display: grid; place-items: center; flex: none; width: var(--dinkster-space-16); height: var(--dinkster-space-16); color: var(--dinkster-text-secondary); overflow: hidden; }
-.dinkster-asset-field-picture > img { width: 100%; height: 100%; }
+.dinkster-asset-field-picture { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; flex: none; width: var(--dinkster-space-16); height: var(--dinkster-space-16); color: var(--dinkster-text-secondary); overflow: hidden; }
+.dinkster-asset-field-picture > .dinkster-result-picture { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; border-radius: 0; }
 .floating-surface.dinkster-select-list { position: fixed; z-index: 1002; overflow-y: auto; padding: var(--dinkster-space-4) 0; background: var(--dinkster-surface-panel); border-radius: var(--dinkster-radius-small); }
 .dinkster-select-list > .dinkster-canvas-list-option { padding-inline: var(--dinkster-space-8); }
 .dinkster-select-detail { margin-left: auto; white-space: nowrap; }
@@ -2869,7 +2869,6 @@ button.dinkster-row-main { cursor: pointer; }
 
 /* File pictures keep their whole content inside each host's unchanged frame. */
 .dinkster-result-picture > img,
-.dinkster-asset-field-picture > img,
 .dinkster-tile-picture > :is(img, canvas, video),
 .dinkster-template-picture > :is(img, canvas),
 .run-thumbnail,
