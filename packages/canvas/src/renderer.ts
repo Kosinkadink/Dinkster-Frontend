@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -5808,11 +5808,14 @@ export class CanvasRenderer {
     if (panel !== undefined) return
 
     const preview = this.previews[node.id] ?? (node.audioPreview === true ? { kind: 'audio' as const } : undefined)
-    const previewKind = sceneNode.previewType === undefined || canonicalTypeIdOf(sceneNode.previewType) === undefined
-      ? undefined : presentedType(t, sceneNode.previewType)
-    const previewIcon = previewKind?.canonicalName === 'VIDEO' ? 'film'
-      : previewKind?.canonicalName === 'IMAGE' || previewKind?.canonicalName === 'MASK' ? 'image'
-        : previewKind?.canonicalName === 'AUDIO' ? 'audio-lines' : undefined
+    let previewType = preview?.typeId === undefined ? sceneNode.previewType : typeExprFromTypeId(preview.typeId)
+    while (previewType?.kind === 'list' || previewType?.kind === 'asset' || previewType?.kind === 'stream') previewType = previewType.element
+    const previewKind = previewType === undefined || canonicalTypeIdOf(previewType) === undefined
+      ? undefined : presentedType(t, previewType)
+    const iconType = typeDisplayAliases[previewKind?.canonicalName ?? ''] ?? previewKind?.canonicalName
+    const previewIcon = iconType === 'VIDEO' ? 'film'
+      : iconType === 'IMAGE' || iconType === 'MASK' ? 'image'
+        : iconType === 'AUDIO' ? 'audio-lines' : undefined
     const outputText = this.outputTexts[node.id]
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`

@@ -2863,6 +2863,20 @@ const FLOATC = typeColor(defaultTokens, 'FLOAT')
 const SEL = defaultTokens.colors.selection
 
 describe('node chrome paint on the live renderer', () => {
+  it('draws empty media in its displayed kind even without a declared preview output', () => {
+    const source = { ...nodeOf(fixtureScene('clean'), 'img') }
+    delete source.previewType
+    for (const typeId of ['IMAGE', 'MASK', 'VIDEO', 'list<IMAGE>', 'comfy.IMAGE']) {
+      const scene = emptyScene({ nodes: [{ ...source, previewCapable: true }] })
+      const calls = paintWith(scene, (renderer) => renderer.setNodePreviews({
+        [source.id]: { kind: 'value', typeId, value: { kind: 'message', message: 'Nothing to show.', empty: true } },
+      }))
+      expect(calls.find((call) => call.method === 'fillText' && call.args[0] === 'Nothing to show.')?.fillStyle, typeId)
+        .toBe(typeColor(defaultTokens, typeId === 'list<IMAGE>' || typeId === 'comfy.IMAGE' ? 'IMAGE' : typeId))
+      expect(calls.some((call) => call.method === 'fillText' && call.args[0] === '='), typeId).toBe(false)
+    }
+  })
+
   it('projects minimized nodes with one connected proxy per side and a strip only for a picture or text result', () => {
     const base = fixtureScene('clean')
     const source = nodeOf(base, 'img')

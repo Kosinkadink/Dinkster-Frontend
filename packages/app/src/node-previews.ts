@@ -1272,7 +1272,7 @@ export function createPreviewLoader(deps: {
           }
           if (result.empty !== undefined) {
             const view = valueViewOf(result.empty, undefined)
-            return { kind: 'value', value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
+            return { kind: 'value', typeId: result.empty.typeId, value: view.content, ...(view.caption === undefined ? {} : { caption: view.caption }) }
           }
           if (result.file3d !== undefined) {
             const read = deps.readFile3dAsset

@@ -78,6 +78,8 @@ export interface NodeValueRegion {
 /** Decoded content or an explicit pending/unavailable placeholder. */
 export interface NodePreview {
   readonly kind?: 'image' | 'video' | 'audio' | 'model3d' | 'value'
+  /** The displayed output's kind, including media represented by an empty value row. */
+  readonly typeId?: string
   /** What a `value` preview holds; the host draws it. */
   readonly value?: NodeValueContent
   /** The facts line on the caption row, in place of the picture's size. */

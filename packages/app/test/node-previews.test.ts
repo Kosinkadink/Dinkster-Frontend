@@ -524,6 +524,26 @@ describe('peekSource negative cache', () => {
   const values = {} as DinksterValuesClient
   const candidates = [{ node: 'n1', output: 'image' }]
 
+  it('keeps the displayed kind on empty media without requesting a rendition', async () => {
+    for (const descriptor of [
+      { typeId: 'IMAGE', fingerprint: 'image', meta: { shape: [0, 64, 96, 3] } },
+      { typeId: 'MASK', fingerprint: 'mask', meta: { shape: [0, 64, 96] } },
+      { typeId: 'VIDEO', fingerprint: 'video', meta: { effective: { frame_count: 0 } } },
+      { typeId: 'list<IMAGE>', fingerprint: 'list', length: 0 },
+    ]) {
+      const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
+        if (new URL(url).searchParams.has('rendition')) throw new Error('An empty value has no picture')
+        return Response.json({ available: true, descriptor, renditions: [] })
+      } })
+      const l = loader()
+      try {
+        const preview = await l.peekSource(client, exec({}), candidates, 'scene')!.load()
+        expect(preview).toMatchObject({ kind: 'value', typeId: descriptor.typeId,
+          value: { kind: 'message', message: 'Nothing to show.', empty: true } })
+      } finally { l.dispose() }
+    }
+  })
+
   it('pages every image of a list in item-then-batch order with its own dimensions', async () => {
     const shapes = [[2, 32, 48, 3], [1, 64, 96, 3], [3, 80, 120, 3]]
     const client = new DinksterValuesClient({ baseUrl: 'http://owner', clientId: 'client', fetchFn: async (url) => {
