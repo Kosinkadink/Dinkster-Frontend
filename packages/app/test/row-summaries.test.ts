@@ -114,7 +114,7 @@ describe('closed file rows', () => {
     const value = [image('a.png'), { ...(image('sound.wav') as Record<string, Json>), mediaType: 'audio/wav' }, image('clip.webm')]
     const spec = specOf('ASSET')
     const painted = fakeCtx()
-    const bitmap = {} as CanvasImageSource
+    const bitmap = { width: 32, height: 32 } as ImageBitmap
     painter({ ctx: painted.ctx, row: rowOf(spec), value, x: 0, y: 0, width: 600,
       rowHeight: 24, connected: wired, tokens: defaultTokens,
       editorSummary: { thumbnails: [bitmap, undefined, bitmap] },
@@ -183,8 +183,8 @@ describe('closed file rows', () => {
   })
 
   it('fits each thumbnail with its name, reserves pending pictures, and drops pictures for count-only summaries', () => {
-    const first = {} as CanvasImageSource
-    const second = {} as CanvasImageSource
+    const first = { width: 320, height: 80 } as ImageBitmap
+    const second = { width: 80, height: 320 } as ImageBitmap
     const value = [image('a.png'), image('b.png', 'b'), image('c.png', 'c'), image('d.png', 'd')]
     const spec = specOf('ASSET')
     const render = (width: number, thumbnails: NonNullable<WidgetPaintArgs['editorSummary']>, companion?: WidgetPaintArgs['companion']) => {
