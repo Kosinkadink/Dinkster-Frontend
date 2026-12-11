@@ -7408,7 +7408,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             renderer.setScene(scene, true)
             setSceneVersion((version) => version + 1)
           }
-        } else if (!continuesFrozenView && (scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
+        } else if (!continuesFrozenView && (scene.graphId !== graphId || scene.nodes.length > 0 || scene.boundaryNodes.length > 0)) {
           displayedScenePending = false
           scene = { graphId, nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
           renderer.setScene(scene)
