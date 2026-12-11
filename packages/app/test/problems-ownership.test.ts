@@ -647,7 +647,7 @@ describe('workflow asset presence', () => {
     }
   })
 
-  it('retires a known formula fact when the library changes and records the new refusal', async () => {
+  it('keeps formula reads through scan progress but retires facts when library authority changes', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     backend.fileFacts.reset(true)
@@ -664,9 +664,8 @@ describe('workflow asset presence', () => {
       schemas: new Map([[schema.type, schema]]) })
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: first.digest, status: 'available' }])
     vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
-    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockResolvedValue({
-      digest: first.digest, metadata: { facts: { width: 13 } },
-    })
+    const initialFacts = deferred<unknown>()
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockReturnValue(initialFacts.promise)
     await app.openDocument({ ...CHAIN_DOC, lineage: 'file-facts-library', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
       nodes: { n0: { id: 'n0', type: schema.type, values: { image: first } } }, links: {},
     } }, ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'width' }] } }, 'Image width')
@@ -677,6 +676,12 @@ describe('workflow asset presence', () => {
       if (row.kind !== 'live') throw new Error('expected live width row')
       return row.value
     }
+    const pending = backend.fileFacts.ensure(first.digest)
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    expect(backend.fileFacts.ensure(first.digest)).toBe(pending)
+    initialFacts.resolve({ digest: first.digest, metadata: { facts: { width: 13 } } })
+    await pending
     await vi.waitFor(() => expect(width()).toBe(13))
     const denied = deferred<never>()
     metadata.mockReturnValue(denied.promise)

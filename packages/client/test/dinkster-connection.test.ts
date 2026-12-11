@@ -1164,11 +1164,12 @@ describe('mount listing decode', () => {
 
   it('shares in-flight and recent mount listings across callers and invalidates on mounts_changed', async () => {
     let finish!: (response: Response) => void
+    let heldSignal: AbortSignal | null | undefined
     let socket!: WebSocketLike
     const firstPayload = { mounts: [{ id: 'alpha', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
     const secondPayload = { mounts: [{ id: 'beta', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
     const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; heldSignal = init?.signal }))
       .mockResolvedValueOnce(jsonResponse(200, secondPayload))
     const connection = new DinksterConnection({
       id: C0, baseUrl: '', clientId: 'test',
@@ -1181,7 +1182,9 @@ describe('mount listing decode', () => {
     connection.connect()
     socket.onopen?.({})
     const a = connection.fetchMountSettings()
+    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed', progressOnly: true }) })
     const b = connection.fetchMountSettings()
+    expect(heldSignal?.aborted).toBe(false)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     finish(jsonResponse(200, firstPayload))
     await expect(Promise.all([a, b])).resolves.toEqual([firstPayload, firstPayload])

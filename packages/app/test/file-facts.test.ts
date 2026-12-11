@@ -21,7 +21,8 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   await admitted
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.isReading(digest)).toBe(true)
-  expect(provider.retryUnknown()).toBe(true)
+  expect(provider.retryUnknown()).toBe(false)
+  provider.reset()
   complete({ digest, metadata: { facts: { width: 99 } } })
   await Promise.all([first, second])
   expect(provider.read(digest)).toBeUndefined()
@@ -114,6 +115,7 @@ it('retries one failed file without losing other facts or duplicating an in-flig
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.reason(digest)).toBeUndefined()
   expect(provider.read(other)).toEqual({ frames: 19 })
+  expect(provider.retryUnknown()).toBe(false)
   complete({ digest, metadata: { facts: { frames: 0 } } })
   await retry
   expect(provider.isReading(digest)).toBe(false)

@@ -2281,7 +2281,7 @@ export class DinksterConnection {
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
   private readonly runtimeLicenseReviews = new Map<string, (event: DinksterRawJson) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
-  private readonly mountListeners = new Set<() => void>()
+  private readonly mountListeners = new Set<(progressOnly?: boolean) => void>()
   private readonly modelDownloadListeners = new Set<() => void>()
   private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
   private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
@@ -2457,8 +2457,8 @@ export class DinksterConnection {
     return () => this.memoryListeners.delete(listener)
   }
 
-  /** Mount or library-authority changes invalidate storage snapshots without carrying host paths. */
-  onMountsChanged(listener: () => void): () => void {
+  /** Progress refreshes storage displays without retiring reads or changing authority. */
+  onMountsChanged(listener: (progressOnly?: boolean) => void): () => void {
     this.mountListeners.add(listener)
     return () => this.mountListeners.delete(listener)
   }
@@ -2512,15 +2512,17 @@ export class DinksterConnection {
   private emitRaw(raw: DinksterRawMessage, live: boolean): void {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
       if (raw.type === 'mounts_changed') {
-        this.invalidateMountSettings()
-        for (const listener of [...this.mountListeners]) listener()
+        const progressOnly = raw['progressOnly'] === true
+        if (progressOnly) this.mountSettingsCache = undefined
+        else this.invalidateMountSettings()
+        for (const listener of [...this.mountListeners]) listener(progressOnly)
       } else {
         const kinds = raw['kinds']
         const checked = Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind): kind is string => typeof kind === 'string')
           ? kinds : undefined
         if (classifyLibraryChange(checked) === 'authority') {
           this.invalidateMountSettings()
-          for (const listener of [...this.mountListeners]) listener()
+          for (const listener of [...this.mountListeners]) listener(false)
         }
         for (const listener of [...this.libraryListeners]) listener(checked)
       }

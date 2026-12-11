@@ -120,7 +120,7 @@ export class FileFacts {
   retryUnknown(): boolean {
     let changed = false
     for (const [digest, entry] of this.entries) {
-      if (entry.facts !== undefined) continue
+      if (entry.facts !== undefined || entry.reading) continue
       entry.controller.abort()
       this.entries.delete(digest)
       changed = true

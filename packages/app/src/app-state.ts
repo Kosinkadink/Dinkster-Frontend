@@ -5980,7 +5980,11 @@ export class AppState {
         }
         this.backendsTick.update((value) => value + 1)
       }
-      const disposeLookupFiles = connection.onMountsChanged(() => {
+      const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
+        if (progressOnly) {
+          fileFacts.retryUnknown()
+          return
+        }
         invalidatePageReads(connection, true)
         invalidateFiles()
       })
