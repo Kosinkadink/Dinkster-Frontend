@@ -20,7 +20,7 @@ import { AppState, type DiagnosticFocusRequest, type Tab } from '../src/app-stat
 import { ProblemsPanel } from '../src/ProblemsPanel.js'
 import { NodeProblemBox } from '../src/NodeProblemBox.js'
 import { problemBoxLines } from '../src/problem-box.js'
-import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
+import { ModelReviewDialogs } from '../src/ModelReviewDialogs.js'
 import { shortcutSuppressed } from '../src/settings.js'
 import { useSignal } from '../src/solid-adapter.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
@@ -276,7 +276,7 @@ describe('ProblemsPanel browser interactions', () => {
     document.body.append(root)
     const unmount = render(() => {
       const entries = useSignal(app.problems)
-      return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><AssetConsentDialog app={app} /></>
+      return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><ModelReviewDialogs app={app} /></>
     }, root)
     try {
       const grouped = root.querySelector<HTMLDetailsElement>('[data-group="models"] details')!

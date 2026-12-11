@@ -73,7 +73,7 @@ import { useSignal } from './solid-adapter.js'
 import { comboFromEvent, isNativeTextScopeTarget, shortcutSuppressed, type CommandRegistry, type KeybindingRegistry } from './settings.js'
 import { SettingsDialog, type SettingsViewState } from './SettingsDialog.js'
 import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
-import { AssetConsentDialog } from './AssetConsentDialog.js'
+import { ModelReviewDialogs } from './ModelReviewDialogs.js'
 import { AssetsBody } from './AssetsBody.js'
 import { CollabPanel } from './CollabPanel.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -3767,7 +3767,7 @@ export function App(props: {
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
       <div class="shell" aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
-      <AssetConsentDialog app={app} />
+      <ModelReviewDialogs app={app} />
       <MachineSignInDialog session={account} />
       <Show when={pendingClose()} keyed>
         {(pending) => (
