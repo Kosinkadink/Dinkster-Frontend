@@ -251,7 +251,10 @@ test('frame-rate diagnostics default off and persist with an optional status rea
     const box = (await page.locator('canvas.graph-canvas').boundingBox())!
     await page.mouse.move(box.x + 200, box.y + 200)
     await page.mouse.down({ button: 'middle' })
-    await page.mouse.move(box.x + 400, box.y + 300, { steps: 40 })
+    await page.mouse.move(box.x + 400, box.y + 300, { steps: 80 })
+    await expect(readout).toHaveText(/^\d+ FPS \/ slowest \d+\.\d ms \/ work peak \d+\.\d ms$/)
+    await expect(readout).not.toHaveAttribute('data-held', '')
+    await page.screenshot({ path: info.outputPath('frame-rate-live.png') })
     await page.mouse.up({ button: 'middle' })
   }
   await pan()
