@@ -40,6 +40,7 @@ const same = <Input extends ViewInput>(a: Request<Input> | undefined, b: Request
 /** One running evaluation per view; obsolete evaluations are interrupted. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private worker: Worker | undefined
+  private workerReady = false
   private sender = new WorkflowWorkerSender()
   private nextId = 0
   private readonly slots = new Map<string, Slot<Input, Result>>()
@@ -76,7 +77,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       slot.retried = false
     }
     slot.desired = desired
-    if (slot.running !== undefined && !same(slot.running, desired, this.executionOnly)) this.stopWorker()
+    if (this.workerReady && slot.running !== undefined && !same(slot.running, desired, this.executionOnly)) this.stopWorker()
     if (previousLineage !== undefined && previousLineage !== input.document?.lineage) this.releaseUnusedLineage(previousLineage)
     const pending = !same(slot.completed, desired, this.executionOnly) && !same(slot.failed, desired, this.executionOnly)
     if (pending && slot.settle === undefined) {
@@ -106,8 +107,15 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         const worker = this.spawn()
         this.worker = worker
         worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[];
-          dependencies?: readonly ViewRead[]; reset?: boolean }>) => {
+          dependencies?: readonly ViewRead[]; reset?: boolean; ready?: boolean }>) => {
           if (this.worker !== worker) return
+          if (data.ready) {
+            this.workerReady = true
+            for (const [id, slot] of this.pending) {
+              if (!this.frames.has(id) && !this.timers.has(id)) this.sendInput(id, slot)
+            }
+            return
+          }
           if (data.reset) this.received = undefined
           const result = data.result === undefined ? undefined : this.options?.receiveResult === undefined ? data.result
             : (this.received = this.options.receiveResult(this.received, data.result))
@@ -140,6 +148,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           worker.onerror = null
           worker.terminate()
           this.worker = undefined
+          this.workerReady = false
           this.received = undefined
           this.sender = new WorkflowWorkerSender()
           for (const frame of this.frames.values()) cancelAnimationFrame(frame)
@@ -163,16 +172,22 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           this.changed()
         }
       }
-      slot.running = slot.desired
-      const answers = slot.reads === undefined ? undefined
-        : new Map(slot.reads.map((query) => [query.key, slot.running!.read?.(query)]))
-      this.sender.send(this.worker!, id, slot.running.input, answers)
+      this.sendInput(id, slot)
     }
     if (this.immediate || typeof requestAnimationFrame === 'undefined') send()
     else this.frames.set(id, requestAnimationFrame(() => {
       this.frames.delete(id)
       this.timers.set(id, setTimeout(send, 0))
     }))
+  }
+
+  private sendInput(id: number, slot: Slot<Input, Result>): void {
+    // Input changes during script loading replace the queued input, not the worker.
+    if (!this.workerReady) return
+    slot.running = slot.desired
+    const answers = slot.reads === undefined ? undefined
+      : new Map(slot.reads.map((query) => [query.key, slot.running!.read?.(query)]))
+    this.sender.send(this.worker!, id, slot.running.input, answers)
   }
 
   release(key: string): void {
@@ -189,7 +204,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   private releaseUnusedLineage(lineage: string): void {
-    if (this.worker !== undefined && ![...this.slots.values()].some((slot) => slot.desired.input.document?.lineage === lineage)) {
+    if (this.workerReady && this.worker !== undefined && ![...this.slots.values()].some((slot) => slot.desired.input.document?.lineage === lineage)) {
       this.sender.release(this.worker, lineage)
     }
   }
@@ -202,6 +217,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.worker.terminate()
     }
     this.worker = undefined
+    this.workerReady = false
     this.received = undefined
     this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)

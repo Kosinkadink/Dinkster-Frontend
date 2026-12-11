@@ -31,6 +31,51 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
+test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
+  const bundle = await build({
+    configFile: false,
+    logLevel: 'error',
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/media-picture.tsx', import.meta.url)),
+      name: 'mediaPictureFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing media fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing media fixture script')
+  await page.route('**/original.mkv', (route) => route.fulfill({ contentType: 'video/x-matroska', body: 'unplayable video' }))
+  await page.route('**/browser-video', (route) => route.fulfill({
+    contentType: 'video/mp4', path: fileURLToPath(new URL('./fixtures/media-picture.mp4', import.meta.url)),
+  }))
+  await openPage(page, 'row-states')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    const browser = window as typeof window & {
+      mediaPictureFixture: typeof import('./fixtures/media-picture.js')
+      mediaPictureState?: ReturnType<typeof import('./fixtures/media-picture.js').mount>
+    }
+    browser.mediaPictureState = browser.mediaPictureFixture.mount('/original.mkv', '/browser-video')
+  })
+  const pixel = () => page.locator('.dinkster-media-picture canvas').evaluate((element) => {
+    const canvas = element as HTMLCanvasElement
+    return Array.from(canvas.getContext('2d')!.getImageData(20, 20, 1, 1).data).slice(0, 3)
+  })
+  await expect.poll(async () => {
+    const [red, green, blue] = await pixel()
+    return red! > 240 && green! < 10 && blue! < 10
+  }).toBe(true)
+  await expect(page.locator('output')).toHaveText('10 thumbnails')
+  await page.evaluate(() => (window as typeof window & {
+    mediaPictureState: ReturnType<typeof import('./fixtures/media-picture.js').mount>
+  }).mediaPictureState.setSeek(144))
+  await expect.poll(async () => {
+    const [red, green, blue] = await pixel()
+    return red! < 10 && green! < 10 && blue! > 240
+  }).toBe(true)
+})
+
 test('Field names use the unused room before their drawn values', async ({ page }) => {
   const bundle = await build({
     configFile: false,
@@ -84,10 +129,10 @@ test('Field names use the unused room before their drawn values', async ({ page 
   expect(files(600)).toEqual(expect.arrayContaining(['files', 'a.png', 'clip.webm', 'c.png', 'd.png', 'e.png']))
   for (const place of places) {
     const runs = [...place.draws].sort((a, b) => a.left - b.left)
-    expect(runs[0]!.text).toMatch(/^Project/)
+    expect(runs[0]!.text).toMatch(/^Loading/)
     expect(runs[0]!.left, `Place at width ${place.width}`).toBeGreaterThanOrEqual(22 - 0.001)
     expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
-    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Project default\//)
+    if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Loading folders\.\.\.\//)
   }
   expect(edits[0]).toBe(idle)
   for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
@@ -311,7 +356,7 @@ test('Editor problem details open by keyboard, return focus and resolve through 
   await expect(note).toHaveCount(0)
   await expect(details).toHaveCount(0)
   await expect(warning.locator('.dinkster-canvas-target-choice')).toContainText(
-    'Project default',
+    'output',
   )
   const error = page
     .getByTestId('save-target-box-foldout-missing-no-default')
@@ -572,7 +617,7 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
       )
       await expect(
         missing.locator('.dinkster-canvas-target-value-text'),
-      ).toHaveText('Project default')
+      ).toHaveText('output')
       const changed = stage('changed')
       await changed.locator('canvas').click({ button: 'right' })
       await changed
@@ -1364,32 +1409,31 @@ test('Problems blocks keep repairs separate from canvas navigation and expose de
   await sampler.click({ button: 'right' })
   await sample.getByText('300 px.', { exact: false }).click()
   await expect(menu).toHaveCount(0)
-  await sample.getByText('Selection', { exact: true }).click()
-  await expect(sample.getByRole('radio', { name: 'Selection', exact: true })).toBeChecked()
-  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
   await sample.getByRole('button', { name: 'Fix all', exact: true }).click()
-  await expect(sample.getByText('No problems in the selection', { exact: true })).toBeVisible()
-  await sample.getByText('Workflow', { exact: true }).click()
-  await expect(sample.getByRole('radio', { name: 'Workflow', exact: true })).toBeChecked()
-  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toBeVisible()
+  await expect(sample.getByText('No problems in this workflow', { exact: true })).toBeVisible()
+  await expect(sample.getByRole('group', { name: 'Get item', exact: true })).toHaveCount(0)
   await expect(sample.getByRole('group', { name: 'Sampler', exact: true })).toHaveCount(0)
   await expect(page.getByTestId('problems-mixed-compact').getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
 })
 
-test('Problems keeps later repairs reachable while mounting only visible cards', async ({ page }) => {
+test('Problems keeps later repairs reachable inside a folding group while mounting only visible lines', async ({ page }) => {
   await openPage(page, 'problem-box')
   const sample = page.getByTestId('problems-many-compact')
   await sample.scrollIntoViewIfNeeded()
   await expect(sample.getByRole('group', { name: 'Sampler 1', exact: true })).toBeVisible()
   await expect(sample.getByRole('group', { name: 'Sampler 86', exact: true })).toHaveCount(0)
   expect(await sample.locator('.dinkster-problem-block').count()).toBeLessThan(20)
-  await sample.evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await sample.locator('.dinkster-problem-group-list').evaluate((element) => { element.scrollTop = element.scrollHeight })
   const last = sample.getByRole('group', { name: 'Sampler 86', exact: true })
   await expect(last).toBeVisible()
   await last.getByRole('button', { name: 'Use 10000', exact: true }).click()
   await expect(last).toHaveCount(0)
   await sample.getByRole('group', { name: 'Sampler 85', exact: true }).click({ position: { x: 30, y: 15 } })
   await expect(sample.getByRole('status')).toHaveText('Showing Sampler 85')
+  await sample.locator('summary').click()
+  await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).not.toBeVisible()
+  await sample.locator('summary').click()
+  await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).toBeVisible()
 })
 
 for (const theme of ['dark'] as const) {
@@ -1453,8 +1497,8 @@ for (const theme of ['dark'] as const) {
       await expect(box.locator('.problem-box-text')).toHaveText(sentence)
       await expect(box).toHaveAttribute('data-kind', kind)
       const panel = card.getByRole('group', { name: title, exact: true })
-      await expect(panel.locator('.dinkster-problem-block-heading')).toHaveText(title)
-      await expect(panel.locator('.problem-box-text')).toHaveText(sentence)
+      await expect(panel.locator('.problem-box-text > strong')).toHaveText(title)
+      await expect(panel.locator('.problem-box-message')).toHaveText(sentence)
       await expect(panel.locator('.problem-box-line')).toHaveAttribute('data-kind', kind)
     }
   })

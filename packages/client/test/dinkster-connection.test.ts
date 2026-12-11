@@ -1134,13 +1134,16 @@ describe('mount listing decode', () => {
 
   it.each([200, 503])('answers an older mount read with the newer snapshot after a late HTTP %s response', async (status) => {
     let finish!: (response: Response) => void
+    let obsoleteSignal: AbortSignal | null | undefined
     const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current', importMount: 'incoming' }
     const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; obsoleteSignal = init?.signal }))
       .mockResolvedValue(jsonResponse(200, current))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
     await expect(connection.fetchMountSettings({ fresh: true })).resolves.toEqual(current)
+    expect(obsoleteSignal?.aborted).toBe(true)
+    await expect(older).resolves.toEqual(current)
     finish(jsonResponse(status, { mounts: [{ id: 'removed', mode: 'read', state: 'ready' }], outputMount: 'removed' }))
     await expect(older).resolves.toEqual(current)
     expect(connection.mountError.get()).toBeUndefined()
@@ -1161,11 +1164,12 @@ describe('mount listing decode', () => {
 
   it('shares in-flight and recent mount listings across callers and invalidates on mounts_changed', async () => {
     let finish!: (response: Response) => void
+    let heldSignal: AbortSignal | null | undefined
     let socket!: WebSocketLike
     const firstPayload = { mounts: [{ id: 'alpha', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
     const secondPayload = { mounts: [{ id: 'beta', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
     const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; heldSignal = init?.signal }))
       .mockResolvedValueOnce(jsonResponse(200, secondPayload))
     const connection = new DinksterConnection({
       id: C0, baseUrl: '', clientId: 'test',
@@ -1178,7 +1182,9 @@ describe('mount listing decode', () => {
     connection.connect()
     socket.onopen?.({})
     const a = connection.fetchMountSettings()
+    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed', progressOnly: true }) })
     const b = connection.fetchMountSettings()
+    expect(heldSignal?.aborted).toBe(false)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     finish(jsonResponse(200, firstPayload))
     await expect(Promise.all([a, b])).resolves.toEqual([firstPayload, firstPayload])
@@ -2268,19 +2274,27 @@ describe('fetchSchemas wire contract', () => {
 
 describe('fetchSchemas payload validation (CL5)', () => {
   it('reuses an unchanged catalog after reconnect but replaces changed capabilities', async () => {
-    let payload = { ...regionNodesPayload, epoch: 7 }
+    let payload: DinksterNodesPayload = { ...regionNodesPayload, nodes: {}, composing: true, epoch: 7 }
     const conn = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'cid',
       fetchFn: async () => jsonResponse(200, payload),
     })
+    await expect(conn.fetchSchemas()).rejects.toMatchObject({ name: 'EngineNotReadyError', state: 'starting' })
+    expect(conn.currentRegistry).toBeUndefined()
+    payload = { ...regionNodesPayload, epoch: 7 }
     const first = await conn.fetchSchemas()
     conn.invalidateExtensionSnapshotPair()
     expect(await conn.fetchSchemas()).toBe(first)
+    payload = { ...regionNodesPayload, nodes: {}, composing: true, epoch: 8 }
+    await expect(conn.fetchSchemas()).rejects.toMatchObject({ name: 'EngineNotReadyError', state: 'starting' })
+    expect(conn.currentRegistry).toBe(first)
     payload = { ...placementNodesPayload, epoch: 7 }
     const changed = await conn.fetchSchemas()
     expect(changed).not.toBe(first)
     expect(changed.graphFeatures).toEqual(['placement'])
     expect(changed.epoch).toBe(7)
+    payload = { ...placementNodesPayload, nodes: {}, epoch: 8 }
+    expect((await conn.fetchSchemas()).schemas.size).toBe(0)
   })
 
   it('installs the serializer fixture with streaming policies intact', async () => {
@@ -4996,15 +5010,33 @@ describe('memory telemetry transport', () => {
 
   it('uses the detail query only on request and emits pushed memory_status outside normalized execution events', async () => {
     const urls: string[] = []
+    let held = false
+    let heldSignal: AbortSignal | null | undefined
     let socket!: WebSocketLike
     const connection = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'client',
-      fetchFn: async (url) => { urls.push(String(url)); return jsonResponse(200, { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null }) },
+      fetchFn: async (url, init) => {
+        urls.push(String(url))
+        if (held) { heldSignal = init?.signal; return new Promise<Response>(() => {}) }
+        return jsonResponse(200, { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null })
+      },
       webSocketFactory: () => (socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send: () => {}, close: () => {} }),
     })
     await connection.fetchMemoryStatus()
     await connection.fetchMemoryStatus(true)
     expect(urls).toEqual(['http://test/memory/status', 'http://test/memory/status?details=1'])
+    vi.useFakeTimers()
+    try {
+      held = true
+      const pending = Array.from({ length: 20 }, () => connection.fetchMemoryStatus().catch((error: unknown) => error))
+      expect(urls).toHaveLength(3)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(heldSignal?.aborted).toBe(true)
+      for (const result of await Promise.all(pending)) expect(result).toMatchObject({ name: 'TimeoutError' })
+      held = false
+      await expect(connection.fetchMemoryStatus()).resolves.toMatchObject({ queue: { queued: 0 } })
+      expect(urls).toHaveLength(4)
+    } finally { vi.useRealTimers() }
     const memory = vi.fn(); const events = vi.fn()
     connection.onMemoryStatus(memory); connection.onEvent(events)
     connection.connect(); socket.onopen?.({})

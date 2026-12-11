@@ -208,7 +208,7 @@ it('edits exposed save destinations through the canvas choosers and keeps summar
       const dialog = () => document.querySelector('[data-testid="exposed-editor-space"]')!
       await vi.waitFor(() => expect(dialog()?.querySelector('input')).not.toBeNull())
       const mount = await vi.waitFor(() => {
-        const button = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Project default'))
+        const button = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent?.includes('Outputs'))
         expect(button).toBeDefined()
         return button!
       })

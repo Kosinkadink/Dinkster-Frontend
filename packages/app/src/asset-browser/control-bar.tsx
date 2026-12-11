@@ -47,7 +47,8 @@ export function setAssetSort(sort: AssetSort): void {
 /** Stored place names read as words; a name the person gave is shown as given. */
 const PLACE_WORDS: Readonly<Record<string, string>> = { output: 'assets.place.outputs', input: 'assets.place.inputs', imports: 'assets.place.imports', models: 'assets.place.models' }
 /** "Outputs" for the stored name `output`, and so on. */
-export function assetPlaceLabel(id: string, message: (key: string) => string): string {
+export function assetPlaceLabel(id: string, message: (key: string) => string, name?: string): string {
+  if (name !== undefined) return name
   const word = PLACE_WORDS[id]
   return word !== undefined ? message(word) : id
 }

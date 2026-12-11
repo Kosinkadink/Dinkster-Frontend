@@ -220,7 +220,7 @@ describe('exact asset location actions', () => {
       expect(root.textContent).not.toContain('/private/failure')
       setOpen(false)
       setOpen(true)
-      expect(root.textContent).not.toContain('/vault/kept')
+      expect(root.textContent).toContain('/vault/kept')
       paths([{ storage: 'vault', path: '/vault/principal-before' }])
       finish({ nativeFolderChoice: false, reveal: true })
       await vi.waitFor(() => expect(root.textContent).toContain('/vault/principal-before'))

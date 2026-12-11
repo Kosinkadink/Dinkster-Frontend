@@ -527,7 +527,8 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause() === undefined && !openingLine() && setupStatus()}>{(status) => <span>{message(status() === 'setting-up' ? 'shell.status.settingUp' : 'shell.status.notSetUp')}</span>}</Show>
           </span>
           <Show when={props.shell.recovery && props.shell.recovery.state() !== 'ready'}>
-            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering' : 'shell.status.restarting')}</span>
+            <span class="status-item" role="status">{message(props.shell.recovery?.state() === 'failed' ? 'shell.opening.notAnswering'
+              : props.shell.recovery?.state() === 'restarting' ? 'shell.status.restarting' : 'shell.status.connection.reconnecting')}</span>
           </Show>
           <Show when={(!props.shell.recovery || props.shell.recovery.state() === 'ready') && props.shell.recovery?.libraryPause()}>{(pause) =>
             <span class="status-item" role="status" data-testid="library-pause-status">
