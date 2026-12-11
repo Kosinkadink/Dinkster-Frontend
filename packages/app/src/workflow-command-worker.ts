@@ -118,8 +118,7 @@ export class WorkflowCommandWorker {
         }
       }
       this.pending.set(id, { read, resolve, reject, retry: send, retried: false })
-      if (typeof requestAnimationFrame === 'undefined') send()
-      else if (!afterPaint) this.timers.set(id, setTimeout(send, 0))
+      if (!afterPaint || typeof requestAnimationFrame === 'undefined') send()
       else this.frames.set(id, requestAnimationFrame(() => {
         this.frames.delete(id)
         this.timers.set(id, setTimeout(send, 0))
