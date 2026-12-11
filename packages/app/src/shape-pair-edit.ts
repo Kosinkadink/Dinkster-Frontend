@@ -29,14 +29,17 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
   const node = graph?.nodes[params.nodeId]
   const schema = node === undefined ? undefined : resolve(node.type)
   if (graph === undefined || node === undefined || schema === undefined) return edit
-  if (!allRowsOf(schema.body).some(row => row.kind === 'input' && row.widget?.shapePair !== undefined)) return edit
+  if (!allRowsOf(schema.body).some(row => row.kind === 'input' && row.widget?.chain?.behavior === 'follow_picture')) return edit
   const connections = buildGraphConnectivity(graph)(asNodeId(node.id))
   const rows = elabInputsOf(elaborateInterface(schema, node, connections))
   const row = rows.find(row => row.spec.id === params.inputId)
-  const pair = row?.spec.widget?.shapePair
+  const chain = row?.spec.widget?.chain
+  const pair = chain?.behavior === 'follow_picture' && chain.members.includes(params.inputId)
+    ? chain.members.find(member => member !== params.inputId) : undefined
   if (pair === undefined || connections.isInputConnected(params.inputId) || connections.isInputConnected(pair)) return edit
   const other = rows.find(row => row.spec.id === pair)
-  if (other?.spec.widget?.shapePair !== params.inputId || row?.spec.widget === undefined) return edit
+  if (other?.spec.widget?.chain?.behavior !== 'follow_picture' || row?.spec.widget === undefined
+    || !other.spec.widget.chain.members.includes(params.inputId)) return edit
   const previous = node.values[params.inputId] ?? effectiveWidgetDefault(row.spec.widget)
   const otherValue = node.values[pair] ?? effectiveWidgetDefault(other.spec.widget)
   if (previous !== 0 || typeof otherValue !== 'number' || otherValue <= 0) return edit

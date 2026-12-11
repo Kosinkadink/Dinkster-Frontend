@@ -292,7 +292,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const automatic = value === undefined ? row.automatic : undefined
     const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
     const unsetNumber = numeric && row.optional === true && row.spec.default === undefined
-    const pairedAuto = numeric && row.spec.shapePair !== undefined && (value ?? row.spec.default) === 0
+    const pairedAuto = numeric && row.spec.chain?.behavior === 'follow_picture' && (value ?? row.spec.default) === 0
     const knownAuto = pairedAuto && typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : undefined
     const resolved: Json = knownAuto !== undefined ? knownAuto : value !== undefined ? value : automatic !== undefined ? automatic.value
       : unsetNumber ? null : (kind.defaultValue(row.spec) as Json)

@@ -1357,18 +1357,18 @@ describe('automatic values', () => {
     const schema = schemaOf([
       socketInput('picture', 'IMAGE'),
       { kind: 'choice', id: 'size', required: true, shared: [], options: [{ key: 'pixels', rows: [
-        intInput('wide', { widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, shapePair: 'tall',
+        intInput('wide', { widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
           autoValue: { formula: 'round(width(picture) * tall / height(picture))' } } }),
-        intInput('tall', { widget: { widgetType: 'INT', default: 0, options: { special: [{ value: 0, label: 'auto' }] }, shapePair: 'wide',
+        intInput('tall', { widget: { widgetType: 'INT', default: 0, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
           autoValue: { formula: 'round(height(picture) * wide / width(picture))' } } }),
       ] }] },
     ])
     const node = { values: {} }
     const rows = (facts?: { width: number; height: number }) => elabInputsOf(elaborateInterface(schema, node, connectedInputs('picture'), {
       inputFacts: (path) => path === 'picture' ? facts : undefined,
-    })).filter((row) => row.spec.widget?.shapePair !== undefined)
-    expect(rows({ width: 1920, height: 1080 }).map((row) => [row.spec.widget!.shapePair, row.spec.widget!.options['autoValue']]))
-      .toEqual([['size.tall', undefined], ['size.wide', 288]])
+    })).filter((row) => row.spec.widget?.chain !== undefined)
+    expect(rows({ width: 1920, height: 1080 }).map((row) => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([[['size.wide', 'size.tall'], undefined], [['size.wide', 'size.tall'], 288]])
     expect(rows({ width: 800, height: 1200 })[1]!.spec.widget!.options['autoValue']).toBe(768)
     expect(rows()[1]!.spec.widget!.options['autoValue']).toBeUndefined()
     expect(node.values).toEqual({})

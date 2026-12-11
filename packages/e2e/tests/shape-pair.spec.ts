@@ -6,7 +6,7 @@ test('declared number pairs share chain controls and preserve known numbers when
     body: [
       ...['wide', 'tall'].map((id, index) => ({ kind: 'input', id, default: 512, required: true,
         type: { kind: 'concrete', types: ['INT'] }, widget: { type: 'NUMBER', min: 0, max: 65536,
-          special: [[0, 'auto']], shapePair: index === 0 ? 'tall' : 'wide',
+          special: [[0, 'auto']], chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
           ...(kind === 'known' ? { autoValue: { formula: index === 0
             ? '1920 if tall == 0 else round(tall * 16 / 9)' : '1080 if wide == 0 else round(wide * 9 / 16)' } } : {}),
         } })),

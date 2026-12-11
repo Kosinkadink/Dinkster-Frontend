@@ -608,9 +608,16 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'shapePair', 'autoValue'], where, diags)
-      if (descriptor['shapePair'] !== undefined && !isRowId(descriptor['shapePair'])) {
-        throw new Error(`${where}.shapePair must name another number field`)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'chain', 'autoValue'], where, diags)
+      if (descriptor['chain'] !== undefined) {
+        const chain = descriptor['chain'] as Record<string, unknown>
+        if (chain === null || typeof chain !== 'object' || Array.isArray(chain)
+          || !Array.isArray(chain['members']) || chain['members'].length < 2
+          || !chain['members'].every(isRowId) || new Set(chain['members']).size !== chain['members'].length
+          || !['follow_picture', 'keep_ratio', 'share_number'].includes(String(chain['behavior']))
+          || chain['behavior'] !== 'share_number' && chain['members'].length !== 2) {
+          throw new Error(`${where}.chain must name distinct number fields and a chain behavior`)
+        }
       }
       if (descriptor['autoValue'] !== undefined) wireFormula(descriptor['autoValue'], `${where}.autoValue`)
       for (const key of ['min', 'max', 'step', 'offset']) {
@@ -911,7 +918,7 @@ function widgetFor(
       offset?: unknown
       special?: unknown
       reason?: unknown
-      shapePair?: unknown
+      chain?: WidgetSpec['chain']
       autoValue?: unknown
       alpha?: unknown
     }
@@ -1214,7 +1221,7 @@ function widgetFor(
         return {
           widgetType: numericKind,
           options,
-          ...(typeof descriptor.shapePair === 'string' ? { shapePair: descriptor.shapePair } : {}),
+          ...(descriptor.chain === undefined ? {} : { chain: descriptor.chain }),
           ...(descriptor.autoValue === undefined ? {} : { autoValue: wireFormula(descriptor.autoValue, `${nodeType}.${id} widget.autoValue`) }),
           ...(Object.keys(looked).length > 0 ? { looked } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),

@@ -2630,11 +2630,12 @@ export function layoutNode(
   }
   const pairedRows = new Map(rows.flatMap((row, index) => row.kind === 'widget' ? [[row.inputId, index] as const] : []))
   for (const [index, row] of rows.entries()) {
-    if (row.kind !== 'widget' || row.spec.shapePair === undefined) continue
-    const peerIndex = pairedRows.get(row.spec.shapePair)
+    if (row.kind !== 'widget' || row.spec.chain?.behavior !== 'follow_picture' || row.spec.chain.members[0] !== row.inputId) continue
+    const peerIndex = pairedRows.get(row.spec.chain.members[1]!)
     if (peerIndex === undefined || peerIndex <= index) continue
     const peer = rows[peerIndex]!
-    if (peer.kind !== 'widget' || peer.spec.shapePair !== row.inputId || peer.y <= row.y ||
+    if (peer.kind !== 'widget' || peer.spec.chain?.behavior !== 'follow_picture' ||
+      peer.spec.chain.members[0] !== row.inputId || peer.spec.chain.members[1] !== peer.inputId || peer.y <= row.y ||
       isConnected('in', row.inputId) || isConnected('in', peer.inputId) || row.inert || peer.inert) continue
     const firstValue = node.values[row.valueKey] ?? row.spec.default
     const secondValue = node.values[peer.valueKey] ?? peer.spec.default

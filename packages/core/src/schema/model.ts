@@ -332,8 +332,11 @@ export interface WidgetDescriptorSpec {
   readonly textCompletions?: TextCompletionsSpec
   /** A text hint worked out in the field's scope, never a stored value. */
   readonly placeholder?: FormulaSpec
-  /** The other number field; exactly one zero keeps the pair's shape. */
-  readonly shapePair?: string
+  /** Number rows sharing one declared chain control. */
+  readonly chain?: {
+    readonly members: readonly string[]
+    readonly behavior: 'follow_picture' | 'keep_ratio' | 'share_number'
+  }
   /** A known readout beside the zero label, never a stored value. */
   readonly autoValue?: FormulaSpec
   /**

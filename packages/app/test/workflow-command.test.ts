@@ -5,8 +5,8 @@ import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-comm
 
 it('keeps a declared shape pair closed when its auto side is edited, in one reversible edit', async () => {
   const schema: NodeSchema = { type: 'paired', displayName: 'Paired', category: 'test', source: 'v3', isOutputNode: false, body: [
-    ...['wide', 'tall'].map((id, index) => ({ kind: 'input' as const, id, optional: false, type: { kind: 'concrete' as const, name: 'INT' },
-      widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, shapePair: index === 0 ? 'tall' : 'wide' } })),
+    ...['wide', 'tall'].map(id => ({ kind: 'input' as const, id, optional: false, type: { kind: 'concrete' as const, name: 'INT' },
+      widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' as const } } })),
   ] }
   for (const [values, edit, expected] of [
     [{ wide: 512, tall: 0 }, { inputId: 'tall', value: 333 }, { wide: 0, tall: 333 }],

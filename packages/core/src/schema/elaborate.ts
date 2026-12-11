@@ -2475,7 +2475,8 @@ function elaboratePass(
         ...(widget.placeholder === undefined ? {} : { placeholder: answer(widget.placeholder, scope, 'string') ?? '' }),
         ...(typeof autoValue === 'number' && Number.isFinite(autoValue) && autoValue > 0 ? { autoValue } : {}),
       },
-      ...(widget.shapePair === undefined ? {} : { shapePair: `${scope.prefix}${widget.shapePair}` }),
+      ...(widget.chain === undefined ? {} : { chain: { ...widget.chain,
+        members: widget.chain.members.map(member => `${scope.prefix}${member}`) } }),
       ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
       ...(widget.representations === undefined ? {} : {
         representations: {
