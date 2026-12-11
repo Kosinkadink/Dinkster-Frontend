@@ -11,6 +11,7 @@ import { createEffect, createMemo, createSignal as createSolidSignal, For, on, o
 import Plus from 'lucide-solid/icons/plus'
 import { Crosshair, Eraser, Group } from 'lucide-solid'
 import Trash2 from 'lucide-solid/icons/trash-2'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import {
   asNodeId,
@@ -59,7 +60,6 @@ import {
   BoundaryTree,
   ProductButton as UiButton,
   ProductCheckbox as UiCheckbox,
-  ProductConfirmation,
   ProductIcon,
   ProductLink,
   ProductField,
@@ -352,7 +352,6 @@ export function BoundaryPanel(props: { app: AppState }) {
     const ctx = context()
     if (!ctx || key.startsWith('line:')) return
     props.app.boundaryRemoval.set(undefined)
-    setConfirmingRemove(undefined)
     props.app.boundaryFocus.set({ tabId: ctx.tab.id, graphId: ctx.def.id, item: key })
   }
 
@@ -689,7 +688,6 @@ export function BoundaryPanel(props: { app: AppState }) {
   const [ownRuleOpen, setOwnRuleOpen] = createSolidSignal(false)
   const [drafts, setDrafts] = createSolidSignal<Record<string, string>>({})
   const [pending, setPending] = createSolidSignal<object | undefined>(undefined)
-  const [confirmingRemove, setConfirmingRemove] = createSolidSignal<string | undefined>(undefined)
   let lifetime = {}
   const editingTab = createMemo(activeTab, undefined, {
     equals: (before, after) => before?.id === after?.id && before?.store === after?.store &&
@@ -702,7 +700,6 @@ export function BoundaryPanel(props: { app: AppState }) {
       setPending(undefined)
       setNotice(undefined)
       setDrafts({})
-      setConfirmingRemove(undefined)
     }
     reset()
     const cancel = () => {
@@ -738,7 +735,7 @@ export function BoundaryPanel(props: { app: AppState }) {
   })
 
   /** Dispatches one invocation against the shown tab; a refusal becomes the notice under `key`. */
-  const run = async (invocation: { command: string; params: JsonObject }, key: string): Promise<boolean> => {
+  const run = async (invocation: { command: string; params: JsonObject }, key: string, removed?: string): Promise<boolean> => {
     const ctx = context()
     if (!ctx || editingDisabled()) return false
     const owner = lifetime
@@ -754,6 +751,19 @@ export function BoundaryPanel(props: { app: AppState }) {
         showUnusedPinNotices(props.app, ctx.tab, before, outcome.doc, path)
       if (outcome.ok) setNotice((current) => current?.key.startsWith('show:') && current.key !== key ? current : undefined)
       else if (outcome.diagnostics[0]) setNotice({ key, text: outcome.diagnostics[0].message })
+      if (outcome.ok && removed !== undefined && store.doc === outcome.doc) {
+        const tab = ctx.tab
+        const revision = store.revision
+        finishRemove()
+        const id = props.app.showTransientStatus(removed, {
+          tone: 'info',
+          action: { label: message('command.edit.undo'), icon: Undo2, onSelect: () => {
+            if (activeTab() === tab && tab.execution === undefined && tab.store === store && store.revision === revision)
+              store.undo()
+            props.app.toastNotifications.update((items) => items.filter((notice) => notice.id !== id))
+          } },
+        })
+      }
       return outcome.ok
     } finally {
       if (pending() === request) setPending(undefined)
@@ -824,18 +834,23 @@ export function BoundaryPanel(props: { app: AppState }) {
   }
 
   const finishRemove = (): void => {
-    setConfirmingRemove(undefined)
     props.app.boundaryRemoval.set(undefined)
   }
 
   const remove = async (row: Row): Promise<void> => {
     const ctx = context()
     if (!ctx) return
-    const accepted = await run({
+    await run({
       command: 'boundary.unbind',
       params: { graphId: ctx.def.id, side: row.side, itemId: row.item.id, removeItem: true },
-    }, rowKey(row))
-    if (accepted) finishRemove()
+    }, rowKey(row), message('boundaryPanel.removed', { count: usedIn() }))
+  }
+
+  const hideButton = async (id: string): Promise<void> => {
+    const ctx = context()
+    if (!ctx) return
+    await run({ command: 'boundary.hideButton', params: { graphId: ctx.def.id, itemId: id } },
+      `button:${id}`, message('boundaryPanel.button.hidden', { name: buttonName(id) }))
   }
 
   const bulkRemoval = (): boolean => {
@@ -850,23 +865,25 @@ export function BoundaryPanel(props: { app: AppState }) {
   const removeDisconnected = async (): Promise<void> => {
     const ctx = context()
     if (!ctx || !bulkRemoval()) return
-    if (await run({ command: 'batch', params: { invocations: [
+    const count = usedIn()
+    const pins = disconnectedCount()
+    if (pins === 0) return
+    await run({ command: 'batch', params: { invocations: [
       ...props.app.boundaryFrameCommands(ctx.tab, ctx.def.id),
       { command: 'boundary.removeDisconnected', params: { graphId: ctx.def.id } },
-    ] as unknown as Json[] } }, 'removeDisconnected')) finishRemove()
+    ] as unknown as Json[] } }, 'removeDisconnected', message(count > 1 ? 'boundaryPanel.disconnectedRemovedIn' : 'boundaryPanel.disconnectedRemoved', { pins, count }))
   }
 
   createEffect(on(removal, (request) => {
     if (!request || request.tabId !== activeTab()?.id || editingDisabled()) return
     if (request.item === undefined) {
       if (disconnectedCount() === 0) finishRemove()
-      else if (usedIn() <= 1) void removeDisconnected()
+      else void removeDisconnected()
       return
     }
     const row = rowById(request.item)
     if (!row) return
-    if (usedIn() > 1) setConfirmingRemove(row.item.id)
-    else void remove(row)
+    void remove(row)
   }))
 
   // -- Region roles (unchanged controls, shown for the selected row) -------
@@ -1228,7 +1245,7 @@ export function BoundaryPanel(props: { app: AppState }) {
             </div>
           )}
         </For>
-        <Show when={confirmingRemove() !== id() && notice()?.key === rowKey(row())}>
+        <Show when={notice()?.key === rowKey(row())}>
           <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
         </Show>
         <Setting label={message('boundaryPanel.label')} for={`boundary-label-${id()}`}>
@@ -1391,7 +1408,6 @@ export function BoundaryPanel(props: { app: AppState }) {
             </Setting>
           )}
         </Show>
-          <Show when={confirmingRemove() === id()} fallback={
             <div class="dinkster-actions boundary-tree-actions">
               <UiButton
                 type="button"
@@ -1400,21 +1416,12 @@ export function BoundaryPanel(props: { app: AppState }) {
                
                 data-testid="boundary-remove"
                 disabled={editingDisabled()}
-                onClick={() => { if (usedIn() > 1) setConfirmingRemove(id()); else void remove(row()) }}
+                onClick={() => void remove(row())}
               >
                 <ProductIcon icon={Trash2} />
                 {message('boundaryPanel.remove')}
               </UiButton>
             </div>
-          }>
-            <div class="boundary-remove-confirm" role="group" data-testid="boundary-remove-confirm">
-              <ProductConfirmation title={message('boundaryPanel.remove.question', { name: itemName(row()), subgraph: context()!.def.name })}
-                consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
-                error={notice()?.key === rowKey(row()) ? message('boundaryPanel.remove.failed', { name: itemName(row()), reason: notice()!.text }) : undefined}
-                onCancel={() => { setNotice(undefined); finishRemove() }} onConfirm={() => void remove(row())} />
-            </div>
-          </Show>
       </div>
     )
   }
@@ -1650,23 +1657,12 @@ export function BoundaryPanel(props: { app: AppState }) {
               />
             </div>
             <ProductScrollbar />
-            <Show when={notice()?.key === 'layout'}>
+            <Show when={notice()?.key === 'layout' || notice()?.key === 'removeDisconnected'}>
               <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
             </Show>
             <AddSection />
           </Show>
           <div class="boundary-settings-area" data-testid="boundary-settings-area">
-            <Show when={bulkRemoval()}>
-              <div class="boundary-tree-settings boundary-remove-confirm" role="group" data-testid="boundary-remove-disconnected-confirm">
-                <ProductConfirmation title={message('boundaryPanel.removeDisconnected.question', { pins: disconnectedCount(), subgraph: ctx().def.name })}
-                  consequence={message('boundaryPanel.removeDisconnected.consequence', { pins: disconnectedCount(), count: usedIn() })}
-                  actionIcon={Trash2} actionLabel={message('boundaryPanel.removeDisconnected.action')} intent="remove"
-                  disabled={frozen() || disconnectedCount() === 0} pending={pending() !== undefined}
-                  error={notice()?.key === 'removeDisconnected' ? notice()!.text : undefined}
-                  onCancel={() => { setNotice(undefined); finishRemove() }} onConfirm={() => void removeDisconnected()} />
-              </div>
-            </Show>
-            <Show when={!bulkRemoval()}>
             <Show when={selected()} fallback={
               <Show when={selectedButton()} fallback={<Show when={selectedSection()} fallback={
                 <div class="boundary-tree-settings">
@@ -1678,28 +1674,19 @@ export function BoundaryPanel(props: { app: AppState }) {
                 {(button) => <div class="boundary-tree-settings">
                   <strong>{buttonName(button().id)}</strong>
                   <p class="boundary-tree-quiet">{message('boundaryPanel.button.description')}</p>
-                  <Show when={confirmingRemove() === button().id} fallback={
+                  <Show when={notice()?.key === `button:${button().id}`}>
+                    <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>
+                  </Show>
                     <div class="dinkster-actions boundary-tree-actions">
                       <UiButton type="button" density="panel" intent="remove" disabled={editingDisabled()}
-                        onClick={() => { if (usedIn() > 1) setConfirmingRemove(button().id); else void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`) }}>
+                        onClick={() => void hideButton(button().id)}>
                         <ProductIcon icon={Trash2} />{message('boundaryPanel.remove')}
                       </UiButton>
                     </div>
-                  }>
-                    <div class="boundary-remove-confirm" role="group">
-                      <ProductConfirmation title={message('boundaryPanel.remove.question', { name: buttonName(button().id), subgraph: context()!.def.name })}
-                        consequence={message('boundaryPanel.remove.consequence', { count: usedIn() })}
-                        actionIcon={Trash2} actionLabel={message('boundaryPanel.remove')} intent="remove" disabled={frozen()} pending={pending() !== undefined}
-                        error={notice()?.key === `button:${button().id}` ? message('boundaryPanel.remove.failed', { name: buttonName(button().id), reason: notice()!.text }) : undefined}
-                        onCancel={() => { setNotice(undefined); setConfirmingRemove(undefined) }}
-                        onConfirm={() => void dispatch('boundary.hideButton', { itemId: button().id }, `button:${button().id}`)} />
-                    </div>
-                  </Show>
                 </div>}
               </Show>
             }>
               {(row) => <Settings row={row()} />}
-            </Show>
             </Show>
           </div>
         </section>
