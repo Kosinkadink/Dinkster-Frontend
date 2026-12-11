@@ -350,9 +350,50 @@ export function previewFoldedOf(node: SceneNode): boolean {
   return node.layout.minimized === true ? node.minimizedPreviewOpen !== true : node.previewFolded === true
 }
 
-/** Ordinary node bodies cover frame affordances regardless of scene order. */
-export function frameOccludedAt(scene: Scene, frame: SceneNode, x: number, y: number): boolean {
-  return frame.frame !== undefined && scene.nodes.some((node) => node.frame === undefined &&
+const paintOrders = new WeakMap<Scene, { nodes: readonly SceneNode[]; ranks: ReadonlyMap<string, number>; hasFrames: boolean }>()
+
+/** A frame's descendants paint immediately above it, before its next sibling. */
+export function scenePaintOrder(scene: Scene): { nodes: readonly SceneNode[]; ranks: ReadonlyMap<string, number>; hasFrames: boolean } {
+  const cached = paintOrders.get(scene)
+  if (cached !== undefined) return cached
+  const children = new Map<string | undefined, SceneNode[]>()
+  for (const node of scene.nodes) {
+    const owner = node.source?.frameId
+    const siblings = children.get(owner) ?? []
+    siblings.push(node)
+    children.set(owner, siblings)
+  }
+  const nodes: SceneNode[] = []
+  const visit = (owner?: string): void => {
+    for (const node of children.get(owner) ?? []) {
+      nodes.push(node)
+      if (node.frame !== undefined) visit(node.id)
+    }
+  }
+  visit()
+  const order = { nodes, ranks: new Map(nodes.map((node, index) => [node.id, index + 1])),
+    hasFrames: nodes.some(node => node.frame !== undefined) }
+  paintOrders.set(scene, order)
+  return order
+}
+
+/** Opaque bodies above a frame hide its contents and pointer targets together. */
+export function frameContentOccludedAt(scene: Scene, frameId: string | undefined, x: number, y: number): boolean {
+  const order = scenePaintOrder(scene)
+  if (!order.hasFrames) return false
+  const rank = frameId === undefined ? 0 : order.ranks.get(frameId) ?? 0
+  return order.nodes.some(node => (order.ranks.get(node.id) ?? 0) > rank &&
+    (frameId !== undefined || node.frame !== undefined || node.source !== undefined) &&
+    x >= node.x && x <= node.x + node.layout.width && y >= node.y && y <= node.y + node.layout.height)
+}
+
+/** Frame overlap uses the same sibling order as ordinary nodes. */
+export function frameOccludedAt(scene: Scene, target: SceneNode, x: number, y: number): boolean {
+  const order = scenePaintOrder(scene)
+  if (!order.hasFrames || !order.ranks.has(target.id)) return false
+  const rank = order.ranks.get(target.id) ?? 0
+  return order.nodes.some(node => (order.ranks.get(node.id) ?? 0) > rank &&
+    (target.frame !== undefined || target.source !== undefined || node.frame !== undefined || node.source !== undefined) &&
     x >= node.x && x <= node.x + node.layout.width && y >= node.y && y <= node.y + node.layout.height)
 }
 

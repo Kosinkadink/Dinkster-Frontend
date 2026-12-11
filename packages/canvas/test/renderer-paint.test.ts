@@ -14,7 +14,7 @@ import { createInNodeEditorScene, inNodeEditorExamples } from '../gallery/in-nod
 import { createSaveTargetScene } from '../gallery/save-target-box.js'
 import { canvasGridLayer, CanvasRenderer, dropTargetKey, PIN_DIAMOND_SCALE, PIN_SLICE_DIVIDER_SCREEN_PX, sceneVisualBounds, type CompanionDisplay, type PresenceActor } from '../src/renderer.js'
 import { BYPASSED_BADGE, ERROR_BADGE, type BadgePlacement, type NodeBadge, hitTestBadge, MUTED_BADGE, PROBLEM_ERROR_BADGE, PROBLEM_WARNING_BADGE, problemBadge, outputRowKey, SUBGRAPH_BADGE, subgraphBadge } from '../src/badges.js'
-import { hitTest, hitTestPin, hoveredNodeAt } from '../src/hit.js'
+import { hitTest, hitTestLink, hitTestPin, hoveredNodeAt } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasColorsForTheme, canvasPaintTokens, canvasTypePaintForTheme, defaultTokens, typeColor, type DesignTokens } from '../src/tokens.js'
 import { layoutBoundaryNode, projectNodeLayoutHeight, TITLE_START, widgetChromeRect, withPreviewRegion, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
@@ -409,7 +409,7 @@ it('keeps the toolbox on an opening frame, hides it during drag and restores it 
   }
 })
 
-it.each([false, true])('keeps an unrelated node above frame names and fields and gives it covered hits (Repeat: %s)', (repeat) => {
+it.each([false, true])('paints and hits overlapping frames and nodes in sibling order (Repeat: %s)', (repeat) => {
   const type = { kind: 'concrete' as const, name: 'INT' }
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'in', type, optional: true },
@@ -438,6 +438,18 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
     y: pin.y + defaultTokens.rowHeight }
   const frame = { ...baseFrame, layout: { ...baseFrame.layout, rows: [...baseFrame.layout.rows, row] } }
   const original = { ...built, nodes: built.nodes.map((node) => node.id === frame.id ? frame : node) }
+  const crossingY = frame.y + frame.layout.height + 80
+  const crossing: Scene = { ...original,
+    nodes: original.nodes.map(node => node.id === frame.id
+      ? { ...node, layout: { ...node.layout, height: node.layout.height + 100 } } : node),
+    links: [...original.links, {
+      id: 'outside', from: { kind: 'port', node: outer.id, port: 'out' },
+      to: { kind: 'port', node: outer.id, port: 'in' },
+      x1: frame.x - 100, x2: frame.x + frame.layout.width + 100, y1: crossingY, y2: crossingY,
+    }] }
+  expect(hitTestLink(crossing, frame.x - 50, crossingY)?.id).toBe('outside')
+  expect(hitTestLink(crossing, frame.x + 25, crossingY)).toBeUndefined()
+  expect(hitTest(crossing, frame.x + 25, crossingY)).toMatchObject({ kind: 'body', node: { id: 'frame' } })
   for (const last of [false, true]) for (const selected of ['frame', 'outer']) {
     const placed = { ...outer, x: frame.x - 40, y: frame.y + pin.y - 20 }
     const rest = original.nodes.filter((node) => node.id !== outer.id)
@@ -453,7 +465,7 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
       const outerAt = calls.findIndex((call) => call.method === 'roundRect' && call.args[0] === placed.x &&
         call.args[1] === placed.y && call.args[2] === placed.layout.width && call.args[3] === placed.layout.height)
       expect(labelAt).toBeGreaterThanOrEqual(0)
-      expect(outerAt).toBeGreaterThan(labelAt)
+      expect(outerAt > labelAt).toBe(last)
       if (repeat) {
         const row = frame.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.side === 'out')!
         if (row.kind !== 'widget') throw new Error('Missing Repeat field')
@@ -461,32 +473,35 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
           call.args[0] === frame.x + row.inset && call.args[1] === frame.y + row.y &&
           call.args[2] === row.width)
         expect(fieldAt).toBeGreaterThanOrEqual(0)
-        expect(outerAt).toBeGreaterThan(fieldAt)
+        expect(outerAt > fieldAt).toBe(last)
         const fieldX = frame.x + row.inset + row.width! / 2
         const fieldY = frame.y + row.y + row.height / 2
         expect(hitTest(original, fieldX, fieldY).kind).toBe('widget')
         const coveredScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
           ? { ...node, x: fieldX - 30, y: fieldY - 10 } : node) }
         const covered = hitTest(coveredScene, fieldX, fieldY)
-        expect(covered.kind === 'header' ? covered.node.id : covered.kind).toBe('outer')
+        expect(covered).toMatchObject(last ? { kind: 'header', node: { id: 'outer' } }
+          : { kind: 'widget', node: { id: 'frame' } })
       }
       const hit = hitTest(scene, frame.x, frame.y + pin.y)
-      expect(hit.kind === 'header' ? hit.node.id : hit.kind).toBe('outer')
-      expect(hitTestPin(scene, frame.x, frame.y + pin.y)).toBeUndefined()
-      expect(hoveredNodeAt(scene, frame.x, frame.y + pin.y)?.id).toBe('outer')
+      expect(hit).toMatchObject(last ? { kind: 'header', node: { id: 'outer' } }
+        : { kind: 'pin', node: { id: 'frame' } })
+      expect(hitTestPin(scene, frame.x, frame.y + pin.y)?.node.id).toBe(last ? undefined : 'frame')
+      expect(hoveredNodeAt(scene, frame.x, frame.y + pin.y)?.id).toBe(last ? 'outer' : 'frame')
       const fieldAt = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === 'Frame count')
       expect(fieldAt).toBeGreaterThanOrEqual(0)
-      expect(outerAt).toBeGreaterThan(fieldAt)
+      expect(outerAt > fieldAt).toBe(last)
       const fieldX = frame.x + row.inset + 20
       const fieldY = frame.y + row.y + row.height / 2
       expect(hitTest(original, fieldX, fieldY)).toMatchObject({ kind: 'widget', node: { id: 'frame' } })
       const fieldScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
         ? { ...node, x: fieldX - 40, y: fieldY - 15 } : node) }
-      expect(hitTest(fieldScene, fieldX, fieldY)).toMatchObject({ kind: 'header', node: { id: 'outer' } })
+      expect(hitTest(fieldScene, fieldX, fieldY)).toMatchObject(last ? { kind: 'header', node: { id: 'outer' } }
+        : { kind: 'widget', node: { id: 'frame' } })
       const headerScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
         ? { ...node, x: frame.x + 25, y: frame.y - 5 } : node) }
       const headerHit = hitTest(headerScene, frame.x + 50, frame.y + 10)
-      expect(headerHit.kind === 'header' ? headerHit.node.id : headerHit.kind).toBe('outer')
+      expect(headerHit.kind === 'header' ? headerHit.node.id : headerHit.kind).toBe(last ? 'outer' : 'frame')
       const badge = renderer.getNodeBadgeLayout(frame)[0]!
       const badgeX = badge.x + badge.width / 2
       const badgeY = badge.y + badge.height / 2
@@ -495,7 +510,7 @@ it.each([false, true])('keeps an unrelated node above frame names and fields and
       expect(hitTestBadge(original, badges, badgeX, badgeY, layout)?.node.id).toBe('frame')
       const badgeScene = { ...scene, nodes: scene.nodes.map((node) => node.id === 'outer'
         ? { ...node, x: badgeX - 30, y: badgeY - 10 } : node) }
-      expect(hitTestBadge(badgeScene, badges, badgeX, badgeY, layout)).toBeUndefined()
+      expect(hitTestBadge(badgeScene, badges, badgeX, badgeY, layout)?.node.id).toBe(last ? undefined : 'frame')
       expect(hitTestPin(original, frame.x, frame.y + pin.y)?.node.id).toBe('frame')
     } finally { renderer.dispose() }
   }
