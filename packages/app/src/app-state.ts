@@ -8304,8 +8304,11 @@ export class AppState {
       if (planned.invocation === undefined) return stale()
       invocation = { ...planned.invocation, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
     }
+    // Settlement replays accepted input against its earlier document in the worker,
+    // not against the current document where that input may have removed its nodes.
     let prepared = await store.prepareDispatchAsync?.(invocation, planned === undefined
-      ? (document, command) => evaluate(document, command, origin === 'edit')
+      ? Object.assign((document: WorkflowDocument, command: CommandInvocation) => evaluate(document, command, origin === 'edit'),
+        { sharedReplayPrepared: origin === 'settlement' })
       : Object.assign(() => Promise.resolve(planned), { sharedReplayPrepared: true })).catch((error) => {
       if (!current()) return stale()
       throw error
@@ -8337,7 +8340,8 @@ export class AppState {
       const result = evaluated
       invocation = { ...evaluated.invocation,
         ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
-      prepared = await store.prepareDispatchAsync!(invocation, async () => result)
+      prepared = await store.prepareDispatchAsync!(invocation,
+        Object.assign(async () => result, { sharedReplayPrepared: true }))
       if (!current()) return stale()
       if (!prepared.ok) return prepared
     } else if (analysis?.edit !== undefined) {
