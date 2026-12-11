@@ -2739,6 +2739,19 @@ describe('submit', () => {
     ])
   })
 
+  it('reports a license refusal without review data or a retry', async () => {
+    const { conn } = submitHarness((url, init) => nodesRoute(url) ??
+      (url.endsWith('/api/jobs') && init?.method === 'POST'
+        ? jsonResponse(409, { error: 'model-license-required', models: [{
+          name: 'private-model.safetensors', action: 'refuse', category: 'unknown',
+          token: 'a'.repeat(64), evidence: 'https://huggingface.co/private/model',
+        }] }) : undefined))
+    await conn.fetchSchemas()
+    const result = await conn.submit(chainArtifact())
+    expect(result).toEqual({ ok: false, diagnostics: [{ severity: 'error', origin: 'validation',
+      code: 'submit.modelLicenseRequired', message: "Model license refused by this instance's rules" }] })
+  })
+
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
     const { conn, requests } = submitHarness(
       (url, init) =>
