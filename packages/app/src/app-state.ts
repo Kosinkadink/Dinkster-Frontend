@@ -8170,20 +8170,21 @@ export class AppState {
         default: return undefined
       }
     }).then((result) => { evaluated = result; if (result.analysis !== undefined) analysis = result.analysis; return result })
-    // A scene gesture becomes a replayable command before entering session history.
-    const drop = invocation.command === 'node.drop' ? await evaluate(document, { ...invocation,
-      ...(store.allocationActor === undefined ? {} : { actor: store.allocationActor }) }, origin === 'edit').catch((error) => {
+    // Capture replay authority in the worker before the shared session stages it.
+    const planned = invocation.command === 'node.drop' || origin === 'input' && store.allocationActor !== undefined
+      ? await evaluate(document, { ...invocation,
+        ...(store.allocationActor === undefined ? {} : { actor: store.allocationActor }) }, origin === 'edit').catch((error) => {
         if (!current()) return stale()
         throw error
       }) : undefined
     if (!current()) return stale()
-    if (drop !== undefined) {
-      if (!drop.ok) return { ok: false, diagnostics: drop.diagnostics }
-      if (drop.invocation === undefined) return stale()
-      invocation = { ...drop.invocation, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
+    if (planned !== undefined) {
+      if (!planned.ok) return { ok: false, diagnostics: planned.diagnostics }
+      if (planned.invocation === undefined) return stale()
+      invocation = { ...planned.invocation, ...(invocation.historyGroup === undefined ? {} : { historyGroup: invocation.historyGroup }) }
     }
-    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => drop === undefined
-      ? evaluate(document, command, origin === 'edit') : Promise.resolve(drop)).catch((error) => {
+    let prepared = await store.prepareDispatchAsync?.(invocation, (document, command) => planned === undefined
+      ? evaluate(document, command, origin === 'edit') : Promise.resolve(planned)).catch((error) => {
       if (!current()) return stale()
       throw error
     })

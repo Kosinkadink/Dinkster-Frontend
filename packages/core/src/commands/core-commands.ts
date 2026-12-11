@@ -1579,7 +1579,7 @@ const linkConnect: CommandDefinition = {
     tx.set(['graphs', graphId, 'links', id], link as unknown as Json)
     const resolve = schemaResolverForCommand(tx.current, context)
     const correction = isObj(params.correct) ? params.correct
-      : resolve === undefined ? undefined : primitiveCorrectionOf(tx.current, graphId, from, resolve)
+      : params.correct === null || resolve === undefined ? undefined : primitiveCorrectionOf(tx.current, graphId, from, resolve)
     if (correction !== undefined && typeof correction.node === 'string' && typeof correction.valueKey === 'string' &&
       typeof correction.value === 'number' && def.nodes[correction.node] !== undefined) {
       tx.set(['graphs', graphId, 'nodes', correction.node, 'values', correction.valueKey], correction.value)
@@ -1597,7 +1597,8 @@ const linkConnect: CommandDefinition = {
     const links = Object.fromEntries(Object.entries(def.links).filter(([, link]) => !sameEndpoint(link.to, to)))
     const prospective = { ...doc, graphs: { ...doc.graphs, [graphId]: { ...def, links: { ...links, prospective: { id: 'prospective', from, to } } } } } as WorkflowDocument
     const correct = primitiveCorrectionOf(prospective, graphId, from, resolve)
-    return correct === undefined ? undefined : { ok: true, params: { ...params, correct } }
+    // No correction is also a captured decision; replay must not solve it again.
+    return { ok: true, params: { ...params, correct: correct ?? null } }
   },
 }
 

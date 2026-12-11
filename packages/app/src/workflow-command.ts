@@ -118,6 +118,14 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     return store
   }
   const dispatch = (command: CommandInvocation) => {
+    if (command.actor !== undefined) {
+      const prepared = commands.get(command.command)?.prepareForSharedReplay?.(input.document, command.params,
+        { kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }, command.actor)
+      if (prepared !== undefined) {
+        if (!prepared.ok) return { command, result: prepared }
+        command = { ...command, params: prepared.params }
+      }
+    }
     let result = createStore().dispatch(command)
     if (result.ok) {
       const helpers = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
