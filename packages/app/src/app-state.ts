@@ -7055,13 +7055,19 @@ export class AppState {
   )
   private nextReplacementScan = 0
   private readonly deferredImportedRecoveries = new WeakMap<DocumentSession, {
-    registry: SchemaRegistry
+    registry: SchemaRegistry | undefined
     readonly nodes: Set<string>
   }>()
 
   /** Node replacements found on open are applied in one batch and reported in the tab's notice. */
   private upgradeOnOpen(tab: Tab, yieldControl?: () => Promise<void>, onlyNodes?: ReadonlySet<string>): Promise<void> | undefined {
     if (this.settings.get<boolean>('execution.reviewUpgrades') || isReadOnlyTab(tab)) return
+    if (this.workflowCatalogPending(tab)) {
+      if (onlyNodes === undefined) this.schemaDiagnosticsPending.add(tab.id)
+      const deferred = this.deferredImportedRecoveries.get(tab.store)
+      if (deferred !== undefined) deferred.registry = undefined
+      return
+    }
     const registry = this.registryForTab(tab)
     if (registry === undefined) return
     const store = tab.store
@@ -7112,12 +7118,13 @@ export class AppState {
       const { items, invocation } = result
       const dispatch = async (): Promise<CommandOutcome | undefined> => {
         if (this.disposed || !this.tabs.get().includes(tab) || tab.store !== store) return
+        if (this.workflowCatalogPending(tab)) return
         if (store.doc !== document || this.registryForTab(tab) !== registry || this.extraRulesVersion !== rulesVersion) return { ok: false,
           diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
         this.reportProblems(GLOBAL_PROBLEMS_OWNER, result.diagnostics)
         if (invocation === undefined) return
         const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
-        if (this.settings.get<boolean>('execution.reviewUpgrades')) return
+        if (this.settings.get<boolean>('execution.reviewUpgrades') || this.workflowCatalogPending(tab)) return
         if (this.extraRulesVersion !== rulesVersion) return { ok: false,
           diagnostics: [diag('error', 'command', 'command.candidate.stale', 'Command context changed')] }
         const outcome = prepared.ok ? prepared.commit() : prepared
@@ -7251,7 +7258,7 @@ export class AppState {
         this.schemaDiagnosticsPending.delete(tab.id)
         continue
       }
-      if (registry === undefined) continue // still waiting for schemas
+      if (this.workflowCatalogPending(tab) || registry === undefined) continue
       this.schemaDiagnosticsPending.delete(tab.id)
       this.reportEnvironmentDrift(tab)
       const store = tab.store
@@ -7266,7 +7273,7 @@ export class AppState {
         })
       const finish = async (): Promise<void> => {
         const current = this.liveTabContinuing(store)
-        if (this.disposed || current === undefined) return
+        if (this.disposed || current === undefined || this.workflowCatalogPending(current)) return
         this.reportUnresolvedTypes(current)
         if (initial && this.settings.get<string>('automaticFixes.numberOutsideLimits') === 'apply') {
           const currentStore = current.store
