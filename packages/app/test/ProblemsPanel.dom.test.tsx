@@ -70,7 +70,6 @@ const diagnostics: readonly Diagnostic[] = [
 ]
 
 function mountPanel(
-  selection?: import('../src/ProblemsPanel.js').ProblemsPanelProps['selection'],
   panelDiagnostics: () => readonly Diagnostic[] = () => diagnostics,
   compatSkips: () => readonly { readonly packId: string; readonly nodeId: string; readonly reason: string }[] = () => [],
   fixes?: import('../src/ProblemsPanel.js').ProblemFixActions,
@@ -88,6 +87,8 @@ function mountPanel(
     runProblems: createSignal(undefined),
     workflowDependenciesChanged: createSignal(0),
     comparisonCompilesChanged: createSignal(0),
+    modelDownloadTasks: createSignal(new Map()),
+    projectNeedsReview: createSignal(undefined),
     activeTab: () => tab,
     missingWorkflowModels: () => undefined,
     registryForTab: () => ({ schemas: new Map([[schema.type, schema]]), resolve: (type: string) => type === 'Sampler' ? schema : undefined }),
@@ -96,8 +97,7 @@ function mountPanel(
   document.body.append(root)
   const unmount = render(() => (
     <ProblemsPanel app={app} diagnostics={panelDiagnostics} compatSkips={compatSkips}
-      {...(fixes === undefined ? {} : { fixes })}
-      {...(selection === undefined ? {} : { selection })} />
+      {...(fixes === undefined ? {} : { fixes })} />
   ), root)
   return { app, diagnosticFocus, root, unmount }
 }
@@ -112,8 +112,10 @@ afterEach(() => {
 
 describe('ProblemsPanel browser interactions', () => {
   it('names a node that is not installed without its stored id or type id', () => {
-    const panel = mountPanel(undefined, () => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
+    const panel = mountPanel(() => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
       refs: [{ graphId: 'g0', nodeId: 'n3' }], anchor: { occurrence: { instancePath: [], node: asNodeId('n3') } },
+    }), diag('warning', 'schema', 'schema.unresolvedType', 'dev.missing.node is not installed on Local', {
+      data: { nodeType: 'dev.missing.node' },
     })])
     expect(panel.root.textContent).toContain('This node is not installed.')
     expect(panel.root.textContent).not.toMatch(/dev\.missing\.node|\bn3\b/u)
@@ -129,7 +131,7 @@ describe('ProblemsPanel browser interactions', () => {
         data: { inputName: 'Model input', senderName: 'Chosen sender' },
       },
     ))
-    const panel = mountPanel(undefined, () => problems)
+    const panel = mountPanel(() => problems)
     const box = document.createElement('div')
     document.body.append(box)
     const unmountBox = render(() => <NodeProblemBox nodeId="n1" nodeTitle="Error sampler"
@@ -164,7 +166,7 @@ describe('ProblemsPanel browser interactions', () => {
           ...(named ? { port: { node: asNodeId('n1'), port: 'model' as never } } : {}) },
         data: { rule: named ? 0 : 1, nodeMessage: full },
       }))
-      const panel = mountPanel(undefined, () => problems)
+      const panel = mountPanel(() => problems)
       const box = document.createElement('div')
       document.body.append(box)
       const unmountBox = render(() => <NodeProblemBox nodeId="n1" nodeTitle="Error sampler"
@@ -189,7 +191,7 @@ describe('ProblemsPanel browser interactions', () => {
     })
     const [list, setList] = createSolidSignal<readonly Diagnostic[]>([offered])
     let remove = false
-    const { root, unmount } = mountPanel(undefined, list, () => [], {
+    const { root, unmount } = mountPanel(list, () => [], {
       all: () => ({ label: 'Fix all', run: () => { setList([]) } }),
       forProblem: () => ({ label: 'Use 12', run: () => {
         setList(remove ? [] : [{ ...offered, message: 'Could not apply this fix. The workflow changed.' }])
@@ -220,7 +222,7 @@ describe('ProblemsPanel browser interactions', () => {
     unmount()
   })
 
-  it('folds repeated and exact missing models into one workflow download action without folding media', async () => {
+  it('keeps missing models separate from media and opens the exact model from its problem line', async () => {
     const app = prepareWorkflowApp(new AppState())
     const backend = app.addBackend('http://model-problems:8000', 'Models', false, 'dinkster')!
     if (backend.protocol !== 'dinkster') throw new Error('native backend required')
@@ -259,55 +261,48 @@ describe('ProblemsPanel browser interactions', () => {
       return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><AssetConsentDialog app={app} /></>
     }, root)
     try {
-      const grouped = root.querySelector('[data-testid="workflow-model-problems"]')!
-      const toggle = grouped.querySelector<HTMLButtonElement>('[aria-expanded]')!
-      expect(toggle.textContent).toContain('3 models are not on this computer')
-      expect(toggle.getAttribute('aria-expanded')).toBe('false')
-      expect(document.getElementById(toggle.getAttribute('aria-controls')!)!.hidden).toBe(true)
-      const actions = [...root.querySelectorAll<HTMLButtonElement>('button')].filter((button) => button.textContent === 'Download models')
-      expect(actions).toHaveLength(1)
+      const grouped = root.querySelector<HTMLDetailsElement>('[data-group="models"] details')!
+      expect(grouped.open).toBe(true)
+      expect(grouped.querySelector('summary')?.textContent).toContain('Models not found')
+      expect(grouped.textContent).toContain('same.safetensors')
+      expect(grouped.textContent).not.toContain('portrait.png')
+      expect(root.querySelector('[data-group="files"]')?.textContent).toContain('portrait.png')
       const mediaLine = [...root.querySelectorAll('[data-testid="problem-box-line"]')].find((row) => row.textContent?.includes('portrait.png'))!
       expect(mediaLine.querySelector('.problem-box-message')?.textContent).toBe('portrait.png is missing on Models.')
       expect(mediaLine.querySelector('[data-testid="name-chip"]')?.textContent).toBe('image')
       const mediaProblem = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'image')!
       expect(mediaProblem.data).toMatchObject({ graph: 'g0', node: 'n1', input: 'image', index: 0 })
       expect(app.logs.get().some((entry) => entry.message === 'portrait.png is missing on Models: g0/n1/image [1]. (asset.availability.missing)')).toBe(true)
-      toggle.click()
-      expect(toggle.getAttribute('aria-expanded')).toBe('true')
-      const list = document.getElementById(toggle.getAttribute('aria-controls')!)!
-      expect(list.hidden).toBe(false)
-      expect(list.textContent).toContain('same.safetensors')
-      expect(list.textContent).toContain('Checkpoints')
-      expect(list.textContent).toContain('VAEs')
-      expect(list.textContent).not.toContain('is not in a model folder')
-      list.querySelector<HTMLButtonElement>('button')!.click()
+      grouped.querySelector<HTMLElement>('.dinkster-problem-block')!.click()
       expect(app.diagnosticFocus.get()?.anchor?.occurrence?.node).toBe('n1')
-      actions[0]!.click()
+      const exactLine = grouped.querySelector('[data-row="exact"]')!
+      exactLine.querySelector<HTMLButtonElement>('[data-testid="problem-box-locate-asset"]')!.click()
+      expect(app.diagnosticFocus.get()?.openAssetInput).toBe('exact')
+      const requirement = { name: asset.name, kind: 'model/checkpoint', asset }
+      const downloads = app.modelDownloadsFor(backend)
+      downloads.ensure([requirement])
+      downloads.setSource(requirement, 'https://huggingface.co/example/model/resolve/main/same.safetensors')
+      expect(exactLine.querySelector('button')?.textContent).toBe('Download')
+      exactLine.querySelector<HTMLButtonElement>('[data-testid="problem-box-review-model"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('dialog')?.textContent).toContain('Image starter needs 3 models'))
       expect(app.assetConsent.get()?.models?.map((row) => [row.requirement.kind, row.requirement.asset?.digest])).toEqual([
         ['model/checkpoint', undefined], ['model/vae', undefined], ['model/checkpoint', asset.digest],
       ])
       expect(app.assetConsent.get()?.retry).toBeUndefined()
       expect(app.store.executions.get().size).toBe(0)
-      app.assetConsent.set(undefined)
-      const exact = app.problems.get().find((entry) => entry.code === 'asset.availability.missing' && entry.data?.['input'] === 'exact')!
-      expect(exact.data?.['kind']).toBe('model/checkpoint')
-      app.reviewModelDownload(tab, exact)
       expect(app.assetConsent.get()?.focusedModel).toEqual({ name: asset.name, kind: 'model/checkpoint', asset })
     } finally { unmount(); app.dispose() }
   })
 
-  it('updates scope and empty wording when the locale changes', () => {
+  it('updates the panel label and empty wording when the locale changes', () => {
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
-      'problems.scope.workflow': '[Workflow]',
       'problems.emptyWorkflow': '[Keine Probleme.]',
     })
-    const { root, unmount } = mountPanel(undefined, () => [])
+    const { root, unmount } = mountPanel(() => [])
     expect(root.textContent).toContain('No problems in this workflow')
     setLocale('de-DE')
     expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')
-    expect(root.textContent).toContain('[Workflow]')
     expect(root.textContent).toContain('[Keine Probleme.]')
     unmount()
   })
@@ -341,49 +336,16 @@ describe('ProblemsPanel browser interactions', () => {
       runtime: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
         hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
     })
-    const { root, diagnosticFocus, unmount } = mountPanel(undefined, () => [missing, refused])
+    const { root, diagnosticFocus, unmount } = mountPanel(() => [missing, refused])
     const replacement = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Replace secret')!
     expect(replacement).toBeDefined()
     replacement.click()
     expect(diagnosticFocus.get()).toMatchObject({ anchor: refused.anchor, openField: 'credential' })
-    const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Locate or replace')!
+    const button = [...root.querySelectorAll<HTMLButtonElement>('button')].find((entry) => entry.textContent === 'Choose')!
     expect(button).toBeDefined()
     button.click()
     expect(diagnosticFocus.get()).toMatchObject({ anchor: missing.anchor, openAssetInput: 'image' })
     expect(workflow.graphs['g0']!.nodes['n2']!.values).toEqual({})
-    unmount()
-  })
-
-  it('filters the selected occurrence and shows no document-wide fallback with an empty selection', () => {
-    const [nodeIds, setNodeIds] = createSolidSignal<readonly string[]>(['n2'])
-    const selection = () => ({
-      tab: { id: 'tab-dom' } as Tab,
-      doc: workflow,
-      graphId: 'g0',
-      instancePath: [],
-      context: nodeIds().length > 0
-        ? { kind: 'node' as const, nodeIds: nodeIds() }
-        : { kind: 'document' as const },
-    })
-    let fixed: readonly Diagnostic[] = []
-    const { root, unmount } = mountPanel(selection, () => diagnostics, () => [], {
-      forProblem: () => ({ label: 'Repair', run: () => {} }),
-      all: (listed) => listed.length ? { label: 'Fix all', run: () => { fixed = listed } } : undefined,
-    })
-    const scope = (label: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
-    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(2)
-    root.querySelector<HTMLInputElement>('input[value="selection"]')!.click()
-    expect([...root.querySelectorAll('.problem-box-message')].map((row) => row.textContent)).toEqual(['warning detail'])
-    scope('Fix all').click()
-    expect(fixed).toEqual([diagnostics[1]])
-    setNodeIds([])
-    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(0)
-    expect(root.textContent).toContain('No problems in the selection')
-    expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Fix all')).toBe(false)
-    setNodeIds(['a-node-without-problems'])
-    expect(root.textContent).toContain('No problems in the selection')
-    root.querySelector<HTMLInputElement>('input[value="workflow"]')!.click()
-    expect(root.querySelectorAll('.dinkster-problem-block')).toHaveLength(2)
     unmount()
   })
 

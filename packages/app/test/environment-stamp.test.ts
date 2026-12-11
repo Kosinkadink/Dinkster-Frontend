@@ -548,6 +548,10 @@ describe('workflow-open requirements', () => {
     expect(app.projectNeedsReview.get()).toMatchObject({
       enable: [], changes: [{ pack: 'different', version: '2.0' }, { pack: 'absent', version: '3.0' }], errors: [],
     })
+    await app.checkProjectNeeds(backend, [{ pack: 'absent', version: '3.0' }])
+    expect(app.projectNeedsReview.get()).toMatchObject({
+      enable: [], changes: [{ pack: 'absent', version: '3.0' }], errors: [],
+    })
     let savedExtra: readonly string[] = ['other-window-choice']
     const review = app.projectNeedsReview.get()!
     vi.spyOn(backend.connection, 'setProjectExtraPacks').mockImplementation(async (_id, extra) => {
@@ -718,7 +722,7 @@ describe('workflow-open requirements', () => {
       }
     })
 
-  it('finds affected workflow and extra-pack projects across pages without treating unknown ownership as safe', async () => {
+  it('finds affected projects across pages, excluding unused environments without treating unknown needs as safe', async () => {
     app = prepareWorkflowApp(new AppState())
     loadDinksterSchemas()
     const backend = app.backends.get()[0]!
@@ -742,7 +746,7 @@ describe('workflow-open requirements', () => {
       if (id === extra.id && mutateNeeds) return { packs: [], extra: extraReads++ === 0 ? ['added'] : ['unchanged'], installed: [], unknown: [] }
       if (id === other.id) throw new Error('must not inspect a different environment')
       return { packs: id === workflow.id ? [{ pack: 'replaced', version: '1.0' }] : [],
-        extra: id === extra.id ? ['added'] : ['unchanged'], installed: [],
+        extra: id === extra.id || id === 'unused' ? ['added'] : ['unchanged'], installed: [],
         unknown: unknown ? [{ scope: 'local', id: 'unreadable' }] : [] }
     })
     let mutateList = false
@@ -768,9 +772,11 @@ describe('workflow-open requirements', () => {
     unknown = true
     expect((await prepare()).affectedProjects).toBeNull()
     unknown = false
-    projects = [...projects, { ...base, id: 'legacy', name: 'Unbound', environment: null }]
-    expect((await prepare()).affectedProjects).toBeNull()
-    projects = projects.filter(({ id }) => id !== 'legacy')
+    projects = [...projects,
+      { ...base, id: 'unbound', name: 'Unbound', environment: null },
+      { ...base, id: 'unused', name: 'Never run', environment: { ...base.environment, lastSnapshot: null, lastRunAt: null } },
+    ]
+    expect((await prepare()).affectedProjects?.map(({ id }) => id)).toEqual(['extra', 'workflow'])
     for (const missing of [undefined, null]) {
       impact = missing
       expect((await prepare()).affectedProjects).toBeNull()

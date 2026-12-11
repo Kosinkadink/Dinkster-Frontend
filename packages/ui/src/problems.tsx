@@ -1,6 +1,6 @@
-import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductButton, ProductSegmented } from './controls.js'
+import { ProductButton } from './controls.js'
 import { ProductDisclosure } from './account.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductContextMenu } from './menu.js'
@@ -23,18 +23,15 @@ export interface ProductProblemBlock {
 /** A node keeps its attribution and actions when its lines fold into a problem group. */
 export function ProductProblems(props: {
   readonly label: string
-  readonly scope: 'workflow' | 'selection'
-  readonly workflowLabel: string
-  readonly selectionLabel: string
   readonly emptyLabel: string
   readonly showOnCanvasLabel: string
   readonly copyDetailsLabel: string
   readonly blocks: readonly ProductProblemBlock[]
+  readonly details?: (block: ProductProblemBlock) => JSX.Element
   readonly groups?: readonly { readonly key: string; readonly title: string; readonly kind?: 'error' | 'warning'; readonly open?: boolean }[]
   readonly reveal?: { readonly key: string; readonly lineKey: string } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly fixAll?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly run: () => void } | undefined
-  readonly onScopeChange: (scope: 'workflow' | 'selection') => void
   readonly onActivate: (block: ProductProblemBlock) => void
   readonly onCopyDetails: (block: ProductProblemBlock) => void
   readonly onAction: (block: ProductProblemBlock, line: ProblemBoxViewLine, action: string) => void
@@ -123,17 +120,14 @@ export function ProductProblems(props: {
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
             </>} onAction={(line, action) => props.onAction(block(), line, action)} />
           </div>
-          </ProductContextMenu></Show>
+          </ProductContextMenu>
+          {props.details?.(block())}</Show>
         </div>
       }}</For>
-  return <div ref={panel} class="dinkster-problems">
-    <div class="dinkster-problems-toolbar">
-      <ProductSegmented label={props.label} value={props.scope} options={[
-        { value: 'workflow', label: props.workflowLabel },
-        { value: 'selection', label: props.selectionLabel },
-      ]} onChange={(value) => props.onScopeChange(value as 'workflow' | 'selection')} />
-      <Show when={props.fixAll}>{(action) => <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>}</Show>
-    </div>
+  return <div ref={panel} class="dinkster-problems" aria-label={props.label}>
+    <Show when={props.fixAll}>{(action) => <div class="dinkster-problems-toolbar">
+      <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>
+    </div>}</Show>
     <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
       <For each={props.groups}>{(group) => {
         const members = () => props.blocks.filter((block) => block.group === group.key)
