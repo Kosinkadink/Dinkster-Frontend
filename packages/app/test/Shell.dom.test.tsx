@@ -157,18 +157,23 @@ describe('the one app shell', () => {
     initializeProjectScope(undefined)
   })
 
-  it('reads frontend facts while the project binding is pending without showing an editor early', async () => {
+  it.each([undefined, 401, 403, 502, 503, 504])('distinguishes an unanswered binding from a refusal while composing (%s)', async (status) => {
     vi.useFakeTimers()
     history.replaceState(null, '', '/?dinksterProject=film')
     let releaseBinding!: () => void
     let releaseFacts!: () => void
     let factsStarted = false
     let composing = true
+    let bindingReads = 0
     const binding = new Promise<void>((resolve) => { releaseBinding = resolve })
     const facts = new Promise<void>((resolve) => { releaseFacts = resolve })
     const view = mount({ role: 'home', state: 'ready', progress: { done: 21, total: 37 }, open: { root: '/same', engine: 'main' } }, new Map<string, () => Promise<void | Response>>([
       ['/supervisor/projects/film/installation', async () => {
-        if (composing) return Response.json({ error: 'engine-not-ready' }, { status: 503 })
+        bindingReads += 1
+        if (composing) {
+          if (status === undefined) throw new TypeError('Connection closed')
+          return Response.json({ error: 'engine-not-ready' }, { status })
+        }
         await binding
       }],
       ['/supervisor/installations', () => { factsStarted = true; return facts }],
@@ -180,7 +185,14 @@ describe('the one app shell', () => {
       await facts
       expect(view.text('app-shell-editor')).toBe('')
       await vi.advanceTimersByTimeAsync(1000)
+      expect(bindingReads).toBe(1)
+      if (status === 401 || status === 403) {
+        expect(view.text('failed')).not.toBe('')
+        expect(view.editors).toEqual([])
+        return
+      }
       expect(view.text('failed')).toBe('')
+      expect(location.search).toBe('?dinksterProject=film')
       composing = false
       view.become({ progress: undefined })
       releaseBinding()
