@@ -342,6 +342,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   await open()
   await page.locator('[data-entry="datasets/portraits"]').click()
   await page.getByRole('button', { name: 'Use selection', exact: true }).click()
+  await expect(page.getByTestId('asset-selection-editor')).toHaveCount(0)
   expect(await value()).toBe('datasets/portraits')
   expect(new URL(queries[0]!).searchParams.get('kind')).toBe('directory/dataset')
   expect(new URL(queries[0]!).searchParams.get('project')).toBe('default')
@@ -408,6 +409,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
       return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x, y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
     })
     await page.mouse.click(point.x, point.y)
+    await page.locator('.dinkster-canvas-row-popup').getByRole('button', { name: 'Browse', exact: true }).click()
     const back = page.getByRole('button', { name: 'Back to source options', exact: true })
     if (await back.isVisible()) await back.click()
     await expect(page.getByTestId('asset-selection-editor')).toBeVisible()
@@ -415,7 +417,7 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(1)
   await open()
   await expect.poll(() => closedStarted).toBe(true)
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
   await page.keyboard.press('Escape')
   expect(await value()).toEqual(asset)
   mode = 'ready'
@@ -433,11 +435,12 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await open()
   await page.locator('[data-entry="pixel_space"]').click()
   await page.getByRole('button', { name: 'Use selection', exact: true }).click()
+  await expect(page.getByTestId('asset-selection-editor')).toHaveCount(0)
   expect(await value()).toBe('pixel_space')
   mode = 'stale'
   await open()
   await expect.poll(() => staleStarted).toBe(true)
-  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
   mode = 'new'
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
@@ -452,5 +455,6 @@ test('VAE source picker preserves file identity and rejects closed-editor and st
   await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toBeDisabled()
   await page.locator('[data-entry="new-epoch.vae"]').click()
   await page.getByRole('button', { name: 'Use selection', exact: true }).click()
+  await expect(page.getByTestId('asset-selection-editor')).toHaveCount(0)
   expect(await value()).toBe('new-epoch.vae')
 })
