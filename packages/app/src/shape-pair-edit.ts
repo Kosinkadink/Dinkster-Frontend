@@ -59,7 +59,7 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
       if (index === changedIndex) continue
       const raw = chain.behavior === 'share_number' ? params.value
         : params.value * state.ratio![index]! / state.ratio![changedIndex]!
-      const corrected = correctNumericValue(Math.round(raw), numericStepConstraints(member!.spec.widget!))
+      const corrected = correctNumericValue(Math.round(raw), numericStepConstraints(member!.spec.widget!), true)
       if (corrected === undefined) return edit
       values[member!.spec.id] = corrected
     }

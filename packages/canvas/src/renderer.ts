@@ -5748,8 +5748,8 @@ export class CanvasRenderer {
             const style = canvasPaintTokens.widget.shapeChain
             const cx = node.x + chain.x + chain.size / 2
             const cy = node.y + chain.y + chain.size / 2
-            const top = cy - style.bracketHeight / 2
-            const bottom = cy + style.bracketHeight / 2
+            const top = cy - chain.height / 2
+            const bottom = cy + chain.height / 2
             ctx.strokeStyle = color
             ctx.lineWidth = style.stroke
             ctx.beginPath()

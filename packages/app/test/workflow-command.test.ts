@@ -8,7 +8,7 @@ it('preserves saved ratio anchors and shared-side edits through replay and undo'
     const members = behavior === 'keep_ratio' ? ['wide', 'tall'] : ['left', 'top', 'right', 'bottom']
     const schema: NodeSchema = { type: 'linked', displayName: 'Linked', category: 'test', source: 'v3', isOutputNode: false,
       body: members.map(id => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'INT' },
-        widget: { widgetType: 'INT', default: 0, options: { min: 0, max: id === 'bottom' ? 20 : 4096 },
+        widget: { widgetType: 'INT', default: 0, options: { min: 0, max: id === 'bottom' ? 20 : 4096, step: id === 'right' ? 8 : 1 },
           chain: { members, behavior } } })),
     }
     let document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'typed-chains', root: 'root',
@@ -49,7 +49,7 @@ it('preserves saved ratio anchors and shared-side edits through replay and undo'
     } else {
       for (const inputId of members) {
         const node = await run({ command: 'node.setValue', params: { ...target, inputId, value: inputId === 'bottom' ? 12 : 32 } })
-        expect(node.values).toEqual(inputId === 'bottom' ? { left: 12, top: 12, right: 12, bottom: 12 }
+        expect(node.values).toEqual(inputId === 'bottom' ? { left: 12, top: 12, right: 16, bottom: 12 }
           : { left: 32, top: 32, right: 32, bottom: 20 })
       }
     }
