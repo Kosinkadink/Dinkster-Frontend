@@ -2768,7 +2768,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const unsubPath = tab.instancePath.subscribe(bump)
     // Extension gate flips add/remove widget kinds and menu contributions;
     // the scene must rebuild so gated widgets fall back (and return).
-    const unsubExtensions = props.app.extensions.changed.subscribe(bump)
+    const unsubExtensions = props.app.extensions.changed.subscribe(() => {
+      setMenu(undefined)
+      bump()
+    })
     onCleanup(() => {
       unsubDoc()
       unsubStack()
