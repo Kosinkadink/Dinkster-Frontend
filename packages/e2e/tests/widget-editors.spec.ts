@@ -26,10 +26,19 @@ catalogTest('a value preview follows every drag and resize frame, including rele
       ],
     }])
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-attachment', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'Root', nodes: { preview: { id: 'preview', type: 'preview', values: {} } },
+      graphs: { g0: { id: 'g0', name: 'Root', nodes: { preview: { id: 'preview', type: 'preview', values: { input: 'A preview value\nwith another line' } } },
         links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
       view: { graphs: { g0: { nodes: { preview: { position: { x: 120, y: 100 } } } } } },
     }, 'Preview attachment')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(`compile failed: ${JSON.stringify(compiled?.diagnostics)}`)
+    const execution = { connection: compiled.artifact.connection, prompt: 'preview-attachment' }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({ kind: 'nodeStates', execution, timestamp: Date.now(),
+      nodes: { preview: { state: 'done', outputs: { output: { typeId: 'STRING', value: 'A preview value\nwith another line' } } } },
+    })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   const preview = page.locator('.node-value-overlay[data-node-id="preview"]')

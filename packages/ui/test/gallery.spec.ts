@@ -1083,7 +1083,7 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
   await page.clock.runFor(300)
   await expect(page.getByRole('menu')).toHaveCount(0)
-  const toast = page.locator('.dinkster-toast-message')
+  const toast = page.getByRole('alert')
   await expect(toast).toHaveText('Copy failed')
   await expect(toast.getByRole('button')).toHaveCount(1)
   await page.clock.runFor(10000)
