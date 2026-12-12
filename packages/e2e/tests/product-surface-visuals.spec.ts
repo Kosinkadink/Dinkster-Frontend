@@ -1823,9 +1823,7 @@ test('Backend destinations stay reachable when the connection notice and actions
   for (const width of [390, 320, 1440]) {
     await page.setViewportSize({ width, height: 900 })
     const bounds = (await panel.boundingBox())!
-    const message = (await notice.boundingBox())!
     const destinations = row.locator('.backend-row-destinations')
-    const actions = (await destinations.boundingBox())!
     expect(await destinations.getByRole('button').allTextContents()).toEqual(['Storage', 'Resources', 'Settings'])
     for (const name of ['Storage', 'Resources', 'Settings']) {
       const action = destinations.getByRole('button', { name, exact: true })
@@ -1845,9 +1843,14 @@ test('Backend destinations stay reachable when the connection notice and actions
       await action.click()
       await expect(fixture).toHaveAttribute('data-opened', name)
     }
+    // Compare one layout after the real clicks, not rectangles saved across resize measurements.
+    const { message, actions, line } = await row.evaluate((element) => ({
+      message: element.querySelector('[role="status"]')!.getBoundingClientRect().toJSON(),
+      actions: element.querySelector('.backend-row-destinations')!.getBoundingClientRect().toJSON(),
+      line: element.querySelector('.backend-row-actions')!.getBoundingClientRect().toJSON(),
+    }))
     if (width < 1440) {
       expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
-      const line = (await row.locator('.backend-row-actions').boundingBox())!
       expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
