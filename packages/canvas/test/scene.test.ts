@@ -3397,14 +3397,16 @@ describe('groups', () => {
 })
 
 describe('boundary pseudo-nodes', () => {
-  it('shows every accepted kind on an unwired input and the source kind once wired', () => {
+  it('shows every accepted kind on unwired input and matching outputs, and the source kind once wired', () => {
     const media: NodeSchema = {
       type: 'Media', displayName: 'Media', category: 'test', source: 'v3', isOutputNode: false,
-      body: [{ kind: 'typeChoice', id: 'input', required: true, default: 'image', rows: [], variants: [
+      body: [{ kind: 'typeChoice', id: 'input', typeVariable: 'T', required: true, default: 'image', rows: [], variants: [
         { key: 'image', type: { kind: 'concrete', name: 'IMAGE' }, rows: [] },
         { key: 'mask', type: { kind: 'concrete', name: 'MASK' }, rows: [] },
         { key: 'video', type: { kind: 'concrete', name: 'VIDEO' }, rows: [] },
-      ] }],
+      ] }, { kind: 'output', id: 'result', type: { kind: 'variable', templateId: 'T' } },
+      { kind: 'output', id: 'list', type: { kind: 'list', element: { kind: 'variable', templateId: 'T' } } },
+      { kind: 'output', id: 'size', type: { kind: 'concrete', name: 'INT' } }],
     }
     const source: NodeSchema = { ...media, type: 'Source', body: [
       { kind: 'output', id: 'mask', type: { kind: 'concrete', name: 'MASK' } },
@@ -3418,15 +3420,21 @@ describe('boundary pseudo-nodes', () => {
     }).document!
     const resolve = (type: string) => type === 'Media' ? media : source
     const store = new DocumentStore(document, coreCommandRegistry([], resolve))
-    const pin = () => buildScene({ document: store.doc, graphId: 'root', resolve,
+    const pin = (id = 'input') => buildScene({ document: store.doc, graphId: 'root', resolve,
       tokens: defaultTokens, measure, widgetMeasure }).nodes.find(node => node.id === 'media')!.layout.pins
-      .find(pin => pin.direction === 'in' && pin.portId === 'input')!
+      .find(pin => pin.portId === id)!
     expect(pin().type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+    expect(pin('result').type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+    expect(pin('list').type).toEqual({ kind: 'list', element: { kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] } })
+    expect(pin('size').type).toEqual({ kind: 'concrete', name: 'INT' })
     expect(store.dispatch({ command: 'link.connect', params: { graphId: 'root',
       from: { node: 'source', port: 'mask' }, to: { node: 'media', port: 'input' } } }).ok).toBe(true)
     expect(pin().type).toEqual({ kind: 'concrete', name: 'MASK' })
+    expect(pin('result').type).toEqual({ kind: 'concrete', name: 'MASK' })
+    expect(pin('list').type).toEqual({ kind: 'list', element: { kind: 'concrete', name: 'MASK' } })
     expect(store.undo()).toBe(true)
     expect(pin().type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
+    expect(pin('result').type).toEqual({ kind: 'union', names: ['IMAGE', 'MASK', 'VIDEO'] })
   })
 
   it('keeps type-choice input names consistent after boundary replacement and Undo', () => {

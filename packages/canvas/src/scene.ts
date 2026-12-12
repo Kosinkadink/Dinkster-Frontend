@@ -295,6 +295,15 @@ const matchVariableOf = (type: TypeExpr): string | undefined => {
   return element.kind === 'variable' ? element.templateId : undefined
 }
 
+const displayWithBindings = (type: TypeExpr, bindings: ReadonlyMap<string, TypeExpr>): TypeExpr => {
+  if (type.kind === 'variable') return bindings.get(type.templateId) ?? type
+  if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') {
+    const element = displayWithBindings(type.element, bindings)
+    return element === type.element ? type : { ...type, element }
+  }
+  return type
+}
+
 const matchConstraintOf = (type: TypeExpr): TypeExpr | undefined => {
   let element = type
   while (element.kind === 'list' || element.kind === 'asset' || element.kind === 'stream') element = element.element
@@ -1623,6 +1632,14 @@ function buildSceneWithPrimitives(
           }),
         }
       : baseLayout
+    const unwiredBindings = new Map<string, TypeExpr>()
+    for (const item of elaborated === undefined ? [] : elabInputsOf(elaborated)) {
+      const origin = item.origin
+      if (origin.kind !== 'slot' || origin.typeTemplateId === undefined ||
+          connectedByNode.get(node.id)?.has(connectedPortKey('in', item.address.port))) continue
+      const names = [...new Set(origin.variants?.flatMap(variant => atomNamesOf(variant.type) ?? []))]
+      if (names.length > 1) unwiredBindings.set(origin.typeTemplateId, { kind: 'union', names })
+    }
     const layoutWithPorts = schema
       ? {
           ...rawLayout,
@@ -1636,9 +1653,12 @@ function buildSceneWithPrimitives(
             const accepted = disconnected && pin.dynamicSlot !== undefined
               ? [...new Set(pin.dynamicSlot.variants.flatMap(variant => atomNamesOf(variant.type) ?? []))] : []
             const declared = accepted.length > 1 ? { kind: 'union' as const, names: accepted } : pin.type
+            const outputType = pin.direction === 'out' && pin.widgetTap !== true &&
+              !connectedByNode.get(node.id)?.has(connectedPortKey('out', pin.portId))
+              ? displayWithBindings(pin.type, unwiredBindings) : pin.type
             let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ||
               (disconnected && (atomNamesOf(declared)?.length ?? 0) > 1)
-              ? declared : solvedTypes.portTypeOf(
+              ? declared : outputType !== pin.type ? outputType : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
