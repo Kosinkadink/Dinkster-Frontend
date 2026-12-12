@@ -301,14 +301,9 @@ test('translates a legacy litegraph workflow into the native format', async ({ p
   expect(nets.get('use_everywhere_0')!.sinks).toEqual([{ node: 'n8', port: 'clip' }])
 
   // The net renders as a labeled noodle in the scene.
-  const netNames = await page.evaluate(() =>
-    window
-      .__dinksterTest!.renderer!.getScene()
-      .links.map((l) => l.netName)
-      .filter(Boolean),
-  )
-  expect(netNames).toContain('clipline')
-  expect(netNames).toContain('use_everywhere_0')
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().links.map((link) => link.netName).filter(Boolean),
+  )).toEqual(expect.arrayContaining(['clipline', 'use_everywhere_0']))
 
   // Translation notes surface for review.
   await openRailPanel(page, 'Problems')
@@ -377,7 +372,8 @@ test('native import retains authored classes and links through badges, save/reop
   await page.goto('/')
   await page.waitForFunction(() => {
     const backend = window.__dinksterTest?.app.backends.get().find((candidate) => candidate.protocol === 'dinkster')
-    return backend?.registry.get() !== undefined
+    const tab = window.__dinksterTest?.app.activeTab()
+    return backend?.registry.get() !== undefined && tab !== undefined && 'status' in tab.store
   })
 
   const imported = await page.evaluate(async ({ workflow }) => {
@@ -474,7 +470,8 @@ test('audit SD1.5 workflow import preserves canonical combos without false error
   await page.goto('/')
   await page.waitForFunction(() => {
     const backend = window.__dinksterTest?.app.backends.get().find((candidate) => candidate.protocol === 'dinkster')
-    return backend?.registry.get() !== undefined
+    const tab = window.__dinksterTest?.app.activeTab()
+    return backend?.registry.get() !== undefined && tab !== undefined && 'status' in tab.store
   })
 
   const nativeCombo = await page.evaluate(async () => {
