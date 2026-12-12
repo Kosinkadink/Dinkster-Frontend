@@ -74,7 +74,7 @@ test('typed chains close, edit and reopen with their saved ratio or shared numbe
     if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.lineage)).toBe('reopened-typed-chains')
-  const reopenedChain = page.getByRole('button', { name: 'sides-open: Keep picture shape', exact: true })
+  const reopenedChain = page.getByRole('button', { name: 'sides-open: Share one number', exact: true })
   await reopenedChain.focus()
   await reopenedChain.press('Space')
   await expect.poll(async () => (await node('sides-open')).values).toEqual({ left: 10, top: 10, right: 10, bottom: 10 })
@@ -99,7 +99,7 @@ test('typed chains close, edit and reopen with their saved ratio or shared numbe
         graphId: 'g0', from: { node: 'ratio-open', tap: 'wide' }, to: { node: nodeId, port },
       } })).ok
     }, { nodeId, port })).toBe(true)
-    await expect(page.getByRole('button', { name: `${nodeId}: Keep picture shape`, exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: `${nodeId}: ${nodeId.startsWith('ratio') ? 'Keep ratio' : 'Share one number'}`, exact: true })).toHaveCount(0)
   }
   await edit('ratio-closed', 'wide', 600)
   expect((await node('ratio-closed')).values).toEqual({ wide: 600, tall: 200 })

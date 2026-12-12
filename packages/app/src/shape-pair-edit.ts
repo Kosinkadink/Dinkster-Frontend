@@ -1,7 +1,7 @@
 import {
   allRowsOf, asNodeId, buildGraphConnectivity, coreCommandRegistry, createTransactionBuilder,
   documentResolver, effectiveWidgetDefault, elaborateInterface, elabInputsOf, executeCommand,
-  correctNumericValue, numericStepConstraints,
+  correctNumericValue, numericStepConstraints, numericStepPrecision,
   type CommandInvocation, type Json, type JsonObject, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 
@@ -59,7 +59,10 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
       if (index === changedIndex) continue
       const raw = chain.behavior === 'share_number' ? params.value
         : params.value * state.ratio![index]! / state.ratio![changedIndex]!
-      const corrected = correctNumericValue(Math.round(raw), numericStepConstraints(member!.spec.widget!), true)
+      const constraints = numericStepConstraints(member!.spec.widget!)
+      const stepped = constraints.integer ? raw
+        : Number((Math.round(raw / constraints.step) * constraints.step).toFixed(numericStepPrecision(constraints.step)))
+      const corrected = correctNumericValue(stepped, constraints, true)
       if (corrected === undefined) return edit
       values[member!.spec.id] = corrected
     }

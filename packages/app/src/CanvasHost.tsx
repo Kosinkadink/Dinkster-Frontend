@@ -8232,7 +8232,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             && (other.readOnly || other.disabled || other.inert))
           return [{
             id: `shape:${node.id}:${row.inputId}`,
-            label: `${node.layout.title}: ${message('numberWidget.keepShape')}`,
+            label: `${node.layout.title}: ${message(row.spec.chain?.behavior === 'keep_ratio' ? 'numberWidget.keepRatio'
+              : row.spec.chain?.behavior === 'share_number' ? 'numberWidget.shareNumber' : 'numberWidget.keepShape')}`,
             pressed: row.shapeChain.closed,
             disabled: disabled || frozen,
             activate: () => { if (!refuseFrozenEdit()) controller.toggleShapePair(node.id, row.inputId) },

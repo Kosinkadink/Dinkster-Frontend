@@ -58,6 +58,30 @@ it('preserves saved ratio anchors and shared-side edits through replay and undo'
   }
 })
 
+it.each([
+  ['FLOAT', 0.1, 80.1, 45.1],
+  ['INT', 8, 20.7, 8],
+] as const)('rounds chained peers directly to their %s step', async (widgetType, step, value, expected) => {
+  const schema: NodeSchema = { type: 'ratio', displayName: 'Ratio', category: 'test', source: 'v3', isOutputNode: false,
+    body: ['wide', 'tall'].map(id => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: widgetType },
+      widget: { widgetType, default: 0, options: { step }, chain: { members: ['wide', 'tall'], behavior: 'keep_ratio' } } })),
+  }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'ratio-step', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { node: { id: 'node', type: 'ratio',
+      values: { wide: 640, tall: 360 }, numberChains: { wide: { ratio: [640, 360] } },
+    } }, links: {}, nets: {}, reroutes: {} } }, view: { graphs: {} },
+  }).document!
+  const result = await workflowCommand({ document, schemas: new Map([[schema.type, schema]]),
+    typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+    locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [],
+    invocation: { command: 'node.setValue', params: { graphId: 'root', nodeId: 'node', inputId: 'wide', value } },
+  })
+  expect(result.ok).toBe(true)
+  if (!result.ok) throw new Error('The ratio edit failed')
+  const changed = applyOps(document as unknown as Json, result.forward) as unknown as WorkflowDocument
+  expect(changed.graphs.root!.nodes.node!.values).toEqual({ wide: value, tall: expected })
+})
+
 it('keeps a declared shape pair closed when its auto side is edited, in one reversible edit', async () => {
   const schema: NodeSchema = { type: 'paired', displayName: 'Paired', category: 'test', source: 'v3', isOutputNode: false, body: [
     ...['wide', 'tall'].map(id => ({ kind: 'input' as const, id, optional: false, type: { kind: 'concrete' as const, name: 'INT' },

@@ -5753,13 +5753,15 @@ export class CanvasRenderer {
             ctx.strokeStyle = color
             ctx.lineWidth = style.stroke
             ctx.beginPath()
-            ctx.moveTo(cx - style.bracketWidth, top)
-            ctx.arcTo(cx, top, cx, cy - style.gap / 2, style.cornerRadius)
-            ctx.lineTo(cx, cy - style.gap / 2)
-            ctx.moveTo(cx, cy + style.gap / 2)
-            ctx.arcTo(cx, bottom, cx - style.bracketWidth, bottom, style.cornerRadius)
-            ctx.lineTo(cx - style.bracketWidth, bottom)
-            ctx.stroke()
+            if (chain.height > 0) {
+              ctx.moveTo(cx - style.bracketWidth, top)
+              ctx.arcTo(cx, top, cx, cy - style.gap / 2, style.cornerRadius)
+              ctx.lineTo(cx, cy - style.gap / 2)
+              ctx.moveTo(cx, cy + style.gap / 2)
+              ctx.arcTo(cx, bottom, cx - style.bracketWidth, bottom, style.cornerRadius)
+              ctx.lineTo(cx - style.bracketWidth, bottom)
+              ctx.stroke()
+            }
             paintToolboxIcon(ctx, row.shapeChain!.closed ? 'link' : 'unlink', node.x + chain.x, node.y + chain.y, chain.size, color)
           }
         }

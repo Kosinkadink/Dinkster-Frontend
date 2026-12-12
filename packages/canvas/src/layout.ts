@@ -775,10 +775,12 @@ export function shapeChainRect(layout: NodeLayout, row: Extract<LayoutRow, { kin
   if (peer?.kind !== 'widget') return undefined
   const size = canvasPaintTokens.widget.shapeChain.iconSize
   const reserve = canvasPaintTokens.widget.opener.trailingReserve
-  const edge = row.inset + (row.width ?? layout.width - row.inset * 2)
+  const right = layout.rows.filter((other): other is typeof row => other.kind === 'widget' && other.y === row.y)
+    .reduce((right, other) => other.inset > right.inset ? other : right, row)
+  const edge = right.inset + (right.width ?? layout.width - right.inset * 2)
   const top = row.y + row.height / 2
   const bottom = peer.y + peer.height / 2
-  const height = (row.spec.chain?.members.length ?? 2) > 2 ? bottom - top : canvasPaintTokens.widget.shapeChain.bracketHeight
+  const height = bottom === top ? 0 : (row.spec.chain?.members.length ?? 2) > 2 ? bottom - top : canvasPaintTokens.widget.shapeChain.bracketHeight
   return { x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size, height }
 }
 
@@ -2637,7 +2639,9 @@ export function layoutNode(
     if (members.some((member, i) => member?.kind !== 'widget' || member.spec.chain?.behavior !== chain.behavior ||
       member.spec.chain.members.join('\0') !== chain.members.join('\0') ||
       isConnected('in', member.inputId) || member.inert ||
-      (i > 0 && member.y <= members[i - 1]!.y))) continue
+      (i > 0 && member.y < members[i - 1]!.y))) continue
+    const memberYs = new Set(members.map(member => member!.y))
+    if (rows.some(other => other.kind === 'widget' && memberYs.has(other.y) && !chain.members.includes(other.inputId))) continue
     const peer = members[members.length - 1]!
     if (peer.kind !== 'widget') continue
     const firstValue = node.values[row.valueKey] ?? row.spec.default
@@ -2645,6 +2649,7 @@ export function layoutNode(
     const reserve = canvasPaintTokens.widget.opener.trailingReserve
     for (const member of members) {
       if (member?.kind !== 'widget') continue
+      if (members.some(other => other?.kind === 'widget' && other.y === member.y && other.inset > member.inset)) continue
       rows[pairedRows.get(member.inputId)!] = { ...member, width: (member.width ?? width - member.inset * 2) - reserve }
     }
     rows[index] = { ...rows[index] as typeof row,
