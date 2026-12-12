@@ -2419,7 +2419,7 @@
   "settings.canvas.scrollBehavior.option.zoom": "Zoom",
   "settings.canvas.smoothWheelZoom.description": "Glide briefly between wheel zoom steps. Turn off for immediate zoom. Reduced motion uses immediate zoom.",
   "settings.canvas.smoothWheelZoom.name": "Smooth wheel zoom",
-  "settings.diagnostics.frameRate.description": "Show page animation frames per second and the slowest interval in each one-second sample. This is not GPU presentation rate or canvas paint time.",
+  "settings.diagnostics.frameRate.description": "Show canvas paints per second, the slowest interval and peak application work. Last readings dim while idle. This is not GPU presentation rate.",
   "settings.diagnostics.frameRate.name": "Show frame rate",
   "settings.execution.mirrorPreviews.description": "Nodes that can work out their result show it without running.",
   "settings.execution.mirrorPreviews.name": "Show results before a run",

@@ -10256,7 +10256,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     }
     const bridge: CanvasBridge = {
       selectedNodes: () => [...controller.getSelection()],
-      frameWork: () => renderer.getFrameWork(),
+      onFrame: (listener) => renderer.onFrame(listener),
       groupMembers: (graphId, groupId) => {
         if (scene.graphId !== graphId) return undefined
         const group = scene.groups.find((g) => g.id === groupId)

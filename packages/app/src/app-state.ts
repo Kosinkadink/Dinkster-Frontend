@@ -1279,7 +1279,7 @@ export interface CanvasBridge {
   readonly groupMembers: (graphId: string, groupId: string) => readonly string[] | undefined
   readonly groupGeometry?: (document: WorkflowDocument, graphId: string) => ReturnType<import('@dinkster/core').GroupGeometryResolver> | undefined
   readonly acceptedScene?: (document: WorkflowDocument, graphId: string) => import('@dinkster/canvas').Scene | undefined
-  readonly frameWork?: () => Readonly<{ started: number; ended: number }> | undefined
+  readonly onFrame?: (listener: (frame: import('@dinkster/canvas').CanvasFrame) => void) => () => void
   /** App-level actions live here so commands do not reach into renderer internals. */
   readonly deleteSelection: () => void | Promise<void>
   readonly selectAll: () => void

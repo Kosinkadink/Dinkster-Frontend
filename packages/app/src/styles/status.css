@@ -16,6 +16,8 @@
 .status-background-count { display: none; }
 .status-extensions { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); }
 .status-context { display: inline-flex; align-items: center; gap: var(--dinkster-space-8); margin-left: auto; color: var(--dinkster-text-muted); }
+.status-frame-rate { color: var(--dinkster-text-secondary); }
+.status-frame-rate[data-held] { color: var(--dinkster-text-muted); }
 .status-memory-track { display: inline-flex; width: var(--dinkster-space-32); height: var(--dinkster-space-4); background: var(--dinkster-surface-raised); border-radius: var(--dinkster-radius-control); overflow: hidden; }
 .status-memory-track > rect { fill: var(--dinkster-info-foreground); }
 .status-memory[data-stale] { color: var(--dinkster-text-muted); }

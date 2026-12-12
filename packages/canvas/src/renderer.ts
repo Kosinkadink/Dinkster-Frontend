@@ -1001,6 +1001,13 @@ function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown
   }
 }
 
+export interface CanvasFrame {
+  readonly timestamp: number
+  readonly work: Readonly<{ started: number; ended: number }>
+  readonly painted: boolean
+  readonly continuing: boolean
+}
+
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
@@ -1034,6 +1041,7 @@ export class CanvasRenderer {
   private paintEnded = -Infinity
   private paintDuration = 0
   private frameWork: Readonly<{ started: number; ended: number }> | undefined
+  private readonly frameListeners = new Set<(frame: CanvasFrame) => void>()
   private disposed = false
   private hasRunningNodes = false
   private reducedMotion = false
@@ -2937,6 +2945,7 @@ export class CanvasRenderer {
     this.sceneReplacedListeners.clear()
     this.presentationListeners.clear()
     this.viewportListeners.clear()
+    this.frameListeners.clear()
     this.clearGraphTiles()
     this.graphTileSurface = undefined
     this.dynamicTileSurface = undefined
@@ -2950,6 +2959,11 @@ export class CanvasRenderer {
   /** Application work in the latest frame callback, excluding browser frame pacing. */
   getFrameWork(): Readonly<{ started: number; ended: number }> | undefined {
     return this.frameWork
+  }
+
+  onFrame(listener: (frame: CanvasFrame) => void): () => void {
+    this.frameListeners.add(listener)
+    return () => this.frameListeners.delete(listener)
   }
 
   private loop(timestamp: number): void {
@@ -2993,6 +3007,7 @@ export class CanvasRenderer {
     }
     const animateStructure = this.placements.size > 0 || this.wirePlacements.size > 0 || this.folds.size > 0
     if (animateStructure) this.dirty = true
+    const painted = this.dirty
     if (this.dirty) {
       this.dirty = false
       const started = performance.now()
@@ -3002,6 +3017,10 @@ export class CanvasRenderer {
     }
     if (this.dirty || animateExecution || animateStructure || this.viewportAnimation) this.scheduleFrame()
     this.frameWork = { started, ended: performance.now() }
+    if (this.frameListeners.size > 0) {
+      const frame: CanvasFrame = { timestamp, work: this.frameWork, painted, continuing: this.rafId !== undefined }
+      for (const listener of this.frameListeners) listener(frame)
+    }
   }
 
   private refreshConnectivity(): void {

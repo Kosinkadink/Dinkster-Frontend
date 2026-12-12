@@ -130,6 +130,7 @@ export function StatusBar(props: {
   const backends = useSignal(props.app.backends)
   const backendTick = useSignal(props.app.backendsTick)
   const settings = useSignal(props.app.settings.changed)
+  const canvas = useSignal(props.app.canvasBridge)
   const adjustmentNotices = useSignal(props.app.adjustmentNotices)
   // After its cross, the notice leaves only this count until the workflow is saved or closed.
   const adjusted = () => {
@@ -269,7 +270,7 @@ export function StatusBar(props: {
         <span class="status-extensions" data-testid="status-trailing">{props.extensions}</span>
         <span class="status-context">
           <Show when={props.context()}>{(context) => <span data-testid="status-workflow-context">{context()}</span>}</Show>
-          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus frameWork={() => props.app.canvasBridge.get()?.frameWork?.()} /></Show>
+          <Show when={(settings(), props.visible() && props.app.settings.get<boolean>('diagnostics.frameRate'))}><FrameRateStatus onFrame={canvas()?.onFrame} /></Show>
         </span>
         <Show when={props.backend()} keyed>{(backend) => <MemoryItem backend={backend} connected={() => connection() === 'connected'} open={() => props.openPanel('memory')} />}</Show>
       </div>
