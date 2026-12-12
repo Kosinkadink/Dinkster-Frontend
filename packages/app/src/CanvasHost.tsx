@@ -4278,12 +4278,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       read()
       const stop = connection.onMountsChanged(read)
       const stopPrincipal = connection.principalGeneration.subscribe(read)
+      const stopStatus = connection.status.subscribe(read)
       const stopError = connection.mountError.subscribe((error) => {
         const recovered = mountReadFailed() && error === undefined
         setMountReadFailed(error !== undefined)
         if (recovered) read()
       })
-      onCleanup(() => { live = false; stop(); stopPrincipal(); stopError() })
+      onCleanup(() => { live = false; stop(); stopPrincipal(); stopStatus(); stopError() })
     })
     const secretNames = createMemo(() => {
       sceneVersion()

@@ -42,7 +42,7 @@ export const MAX_FORMULA_TEXT_VALUE = 65536
 const MAX_ROUND_DIGITS = 32n
 const MAX_FIXED_DIGITS = 12n
 
-export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename', 'sizes', 'clip_count'] as const
+export const FORMULA_ASSET_FACTS = ['width', 'height', 'frames', 'fps', 'duration', 'kind', 'filename', 'sizes', 'clip_count', 'frame_sizes'] as const
 
 const VALUE_KINDS = ['int', 'float', 'bool', 'text', 'choice'] as const
 type ValueKind = (typeof VALUE_KINDS)[number]
@@ -1659,6 +1659,8 @@ class Evaluator {
       const fact = this.values.facts?.get(`${name}(${target})`)
       if (fact === undefined) throw STOP_UNKNOWN
       if (name === 'clip_count' && (typeof fact !== 'bigint' || fact < 0n)) throw STOP_UNKNOWN
+      if (name === 'frame_sizes' && (!Array.isArray(fact) ||
+          !fact.every(item => typeof item === 'bigint' && item >= 0n))) throw STOP_UNKNOWN
       return check(fact)
     }
     if (name === 'index' || name === 'key') {
