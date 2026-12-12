@@ -1223,7 +1223,7 @@ test('Repeat choices keep their cyan frame while keyboard navigation identifies 
   await page.keyboard.press('Home')
   await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'each item', exact: true }).getAttribute('id') as string)
   await page.keyboard.press('ArrowDown')
-  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'same every time saved', exact: true }).getAttribute('id') as string)
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'same every time Saved', exact: true }).getAttribute('id') as string)
   await expect(picker).toHaveCSS('outline-style', 'none')
   await page.screenshot({ path: testInfo.outputPath('repeat-keyboard-focus.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
