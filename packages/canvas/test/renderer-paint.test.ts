@@ -531,6 +531,41 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps walls fixed during nod
   }
 })
 
+it('lets opened frames shrink around folded previews and grows them when previews open', () => {
+  const schema: NodeSchema = { type: 'Picture', displayName: 'Picture', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, preview: true }] }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'folded-frame', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { picture: { id: 'picture', type: 'Picture', values: {} } }, links: {}, nets: {}, reroutes: {} },
+  }, view: { graphs: {
+    root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true, width: 1, height: 1 } } } },
+    body: { nodes: { picture: { position: { x: 80, y: 70 }, size: { width: 360, height: 900 }, previewFolded: true } } },
+  } } }).document!
+  const project = () => {
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+    const picture = scene.nodes.find((node) => node.source?.nodeId === 'picture')!
+    return CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens, {
+      [picture.id]: { image: {} as CanvasImageSource, width: 320, height: 240 },
+    })
+  }
+  const folded = project()
+  const picture = folded.nodes.find((node) => node.source?.nodeId === 'picture')!
+  const frame = folded.nodes.find((node) => node.id === 'frame')!
+  const bottom = picture.y + picture.layout.height + frame.frame!.padding!.y - frame.y
+  expect(frame.layout.minHeight).toBe(bottom)
+  expect(frame.layout.height).toBe(bottom)
+  const store = new DocumentStore(document, coreCommandRegistry())
+  store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'body', nodeId: 'picture', folded: false } })
+  const openScene = buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, () => schema), tokens: defaultTokens, measure, widgetMeasure })
+  const opened = CanvasRenderer.sceneWithBodyRegions(openScene, undefined, defaultTokens, {
+    [picture.id]: { image: {} as CanvasImageSource, width: 320, height: 240 },
+  })
+  const openPicture = opened.nodes.find((node) => node.id === picture.id)!
+  const openFrame = opened.nodes.find((node) => node.id === 'frame')!
+  expect(openFrame.layout.height).toBeGreaterThan(frame.layout.height)
+  expect(openFrame.layout.height).toBe(openPicture.y + openPicture.layout.height + openFrame.frame!.padding!.y - openFrame.y)
+})
+
 it('fits long boundary names to the minimum node width in frames and entered views without cutting short names', () => {
   const names = ['A very long input pin name which must be clipped', 'An equally long output pin name which must be clipped']
   const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
