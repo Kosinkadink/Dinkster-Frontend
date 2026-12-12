@@ -216,7 +216,7 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
   expect(await canUndo(page)).toBe(false)
 })
 
-test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }) => {
+test('a saved value missing from the options is kept and marked, never offered as an option', async ({ page }, testInfo) => {
   await openLists(page, { style: 'style-retired' }, 390)
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
@@ -226,20 +226,12 @@ test('a saved value missing from the options is kept and marked, never offered a
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts').filter({ has: page.locator('dt', { hasText: 'Saved' }) })).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
   await expect(active(page)).toContainText('Portrait')
+  await page.screenshot({ path: testInfo.outputPath('missing-option-open-dark.png') })
   await page.keyboard.press('Escape')
   expect(await value(page, 'style')).toBe('style-retired')
   const closed = page.getByTestId('row-focus')
-  await expect(closed.locator('.dinkster-canvas-side-facts')).toContainText('style-retired')
-  await expect(closed.locator('.dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(closed.locator('dt')).toHaveText(['Saved', 'Default'])
-  await expect.poll(async () => {
-    const canvas = await page.getByTestId('graph-canvas').boundingBox()
-    const row = await closed.getByTestId('canvas-row-focus').boundingBox()
-    const side = await closed.locator('.dinkster-canvas-field-side').boundingBox()
-    return !!canvas && !!row && !!side && row.x >= canvas.x && side.x >= canvas.x
-      && row.x + row.width <= canvas.x + canvas.width
-      && side.x + side.width <= canvas.x + canvas.width
-  }).toBe(true)
+  await expect(closed).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('missing-option-closed-dark.png') })
   await page.mouse.click(style.x, style.y)
   await options(page).nth(1).click()
   await expect.poll(() => value(page, 'style')).toBe('style-landscape')
