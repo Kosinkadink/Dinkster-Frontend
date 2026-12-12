@@ -1306,7 +1306,7 @@ export function ProjectsView(props: {
           <span>{message('projects.facts.filesFolder')}</span>
           <Show when={folderChooser.ready() && !folderChooser.available()} fallback={
             <span class="dinkster-project-form-path">
-              <span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span>
+              <Show when={!folderChooser.error()}><span data-testid="new-project-files" data-tooltip-label={filesFolder() || undefined}>{filesFolder() || message('projects.new.folderUnknown')}</span></Show>
               <folderChooser.Action label={message('projects.facts.change')} icon={Pencil} disabled={creationLocked()} onClick={() => { void chooseFilesFolder() }} />
             </span>
           }>
