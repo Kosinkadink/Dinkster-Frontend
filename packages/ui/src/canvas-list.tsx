@@ -15,7 +15,7 @@ import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { canvasPaintTokens, paintRepeatChoice } from '@dinkster/canvas'
 import type { LucideIcon } from 'lucide-solid'
 import { createListPointer } from './list-pointer.js'
-import { ProductButton } from './controls.js'
+import { ProductButton, ProductRetryButton } from './controls.js'
 import { ProductScrollbar } from './scroll.js'
 import { ProductImage } from './image.js'
 import { ProductSearchTypeLabel } from './search.js'
@@ -121,6 +121,8 @@ export interface CanvasListAction {
   readonly label: string
   readonly icon: LucideIcon
   readonly disabled?: boolean
+  readonly retry?: boolean
+  readonly pending?: boolean
   readonly onClick: () => void
 }
 
@@ -400,6 +402,7 @@ export function CanvasRowList(
     else input.setAttribute('aria-activedescendant', optionId(index))
   })
   const action = (item: CanvasListAction) => (
+    <Show when={item.retry} fallback={
     <ProductButton
       density="panel"
       icon={item.icon}
@@ -412,6 +415,11 @@ export function CanvasRowList(
     >
       {item.label}
     </ProductButton>
+    }>
+      <ProductRetryButton iconOnly pending={item.pending} disabled={props.frozen === true || item.disabled === true}
+        data-action={item.id} data-focused={props.focusedAction === item.id} tabindex="-1"
+        onPointerDown={(event) => event.preventDefault()} onClick={item.onClick} />
+    </Show>
   )
   const page = (direction: -1 | 1, count: number) => (
     <button

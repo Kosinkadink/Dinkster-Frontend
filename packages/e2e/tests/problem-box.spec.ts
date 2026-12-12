@@ -473,9 +473,27 @@ test('a missing model opens only its own review and never queues a workflow', as
 
 for (const status of ['model-hidden', 'folder-disabled'] as const) {
   test(`a ${status} model opens its settings without changing visibility or folders`, async ({ page }) => {
+    let releaseSettings!: () => void
+    const settingsGate = new Promise<void>((resolve) => { releaseSettings = resolve })
+    let releaseLicenses!: () => void
+    const licenseGate = new Promise<void>((resolve) => { releaseLicenses = resolve })
+    let licenseRequested = false
+    if (status === 'model-hidden') await page.route('**/api/models/settings?scope=local', async (route) => {
+      const response = await route.fetch()
+      await settingsGate
+      await route.fulfill({ response })
+    })
+    if (status === 'model-hidden') await page.route('**/api/models/licenses?scope=local', async (route) => {
+      const response = await route.fetch()
+      licenseRequested = true
+      await licenseGate
+      await route.fulfill({ response })
+    })
     const writes: string[] = []
+    const settingsReads: string[] = []
     page.on('request', (request) => {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(new URL(request.url()).pathname)
+      if (request.method() === 'GET' && ['/api/models/providers/huggingface', '/api/models/licenses'].includes(new URL(request.url()).pathname)) settingsReads.push(new URL(request.url()).pathname)
     })
     await page.route('**/api/models/presence', async (route) => {
       const { models } = route.request().postDataJSON() as { models: { name: string; kind: string }[] }
@@ -514,9 +532,17 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
     await box.getByRole('button', { name: status === 'model-hidden' ? 'Open model management' : 'Open Storage', exact: true }).click()
     const storage = page.getByTestId('storage-panel')
     await expect(storage).toBeVisible()
+    if (status === 'model-hidden') {
+      await expect(storage.getByTestId('model-provider').getByRole('button', { name: 'Check sign-in status', exact: true })).toBeVisible()
+      releaseSettings()
+    }
     await expect(storage.getByTestId('storage-folders')).not.toContainText('Loading')
     if (status === 'model-hidden') {
+      await expect.poll(() => licenseRequested).toBe(true)
+      releaseLicenses()
+      await expect(storage.getByRole('heading', { name: 'Model license rules', exact: true })).toBeVisible()
       await expect(storage.getByTestId('hidden-models')).toBeInViewport()
+      expect(settingsReads.sort()).toEqual(['/api/models/licenses', '/api/models/providers/huggingface'])
     } else {
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
       await expect(storage.locator('.storage-places-heading')).toBeVisible()
@@ -622,6 +648,8 @@ test('removing a missing node refuses a used output until its wire is removed', 
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
   await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort()))
+    .toEqual(['n1', 'n2', 'n3', 'n4'])
   const errorTab = await tabPoint(page, 'n2', 'core.problem.error')
   await page.mouse.click(errorTab.x, errorTab.y)
   const box = page.getByTestId('problem-box')
