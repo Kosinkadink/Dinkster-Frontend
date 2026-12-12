@@ -2191,6 +2191,14 @@ function buildSceneWithPrimitives(
     const derived = input.resolve(`#${def.id}`)
     const derivedInputs = derived ? inputsOf(derived) : []
     const derivedOutputs = derived ? outputsOf(derived) : []
+    const enteringChoice = (port: string, type: TypeExpr | undefined): PinLayout['repeatChoice'] => {
+      if (ownerNode?.region?.kind !== 'repeat') return undefined
+      const incoming = ownerGraph === undefined || input.occurrence === undefined ? undefined
+        : projectionSolver.incomingCardinalityOf(ownerGraph.id, input.occurrence.owner.instancePath, ownerNode.id, port)
+      const repeatType: TypeExpr | undefined = incoming === 'list'
+        ? { kind: 'list', element: type ?? { kind: 'wildcard' } } : incoming === 'scalar' ? undefined : type
+      return repeatPinChoices(ownerNode.region, 'in', port, repeatType)
+    }
 
     // Field rows: each input the subgraph node outside shows as a field
     // shows as the same field here. Its value is the one the inner node
@@ -2463,9 +2471,13 @@ function buildSceneWithPrimitives(
         return moved
       })
       outsideTrees.set(item.id, { ...source, headerHeight: 0, height: bottom - top,
-        rows, pins: source.pins.filter((pin) => pin.direction === 'in' && pin.familyMember && under(pin.portId)).map((pin) => ({
-          ...pin, portId: item.id, address: { port: panelKey(pin.address.port) }, direction: 'out', y: pin.y - top,
-        })), boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
+        rows, pins: source.pins.filter((pin) => pin.direction === 'in' && pin.familyMember && under(pin.portId)).map((pin) => {
+          const { repeatChoice: _innerChoice, ...member } = pin
+          const repeatChoice = enteringChoice(panelKey(pin.address.port), pin.type)
+          return { ...member, portId: item.id, address: { port: panelKey(pin.address.port) }, direction: 'out' as const, y: pin.y - top,
+            ...(repeatChoice === undefined ? {} : { repeatChoice }),
+          }
+        }), boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
       })
       outsideRows.set(item.id, rows.filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget'))
       if (inner.elaborated !== undefined) {
@@ -2583,8 +2595,9 @@ function buildSceneWithPrimitives(
           id: item.id,
           label,
           ...(type === undefined ? {} : { type }),
-          ...(side === 'outputs' && ownerNode?.region?.kind === 'repeat'
-            ? { repeatChoice: repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
+          ...(ownerNode?.region?.kind === 'repeat'
+            ? { repeatChoice: side === 'inputs' ? enteringChoice(item.id, type)
+              : repeatPinChoices(ownerNode.region, 'out', item.id, type) } : {}),
           ...(spec?.kind === 'input' && spec.acceptsList ? { acceptsList: spec.acceptsList } : {}),
           ...(fields !== undefined ? { fields: pinless ? fields.map((field, index) => index === 0 ? { ...field, subgraphMark: { item: item.id, label } } : field) : fields } : {}),
           ...(tree !== undefined ? { tree: { ...tree, rows: tree.rows.map((row) =>
@@ -2645,8 +2658,12 @@ function buildSceneWithPrimitives(
       }
     }
     const inputsNode: SceneBoundaryNode = {
-      side: 'inputs', x: inputsPos.x, y: inputsPos.y, layout: inputsLayout,
-      ...(outsideRows.size > 0 || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
+      side: 'inputs', x: inputsPos.x, y: inputsPos.y,
+      layout: { ...inputsLayout, rows: inputsLayout.rows.map((row) =>
+        row.kind === 'widget' && row.repeatPin !== undefined && ownerGraph !== undefined && ownerNode !== undefined
+          ? { ...row, familyOwner: { graphId: ownerGraph.id, nodeId: ownerNode.id,
+            construct: row.valueKey, valueKey: row.valueKey } } : row) },
+      ...(outsideRows.size > 0 || inputsLayout.rows.some((row) => row.kind === 'widget' && row.repeatPin !== undefined) || fieldElaborated !== undefined ? { fields: { node: fieldNode, wired: wiredFields,
         ...(fieldElaborated === undefined ? {} : { elaborated: { ...fieldElaborated,
           lookupDependencies: [...new Map((fieldElaborated.lookupDependencies ?? []).map((site) => [
             JSON.stringify([site.call.nodeType, site.call.lookup, site.call.args]), site,

@@ -36,6 +36,7 @@ interface DinksterBridgeSceneNode {
       representationId?: string
       shapeChain?: { peer: string; closed: boolean }
       repeatPin?: { side: 'in' | 'out'; port: string }
+      derivedValue?: unknown
       /** Field rows: the input port (and members) the row edits. */
       address?: { port: string; members?: readonly string[] }
       /** Field rows shown on the subgraph node without a wire. */
@@ -79,6 +80,7 @@ interface DinksterBridgeSceneNode {
       matchVariable?: string
       /** Display type was inferred through a generic match. */
       inferred?: true
+      repeatChoice?: { value: string }
     }>
   }
 }

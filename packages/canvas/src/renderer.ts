@@ -5715,9 +5715,11 @@ export class CanvasRenderer {
             ctx.fillStyle = t.colors.label
             const mark = panel === undefined ? undefined : l.rows.find((candidate) =>
               candidate.kind === 'widget' && candidate.repeatPin?.port === row.input!.portId)
-            const labelWidth = mark?.kind === 'widget' ? mark.inset - t.rowGeometry.portLabelInset - t.padX : t.nodeMinWidth
             const left = node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0)
             const right = node.x + (halves ? l.width / 2 : l.width) - t.rowGeometry.portLabelInset
+            const labelWidth = mark?.kind === 'widget'
+              ? panel?.side === 'inputs' ? right - left : mark.inset - t.rowGeometry.portLabelInset - t.padX
+              : t.nodeMinWidth
             const keptWidth = row.input.kept === undefined ? 0 : measureWidth(ctx, INACTIVE_ROW_LABEL) + canvasPaintTokens.widget.labelValueGap
             paintPinLabel(ctx, t, keptWidth > 0 ? fitText(ctx, row.input.label, Math.max(0, right - left - keptWidth))
               : panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), left, rowY + row.height / 2, 'left')
@@ -5728,10 +5730,14 @@ export class CanvasRenderer {
             if (row.output.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.output.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
             ctx.fillStyle = t.colors.label
+            const mark = panel?.side !== 'inputs' ? undefined : l.rows.find((candidate) =>
+              candidate.kind === 'widget' && candidate.repeatPin?.port === row.output!.portId)
             const right = row.crossInset === undefined
               ? node.x + l.width - t.rowGeometry.portLabelInset - (row.nameInset ?? 0)
               : node.x + l.width - row.crossInset - boxPaint.cross.size - boxPaint.cross.fieldGap
-            paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, t.nodeMinWidth), right, rowY + row.height / 2, 'right')
+            const labelWidth = mark?.kind === 'widget'
+              ? right - node.x - mark.inset - mark.width! - t.padX : t.nodeMinWidth
+            paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, labelWidth), right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
         } else if (row.kind === 'widget') {
@@ -6281,8 +6287,10 @@ export class CanvasRenderer {
     const l = node.layout
     const rowY = node.y + row.y
     if (row.repeatPin !== undefined) {
-      const direction = sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
-      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === direction)!
+      const direction = sceneNode.id === boundarySceneId('inputs') ? 'out'
+        : sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
+      const pin = node.layout.pins.find((pin) => (sceneNode.id === boundarySceneId('inputs')
+        ? pin.address.port : pin.portId) === row.repeatPin!.port && pin.direction === direction)!
       const x = node.x + row.inset
       const width = row.width!
       const y = rowY + row.height / 2
