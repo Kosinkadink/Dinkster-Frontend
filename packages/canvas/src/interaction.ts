@@ -433,7 +433,8 @@ function routeCommandForScene(
       return { command: 'batch', params: { invocations: [
         { command: 'boundary.addItem', params: { graphId: graph.id, side: 'inputs', kind: 'unbound',
           itemId: id, displayName, type: type as unknown as Json } },
-        connect as unknown as Json,
+        ...connect.command === 'batch' && object(connect.params) && Array.isArray(connect.params.invocations)
+          ? connect.params.invocations : [connect as unknown as Json],
         ...growFrames(scene, next, new Set(scene.nodes.filter((node) =>
           node.frame?.graphId === graph.id).map((node) => node.id))) as unknown as Json[],
       ] } }

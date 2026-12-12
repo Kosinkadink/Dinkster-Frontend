@@ -6728,7 +6728,7 @@ describe('subgraph wall pin creation and search', () => {
     }
   })
 
-  it('creates and connects a bare-wall input for one linked use, then undoes binding and creation', () => {
+  it.each([false, true])('creates and connects a bare-wall input for one linked use, then undoes binding and creation with Repeat %s', (repeat) => {
     const type: TypeExpr = { kind: 'concrete', name: 'INT' }
     const schema: NodeSchema = { type: 'Amount', displayName: 'Amount', category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'input', id: 'amount', type, optional: false }, { kind: 'output', id: 'result', type }] }
@@ -6738,7 +6738,8 @@ describe('subgraph wall pin creation and search', () => {
     const boundary = { body: [{ kind: 'input', id: 'result', binds: { kind: 'port', node: 'first', port: 'amount' } }] }
     const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'outside-wall', root: 'root', graphs: {
       root: graph('root', { source: { id: 'source', type: 'Amount', values: {} },
-        one: { id: 'one', type: '#body', values: {} }, two: { id: 'two', type: '#body', values: {} },
+        one: { id: 'one', type: '#body', values: {}, ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
+        two: { id: 'two', type: '#body', values: {} },
         unique: { id: 'unique', type: '#unique', values: {} } }),
       body: graph('body', inner, boundary), unique: graph('unique', inner, boundary),
     }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 450 } },
@@ -6758,8 +6759,9 @@ describe('subgraph wall pin creation and search', () => {
     const source = scene().nodes.find((node) => node.id === 'source')!
     const output = source.layout.pins.find((pin) => pin.direction === 'out')!
     harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
-    harness.fire('pointermove', frame.x, frame.y + frame.layout.headerHeight + 20)
-    harness.fire('pointerup', frame.x, frame.y + frame.layout.headerHeight + 20)
+    const dropY = frame.y + frame.layout.headerHeight + frame.frame!.stripHeight + 20
+    harness.fire('pointermove', frame.x, dropY)
+    harness.fire('pointerup', frame.x, dropY)
     expect(search).not.toHaveBeenCalled()
     expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')).toEqual([
       { kind: 'input', id: 'result', binds: { kind: 'port', node: 'first', port: 'amount' } },
