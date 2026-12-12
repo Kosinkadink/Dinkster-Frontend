@@ -422,10 +422,10 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
   })
   await page.reload()
   await waitForWorkspaceReady(page)
-  expect(await page.evaluate(async () => {
-    const app = window.__dinksterTest!.app
-    return (await app.settleWorkflow(app.activeTab()!)) !== undefined
-  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    return tab.store.doc.graphs[tab.store.doc.root]!.nodes['n1']?.type
+  })).toBe('dinkster.utilities.preview')
   // Target the OUTPUT node (the server only counts OUTPUT_NODE classes as
   // partial targets); the submitted prompt is its upstream closure.
   await page.waitForFunction(() => {
