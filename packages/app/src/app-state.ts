@@ -45,6 +45,7 @@ import {
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
+  formatDate,
   regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
@@ -1911,6 +1912,7 @@ interface PersistedTabs {
     readonly title: string
     readonly doc: unknown
     readonly recoveredAt?: number
+    readonly recoveredFrom?: { readonly title: string; readonly time?: number }
     readonly importPending?: true
     readonly documentRevision?: number
     readonly documentDirty?: true
@@ -1956,7 +1958,7 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
         : {}),
       tabs: parsed.tabs
         .filter(
-          (t): t is { title: string; doc: unknown; recoveredAt?: number; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
+          (t): t is { title: string; doc: unknown; recoveredAt?: number; recoveredFrom?: PersistedTabs['tabs'][number]['recoveredFrom']; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
             typeof t === 'object' && t !== null && typeof (t as { title?: unknown }).title === 'string' && t.importPending !== true,
         )
         .map((t) => {
@@ -1965,6 +1967,11 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
             title: t.title,
             doc: t.doc,
             ...(typeof t.recoveredAt === 'number' && Number.isFinite(t.recoveredAt) ? { recoveredAt: t.recoveredAt } : {}),
+            ...(typeof t.recoveredFrom?.title === 'string' ? { recoveredFrom: {
+              title: t.recoveredFrom.title,
+              ...(typeof t.recoveredFrom.time === 'number' && Number.isFinite(t.recoveredFrom.time)
+                ? { time: t.recoveredFrom.time } : {}),
+            } } : {}),
             ...(decodeSavedWorkflow(t.savedWorkflow) === undefined ? {} : { savedWorkflow: decodeSavedWorkflow(t.savedWorkflow)! }),
             ...(Number.isSafeInteger(t.savedWorkflowRevision) && t.savedWorkflowRevision! >= 0 ? { savedWorkflowRevision: t.savedWorkflowRevision } : {}),
             ...(typeof t.documentRevision === 'number' && Number.isSafeInteger(t.documentRevision) && t.documentRevision >= 0
@@ -2110,11 +2117,12 @@ function mergePersistedTabs(
       const id = persistedTabId(tab)
       const document = id ? documents.get(id) : undefined
       const saved = id ? savedWorkflows.get(id) : undefined
-      const { unsaved: _unsaved, library: _library, recoveredAt: _recoveredAt, ...membershipTab } = tab
+      const { unsaved: _unsaved, library: _library, recoveredAt: _recoveredAt, recoveredFrom: _recoveredFrom, ...membershipTab } = tab
       const mergedTab = document ? committedPersistedTab({
         ...membershipTab,
         doc: document.doc,
         ...(document.recoveredAt === undefined ? {} : { recoveredAt: document.recoveredAt }),
+        ...(document.recoveredFrom === undefined ? {} : { recoveredFrom: document.recoveredFrom }),
         ...(document.unsaved === undefined ? {} : { unsaved: document.unsaved }),
         ...(document.library === undefined ? {} : { library: document.library }),
         ...(document.documentRevision === undefined ? {} : { documentRevision: document.documentRevision }),
@@ -3398,7 +3406,8 @@ export class AppState {
   private readonly workspacePromotions = new Map<string, { tab: Tab; promise: Promise<void>; controller: AbortController }>()
   private readonly workspacePromotionBases = new WeakMap<DocumentSession, { readonly document: WorkflowDocument; readonly revision: number }>()
   private readonly workspaceReplacements = new WeakSet<Tab>()
-  private readonly workspaceRecoveredStores = new WeakSet<DocumentSession>()
+  private readonly workspaceRecoveredStores = new WeakMap<DocumentSession, number | undefined>()
+  private readonly recoveredWorkflowNotices = new Map<string, NonNullable<PersistedTabs['tabs'][number]['recoveredFrom']>>()
   private readonly workspaceRecoveryDocuments = new Map<string, {
     readonly initial: WorkflowDocument
     readonly document: WorkflowDocument
@@ -3871,7 +3880,7 @@ export class AppState {
       const loaded = loadDocument(entry.doc)
       if (!loaded.document) continue
       const tab = this.makeTab(loaded.document, entry.title, undefined, entry.editorKind ?? GRAPH_EDITOR_KIND)
-      this.workspaceRecoveredStores.add(tab.store)
+      this.workspaceRecoveredStores.set(tab.store, entry.recoveredAt)
       if (entry.savedWorkflow !== undefined) this.savedWorkflows.set(tab.id, entry.savedWorkflow)
       this.savedWorkflowRevisions.set(tab.id, entry.savedWorkflowRevision ?? 0)
       const libraryBackend = this.backends.get().find((backend) => backend.baseUrl === entry.library?.baseUrl)
@@ -3917,6 +3926,10 @@ export class AppState {
     this.tabs.set(tabs)
     this.dirtyTabs.set(new Set(tabs.filter((tab) => !tab.execution && (persisted !== undefined || local.protocol !== 'dinkster') &&
       persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false && !this.isEmptyUnsavedTab(tab)).map((tab) => tab.id)))
+    for (const tab of tabs) {
+      const notice = persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.recoveredFrom
+      if (notice !== undefined && this.isTabDirty(tab.id)) this.reportRecoveredWorkflow(tab, notice)
+    }
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
@@ -4380,7 +4393,7 @@ export class AppState {
         let tab = liveById.get(record.id)
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
-          if (this.workspaceRecoveryDocuments.has(record.id)) this.workspaceRecoveredStores.add(tab.store)
+          if (this.workspaceRecoveryDocuments.has(record.id)) this.workspaceRecoveredStores.set(tab.store, undefined)
           this.workspaceRecoveryDocuments.delete(record.id)
           this.markTabDirty(tab)
         } else {
@@ -4576,7 +4589,7 @@ export class AppState {
       )
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
       const sourceChanged = tab.store.doc !== sourceDocument || tab.store.revision !== sourceRevision
-      const sameDocument = JSON.stringify(session.doc) === JSON.stringify(tab.store.doc)
+      const sameDocument = canonicalJson(session.doc) === canonicalJson(tab.store.doc)
       const latestWasAdopted = !sourceChanged || sameDocument
       if (generation !== this.workspaceAuthorityGeneration || !this.workspaceAuthorityEnabled ||
         live?.store !== tab.store || this.collabTabs.get().has(tab.id) || !latestWasAdopted) {
@@ -4629,6 +4642,21 @@ export class AppState {
       this.tabs.set(this.tabs.get().map((candidate) => candidate === current ? replacement : candidate))
       const saved = this.savedWorkflows.get(tab.id)
       if (saved) this.applySavedWorkflow(replacement, saved)
+      // Untouched authority adopts recovery before this point. Only an edited,
+      // differing authority leaves a restored document needing its own identity.
+      if (this.workspaceRecoveredStores.has(tab.store) && !sameDocument) {
+        const document = { ...tab.store.doc, lineage: asLineageId(uuidv4()) }
+        const recovered = this.makeTab(document, `${current.title} (recovered)`, undefined, current.editorKind)
+        this.setSavedWorkflow(recovered.id, { token: uuidv4() })
+        this.tabTargets.update((targets) => new Map(targets).set(recovered.id, backend.id))
+        this.markTabDirty(recovered)
+        const time = this.workspaceRecoveredStores.get(tab.store)
+        this.reportRecoveredWorkflow(recovered, { title: current.title, ...(time === undefined ? {} : { time }) })
+        batch(() => {
+          this.tabs.update((tabs) => tabs.flatMap((candidate) => candidate.id === tab.id ? [candidate, recovered] : [candidate]))
+          this.activeTabId.set(recovered.id)
+        })
+      }
     } catch (error) {
       session?.close()
       if (signal.aborted) return
@@ -5327,6 +5355,7 @@ export class AppState {
             title: t.title,
             doc: t.store.doc as unknown,
             recoveredAt: Date.now(),
+            ...(this.recoveredWorkflowNotices.has(t.id) ? { recoveredFrom: this.recoveredWorkflowNotices.get(t.id)! } : {}),
             ...([...this.pendingImports.get()].some((store) => store.doc.lineage === t.id) ? { importPending: true as const } : {}),
             unsaved: this.isTabDirty(t.id),
             ...(savedWorkflow === undefined ? {} : { savedWorkflow }),
@@ -7739,8 +7768,22 @@ export class AppState {
     })
   }
 
+  private reportRecoveredWorkflow(tab: Tab, notice: NonNullable<PersistedTabs['tabs'][number]['recoveredFrom']>): void {
+    this.recoveredWorkflowNotices.set(tab.id, notice)
+    this.reportProblems(Symbol('workspace-recovered-workflow'), [diag(
+      'warning', 'command', 'workspace.recovery.differingWindow',
+      t(notice.time === undefined ? 'workspaceRecovery.differingWindow' : 'workspaceRecovery.differingWindowAt', {
+        title: notice.title, recoveredTitle: tab.title,
+        ...(notice.time === undefined ? {} : { time: formatDate(notice.time, { hour: 'numeric', minute: '2-digit' }) }),
+      }), { data: { recoveredTabId: tab.id } },
+    )])
+  }
+
   private markTabClean(tabId: string): void {
     this.dismissImportProblems(tabId)
+    this.recoveredWorkflowNotices.delete(tabId)
+    this.problems.update((problems) => problems.filter((problem) =>
+      problem.code !== 'workspace.recovery.differingWindow' || problem.data?.['recoveredTabId'] !== tabId))
     if (!this.dirtyTabs.get().has(tabId)) return
     this.dirtyTabs.update((ids) => {
       const next = new Set(ids)

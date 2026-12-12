@@ -336,6 +336,9 @@ test('opening a text and leaving it without typing stores nothing, whatever line
     const graph = tab.store.doc.graphs.g0!
     return { revision: tab.store.revision, text: graph.nodes.n1!.values.text }
   })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === 'n1' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'text'),
+  ))
   const point = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()

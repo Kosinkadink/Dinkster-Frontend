@@ -12,7 +12,7 @@ export function ProductSlider(props: {
   /** Home and End can select a boundary even when its value is unchanged. */
   readonly repeatBoundaryInput?: boolean
   readonly onInput: (value: number) => void
-  readonly onCommit?: (value: number) => void
+  readonly onCommit?: (value: number, previousValue: number) => void
 }) {
   const [value, setValue] = createSignal(props.value)
   const [pointerFocus, setPointerFocus] = createSignal(false)
@@ -48,6 +48,7 @@ export function ProductSlider(props: {
   }
   const keydown: JSX.EventHandlerUnion<HTMLDivElement, KeyboardEvent> = (event) => {
     setPointerFocus(false)
+    const previousValue = value()
     const changes: Record<string, number | undefined> = {
       ArrowRight: unit(),
       ArrowUp: unit(),
@@ -60,15 +61,15 @@ export function ProductSlider(props: {
     if (change !== undefined) {
       event.preventDefault()
       const next = update(value() + change)
-      if (next !== undefined) props.onCommit?.(next)
+      if (next !== undefined) props.onCommit?.(next, previousValue)
     } else if (event.key === 'Home') {
       event.preventDefault()
       const next = update(props.min, props.repeatBoundaryInput)
-      if (next !== undefined) props.onCommit?.(next)
+      if (next !== undefined) props.onCommit?.(next, previousValue)
     } else if (event.key === 'End') {
       event.preventDefault()
       const next = update(props.max, props.repeatBoundaryInput)
-      if (next !== undefined) props.onCommit?.(next)
+      if (next !== undefined) props.onCommit?.(next, previousValue)
     }
   }
   const percent = (): number => props.max > props.min ? ((value() - props.min) / (props.max - props.min)) * 100 : 0
@@ -105,7 +106,7 @@ export function ProductSlider(props: {
         event.stopPropagation()
         dragging = false
         track?.releasePointerCapture?.(event.pointerId)
-        if (value() !== dragStartValue) props.onCommit?.(value())
+        if (value() !== dragStartValue) props.onCommit?.(value(), dragStartValue)
       }}
       onPointerCancel={() => {
         dragging = false

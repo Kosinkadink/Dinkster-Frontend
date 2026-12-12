@@ -1660,6 +1660,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-list[data-frozen='true'] .dinkster-canvas-list-option { cursor: default; }
 .dinkster-canvas-list-copy { display: grid; flex: 1 1 auto; min-width: 0; }
 .dinkster-canvas-list-label, .dinkster-canvas-list-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dinkster-canvas-list[data-filter='false'] .dinkster-canvas-list-label { width: max-content; max-width: 100%; }
 .dinkster-canvas-list-detail { color: var(--dinkster-text-secondary); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .dinkster-canvas-list-check { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-border-focus); stroke-width: 2.5; }
 .dinkster-canvas-list-glyph { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); color: var(--dinkster-text-secondary); stroke-width: 2; }
@@ -2168,7 +2169,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block .problem-box-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-top: calc((1lh - var(--dinkster-icon-size)) / 2); }
 .dinkster-problem-block .problem-box-icon .dinkster-spinner { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); }
 .dinkster-problem-block .problem-box-line:not([data-working='true']) > .problem-box-icon { display: none; }
-.dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-secondary); }
+.dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problem-block .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow-wrap: anywhere; white-space: normal; }
 .dinkster-problem-block[data-notice] .problem-box-line[data-actions-below='true'] > .problem-box-text,
 .dinkster-problem-block .problem-box-line[data-working='true'][data-actions-below='true'] > .problem-box-text { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-4)); }

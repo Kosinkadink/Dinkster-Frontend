@@ -1850,7 +1850,7 @@ describe('lifecycle races', () => {
         await peer.settle()
       }
       await app.enableWorkspaceAuthority(documents, factory(new SharedWorkerTabAuthority()))
-      const promoted = activeTab(app)
+      const promoted = app.tabs.get().find((tab) => tab.id === original.id)!
       expect(promoted.store).not.toBe(original.store)
       expect((promoted.store as SharedDocumentSession).status.get()).toBe('live')
       if (change === 'authority-different') {
