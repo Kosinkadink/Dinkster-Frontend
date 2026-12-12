@@ -443,6 +443,8 @@ test('native import retains authored classes and links through badges, save/reop
   expect(imported.problemCodes).not.toContain('replace.applied')
   expect(imported.problemCodes).not.toContain('replace.review')
   expect(imported.problemCodes).not.toContain('replace.outputDropped')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .map((node) => node.id).sort())).toEqual(['n1', 'n2', 'n3', 'n4', 'n5', 'n6', 'n7'])
   await page.evaluate(() => window.__dinksterTest!.renderer!.fitToScene(80))
   await page.screenshot({ path: testInfo.outputPath('native-import-roundtrip.png'), animations: 'disabled' })
 
