@@ -11,7 +11,7 @@
   },
   "messages": {
     "layout": {
-      "placement": "In a panel, page or host-width card, place all message actions, including dismiss, at the right of the message's row and center them against the complete message. Drop the complete action group below only when the heading would exceed one line or the rest of the message would exceed two lines beside it.",
+      "placement": "In a panel, page or host-width card, place all message actions, including dismiss, at the right of the message's row and center them against the complete message. Drop the complete action group below when the heading would exceed one line, the rest would exceed two lines, a word would break or overflow, or every line of wrapped text would hold only one word beside the actions. A single whole word on the last of two lines is allowed when the other line has more words.",
       "maximumHeadingLinesBesideActions": 1,
       "maximumMessageLinesBesideActions": 2,
       "width": "Measure against the available host width, not the fitted card width. Fit the background to unwrapped content; fill the host when the message wraps or actions drop. Balance the sentence without truncating it. Keep button labels on one line and wrap whole buttons when needed.",

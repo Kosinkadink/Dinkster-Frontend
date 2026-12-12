@@ -2,8 +2,10 @@ import { onCleanup, onMount } from 'solid-js'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
 import { scheduleMeasurement } from './scroll.js'
 
-function textLines(element: HTMLElement, heading?: HTMLElement | null): number {
+function textLines(element: HTMLElement, heading?: HTMLElement | null): { lines: number; words: number; brokenWord: boolean } {
   const centers: number[] = []
+  let words = 0
+  let brokenWord = false
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT)
   const range = document.createRange()
   while (walker.nextNode()) {
@@ -14,8 +16,17 @@ function textLines(element: HTMLElement, heading?: HTMLElement | null): number {
       const center = rect.top + rect.height / 2
       if (!centers.some((other) => Math.abs(other - center) < rect.height / 2)) centers.push(center)
     }
+    for (const word of (walker.currentNode.textContent ?? '').matchAll(/\S+/g)) {
+      range.setStart(walker.currentNode, word.index)
+      range.setEnd(walker.currentNode, word.index + word[0].length)
+      const rects = [...range.getClientRects()].filter((rect) => rect.width && rect.height)
+      if (!rects.length) continue
+      words++
+      const first = rects[0]!
+      if (rects.some((rect) => Math.abs(rect.top - first.top) >= first.height / 2)) brokenWord = true
+    }
   }
-  return centers.length
+  return { lines: centers.length, words, brokenWord }
 }
 
 /** Measures the beside layout at host width, independently of the fitted card's current layout. */
@@ -66,10 +77,13 @@ export function createMessageLayout(target: () => HTMLElement, availableWidth?: 
       const copy = clone.querySelector<HTMLElement>(':scope > [data-message-copy]')!
       const actions = clone.querySelector<HTMLElement>(':scope > [data-message-actions]')!
       const heading = copy.querySelector<HTMLElement>('[data-message-heading]')
-      const headingLines = heading ? textLines(heading) : 0
-      const lines = textLines(copy, heading)
+      const headingText = heading ? textLines(heading) : undefined
+      const headingLines = headingText?.lines ?? 0
+      const { lines, words, brokenWord } = textLines(copy, heading)
       const below = lines > rules.messages.layout.maximumMessageLinesBesideActions
         || headingLines > rules.messages.layout.maximumHeadingLinesBesideActions
+        || lines > 1 && words === lines
+        || brokenWord || headingText?.brokenWord === true
         || copy.scrollWidth > copy.clientWidth + 1
         || actions.getBoundingClientRect().right > clone.getBoundingClientRect().right
       return () => {
