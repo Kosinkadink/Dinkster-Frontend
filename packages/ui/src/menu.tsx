@@ -827,7 +827,7 @@ export function ProductProjectMenu(props: {
     let live = true
     const observer = new ResizeObserver(measureName)
     observer.observe(nameElement)
-    void document.fonts.ready.then(() => { if (live) measureName() })
+    void document.fonts?.ready.then(() => { if (live) measureName() })
     onCleanup(() => { live = false; observer.disconnect() })
   })
   const others = (): MenuEntry[] =>
