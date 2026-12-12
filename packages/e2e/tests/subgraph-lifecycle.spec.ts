@@ -50,7 +50,7 @@ nativeTest('typed drop refusals leave real workflow Problems unchanged', async (
     const points = await page.evaluate(() => {
       const r = window.__dinksterTest!.renderer!, scene = r.getScene(), v = r.getViewport()
       const source = scene.nodes.find((node) => node.id === 'bad')!
-      const receiver = scene.nodes.find((node) => node.node.id === 'receiver')!
+      const receiver = scene.nodes.find((node) => (node.source?.nodeId ?? node.id) === 'receiver')!
       const output = source.layout.pins.find((pin) => pin.direction === 'out')!
       const input = receiver.layout.pins.find((pin) => pin.direction === 'in')!
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
