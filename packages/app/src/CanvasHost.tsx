@@ -5592,7 +5592,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           props.tooltips?.show(
             tooltipTarget,
             { x: target.x + 12, y: target.y + 14, above: target.y - 14 },
-            false,
+            undefined,
             immediateHeader,
             tooltipOwner,
           )

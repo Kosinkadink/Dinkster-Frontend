@@ -1,4 +1,4 @@
-import { expect, focusByTab, nativeTest as test, test as seededTest, waitForWorkspaceReady } from './fixtures.js'
+import { expect, focusByTab, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 
 test.beforeEach(async ({ page }) => { await page.goto('/') })
 
@@ -520,8 +520,24 @@ test('stateful control tooltip dismisses on click and re-reads its label on fres
   await expect(page.getByTestId('app-tooltip')).toHaveText('Show minimap')
 })
 
-seededTest('canvas pin and widget tooltips use scene coordinates and hide on mouse-down', async ({ page }) => {
+test('canvas pin and widget tooltips use scene coordinates and hide on mouse-down', async ({ page }) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
+  await page.evaluate(async () => {
+    const bridge = window.__dinksterTest!
+    const failures = await bridge.app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'canvas-tooltip', root: 'g0',
+      graphs: { g0: {
+        id: 'g0', name: 'root',
+        nodes: { float: { id: 'float', type: 'dinkster.utilities.primitive_float', values: { value: 1.5 } } },
+        links: {}, nets: {}, reroutes: {}, nextOrdinal: 1,
+      } },
+      view: { graphs: { g0: { nodes: { float: { position: { x: 160, y: 180 } } } } } },
+    }, 'Canvas tooltip')
+    if (failures.length > 0) throw new Error(JSON.stringify(failures))
+    bridge.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'float' && node.layout.rows.some((row) => row.kind === 'widget')))).toBe(true)
   const points = await page.evaluate(() => {
     const test = window.__dinksterTest!
     const renderer = test.renderer!
@@ -552,7 +568,7 @@ seededTest('canvas pin and widget tooltips use scene coordinates and hide on mou
   await page.keyboard.down('Alt')
   await page.mouse.move(points.widget.x, points.widget.y)
   await expect(tooltip).toBeVisible({ timeout: 250 })
-  await expect(tooltip).toContainText(/min:|max:|step:|sampling|seed|value/i)
+  await expect(tooltip).toContainText('Value: 1.5', { timeout: 250 })
   await page.mouse.down()
   await expect(tooltip).toBeHidden()
   await page.mouse.up()
