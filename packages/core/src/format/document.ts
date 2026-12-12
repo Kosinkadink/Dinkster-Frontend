@@ -809,6 +809,8 @@ export interface NodeViewState {
   readonly listCountAnswers?: Readonly<Record<string, number>>
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: boolean
+  /** Preview height in canvas units, independent of the node's other rows. */
+  readonly previewHeight?: number
   /**
    * A minimized node's preview was opened by its caption. Minimized nodes
    * start folded; minimizing or restoring clears this.
