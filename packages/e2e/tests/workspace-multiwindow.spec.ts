@@ -46,7 +46,7 @@ test('worker saves retain concurrent edits and merge more than sixteen recovery 
   const peer = await context.newPage()
   await peer.goto('/')
   await waitForWorkspaceReady(peer)
-  await expect.poll(() => recoveryRecords(peer)).toHaveProperty('dinkster.openTabs')
+  await expect.poll(() => recoveryRecords(peer)).toHaveProperty(['dinkster.openTabs'])
   const saved = JSON.parse((await recoveryRecords(peer))['dinkster.openTabs']!)
   await page.evaluate(() => {
     const parse = JSON.parse
@@ -255,7 +255,7 @@ test('concurrent dirty pagehide candidates are all reconciled before restart', a
   await waitForWorkspaceReady(earlier)
   await expect.poll(() => tabIds(earlier)).toEqual(await tabIds(later))
   const lineage = (await tabIds(later))[0]!
-  await expect.poll(() => recoveryRecords(later)).toHaveProperty('dinkster.openTabs')
+  await expect.poll(() => recoveryRecords(later)).toHaveProperty(['dinkster.openTabs'])
   const initial = JSON.parse((await recoveryRecords(later))['dinkster.openTabs']!) as {
     tabs: Array<{ doc: { lineage: string }; documentRevision?: number }>
   }
