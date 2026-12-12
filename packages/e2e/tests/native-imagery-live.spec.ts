@@ -280,6 +280,10 @@ test('a disjoint native partial run retains the unchanged digest preview as last
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().si?.width),
     { timeout: 15_000 }).toBe(64)
 
+  await expect.poll(() => page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    return app.previewSelectionExecutionScopes(app.activeTab()!, ['si2'])?.upTo !== undefined
+  })).toBe(true)
   const header = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'si2')!
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
