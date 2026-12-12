@@ -62,6 +62,7 @@ export function mount(pointer = false) {
     (row): row is Extract<LayoutRow, { kind: 'widget' }> =>
       row.kind === 'widget' && row.label === 'strength',
   )!
+  const { readOnly: _readOnly, disabled: _disabled, inert: _inert, boundaryOwned: _boundaryOwned, ...editable } = original
   const painter = createRegistryPainter(registry)
   const fill = ctx.fillText.bind(ctx)
   type Draw = {
@@ -138,7 +139,7 @@ export function mount(pointer = false) {
       for (const label of ['strength', 'A considerably longer field name']) {
         for (const value of kind.values) {
           const row = {
-            ...original,
+            ...editable,
             label,
             viewId: kind.view,
             spec: kind.spec,
@@ -171,7 +172,7 @@ export function mount(pointer = false) {
   for (const label of ['choice', 'text 1', 'text 12']) {
     for (const [width, value] of [[220, 'A deliberately long value that cannot fit'], [130, 'abcdefghijk'], [95, 'A deliberately long value that cannot fit']] as const) {
       draws = []
-      painter({ ctx, row: { ...original, label, viewId: 'core.line', spec: { widgetType: 'STRING', options: {} } },
+      painter({ ctx, row: { ...editable, label, viewId: 'core.line', spec: { widgetType: 'STRING', options: {} } },
         value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
       policies.push({ label, width, value, draws })
     }
@@ -182,7 +183,7 @@ export function mount(pointer = false) {
   ] as const) {
     for (const width of [168, 320]) {
       draws = []
-      painter({ ctx, row: { ...original, label: 'populated', viewId, spec },
+      painter({ ctx, row: { ...editable, label: 'populated', viewId, spec },
         value: value as Json, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false })
       policies.push({ label: 'populated', width, value: value as Json, draws })
     }
@@ -192,7 +193,7 @@ export function mount(pointer = false) {
       name, digest: `blake3:${'a'.repeat(64)}`, mediaType: 'image/png', size: 100, virtualPath: `input/${name}`,
     }))
     draws = []
-    painter({ ctx, row: { ...original, label: 'files', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*', 'video/*'] } } },
+    painter({ ctx, row: { ...editable, label: 'files', viewId: 'core.asset', spec: { widgetType: 'ASSET', options: { accept: ['image/*', 'video/*'] } } },
       value, x: 0, y: 0, width, rowHeight: original.height, tokens, connected: false,
       editorSummary: { thumbnails: value.map(() => canvas) } })
     policies.push({ label: 'files', width, value, draws })
@@ -202,7 +203,7 @@ export function mount(pointer = false) {
     for (const prefix of ['3d/ComfyUI', 'video/Dinkster', 'a/considerably/longer/saved/name']) {
       draws = []
       painter({
-        ctx, row: { ...original, label: '', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {} } },
+        ctx, row: { ...editable, label: '', viewId: 'core.saveTarget', spec: { widgetType: 'SAVE_TARGET', options: {} } },
         value: { prefix }, x: 0, y: 0, width, rowHeight: original.height,
         tokens: { ...tokens, widgetRowLook: 'raised-editors' }, connected: false,
       })
@@ -217,7 +218,6 @@ export function mount(pointer = false) {
   dragCanvas.style.height = '400px'
   document.body.append(dragCanvas)
   let name = ''
-  const { readOnly: _readOnly, disabled: _disabled, inert: _inert, boundaryOwned: _boundaryOwned, ...editable } = original
   const renderer = new CanvasRenderer(dragCanvas, tokens, (args) => {
     const draw = args.ctx.fillText.bind(args.ctx)
     args.ctx.fillText = (text, x, y) => {

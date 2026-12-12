@@ -35,6 +35,7 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      readOnly?: boolean
       shapeChain?: { peer: string; closed: boolean }
       repeatPin?: { side: 'in' | 'out'; port: string }
       derivedValue?: unknown

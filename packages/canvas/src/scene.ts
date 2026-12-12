@@ -1574,8 +1574,8 @@ function buildSceneWithPrimitives(
           input.schemasPending === true,
           input.document.environment?.nodes[node.type]?.inputLabels,
         ), ...(node.title === undefined && definitionName !== undefined ? { titleRenamed: false } : {}) }
-    // A promoted boundary input owns the value and editable menu of the
-    // inner row it binds; edits on that row write to the owning instance.
+    // Promoted fields retain their owning instance for value and menu
+    // routing; the bound inner row displays the value without editing it.
     const optionsOwnerFor = (row: Extract<typeof baseLayout.rows[number], { kind: 'widget' }>) => {
       if (row.optionsTarget === undefined) return undefined
       const owner = input.occurrenceView?.valueOwners?.get(node.id)?.get(row.valueKey)
@@ -2907,7 +2907,9 @@ function buildSceneWithPrimitives(
           if (row.kind === 'section' && b.kind === 'construct' && row.sectionId === `group:${b.port}`)
             return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
           if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
-          return { ...row, ...(b.kind === 'construct' && row.selector === undefined && row.familyOwner === undefined ? { readOnly: true as const, boundaryOwned: true as const } : {}),
+          return { ...row, ...((b.kind === 'port' && item.promoted === true) ||
+            (b.kind === 'construct' && row.selector === undefined && row.familyOwner === undefined)
+            ? { readOnly: true as const, boundaryOwned: true as const } : {}),
             ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined && Object.hasOwn(fieldValues, item.id)
               ? { derivedValue: fieldValues[item.id]! } : {}),
             ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),

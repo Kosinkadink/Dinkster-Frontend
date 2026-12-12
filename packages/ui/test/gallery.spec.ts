@@ -1016,6 +1016,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
 test('clipboard refusal keeps the value selectable and reports no success', async ({
   page,
 }) => {
+  await page.clock.install()
   await page.addInitScript(() => {
     navigator.clipboard.writeText = async () => {
       throw new Error('Clipboard refused')
@@ -1023,8 +1024,12 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   })
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/#account-data')
-  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText(/Could not copy/)
+  const value = page.getByRole('region', { name: 'Example API key', exact: true })
+  const before = await value.boundingBox()
+  await value.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(value.getByRole('button', { name: 'Copy failed', exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await value.boundingBox()).toEqual(before)
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toHaveCount(0)
@@ -1046,8 +1051,43 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
     fullPage: true,
   })
   await expectNoAxeViolations(page)
-  await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.clock.runFor(2000)
+  await expect(value.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  const feedback = page.getByRole('region', { name: 'Copy feedback', exact: true })
+  await feedback.scrollIntoViewIfNeeded()
+  const bounds = await feedback.boundingBox()
+  await feedback.getByRole('button', { name: 'Copy path', exact: true }).click()
+  await feedback.getByRole('button', { name: 'Copy image', exact: true }).click()
+  await page.mouse.move(0, 0)
+  await expect(feedback.getByRole('button', { name: 'Copy failed', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await feedback.getByRole('button', { name: 'Copy value', exact: true }).click()
+  await expect(feedback.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  expect(await feedback.boundingBox()).toEqual(bounds)
+  await expect(page).toHaveScreenshot('copy-feedback-390.png', { fullPage: true })
+  await page.clock.runFor(2000)
+  await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy image', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy value', exact: true })).toBeVisible()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toHaveCount(0)
+  const menus = page.getByRole('region', { name: 'Copy menus', exact: true })
+  const menu = menus.getByRole('button', { name: 'Copy menu', exact: true })
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await page.clock.runFor(2000)
+  await menus.getByText('Right-click for Copy details', { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const toast = page.locator('.dinkster-toast-message')
+  await expect(toast).toHaveText('Copy failed')
+  await expect(toast.getByRole('button')).toHaveCount(1)
+  await page.clock.runFor(10000)
+  await expect(toast).toHaveCount(0)
 })
 
 test('enabled controls expose actual hover, keyboard focus and pressed states', async ({

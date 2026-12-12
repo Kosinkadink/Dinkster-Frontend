@@ -859,7 +859,7 @@ export function App(props: {
       return
     }
   }
-  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean> => {
+  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean | void> => {
     if (sourceId === 'blueprints') {
       if (entry.owner === undefined) return Promise.resolve(false)
       if (actionId === 'rename' && value !== undefined) void app.renameSavedBlueprint(entry.id, entry.owner, value)
@@ -872,12 +872,11 @@ export function App(props: {
     if (sourceId === 'workflows' && actionId === 'copy-link') {
       if (entry.owner === undefined) return
       const backend = app.backends.get().find((candidate) => candidate.id === entry.owner)
-      void copyText(formatWorkflowDeepLink({
+      return copyText(formatWorkflowDeepLink({
         projectId: activeProjectId(),
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
       }))
-      return
     }
     if (sourceId !== 'runs' || entry.owner === undefined) return
     const runId = runIdOfEntry(entry)
@@ -1522,7 +1521,7 @@ export function App(props: {
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const reason = (): string | undefined => p.exec.status === 'error'
       ? p.exec.errors.map((error) => error.message).join(' ') || undefined : undefined
-    const copyDetails = () => { void copyText(JSON.stringify(p.exec, null, 2)) }
+    const copyDetails = () => copyText(JSON.stringify(p.exec, null, 2))
     const pin = () => {
       const tab = live()
       if (!tab) return
@@ -1898,7 +1897,7 @@ export function App(props: {
       onRunAgain={record()?.state === 'interrupted' && record()?.sourceDocument !== undefined ? act('resubmit') : undefined}
       onOpenWorkflow={record()?.sourceDocument !== undefined ? act('open') : undefined}
       menuMount={menuMount()}
-      onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void copyText(p.entry.diagnostics) }}
+      onCopyDetails={async () => { if (p.entry.diagnostics !== undefined) await copyText(p.entry.diagnostics) }}
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
       <div class="run-row-line">

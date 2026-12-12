@@ -872,8 +872,10 @@ function planReplacementForCase(
   const primaryConstructPaths = Object.keys(matched.slotVariants ?? {}).filter((path) => !path.includes(':'))
   if (rule.migration !== undefined) {
     const carriesTargetState = primaryConstructPaths.some((path) =>
-      Object.keys(node.dynamic ?? {}).some((key) => key === path || key.startsWith(`${path}.`)) ||
-      Object.keys(node.values).some((key) => key.startsWith(`${path}.`)),
+      !migrationHistoricalInputs.has(path) && (
+        Object.keys(node.dynamic ?? {}).some((key) => key === path || key.startsWith(`${path}.`)) ||
+        Object.keys(node.values).some((key) => key.startsWith(`${path}.`))
+      ),
     )
     if (carriesTargetState) return { diagnostics: [] }
   }
