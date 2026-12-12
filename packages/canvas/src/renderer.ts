@@ -5878,7 +5878,9 @@ export class CanvasRenderer {
         const affordance = l.minimized || panel !== undefined ? undefined : this.lensCapabilities.previewSurfaceAffordance?.(sceneNode)
         const captionBox = affordance !== undefined && affordance.disabled !== true
         const lens = canvasPaintTokens.lensAffordance
-        this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
+        // Folding shrinks the surrounding area, not the heading's own row.
+        const caption = panel?.caption ?? (folded ? { ...rect, height: Math.min(rect.height, t.previewCaptionHeight) } : rect)
+        this.paintPreviewCaption(ctx, captionBox ? { ...caption, width: caption.width - lens.previewSize - lens.previewInset } : caption, {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
           label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
             : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
