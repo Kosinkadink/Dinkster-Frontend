@@ -693,6 +693,11 @@ export function ProjectsView(props: {
     return formatWhen(at, locale().tag)
   }
   const opening = () => props.shell.opening()
+  const [retryOpening, setRetryOpening] = createSignal<ReturnType<typeof opening>>()
+  createEffect(() => {
+    const current = opening()
+    if (!current || current.failed !== undefined || current.projectId !== retryOpening()?.projectId) setRetryOpening(undefined)
+  })
   const newProject = () => {
     const view = props.shell.view()
     return view.kind === 'projects' && view.newProject
@@ -720,7 +725,7 @@ export function ProjectsView(props: {
         name: project.name,
         detail: projectSubtitle(project),
       }
-      const activeOpening = now
+      const activeOpening = retryOpening() ?? now
       if (activeOpening?.projectId === project.id) {
         const pause = props.shell.recovery?.libraryPause()
         entry.state = activeOpening.failed !== undefined ? 'failed' : 'opening'
@@ -850,11 +855,7 @@ export function ProjectsView(props: {
       </span></Show>{problem(needsPage)}</>,
     }
     const here = () => opening()?.projectId === project().id ? opening() : undefined
-    const [retryFailure, setRetryFailure] = createSignal<ReturnType<typeof opening>>()
-    createEffect(() => {
-      const current = here()
-      if (!current || current.failed !== undefined) setRetryFailure(undefined)
-    })
+    const retryFailure = () => retryOpening()?.projectId === project().id ? retryOpening() : undefined
     const openFailure = () => retryFailure() ?? (here()?.failed === undefined ? undefined : here())
     const installation = () => installations()?.all.find((row) => row.root === bindingPage.value())
     const noInstallations = () => installations()?.all.length === 0
@@ -958,7 +959,7 @@ export function ProjectsView(props: {
                     }><ProductRetryButton data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={() => {
                       const failure = here()
                       open()
-                      setRetryFailure(failure)
+                      setRetryOpening(failure)
                     }} /></Show>
                   </Show>
                 </>

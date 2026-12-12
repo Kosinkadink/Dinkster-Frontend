@@ -683,7 +683,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-inline-problem > .dinkster-icon { flex: none; width: 1em; height: 1em; }
 .dinkster-inline-problem > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-inline-problem > .dinkster-button { flex: none; }
-.dinkster-inline-problem > .dinkster-button > .dinkster-icon { width: 12px; height: 12px; }
+.dinkster-inline-problem > .dinkster-button[data-retry] > :is(.dinkster-icon, .dinkster-spinner) { width: 12px; height: 12px; }
 .dinkster-folder-choice-slot { display: inline-flex; align-items: center; min-height: var(--dinkster-control-compact-height); min-width: 0; }
 .dinkster-field-slot { display: flex; align-items: center; min-height: var(--dinkster-input-primary-height); min-width: 0; }
 .dinkster-field > .dinkster-description { min-height: var(--dinkster-type-body-line); }
