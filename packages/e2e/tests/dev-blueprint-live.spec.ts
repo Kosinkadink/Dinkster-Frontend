@@ -99,7 +99,8 @@ test('imports independent project-owned blueprints without exposing foreign reco
     else await route.continue()
   })
   await row.getByRole('button', { name: 'Add', exact: true }).click()
-  await expect(row.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toHaveText('Could not add this item. Try again.')
   await page.screenshot({ path: testInfo.outputPath('import-copy-refused.png') })
   await page.unroute('**/api/library')
   const copyResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
@@ -124,7 +125,8 @@ test('imports independent project-owned blueprints without exposing foreign reco
   const duplicateResponse = page.waitForResponse((res) => new URL(res.url()).pathname === '/api/library' && res.request().method() === 'POST')
   await row.getByRole('button', { name: 'Add', exact: true }).click()
   expect((await duplicateResponse).status()).toBe(400)
-  await expect(row.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toBeVisible()
+  await expect(dialog.getByRole('alert')).toHaveText('Could not add this item. Try again.')
   await page.screenshot({ path: testInfo.outputPath('import-duplicate-refused.png') })
   const secondName = `${name} second copy`
   const renamed = await page.request.patch(`${backend}/api/library/${source.id}`, { data: { scope: 'local', revision: source.revision, name: secondName } })
@@ -309,7 +311,7 @@ test('a saved blueprint is detached, placeable, renameable and removable without
   expect(response.status()).toBe(201)
   const record = await response.json() as { id: string; digest: string; project: string }
   expect(record.project).toBe('default')
-  const toast = page.locator('.dinkster-toast-message').filter({ hasText: name })
+  const toast = page.locator('.dinkster-toast-message').filter({ has: page.getByRole('button', { name: 'Show in Library', exact: true }) }).filter({ hasText: name })
   await expect(toast.locator('.dinkster-message-copy > span').first()).toHaveText('Saved')
   await expect(toast.locator('.dinkster-toast-subject')).toHaveText(name)
   await expect(toast.getByRole('button', { name: 'Show in Library', exact: true })).toBeVisible()
