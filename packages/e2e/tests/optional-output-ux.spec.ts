@@ -132,8 +132,8 @@ test('optional and maybe-absent pins keep their hollow identity when connected',
 
   await page.mouse.move(target.point.x, target.point.y)
   const tooltip = page.getByTestId('app-tooltip')
-  await expect(tooltip).toContainText('Output: May be absent', { timeout: 1_500 })
-  await expect(tooltip).toContainText('May produce no value.')
+  await expect(tooltip.locator('.app-tooltip-title')).toHaveText('May be absent', { timeout: 1_500 })
+  await expect(tooltip).toContainText('May give nothing.')
 
   const path = testInfo.outputPath('optional-output-ux.png')
   await page.screenshot({ path, animations: 'disabled' })
