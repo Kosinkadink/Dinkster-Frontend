@@ -1624,6 +1624,7 @@
   "common.apply": "应用",
   "common.cancel": "取消",
   "common.open": "打开",
+  "common.refresh": "刷新",
   "common.tryAgain": "重试",
   "common.retry": "重试",
   "common.resize": "调整{label}的大小",
