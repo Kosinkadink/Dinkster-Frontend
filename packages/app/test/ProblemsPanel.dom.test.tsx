@@ -312,12 +312,13 @@ describe('ProblemsPanel browser interactions', () => {
     } finally { unmount(); app.dispose() }
   })
 
-  it('shows loading until the first answer and localizes the empty result', () => {
+  it('shows loading for the first answer but retains existing rows during a refresh', () => {
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
       'problems.emptyWorkflow': '[Keine Probleme.]',
     })
-    const { app, root, unmount } = mountPanel(() => [])
+    const [current, setCurrent] = createSolidSignal<readonly Diagnostic[]>([])
+    const { app, root, unmount } = mountPanel(current)
     app.solveDiagnosticsLoading.set(true)
     expect(root.textContent).toContain('Loading problems...')
     expect(root.textContent).not.toContain('No problems in this workflow')
@@ -326,6 +327,15 @@ describe('ProblemsPanel browser interactions', () => {
     setLocale('de-DE')
     expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')
     expect(root.textContent).toContain('[Keine Probleme.]')
+    setCurrent(diagnostics)
+    const row = root.querySelector('.dinkster-problem-block')
+    expect(row?.textContent).toContain('a very long runtime message that remains selectable')
+    app.solveDiagnosticsLoading.set(true)
+    expect(root.querySelector('.dinkster-problem-block')).toBe(row)
+    expect(row?.textContent).toContain('a very long runtime message that remains selectable')
+    expect(root.textContent).not.toContain('Loading problems...')
+    app.solveDiagnosticsLoading.set(false)
+    expect(root.querySelector('.dinkster-problem-block')).toBe(row)
     unmount()
   })
 
