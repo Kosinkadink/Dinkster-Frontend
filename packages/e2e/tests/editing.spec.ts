@@ -269,8 +269,8 @@ test('dragging a node commits ONE node.move; undo/redo round-trips', async ({ pa
   const start = await pointOn(page, 'n0', { kind: 'header' })
   await drag(page, start, { x: start.x + 100, y: start.y + 50 })
 
-  const moved = await activeDoc(page)
-  expect(moved.view.graphs['g0']!.nodes['n0']!.position).toEqual({ x: 180, y: 170 })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['g0']!.nodes['n0']!.position)
+    .toEqual({ x: 180, y: 170 })
 
   await page.keyboard.press('Control+z')
   const undone = await activeDoc(page)
@@ -364,8 +364,8 @@ test('double-clicking a subgraph instance\'s mark drills in; breadcrumb navigate
   await identityViewport(page)
   const inner = await pointOn(page, 'n0', { kind: 'header' })
   await drag(page, inner, { x: inner.x + 50, y: inner.y + 25 })
-  const doc = await activeDoc(page)
-  expect(doc.view.graphs['g1']!.nodes['n0']!.position).toEqual({ x: 150, y: 125 })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['g1']!.nodes['n0']!.position)
+    .toEqual({ x: 150, y: 125 })
 
   await page.getByTestId('graph-breadcrumb').locator('.crumb').first().click()
   await expect(page.getByTestId('graph-breadcrumb')).not.toBeVisible()
@@ -429,7 +429,7 @@ test('clicking a link selects it; Delete removes it in ONE undo step', async ({ 
 
   const before = await revision(page)
   await page.keyboard.press('Delete')
-  expect(await revision(page)).toBe(before + 1)
+  await expect.poll(() => revision(page)).toBe(before + 1)
   const after = await activeDoc(page)
   expect(Object.keys(after.graphs['g0']!.links)).toHaveLength(0)
   await expect(canvas).toHaveAttribute('data-link-selection', '0')
@@ -458,7 +458,7 @@ test('dragging NW commits position and size atomically; undo restores both', asy
   await expect(page.getByTestId('graph-canvas')).toHaveCSS('cursor', 'nwse-resize')
   await drag(page, corner, { x: corner.x - 60, y: corner.y - 40 })
 
-  expect(await revision(page)).toBe(before + 1)
+  await expect.poll(() => revision(page)).toBe(before + 1)
   const doc = await activeDoc(page)
   expect(doc.view.graphs['g0']!.nodes['n0']!.size).toEqual({
     width: Math.round(corner.width + 60), height: Math.round(corner.height + 40),
@@ -479,8 +479,7 @@ test('dragging NW commits position and size atomically; undo restores both', asy
 test('resize clamps to the natural minimum size', async ({ page }) => {
   const corner = await resizePoint(page, 'n0')
   await drag(page, corner, { x: corner.x - 500, y: corner.y - 500 })
-  const doc = await activeDoc(page)
-  expect(doc.view.graphs['g0']!.nodes['n0']!.size).toEqual({
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['g0']!.nodes['n0']!.size).toEqual({
     width: Math.round(corner.minWidth),
     height: Math.round(corner.minHeight),
   })
