@@ -40,6 +40,7 @@ import {
   partialExecutionButtons,
   splitPreviewRect,
   pictureCaptionControls,
+  previewCaptionParts,
   toolboxButton,
   toolboxSeparator,
   updateSceneNodePositions,
@@ -1217,6 +1218,11 @@ export function NodeMediaOverlay(props: {
   const actionsShown = () => hovered() || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const headingLeft = () => pictureCaptionControls(defaultTokens.previewCaptionHeight,
     previewHeadingTextWidth('Preview', previewHeadingFonts().label), { download: false, open: false }).start
+  const headingFacts = () => [props.heading?.count, facts()].filter((text) => text !== undefined).join(' | ')
+  const headingFit = () => pictureHeadingFit(1, 0, download() !== undefined, props.onOpen !== undefined,
+    actionsShown(), headingFacts(), undefined, area().width / props.scale, actionFocused(), false, props.heading?.state)
+  const fittedFacts = () => props.heading?.count === undefined ? headingFit().detail
+    : headingFit().detail?.slice(props.heading.count.length + ' | '.length) || undefined
   const forwardWheel = (event: WheelEvent): void => {
     event.preventDefault()
     props.canvas.dispatchEvent(new WheelEvent('wheel', {
@@ -1237,12 +1243,15 @@ export function NodeMediaOverlay(props: {
         <Show when={props.heading}>{(heading) =>
           <div class="node-output-heading" role="group" aria-label={message('mediaPlayer.heading')}
             data-actions-at-rest={actionsShown() ? undefined : ''}
+            data-download-without-room={headingFit().hideDownload ? '' : undefined}
+            data-open-without-room={headingFit().hideOpen ? '' : undefined}
+            data-tooltip-label={[heading().state, headingFacts()].filter(Boolean).join(' | ')}
             style={{ left: `${headingLeft()}px`, height: `${caption()}px`, font: previewHeadingFonts().detail }}
             onFocusIn={(event) => setActionFocused((event.target as Element).matches(':focus-visible'))}
             onFocusOut={() => setActionFocused(false)}>
             <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
-            <Show when={heading().count}>{(count) => <span class="node-output-count">{count()}</span>}</Show>
-            <Show when={facts()}>{(text) => <span class="node-output-heading-detail" data-testid="media-heading-facts">{text()}</span>}</Show>
+            <Show when={headingFit().detail !== undefined && heading().count}>{(count) => <span class="node-output-count">{count()}</span>}</Show>
+            <Show when={fittedFacts()}>{(text) => <span class="node-output-heading-detail" data-testid="media-heading-facts">{text()}</span>}</Show>
             <Show when={download()}>
               {(target) => <PreviewDownload class="node-output-heading-download" download={target()} label={message('appView.images.download')} icon={Download} />}
             </Show>
@@ -1645,7 +1654,7 @@ export function NodeOutputPager(props: {
   const actionsShown = () => props.hovered === true || actionFocused() !== undefined || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
     actionsShown(), heading().size, heading().color, props.rect.width / props.scale, actionFocused() === 'download',
-    props.count > 1 && props.play !== undefined)
+    props.count > 1 && props.play !== undefined, heading().state)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
   const style = () => ({
@@ -1729,6 +1738,7 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
       <Show when={inHeading()}>
         <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
+          data-tooltip-label={[heading().state, props.count > 1 ? `${props.index + 1}/${props.count}` : undefined, heading().size, heading().color].filter(Boolean).join(' | ')}
           data-actions-at-rest={actionsShown() ? undefined : ''}
           data-actions-after={fit().actionsAfter ? '' : undefined}
           data-download-without-room={fit().hideDownload ? '' : undefined}
@@ -1841,12 +1851,14 @@ function pictureHeadingFit(
   width: number,
   downloadFocused = false,
   playable = false,
+  state?: string,
 ): {
   readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number
   readonly hideDownload: boolean; readonly hideOpen: boolean
   readonly hideLabel: boolean; readonly hideRate: boolean; readonly hideCount: boolean; readonly hideArrows: boolean
 } {
   const fonts = previewHeadingFonts()
+  width -= state === undefined ? 0 : previewHeadingTextWidth(state, fonts.detail) + canvasPaintTokens.preview.caption.controls.gap
   const label = previewHeadingTextWidth('Preview', fonts.label)
   const countWidth = count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined
   const spacing = canvasPaintTokens.preview.caption.controls
@@ -1854,24 +1866,29 @@ function pictureHeadingFit(
   const hidden = { hideLabel: false, hideRate: false, hideCount: false, hideArrows: false }
   const controls = (actions: boolean) => {
     const measured = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: actions && download, open: actions && open })
-    if (!playable) return measured
     const items = [
-      button,
-      ...(hidden.hideArrows ? [] : [button, button]),
+      ...(playable ? [button] : []),
+      ...(hidden.hideArrows || countWidth === undefined ? [] : [button, button]),
       ...(hidden.hideCount || countWidth === undefined ? [] : [countWidth + spacing.countPadding * 2]),
-      ...(hidden.hideRate ? [] : [FRAME_RATE_FIELD_WIDTH]),
+      ...(!playable || hidden.hideRate ? [] : [FRAME_RATE_FIELD_WIDTH]),
       ...(actions && download ? [button] : []),
       ...(actions && open ? [button] : []),
     ]
     return {
       start: measured.start - (hidden.hideLabel ? label + canvasPaintTokens.preview.caption.gap : 0),
-      width: items.reduce((sum, width) => sum + width, 0) + (items.length - 1) * spacing.gap + spacing.buttonInset,
+      width: items.reduce((sum, width) => sum + width, 0) + Math.max(0, items.length - 1) * spacing.gap + spacing.buttonInset,
     }
   }
   // Keep the fold arrow and Play at every width; rate, count and arrows give
   // way only after the word, without making the node wider.
   if (playable) {
     for (const part of ['hideLabel', 'hideRate', 'hideCount', 'hideArrows'] as const) {
+      const rest = controls(false)
+      if (rest.start + rest.width <= width) break
+      hidden[part] = true
+    }
+  } else {
+    for (const part of ['hideCount', 'hideArrows'] as const) {
       const rest = controls(false)
       if (rest.start + rest.width <= width) break
       hidden[part] = true
@@ -1885,7 +1902,11 @@ function pictureHeadingFit(
   const withActions = controls(true)
   const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
-  const fits = (space: number) => [full, size].find((text) => text !== undefined && text !== '' && previewHeadingTextWidth(text, fonts.detail) <= space)
+  const fits = (space: number) => {
+    const parts = full.split(' | ')
+    while (parts.length > 0 && previewHeadingTextWidth(parts.join(' | '), fonts.detail) > space) parts.pop()
+    return parts.join(' | ') || undefined
+  }
   const detail = fits(room)
   const actions = withActions.width - rest.width
   const all = { ...hidden, hideDownload: false, hideOpen: false }
@@ -4124,7 +4145,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (item?.heading === undefined) return []
         const fit = pictureHeadingFit(item.output.count, item.output.index, false, false, false,
           item.heading.size, item.heading.color, item.preview.width, false,
-          item.output.count > 1 && item.play !== undefined)
+          item.output.count > 1 && item.play !== undefined, item.heading.state)
         return [[item.id, !fit.hideLabel]]
       }),
       ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
@@ -5520,7 +5541,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (target.kind === 'header') tooltipTarget = { ...target, titleCut: renderer.isNodeTitleCut(target.hit.node) }
           if (target.kind === 'preview-caption') {
             const preview = renderer.getNodePreviews()[target.hit.node.id]
-            tooltipTarget = { ...target, message: preview?.statusCaption === undefined ? undefined : preview.statusMessage }
+            tooltipTarget = { ...target, message: preview === undefined ? undefined
+              : preview.statusCaption === undefined ? previewCaptionParts(preview).join(' | ') || preview.statusMessage : preview.statusMessage }
           }
           if (target.kind === 'link') {
             const link = target.hit.link
