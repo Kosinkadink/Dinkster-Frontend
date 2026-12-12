@@ -832,6 +832,57 @@ it('replaces a node type without painting the previous type during disclosure mo
   }
 })
 
+it('replaces choice rows without painting the old mode over the new one', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const schema: NodeSchema = {
+    type: 'CropModes', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'choice', id: 'mode', required: true, shared: [], options: [
+      { key: 'rectangle', label: 'Rectangle', rows: [{ kind: 'row', rows: [
+        { kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 12 } },
+        { kind: 'input', id: 'height', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 8 } },
+      ] }] },
+      { key: 'edges', label: 'Edges', rows: [{ kind: 'row', rows: [
+        { kind: 'input', id: 'left', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'input', id: 'top', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 2 } },
+      ] }] },
+    ] }],
+  }
+  const scene = (selected: string) => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'crop-modes', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Crop modes', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+        nodes: { n: { id: 'n', type: schema.type, values: {}, dynamic: { mode: { selected } } } } } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 40, y: 40 } } } } } },
+    }).document!
+    return buildScene({ document, graphId: 'g0', resolve: documentResolver(document, () => schema),
+      tokens: defaultTokens, measure, widgetMeasure })
+  }
+  try {
+    for (const [from, to, oldLabel, newLabel] of [
+      ['rectangle', 'edges', 'width', 'left'], ['edges', 'rectangle', 'left', 'width'],
+    ] as const) {
+      renderer.setScene(scene(from))
+      renderer.setScene(scene(to), true)
+      now += 75
+      calls.length = 0
+      renderer.renderNow()
+      const text = calls.filter(call => call.method === 'fillText').map(call => String(call.args[0]))
+      expect(text).toContain(newLabel)
+      expect(text).not.toContain(oldLabel)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('fades node, section and editor content during opening and finishes with the box', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
