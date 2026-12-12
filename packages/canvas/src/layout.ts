@@ -2450,6 +2450,9 @@ export function layoutNode(
     (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   const numericFieldWidth = (label: string, spec: WidgetSpec, value: unknown): number => {
+    if (spec.options['unit'] === undefined && spec.looked?.unit === undefined) {
+      return measure(label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth
+    }
     let valueWidth: number = canvasPaintTokens.node.widgetValueMinWidth
     const maximum = spec.options['max']
     if (typeof maximum === 'number' && Number.isFinite(maximum)) {
@@ -2552,7 +2555,8 @@ export function layoutNode(
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
-    if (line.some(row => row.widget !== undefined && isNumberWidget(row.widget.spec))) {
+    if (line.some(row => row.widget !== undefined && isNumberWidget(row.widget.spec) &&
+      (row.widget.spec.options['unit'] !== undefined || row.widget.spec.looked?.unit !== undefined))) {
       // Shared cells have equal widths, and a chain shortens the last one.
       const cellWidth = Math.max(...line.map(row => row.widget !== undefined && isNumberWidget(row.widget.spec)
         ? numericFieldWidth(row.widget.label, row.widget.spec, row.widget.derivedValue ?? node.values[row.widget.valueKey])
