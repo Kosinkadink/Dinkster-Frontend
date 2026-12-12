@@ -692,8 +692,7 @@ function planReplacementForCase(
     return { diagnostics: [] }
   }
 
-  // Explicit output mappings can name conditional ports, whose dots are not family addresses.
-  const state = sourceStateOf(def, node, new Set(rule.cases.flatMap((candidate) => Object.values(candidate.outputs ?? {}))))
+  let state = sourceStateOf(def, node)
   const sourceSchema = rule.migration === undefined ? resolve(node.type, 'source') : undefined
   const migrationHistoricalInputs = new Set(rule.migration?.historicalInputs ?? [])
   const migrationHistoricalFamilies = new Set<string>()
@@ -821,6 +820,25 @@ function planReplacementForCase(
     }
   }
   if (!matched) return { diagnostics: [] }
+
+  const sourceOutputSchema = rule.sourceBody === undefined
+    ? sourceSchema
+    : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+  const sourceOutputFamilies = new Set([
+    ...scopeRowsOf(sourceOutputSchema?.body ?? []).flatMap((row) =>
+      row.kind === 'group' && row.value?.kind === 'output' ? [row.id] : []),
+    ...Object.values(matched.outputFamilies ?? {}).flatMap((mapping) =>
+      mapping.kind === 'copy' ? [mapping.sourceFamily] : []),
+  ])
+  const mappedOutputs = new Set(Object.values(matched.outputs ?? {}))
+  for (const output of mappedOutputs) {
+    if (output.includes('.') && sourceOutputFamilies.has(output.split('.')[0]!)) {
+      return { diagnostics: [diag('error', 'replace.source.dynamicPath',
+        `replace: source output '${output}' is a family member; use an output family mapping`)] }
+    }
+  }
+  // Only the selected case can establish ordinary conditional output addresses.
+  state = sourceStateOf(def, node, mappedOutputs)
 
   if (matched.indexedInputs !== undefined) {
     const chain = matched.indexedInputs

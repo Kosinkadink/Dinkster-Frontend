@@ -1351,7 +1351,12 @@ describe('output family replacement', () => {
       }),
     })
     const resolve = (type: string) => type === 'FamilyOutputOld' && !available ? undefined : outputResolve(type)
-    const planned = planReplacement(original, 'g0', 'old', copyRule, resolve)
+    const multiRule: ReplacementRule = { ...copyRule, cases: [{
+      to: 'FamilyOutputNew',
+      when: { kind: 'valueEquals', input: 'count', value: 999 },
+      outputs: { 'items.0': 'results.0' },
+    }, ...copyRule.cases] }
+    const planned = planReplacement(original, 'g0', 'old', multiRule, resolve)
     expect(planned.diagnostics).toEqual([])
     expect(planned.plan?.values).toEqual({ quantity: 2 })
     expect(planned.plan?.outputRewires).toEqual([{ link: 'linked', port: 'items.0', fromPort: 'results.0' }])
@@ -1366,6 +1371,14 @@ describe('output family replacement', () => {
     expect(store.doc).toEqual(original)
     expect(store.redo()).toBe(true)
     expect(store.doc.graphs.g0!.links.linked!.from).toEqual(port('old', 'items.0'))
+    if (available) {
+      const staticFamilyRule: ReplacementRule = { ...copyRule, cases: [{
+        to: 'FamilyOutputNew', outputs: { 'items.0': 'results.0' },
+      }] }
+      const refused = planReplacement(original, 'g0', 'old', staticFamilyRule, resolve)
+      expect(refused.plan).toBeUndefined()
+      expect(refused.diagnostics.some((diagnostic) => diagnostic.code === 'replace.source.dynamicPath')).toBe(true)
+    }
   })
 
   it('maps ordinary source outputs to explicit canonical target members', () => {
