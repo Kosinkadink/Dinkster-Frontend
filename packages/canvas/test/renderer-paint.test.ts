@@ -3194,6 +3194,53 @@ describe('node chrome paint on the live renderer', () => {
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
   })
 
+  it('keeps the Preview heading at the top while its bottom folds and unfolds', () => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      for (const width of [180, 400]) for (const scale of [0.8, 1]) {
+        const { ctx, calls } = recordingCtx()
+        const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+        try {
+          const base = fixtureScene('clean')
+          const source = nodeOf(base, 'img')
+          const scene = (folded: boolean): Scene => ({ ...base, nodes: [{ ...source,
+            previewCapable: true, ...(folded ? { previewFolded: true as const } : {}),
+            layout: { ...source.layout, width },
+          }] })
+          renderer.setViewport({ x: 0, y: 0, scale })
+          renderer.setScene(scene(false))
+          renderer.setNodePreviews({ img: { image: {} as CanvasImageSource, width: 320, height: 240 } })
+          const headingY = () => {
+            calls.length = 0
+            renderer.renderNow()
+            return calls.find((call) => call.method === 'fillText' && call.args[0] === 'Preview')!.args[2]
+          }
+          const openY = headingY()
+          const openHeight = renderer.getScene().nodes[0]!.layout.height
+          for (const folded of [true, false]) {
+            renderer.setScene(scene(folded), true)
+            const started = now
+            for (const elapsed of [0, 30, 75, 150, 300]) {
+              now = started + elapsed
+              expect(headingY()).toBe(openY)
+              if (folded && elapsed === 75) {
+                const target = renderer.getScene().nodes[0]!
+                const height = renderer.nodeForPaint(target).layout.height
+                expect(height).toBeGreaterThan(target.layout.height)
+                expect(height).toBeLessThan(openHeight)
+              }
+            }
+          }
+        } finally {
+          renderer.dispose()
+        }
+      }
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('keeps node widths when paged picture captions arrive, change or clear', () => {
     const scene = fixtureScene('withMismatch')
     const image = {} as CanvasImageSource
