@@ -143,7 +143,6 @@ test('wired number rows and open editor facts keep the declared step without cha
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
   await mockProjectPacks(page)
   await openSampler(page, undefined, true)
-  await rowPoint(page, 'n1', 'notes')
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -436,9 +435,8 @@ test('promoted representations and Inputs edits stay with the entered instance t
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 250, y: 150, scale: 1 }))
   }
   const panelRow = (key = 'radius') => page.evaluate((key) => {
-    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')
-    const row = panel?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)
-    if (panel === undefined || row === undefined) return undefined
+    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
+    const row = panel.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)!
     return { value: panel.fields!.node.values[key], view: row.viewId, owner: row.familyOwner }
   }, key)
   const openPanel = async (key = 'radius') => {
@@ -1602,6 +1600,7 @@ test('read-only node buttons keep their live face and refuse pointer and keyboar
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
   })
   await expect(page.getByTestId('frozen-banner')).toBeVisible()
+  await rowPoint(page, 'n1', 'steps')
   await expect.poll(buttonRect).toEqual(rect)
   const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
   await page.screenshot({ path: testInfo.outputPath('frozen-node-buttons.png'), animations: 'disabled' })
