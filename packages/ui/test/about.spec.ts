@@ -310,9 +310,9 @@ test('circular account toolbar fits its measured platform minimums', async ({
         expect(geometry.first).toBe(geometry.left)
         expect(geometry.last).toBeLessThanOrEqual(geometry.right)
         const name = bar.locator('.dinkster-project-name')
-        await expect(name.locator('span:last-child')).toHaveText('')
+        await expect(name).toBeHidden()
         await expect(bar.locator('button[data-project]')).toHaveAccessibleName(
-          await name.locator('[aria-hidden]').innerText(),
+          'Sample project',
         )
       }
     }
