@@ -13,7 +13,7 @@
     "text:of"
   ],
   "AppPreviewSurface.tsx": [
-    "attribute:aria-label:Image preview",
+    "attribute:alt:Image preview",
     "text:Preview appears after execution.",
     "text:Preview color:"
   ],

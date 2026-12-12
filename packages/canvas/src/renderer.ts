@@ -2181,7 +2181,7 @@ export class CanvasRenderer {
     ctx.fillStyle = this.previewChecker ?? t.colors.previewChecker
     ctx.fillRect(fit.x + inset, fit.y + inset, Math.max(0, fit.width - inset * 2), Math.max(0, fit.height - inset * 2))
     try {
-      ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
+      paintContainedImage(ctx, image, fit)
     } catch {
       // A closed/detached ImageBitmap must never kill the frame loop.
     }

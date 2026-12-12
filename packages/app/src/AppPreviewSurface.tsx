@@ -1,4 +1,4 @@
-import { ProductLoading, ProductScrollbar } from '@dinkster/ui'
+import { ProductImage, ProductLoading, ProductScrollbar } from '@dinkster/ui'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
@@ -22,7 +22,6 @@ export function AppPreviewSurface(props: {
   /** What the heading's Download saves for a video or a sound. */
   readonly onMediaDownload?: (download: NonNullable<NodePreview['download']> | undefined) => void
 }) {
-  let canvas: HTMLCanvasElement | undefined
   let announcedSourceKey: string | undefined
   let pendingFrameSourceKey: string | undefined
   let frameTimer: ReturnType<typeof setTimeout> | undefined
@@ -75,24 +74,6 @@ export function AppPreviewSurface(props: {
     }, delay)
   })
   onCleanup(clearFrameTimer)
-
-  createEffect(() => {
-    const preview = props.surface.preview
-    if (canvas === undefined || preview?.image === undefined || preview.status !== undefined) return
-    const width = Math.max(1, Math.round(preview.width ?? 1))
-    const height = Math.max(1, Math.round(preview.height ?? 1))
-    canvas.width = width
-    canvas.height = height
-    canvas.style.setProperty('--app-preview-aspect', String(width / height))
-    const context = canvas.getContext('2d')
-    if (context === null) return
-    context.clearRect(0, 0, width, height)
-    try {
-      context.drawImage(preview.image, 0, 0, width, height)
-    } catch {
-      // A detached ImageBitmap is replaced on the next preview refresh.
-    }
-  })
 
   const unavailable = (): boolean =>
     props.surface.preview?.status === 'unavailable' || props.surface.preview?.status === 'failed'
@@ -159,13 +140,8 @@ export function AppPreviewSurface(props: {
               <AudioTransport media={preview()} onDuration={setLength} />
             </Show>
             <Show when={preview().image !== undefined && preview().status === undefined && !videoPlayer()}>
-              <canvas
-                ref={canvas}
-                class="app-preview-image dinkster-transparency-checker"
-                data-testid="app-preview-image"
-                role="img"
-                aria-label="Image preview"
-              />
+              <ProductImage place="app" src={undefined} image={preview().image}
+                width={preview().width} height={preview().height} checker alt="Image preview" />
             </Show>
             <Show when={preview().image === undefined && (preview().src === undefined || preview().kind === 'model3d')}>
               <Show when={preview().status === 'loading'} fallback={
