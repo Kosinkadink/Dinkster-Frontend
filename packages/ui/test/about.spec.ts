@@ -305,16 +305,15 @@ test('circular account toolbar fits its measured platform minimums', async ({
             right: rect.right - parseFloat(style.paddingRight),
             first: Math.min(...buttons.map((rect) => rect.left)),
             last: Math.max(...buttons.map((rect) => rect.right)),
-            name: bar
-              .querySelector('.dinkster-project-name')!
-              .getBoundingClientRect().width,
           }
         })
-        // At the platform's minimum window every control fits, and the
-        // project's name has given way no further than its 64px floor.
         expect(geometry.first).toBe(geometry.left)
         expect(geometry.last).toBeLessThanOrEqual(geometry.right)
-        expect(geometry.name).toBeGreaterThanOrEqual(64)
+        const name = bar.locator('.dinkster-project-name')
+        await expect(name.locator('span:last-child')).toHaveText('')
+        await expect(bar.locator('button[data-project]')).toHaveAccessibleName(
+          await name.locator('[aria-hidden]').innerText(),
+        )
       }
     }
   }

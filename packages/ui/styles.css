@@ -1098,7 +1098,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-menu-trigger[data-project] > .dinkster-icon { flex: none; }
 .dinkster-menu-trigger[data-project] > .dinkster-icon:last-child { color: var(--dinkster-text-muted); }
 .dinkster-menu-trigger[data-project]:is(:hover, :focus-visible, [aria-expanded='true']) > .dinkster-icon:last-child { color: inherit; }
-.dinkster-project-name { flex: 0 1 auto; margin-inline-start: var(--dinkster-space-4); min-width: var(--dinkster-toolbar-project-name-min-width); max-width: var(--dinkster-toolbar-project-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dinkster-project-name { position: relative; flex: 0 1 auto; margin-inline-start: var(--dinkster-space-4); min-width: var(--dinkster-toolbar-project-name-min-width); max-width: var(--dinkster-toolbar-project-name-max-width); overflow: hidden; white-space: nowrap; }
+.dinkster-project-name > [aria-hidden] { visibility: hidden; }
+.dinkster-project-name > span:last-child { position: absolute; inset: 0; }
 .dinkster-menu[data-project] { max-width: min(var(--dinkster-project-menu-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-menu-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-menu-item-keys { display: inline-flex; flex: none; gap: var(--dinkster-space-4); margin-left: auto; }

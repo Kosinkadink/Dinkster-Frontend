@@ -8,6 +8,7 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  onMount,
   untrack,
   type JSX,
 } from 'solid-js'
@@ -810,6 +811,40 @@ export function ProductProjectMenu(props: {
   onNewProject: () => void
 }) {
   const strings = useProductStrings()
+  let nameElement!: HTMLSpanElement
+  const [visibleName, setVisibleName] = createSignal(props.name)
+  const measureName = () => {
+    const name = props.name
+    const width = nameElement.clientWidth
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) return
+    context.font = getComputedStyle(nameElement).font
+    if (context.measureText(name).width <= width) {
+      setVisibleName(name)
+      return
+    }
+    const characters = Array.from(name)
+    if (context.measureText(characters.slice(0, 3).join('') + '...').width > width) {
+      setVisibleName('')
+      return
+    }
+    let low = 3
+    let high = characters.length
+    while (low < high) {
+      const count = Math.ceil((low + high) / 2)
+      if (context.measureText(characters.slice(0, count).join('') + '...').width <= width) low = count
+      else high = count - 1
+    }
+    setVisibleName(characters.slice(0, low).join('') + '...')
+  }
+  createEffect(() => { props.name; queueMicrotask(measureName) })
+  onMount(() => {
+    let live = true
+    const observer = new ResizeObserver(measureName)
+    observer.observe(nameElement)
+    void document.fonts.ready.then(() => { if (live) measureName() })
+    onCleanup(() => { live = false; observer.disconnect() })
+  })
   const others = (): MenuEntry[] =>
     props.failed
       ? [{ note: strings.projectsUnavailable }, 'separator']
@@ -855,8 +890,9 @@ export function ProductProjectMenu(props: {
       ]}
     >
       <ProductIcon icon={FolderOpen} />
-      <span class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
-        {props.name}
+      <span ref={nameElement} class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
+        <span aria-hidden="true">{props.name}</span>
+        <span>{visibleName()}</span>
       </span>
     </Menu>
   )
