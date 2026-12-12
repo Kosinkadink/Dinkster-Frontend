@@ -71,26 +71,30 @@ export function CropSpace(props: MediaSpaceProps) {
   })
   const normalized = (): CanvasCropBox | undefined => {
     const box = kept(), dimensions = size()
-    if (typeof box === 'object') return { x: box.x / dimensions.width, y: box.y / dimensions.height,
-      width: box.width / dimensions.width, height: box.height / dimensions.height }
     const current = edit()
+    if (!current && typeof box === 'object') return { x: box.x / dimensions.width, y: box.y / dimensions.height,
+      width: box.width / dimensions.width, height: box.height / dimensions.height }
     if (!current || dimensions.width <= 0 || dimensions.height <= 0) return undefined
     const [first, second, third, fourth] = current.numbers
     const across = current.unit === 'percent' ? 100 : dimensions.width
     const down = current.unit === 'percent' ? 100 : dimensions.height
-    const fitted = fitCanvasEditorBox({ x: first / across * dimensions.width, y: second / down * dimensions.height,
+    const raw = { x: first / across * dimensions.width, y: second / down * dimensions.height,
       width: (current.setBy === 'rectangle' ? third / across : 1 - (first + third) / across) * dimensions.width,
-      height: (current.setBy === 'rectangle' ? fourth / down : 1 - (second + fourth) / down) * dimensions.height }, dimensions)
+      height: (current.setBy === 'rectangle' ? fourth / down : 1 - (second + fourth) / down) * dimensions.height }
+    const fitted = typeof box === 'object' && raw.x >= 0 && raw.y >= 0 && raw.width > 0 && raw.height > 0
+      && raw.x + raw.width <= dimensions.width && raw.y + raw.height <= dimensions.height
+      ? box : fitCanvasEditorBox(raw, dimensions)
     return { x: fitted.x / dimensions.width, y: fitted.y / dimensions.height, width: fitted.width / dimensions.width, height: fitted.height / dimensions.height }
   }
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
   const note = () => {
     const box = kept()
-    if (typeof box === 'string') {
+    if (known() && props.source) {
       const fitted = normalized(), dimensions = size()
-      return fitted ? message('inNodeCrop.kept', { width: Math.round(fitted.width * dimensions.width), height: Math.round(fitted.height * dimensions.height) }) : box
+      return fitted ? message('inNodeCrop.kept', { width: Math.round(fitted.width * dimensions.width), height: Math.round(fitted.height * dimensions.height) }) : message('inNodeMedia.notKnown')
     }
+    if (typeof box === 'string') return box
     if (!props.source || !box) return message('inNodeMedia.notKnown')
     const text = message('inNodeCrop.kept', { width: box.width, height: box.height })
     return !known() ? message('inNodeCrop.lastRun', { size: text }) : text

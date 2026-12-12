@@ -131,6 +131,16 @@ it('fits pasted editor ranges to shorter media without writing until dragged', (
   expect(trimWritten).toEqual({ start_time: 1, duration: 2 })
   expect(cropValues.x).toBe(900)
   expect(trimValues.start_time).toBe(30)
+  const partial = root()
+  let partialWritten: unknown
+  const partialValues = { x: 700, y: 350, width: 200, height: 100, multiple_of: 1 }
+  const stopPartial = render(() => <CropSpace source={source} field={(part) => partialValues[part as keyof typeof partialValues]}
+    choice={() => 'rectangle'} fixed={() => false} commit={(value) => { partialWritten = value }} />, partial)
+  expect(partialWritten).toBeUndefined()
+  drag(partial, '[data-edge="move"]', [800, 400], [700, 300])
+  expect(partialWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  expect(partialValues).toEqual({ x: 700, y: 350, width: 200, height: 100, multiple_of: 1 })
+  stopPartial()
   for (const kind of ['rectangle', 'ellipse', 'gradient']) {
     const element = root()
     let written: unknown
