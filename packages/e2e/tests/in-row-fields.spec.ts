@@ -435,8 +435,9 @@ test('promoted representations and Inputs edits stay with the entered instance t
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 250, y: 150, scale: 1 }))
   }
   const panelRow = (key = 'radius') => page.evaluate((key) => {
-    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
-    const row = panel.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)!
+    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')
+    const row = panel?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)
+    if (panel === undefined || row === undefined) return undefined
     return { value: panel.fields!.node.values[key], view: row.viewId, owner: row.familyOwner }
   }, key)
   const openPanel = async (key = 'radius') => {
@@ -498,11 +499,11 @@ test('promoted representations and Inputs edits stay with the entered instance t
     await app.openDocument(JSON.parse(JSON.stringify(app.exportDocument(app.activeTab()!.id)!)), 'Reopened nested row views')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
-  const outside = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => ({
+  const outside = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => ({
     id: node.id, rows: node.layout.rows.flatMap((row) => row.kind === 'widget'
       ? [{ view: row.viewId, marked: row.subgraphMark !== undefined }] : []),
   })))
-  expect(outside).toEqual([
+  await expect.poll(outside).toEqual([
     { id: 'first', rows: [{ view: 'core.number', marked: false }, { view: 'core.text', marked: false }] },
     { id: 'second', rows: [{ view: 'core.slider', marked: false }, { view: 'core.line', marked: false }] },
   ])

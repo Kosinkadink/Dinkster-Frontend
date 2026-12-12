@@ -8599,7 +8599,7 @@ describe('Inputs panel fields', () => {
     expect(panel.fields?.node.values['radius']).toBe(6)
   })
 
-  it('edits a wireless inner field on its use in either view, but never edits through a real wire', () => {
+  it('refuses inner promoted field steppers in entered and framed views, with or without wires', () => {
     for (const frame of [false, true]) for (const wire of ['hidden', 'visible', 'outside']) {
       const initial = structuredClone(workflow()) as any
       initial.graphs.g1.boundary.body[1].wireHidden = wire !== 'visible'
@@ -8620,10 +8620,10 @@ describe('Inputs panel fields', () => {
       const y = inner.y + row.y + defaultTokens.rowHeight / 2
       harness.fire('pointerdown', x, y)
       harness.fire('pointerup', x, y)
-      expect(radiusOf(store, 'g0', 'soft'), `${frame}:${wire}`).toBe(wire === 'hidden' ? 7 : 6)
+      expect(radiusOf(store, 'g0', 'soft'), `${frame}:${wire}`).toBe(6)
       expect(radiusOf(store, 'g0', 'strong')).toBe(12)
       expect(radiusOf(store, 'g1', 'inner')).toBeUndefined()
-      expect(store.undo()).toBe(wire === 'hidden')
+      expect(store.undo()).toBe(false)
       expect(radiusOf(store, 'g0', 'soft')).toBe(6)
       harness.controller.dispose()
     }
