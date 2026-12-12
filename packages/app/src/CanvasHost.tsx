@@ -9112,9 +9112,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const choices = widgetRepresentationChoices(row.spec, row.representationId)
       if (choices === undefined) return undefined
       return {
-        graphId: row.familyOwner?.graphId ?? currentGraphId(tab),
-        nodeId: row.familyOwner?.nodeId ?? node.id,
-        inputId: row.familyOwner?.valueKey ?? row.valueKey,
+        ...widgetRepresentationAddress(rowHit(node, row), currentGraphId(tab)),
         ...choices,
       }
     }

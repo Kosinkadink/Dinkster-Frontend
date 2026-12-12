@@ -162,17 +162,18 @@ export function subgraphMarkRect(
 ): { readonly x: number; readonly y: number; readonly size: number } {
   const geometry = tokens.rowGeometry
   const size = paint.subgraphMark.size
+  const stepped = numeric && !row.readOnly
   // A wired text box keeps its name where it sits when typed into.
   if (companion && row.viewId !== 'core.text') {
     const field = widgetFieldBounds(width, rowHeight, numeric, row.controllerMode !== undefined, geometry)
-    const left = row.viewId === 'core.asset' && openerIconOf(row, tokens) !== undefined ? paint.opener.iconReserve : field.left
-    return { x: readOnlyReserve(row) + left + (numeric ? geometry.stepperLabelInset : paint.labelInset), y: (rowHeight - size) / 2, size }
+    const left = row.readOnly && numeric ? 0 : row.viewId === 'core.asset' && openerIconOf(row, tokens) !== undefined ? paint.opener.iconReserve : field.left
+    return { x: readOnlyReserve(row) + left + (stepped ? geometry.stepperLabelInset : paint.labelInset), y: (rowHeight - size) / 2, size }
   }
   const opener = openerIconOf(row, tokens)
   const multiline = row.viewId === 'core.text'
-  const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : numeric ? stepperZone : 0
+  const leftControl = multiline ? 0 : opener !== undefined ? paint.opener.iconReserve : stepped ? stepperZone : 0
   return {
-    x: readOnlyReserve(row) + leftControl + (numeric && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
+    x: readOnlyReserve(row) + leftControl + (stepped && opener === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
     y: multiline ? geometry.fieldInsetY + (tokens.multilineText.labelHeight - size) / 2 : (rowHeight - size) / 2,
     size,
   }
@@ -278,7 +279,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
         : { left: paint.opener.iconReserve, right: width - paint.opener.trailingReserve }
       const lead = labelMarkReserve(row)
       const valueLeft = paintCompanionValue(args, summary, field) ?? x + field.right
-      const labelLeft = x + field.left + lead + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
+      const labelLeft = x + (row.readOnly && numeric ? 0 : field.left) + lead + (numeric && !row.readOnly ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
       ctx.fillStyle = tokens.colors.label
       ctx.textAlign = 'left'
       paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft), labelLeft, y + rowHeight / 2, tokens.fontSize)
@@ -376,7 +377,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const automaticLayout = automaticNumberLayout(row, value, width, tokens, ctx)
     const stepperZone = automaticLayout?.stepperZone ?? geometry.stepperZone
     // The name sits as far from the opener icon as a row's mode icon from its label.
-    const leftControl = openerIcon === undefined ? (numeric ? stepperZone : 0) : paint.opener.iconReserve
+    const leftControl = openerIcon === undefined ? (numeric && !row.readOnly ? stepperZone : 0) : paint.opener.iconReserve
     const combo = (row.viewId === 'core.select' && row.spec.widgetType === 'COMBO')
       || (rowsRaisedForEditors && row.viewId === 'core.mount')
     const rightControl = openerIcon !== undefined ? paint.opener.trailingReserve : numeric && stepperZone > 0 ? stepperZone : combo ? geometry.stepperZone : geometry.textEndInset
@@ -403,7 +404,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const labelFirst = combo || (args.editorSummary?.placeholder ?? (row.viewId !== 'core.asset' && RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
       : (assetSummary ?? compactSummary(view, resolved, row.spec))?.labelFirst)) === true
-    const nameInset = numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
+    const nameInset = numeric && !row.readOnly && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
     const labelLeft = x + lead + leftControl + nameInset
     const nameWidth = args.labelHidden ? 0 : Math.ceil(measureWidth(ctx, row.label))
     const nameFloor = args.labelHidden ? 0 : rowLabelFloor(ctx, row.label)
@@ -427,7 +428,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
       }
       paintCenteredText(ctx,
         fitWidgetLabel(args, multiline ? width - lead - paint.labelClipPadding - multilineWordReserve : labelRight - labelLeft),
-        x + lead + (multiline ? 0 : leftControl) + (numeric && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset),
+        x + lead + (multiline ? 0 : leftControl) + nameInset,
         multiline ? chrome.y + multilineLabelHeight / 2 : nameY,
         tokens.fontSize,
       )

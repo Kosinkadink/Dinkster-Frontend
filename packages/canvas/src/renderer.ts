@@ -7068,7 +7068,7 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     const valueLeft = paintCompanionValue(args) ?? x + field.right
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
-    const labelLeft = x + field.left + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
+    const labelLeft = x + (row.readOnly && numeric ? 0 : field.left) + (numeric && !row.readOnly ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
     paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft - markReserve), labelLeft + markReserve, y + rowHeight / 2, tokens.fontSize)
     marks(labelLeft)
     return

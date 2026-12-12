@@ -1006,6 +1006,7 @@ describe('buildScene', () => {
         expect(inner.map((row) => [row.inset, row.width, row.height]))
           .toEqual(reference.map((row) => [row.inset, row.width, row.height]))
         for (const [index, row] of inner.entries()) {
+          expect(row).toMatchObject({ readOnly: true, boundaryOwned: true })
           expect(row.familyOwner).toMatchObject({ graphId: 'root', nodeId: id, valueKey: outer[index] })
           expect(receiving.node.values[leaf[index]!] ?? row.spec.default).toBe(id === 'first' && index === 0 && linked !== undefined ? 0.2 : expected[index])
         }
