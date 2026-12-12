@@ -293,7 +293,16 @@ export function ModelSettings(props: {
         </Show>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
-            if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })
+            if (!props.focusHiddenModels) return
+            const owner = generation
+            const pending: Promise<unknown>[] = []
+            if (props.providerConnection) pending.push(engineRead(props.providerConnection, 'fetchModelProvider')())
+            if (props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings) {
+              pending.push(engineRead(props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'principalGeneration'>, 'fetchModelLicenseSettings')())
+            }
+            void Promise.allSettled(pending).then(() => queueMicrotask(() => {
+              if (owner === generation && element.isConnected) element.scrollIntoView({ block: 'start' })
+            }))
           }}>
             <h4>{message('modelVisibility.title')}</h4>
             <p>{message('modelVisibility.description')}</p>

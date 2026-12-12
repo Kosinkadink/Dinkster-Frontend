@@ -473,6 +473,15 @@ test('a missing model opens only its own review and never queues a workflow', as
 
 for (const status of ['model-hidden', 'folder-disabled'] as const) {
   test(`a ${status} model opens its settings without changing visibility or folders`, async ({ page }) => {
+    let releaseLicenses!: () => void
+    const licenseGate = new Promise<void>((resolve) => { releaseLicenses = resolve })
+    let licenseRequested = false
+    if (status === 'model-hidden') await page.route('**/api/models/licenses?scope=local', async (route) => {
+      const response = await route.fetch()
+      licenseRequested = true
+      await licenseGate
+      await route.fulfill({ response })
+    })
     const writes: string[] = []
     page.on('request', (request) => {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(new URL(request.url()).pathname)
@@ -516,6 +525,9 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
     await expect(storage).toBeVisible()
     await expect(storage.getByTestId('storage-folders')).not.toContainText('Loading')
     if (status === 'model-hidden') {
+      await expect.poll(() => licenseRequested).toBe(true)
+      releaseLicenses()
+      await expect(storage.getByRole('heading', { name: 'Model license rules', exact: true })).toBeVisible()
       await expect(storage.getByTestId('hidden-models')).toBeInViewport()
     } else {
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
