@@ -398,15 +398,16 @@ for (const known of [false, true]) test(`a ${known ? 'known' : 'unknown'} wire o
 })
 
 test('promoted representations and Inputs edits stay with the entered instance through a nested boundary', async ({ page }, testInfo) => {
+  const firstCaption = 'First caption with enough text to wrap onto several lines in the shared multiline display.'
   await openSampler(page)
-  await page.evaluate(async () => {
+  await page.evaluate(async (firstCaption) => {
     const app = window.__dinksterTest!.app
     const sampler = app.activeTab()!.store.doc.graphs.g0!.nodes.n1!
     await app.openDocument({
       format: 'dinkster-workflow', formatVersion: 1, lineage: 'nested-row-views', root: 'g0',
       graphs: {
         g0: { id: 'g0', name: 'root', nodes: {
-          first: { id: 'first', type: '#sub', values: { radius: 12, caption: 'first caption' } },
+          first: { id: 'first', type: '#sub', values: { radius: 12, caption: firstCaption } },
           second: { id: 'second', type: '#sub', values: { radius: 24, caption: 'second caption' } },
         }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 3 },
         sub: { id: 'sub', name: 'Outer', nodes: { nested: { id: 'nested', type: '#leaf', values: { radius: 6, caption: 'definition caption' } } },
@@ -428,7 +429,7 @@ test('promoted representations and Inputs edits stay with the entered instance t
       } },
     } as never, 'Nested row views')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-  })
+  }, firstCaption)
   const enter = async (node: string) => {
     const mark = await subgraphMarkPoint(page, node)
     await page.mouse.dblclick(mark.x, mark.y)
@@ -464,12 +465,34 @@ test('promoted representations and Inputs edits stay with the entered instance t
   await page.keyboard.press('Escape')
   await enter('nested')
   await expect.poll(panelRow).toMatchObject({ value: 12, view: 'core.slider', owner: { graphId: 'g0', nodeId: 'first', valueKey: 'radius' } })
-  await expect.poll(() => panelRow('caption')).toMatchObject({ value: 'first caption', view: 'core.text', owner: { graphId: 'g0', nodeId: 'first', valueKey: 'caption' } })
+  await expect.poll(() => panelRow('caption')).toMatchObject({ value: firstCaption, view: 'core.text', owner: { graphId: 'g0', nodeId: 'first', valueKey: 'caption' } })
   await page.screenshot({ path: testInfo.outputPath('nested-instance-slider.png') })
   const inner = await rowPoint(page, 'n1', 'cfg')
   await page.mouse.click(inner.x, inner.y)
   await expect(field(page)).toHaveCount(0)
   await page.keyboard.press('Escape')
+  const innerText = () => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'prefix')!
+    return { view: row.viewId, readOnly: row.readOnly }
+  })
+  const prefix = await rowPoint(page, 'n1', 'prefix')
+  await page.mouse.click(prefix.x, prefix.y, { button: 'right' })
+  await page.getByRole('menuitem', { name: 'Display', exact: true }).hover()
+  await page.getByRole('menuitem', { name: 'Multiline', exact: true }).click()
+  await expect.poll(innerText).toEqual({ view: 'core.text', readOnly: true })
+  await expect.poll(() => panelRow('caption')).toMatchObject({ value: firstCaption, view: 'core.text' })
+  await page.keyboard.press('Control+z')
+  await expect.poll(innerText).toEqual({ view: 'core.line', readOnly: true })
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(innerText).toEqual({ view: 'core.text', readOnly: true })
+  const multiline = await rowPoint(page, 'n1', 'prefix')
+  await page.mouse.click(multiline.x, multiline.y)
+  await expect(page.locator('.widget-in-row-field input, .widget-editor textarea')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 150, y: 30, scale: 1 }))
+  await page.screenshot({ path: testInfo.outputPath('locked-prefix-multiline.png') })
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 250, y: 150, scale: 1 }))
   await openPanel()
   await page.getByRole('button', { name: 'Display Slider', exact: true }).click()
   await page.getByRole('option', { name: 'Number', exact: true }).click()
@@ -507,6 +530,7 @@ test('promoted representations and Inputs edits stay with the entered instance t
     { id: 'first', rows: [{ view: 'core.number', marked: false }, { view: 'core.text', marked: false }] },
     { id: 'second', rows: [{ view: 'core.slider', marked: false }, { view: 'core.line', marked: false }] },
   ])
+  await page.screenshot({ path: testInfo.outputPath('outer-displays-unchanged.png') })
   await enter('second')
   await enter('nested')
   await expect.poll(panelRow).toMatchObject({ value: 24, view: 'core.slider', owner: { graphId: 'g0', nodeId: 'second' } })
@@ -516,12 +540,12 @@ test('promoted representations and Inputs edits stay with the entered instance t
   await enter('first')
   await enter('nested')
   await expect.poll(panelRow).toMatchObject({ value: 18, view: 'core.number', owner: { graphId: 'g0', nodeId: 'first' } })
-  await expect.poll(() => panelRow('caption')).toMatchObject({ value: 'first caption', view: 'core.text' })
+  await expect.poll(() => panelRow('caption')).toMatchObject({ value: firstCaption, view: 'core.text' })
   await expect.poll(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     return [doc.graphs.g0!.nodes.first!.values.caption, doc.graphs.g0!.nodes.second!.values.caption,
       doc.graphs.sub!.nodes.nested!.values.caption, doc.graphs.leaf!.nodes.n1!.values.prefix]
-  })).toEqual(['first caption', 'second caption', 'definition caption', 'Dinkster'])
+  })).toEqual([firstCaption, 'second caption', 'definition caption', 'Dinkster'])
 })
 
 test('a kept promoted disabled row restores its boundary by undo and by choosing its option again', async ({ page }, testInfo) => {
