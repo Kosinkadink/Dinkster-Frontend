@@ -4740,7 +4740,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           widgetMeasure,
           report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
           dispatch: async (invocation) => {
-            const outcome = await props.app.dispatchTo(tab, invocation, logGestureRefusal)
+            const outcome = await dispatchInsertion(tab, invocation, undefined, logGestureRefusal)
             if (outcome.ok && selection.frameId !== undefined) await waitForPresentation(tab, target.isCurrent)
             return outcome
           },
