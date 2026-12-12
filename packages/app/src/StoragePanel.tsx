@@ -100,9 +100,14 @@ export function StorageFolders(props: {
   const locationsPage = createPageLoad<MountLocations | undefined>()
   const modelsPage = createPageLoad<ModelSettingsState | undefined>()
   const removalsPage = createPageLoad<Awaited<ReturnType<DinksterConnection['folderRemovals']>> | undefined>()
-  const settings = () => settingsPage.value()
-  const locations = () => isAccessRefusal(locationsPage.error()) ? undefined : locationsPage.value()
-  const models = () => isAccessRefusal(modelsPage.error()) ? undefined : modelsPage.value()
+  const [retryView, setRetryView] = createSignal<{
+    readonly settings: MountSettings | undefined
+    readonly locations: MountLocations | undefined
+    readonly models: ModelSettingsState | undefined
+  }>()
+  const settings = () => retryView()?.settings ?? settingsPage.value()
+  const locations = () => isAccessRefusal(locationsPage.error()) ? undefined : retryView()?.locations ?? locationsPage.value()
+  const models = () => isAccessRefusal(modelsPage.error()) ? undefined : retryView()?.models ?? modelsPage.value()
   const isAccessRefusal = (failure: Error | undefined) => failure instanceof RequestFailure && (failure.status === 401 || failure.status === 403)
   const operatorNotice = () => isAccessRefusal(locationsPage.error()) || isAccessRefusal(modelsPage.error())
   const kindLabel = useModelKindLabel()
@@ -215,6 +220,7 @@ export function StorageFolders(props: {
     useSignal(connection.principalGeneration)()
     generation++
     clearDrawnOrder()
+    setRetryView(undefined)
     setError('')
     setNotification(undefined)
     setOpenedModels([])
@@ -446,10 +452,17 @@ export function StorageFolders(props: {
       })
     }
   }
+  const retryMounts = async (ids: readonly string[]) => {
+    if (busy()) return
+    const owner = generation
+    setRetryView({ settings: settings(), locations: locations(), models: models() })
+    try { await perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false) }
+    finally { if (owner === generation) setRetryView(undefined) }
+  }
   const readFailure = (folders: readonly string[], reason: string, ids: readonly string[]) => <ProductPanelMessage tone="warning"
     message={<>{reason}<Show when={folders.length}><br /><code class="dinkster-mono" dir="ltr">{folders.join(', ')}</code></Show></>}
     action={<ProductRetryButton pending={busy()} disabled={settings()?.mountChangesAllowed !== true}
-      onClick={() => perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false)} />} />
+      onClick={() => retryMounts(ids)} />} />
   const mountFailure = (mount: MountDescriptor) => <Show when={mount.state === 'failed'}>
     {readFailure([], folderFailureMessage(mount.error), [mount.id])}
   </Show>
@@ -618,7 +631,7 @@ export function StorageFolders(props: {
   }
   const mountStatus = (mount: MountDescriptor) => <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning" action={
     <ProductRetryButton pending={busy() || mount.state === 'scanning'} disabled={settings()?.mountChangesAllowed !== true}
-      onClick={() => perform(() => props.connection.retryMount(mount.id))} />
+      onClick={() => retryMounts([mount.id])} />
   }>{folderWriteFailureMessage(reason())}</ProductNotice>}</Show></>
   const mountItems = (mount: MountDescriptor, location?: ModelLocation): MenuEntry[] => [
     ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),

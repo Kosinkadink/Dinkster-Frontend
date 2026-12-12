@@ -68,7 +68,7 @@ export interface LocalEditRequest {
   readonly spec: WidgetSpec
   readonly initial: Json | undefined
   /** A Pick's lookup list that is not ready, with Try again for a stale or failed one. */
-  readonly list?: { readonly state: 'stale' | 'failed' | 'paused'; readonly retry?: () => void }
+  readonly list?: { readonly state: PickRequest['state']; readonly options: readonly NormalizedComboOption[]; readonly retry?: () => Promise<void> }
   /** A clipboard image the asset picker starts uploading at once. */
   readonly stagedFile?: File
 }
@@ -296,29 +296,24 @@ export function createActionHost(app: AppState, surfaces: ButtonSurfaces | undef
 
   /** The list of a Pick: the ordinary choice list at the button, Try again on a stale or failed lookup. */
   const pick = (place: ButtonPlace, request: PickRequest, signal: AbortSignal): Promise<string | number | boolean | undefined> => {
-    const open = (options: readonly NormalizedComboOption[], state: PickRequest['state']): Promise<Json | undefined> => {
-      let retried: Promise<Json | undefined> | undefined
-      const retry = request.lookup === undefined ? undefined : () => {
-        retried = (async () => {
-          const entry = await lookupsOf(place.tab).request(lookupCall(request.lookup!), { signal, askedBy: 'press', refresh: true })
-          const next = entry.state === 'ready' || entry.state === 'stale' ? entry.answer : undefined
-          const list = Array.isArray(next) ? next.flatMap((item: unknown) => {
-            const option = normalizeComboOption(typeof item === 'bigint' ? Number(item) : item)
-            return option === undefined ? [] : [option]
-          }) : []
-          return open(list, entry.state === 'ready' || entry.state === 'stale' || entry.state === 'paused' ? entry.state : 'failed')
-        })()
-      }
-      const shown = surfacesOf().edit({
-        place,
-        label: place.label ?? 'Pick',
-        spec: { widgetType: 'COMBO', options: { options: options as unknown as Json[] } },
-        initial: undefined,
-        ...(state === 'ready' ? {} : { list: { state, ...(retry && state !== 'paused' ? { retry } : {}) } }),
-      }, signal)
-      return shown.then((value) => value === undefined && retried !== undefined ? retried : value)
+    const [answer, setAnswer] = createSignal({ state: request.state, options: request.options })
+    const retry = request.lookup === undefined ? undefined : async () => {
+      const entry = await lookupsOf(place.tab).request(lookupCall(request.lookup!), { signal, askedBy: 'press', refresh: true })
+      if (signal.aborted) return
+      const next = entry.state === 'ready' || entry.state === 'stale' ? entry.answer : undefined
+      const options = Array.isArray(next) ? next.flatMap((item: unknown) => {
+        const option = normalizeComboOption(typeof item === 'bigint' ? Number(item) : item)
+        return option === undefined ? [] : [option]
+      }) : []
+      setAnswer({ options, state: entry.state === 'ready' || entry.state === 'stale' || entry.state === 'paused' ? entry.state : 'failed' })
     }
-    return open(request.options, request.state) as Promise<string | number | boolean | undefined>
+    return surfacesOf().edit({
+      place,
+      label: place.label ?? 'Pick',
+      spec: { widgetType: 'COMBO', options: { options: request.options as unknown as Json[] } },
+      initial: undefined,
+      list: { get state() { return answer().state }, get options() { return answer().options }, ...(retry ? { retry } : {}) },
+    }, signal) as Promise<string | number | boolean | undefined>
   }
 
   return hostFor(place)

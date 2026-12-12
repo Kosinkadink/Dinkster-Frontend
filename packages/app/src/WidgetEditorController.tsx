@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
   asPortId,
@@ -94,7 +95,7 @@ export type EditorTarget =
       readonly commit: (value: Json) => void
       readonly cancel: () => void
       /** A Pick's lookup list that is not ready; Try again asks the lookup again. */
-      readonly list?: { readonly state: 'stale' | 'failed' | 'paused'; readonly retry?: () => void }
+      readonly list?: LocalEditRequest['list']
     }
 
 /**

@@ -125,8 +125,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
 
   const declared = comboOptions(spec)
   const [authoredOptions, setAuthoredOptions] = createSignal<readonly ComboOption[]>()
-  // A press's Pick brings its list's state with it; Try again asks the
-  // press's lookup again, which opens the list anew with its answer.
+  // A press's Pick updates its list in place so retry keeps the filter and focus.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
   const [selectedValues, setSelectedValues] = createSignal<Json[]>(Array.isArray(ed.initial) ? ed.initial : [])
   let selectionGeneration = 0
@@ -153,8 +152,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   }) ?? lookupProvider?.(props) ?? (pickList === undefined ? undefined : {
     state: () => pickList.state === 'failed'
       ? { kind: 'unavailable', reason: 'failed', refreshing: false }
-      : pickList.state === 'paused' ? { kind: 'paused', options: declared } : { kind: 'stale', options: declared, refreshing: false },
-    refresh: () => { pickList.retry?.(); props.close() },
+      : pickList.state === 'paused' ? { kind: 'paused', options: pickList.options } : { kind: pickList.state, options: pickList.options, refreshing: false },
+    refresh: () => pickList.retry?.(),
   })
   const [retryState, setRetryState] = createSignal<RowListLookupState>()
   const lookupState = (): RowListLookupState | undefined => retryState() ?? lookup?.state()

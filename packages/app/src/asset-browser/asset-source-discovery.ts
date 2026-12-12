@@ -60,6 +60,7 @@ export function createAssetSourceDiscovery(
   const [probedIds, setProbedIds] = createSignal<ReadonlySet<string>>(new Set())
   const [pendingProbes, setPendingProbes] = createSignal<ReadonlySet<string>>(new Set())
   const [probeFailures, setProbeFailures] = createSignal<readonly MountProbeFailure[]>([])
+  const [retryFailures, setRetryFailures] = createSignal<readonly MountProbeFailure[]>()
   let probeGeneration = 0
   let probeAbort: AbortController | undefined
 
@@ -75,6 +76,7 @@ export function createAssetSourceDiscovery(
       probeAbort = undefined
       setProbedIds(new Set<string>())
       setProbeFailures([])
+      setRetryFailures(undefined)
     }
     if (wanted === undefined || targets.length === 0) {
       if (reset) setPendingProbes(new Set<string>())
@@ -107,6 +109,7 @@ export function createAssetSourceDiscovery(
             next.delete(mount.id)
             return next
           })
+          if (pendingProbes().size === 0) setRetryFailures(undefined)
         })
     }
   }
@@ -134,10 +137,11 @@ export function createAssetSourceDiscovery(
   const retryProbes = () => {
     const value = page.value()
     const failed = probeFailures()
-    if (!value || failed.length === 0) return
+    if (!value || failed.length === 0 || pendingProbes().size > 0) return
     const failedIds = new Set(failed.map((entry) => entry.mountId))
     const targets = value.probing.filter((mount) => failedIds.has(mount.id))
     if (targets.length === 0) return
+    setRetryFailures(failed)
     startProbes(value.connection, value.wanted, targets, false)
   }
 
@@ -168,7 +172,7 @@ export function createAssetSourceDiscovery(
     sources,
     mounts: () => page.value()?.mounts ?? [],
     probing,
-    probeFailures,
+    probeFailures: () => retryFailures() ?? probeFailures(),
     retryProbes,
   }
 }

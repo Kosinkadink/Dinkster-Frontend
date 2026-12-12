@@ -29,7 +29,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // value in use follows lookup answers that arrive while the field is open.
   const automaticNow = inRow.automatic
   const [retryValue, setRetryValue] = createSignal<ReturnType<NonNullable<typeof automaticNow>>>()
-  const automatic = automaticNow === undefined ? undefined : createMemo(() => retryValue() ?? automaticNow())
+  const automatic = automaticNow === undefined ? undefined : createMemo(() => {
+    const current = automaticNow()
+    const held = retryValue()
+    return held && current.state === 'loading' && JSON.stringify(current.call) === JSON.stringify(held.call) ? held : current
+  })
   const retryAutomatic = async () => {
     if (retryValue() || !automatic) return
     setRetryValue(automatic())
