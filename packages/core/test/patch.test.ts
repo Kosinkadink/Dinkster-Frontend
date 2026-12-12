@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import type { Json, JsonObject, WorkflowDocument } from '../src/format/document.js'
-import { applyOps, getAtPath, PatchError, type PatchOp } from '../src/commands/patch.js'
+import { applyOps, getAtPath, patchRun, PatchError, type PatchOp } from '../src/commands/patch.js'
 import { createTransactionBuilder } from '../src/commands/contract.js'
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '../fixtures/workflows')
@@ -56,6 +56,64 @@ describe('applyOps', () => {
     }
   })
 
+})
+
+describe('a run of ops', () => {
+  const frozen = (value: Json): Json => {
+    if (typeof value === 'object' && value !== null) { for (const child of Object.values(value)) frozen(child as Json); Object.freeze(value) }
+    return value
+  }
+  const deepFrozen = (value: Json): boolean => typeof value !== 'object' || value === null ||
+    (Object.isFrozen(value) && Object.values(value).every((child) => deepFrozen(child as Json)))
+  const keys = ['a', 'b', 'c']
+  // An op chosen from the model's current shape, applied to the model by plain mutation.
+  const step = fc.record({ kind: fc.constantFrom('set', 'remove', 'push', 'splice', 'read', 'see'), where: fc.constantFrom('values', 'nested'),
+    key: fc.constantFrom(...keys), index: fc.nat(3), value: fc.oneof(fc.integer(), fc.constant({ inner: 1 })) })
+
+  it('gives the same document after every op as changing a plain copy, and never changes what was already handed out', () => {
+    fc.assert(fc.property(fc.array(step, { maxLength: 40 }), (steps) => {
+      const start = (): Record<string, any> => ({ values: { a: 1 }, nested: { a: { inner: 0 } }, list: [1, 2] })
+      const root = frozen(start() as Json)
+      const model = start()
+      const run = patchRun(root)
+      const seen: { readonly held: Json; readonly copy: Json }[] = []
+      for (const { kind, where, key, index, value } of steps) {
+        const owned = frozen(structuredClone(value) as Json)
+        if (kind === 'set') {
+          const existed = Object.hasOwn(model[where], key)
+          run.apply(existed ? { op: 'replace', path: [where, key], value: owned, oldValue: model[where][key] } : { op: 'add', path: [where, key], value: owned })
+          model[where][key] = structuredClone(value)
+        } else if (kind === 'remove') {
+          if (!Object.hasOwn(model[where], key)) {
+            expect(() => run.apply({ op: 'remove', path: [where, key], oldValue: null })).toThrow(PatchError)
+          } else {
+            run.apply({ op: 'remove', path: [where, key], oldValue: model[where][key] })
+            delete model[where][key]
+          }
+        } else if (kind === 'push') {
+          const at = Math.min(index, model.list.length)
+          run.apply({ op: 'add', path: ['list', at], value: owned })
+          model.list.splice(at, 0, structuredClone(value))
+        } else if (kind === 'splice') {
+          if (index >= model.list.length) expect(() => run.apply({ op: 'remove', path: ['list', index], oldValue: null })).toThrow(PatchError)
+          else { run.apply({ op: 'remove', path: ['list', index], oldValue: model.list[index] }); model.list.splice(index, 1) }
+        } else if (kind === 'read') {
+          const held = run.read([where])!
+          seen.push({ held, copy: structuredClone(held) })
+        } else {
+          const held = run.document()
+          expect(held).toEqual(model)
+          expect(deepFrozen(held)).toBe(true)
+          seen.push({ held, copy: structuredClone(held) })
+        }
+      }
+      expect(run.document()).toEqual(model)
+      expect(Object.keys((run.document() as JsonObject)['values'] as JsonObject)).toEqual(Object.keys(model.values))
+      expect(deepFrozen(run.document())).toBe(true)
+      expect(root).toEqual(start())
+      for (const { held, copy } of seen) expect(held).toEqual(copy)
+    }))
+  })
 })
 
 describe('inverse round-trip (property-based)', () => {
