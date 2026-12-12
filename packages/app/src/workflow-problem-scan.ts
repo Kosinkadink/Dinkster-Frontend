@@ -73,7 +73,7 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       const owner = { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) }
       let topology = topologies.get(key)
       if (topology === undefined) topologies.set(key, topology = effectiveOccurrenceTopology(document, resolve, owner))
-      else if (comparing && JSON.stringify(effectiveOccurrenceTopology(document, resolve, owner)) !== JSON.stringify(topology)) {
+      else if (comparing && uncounted(() => JSON.stringify(effectiveOccurrenceTopology(document, resolve, owner))) !== JSON.stringify(topology)) {
         throw new Error(`The kept wires of occurrence '${key}' differ from fresh ones`)
       }
       return topology
