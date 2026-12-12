@@ -10,9 +10,8 @@ type DynamicState = Record<string, {
 
 // Node types whose live body holds a group.
 const groupNodeTypes = [
-  'dinkster.image.batch_images',
+  'dinkster.image.batch',
   'dinkster.latent.batch_latents',
-  'dinkster.image.batch_masks',
   'dinkster.utilities.and',
   'dinkster.utilities.or',
   'dinkster.utilities.math_expression',
@@ -131,6 +130,11 @@ async function pinPoint(
   direction: 'in' | 'out',
   portId: string,
 ): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate(({ nodeId, direction, portId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === nodeId)
+    return node?.layout.pins.some((candidate) =>
+      candidate.direction === direction && candidate.portId === portId) ?? false
+  }, { nodeId, direction, portId })).toBe(true)
   return page.evaluate(({ nodeId, direction, portId }) => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === nodeId)
