@@ -1855,7 +1855,7 @@ function pictureHeadingFit(
 ): {
   readonly left: number; readonly detail: string | undefined; readonly actionsAfter: boolean; readonly padRight: number
   readonly hideDownload: boolean; readonly hideOpen: boolean
-  readonly hideLabel: boolean; readonly hideRate: boolean; readonly hideCount: boolean; readonly hideArrows: boolean
+  readonly hideRate: boolean; readonly hideCount: boolean; readonly hideArrows: boolean
 } {
   const fonts = previewHeadingFonts()
   width -= state === undefined ? 0 : previewHeadingTextWidth(state, fonts.detail) + canvasPaintTokens.preview.caption.controls.gap
@@ -1863,7 +1863,7 @@ function pictureHeadingFit(
   const countWidth = count > 1 ? previewHeadingTextWidth(`${index + 1}/${count}`, fonts.detail) : undefined
   const spacing = canvasPaintTokens.preview.caption.controls
   const button = defaultTokens.previewCaptionHeight - spacing.buttonInset * 2
-  const hidden = { hideLabel: false, hideRate: false, hideCount: false, hideArrows: false }
+  const hidden = { hideRate: false, hideCount: false, hideArrows: false }
   const controls = (actions: boolean) => {
     const measured = pictureCaptionControls(defaultTokens.previewCaptionHeight, label, { countWidth, download: actions && download, open: actions && open })
     const items = [
@@ -1875,14 +1875,13 @@ function pictureHeadingFit(
       ...(actions && open ? [button] : []),
     ]
     return {
-      start: measured.start - (hidden.hideLabel ? label + canvasPaintTokens.preview.caption.gap : 0),
+      start: measured.start,
       width: items.reduce((sum, width) => sum + width, 0) + Math.max(0, items.length - 1) * spacing.gap + spacing.buttonInset,
     }
   }
-  // Keep the fold arrow and Play at every width; rate, count and arrows give
-  // way only after the word, without making the node wider.
+  // Keep the fixed heading and Play; changing facts give way without widening the node.
   if (playable) {
-    for (const part of ['hideLabel', 'hideRate', 'hideCount', 'hideArrows'] as const) {
+    for (const part of ['hideRate', 'hideCount', 'hideArrows'] as const) {
       const rest = controls(false)
       if (rest.start + rest.width <= width) break
       hidden[part] = true
@@ -1895,10 +1894,6 @@ function pictureHeadingFit(
     }
   }
   const rest = controls(false)
-  if (hidden.hideLabel) {
-    return { left: rest.start, detail: undefined, actionsAfter: false, padRight: 0,
-      ...hidden, hideDownload: download, hideOpen: open }
-  }
   const withActions = controls(true)
   const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
   const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
@@ -4143,10 +4138,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       ...visibleOutputPreviewKeys().flatMap((key) => {
         const item = outputImagePreviewFor(key)
         if (item?.heading === undefined) return []
-        const fit = pictureHeadingFit(item.output.count, item.output.index, false, false, false,
-          item.heading.size, item.heading.color, item.preview.width, false,
-          item.output.count > 1 && item.play !== undefined, item.heading.state)
-        return [[item.id, !fit.hideLabel]]
+        return [[item.id, true as const]]
       }),
       ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
       ...visibleValuePreviewIds().map((id) => [id, true as const]),
