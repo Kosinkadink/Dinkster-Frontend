@@ -275,6 +275,8 @@ export interface NodeData {
   readonly values: Readonly<Record<string, Json>>
   /** Controller modes keyed by input id (only inputs whose spec has a controller slot). */
   readonly controllers?: Readonly<Record<string, ControllerMode>>
+  /** Closed typed-number chains by first member; anchors survive rounding and workflow reload. */
+  readonly numberChains?: Readonly<Record<string, { readonly ratio?: readonly [number, number] }>>
   readonly mode?: NodeMode // default 'active'
   readonly dynamic?: Readonly<Record<string, DynamicPortState>>
   /** Extra input membership only; the node schema supplies every input's type. */

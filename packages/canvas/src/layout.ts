@@ -253,7 +253,7 @@ export type LayoutRow = (
       readonly inset: number
       /** Explicit cell width for widgets sharing a horizontal line, or beside a remove cross. */
       readonly width?: number
-      /** The first of two declared number rows owns their shared chain. */
+      /** The first declared number row owns the chain spanning all its members. */
       readonly shapeChain?: { readonly peer: string; readonly closed: boolean }
       /** An editor shown in the node is unfolded under this row (its caret points down). */
       readonly unfolded?: true
@@ -775,10 +775,13 @@ export function shapeChainRect(layout: NodeLayout, row: Extract<LayoutRow, { kin
   if (peer?.kind !== 'widget') return undefined
   const size = canvasPaintTokens.widget.shapeChain.iconSize
   const reserve = canvasPaintTokens.widget.opener.trailingReserve
-  const edge = row.inset + (row.width ?? layout.width - row.inset * 2)
+  const right = layout.rows.filter((other): other is typeof row => other.kind === 'widget' && other.y === row.y)
+    .reduce((right, other) => other.inset > right.inset ? other : right, row)
+  const edge = right.inset + (right.width ?? layout.width - right.inset * 2)
   const top = row.y + row.height / 2
   const bottom = peer.y + peer.height / 2
-  return { x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size }
+  const height = bottom === top ? 0 : (row.spec.chain?.members.length ?? 2) > 2 ? bottom - top : canvasPaintTokens.widget.shapeChain.bracketHeight
+  return { x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size, height }
 }
 
 /** Shared visible bounds for registry widget chrome and its overlay states. */
@@ -2630,19 +2633,28 @@ export function layoutNode(
   }
   const pairedRows = new Map(rows.flatMap((row, index) => row.kind === 'widget' ? [[row.inputId, index] as const] : []))
   for (const [index, row] of rows.entries()) {
-    if (row.kind !== 'widget' || row.spec.chain?.behavior !== 'follow_picture' || row.spec.chain.members[0] !== row.inputId) continue
-    const peerIndex = pairedRows.get(row.spec.chain.members[1]!)
-    if (peerIndex === undefined || peerIndex <= index) continue
-    const peer = rows[peerIndex]!
-    if (peer.kind !== 'widget' || peer.spec.chain?.behavior !== 'follow_picture' ||
-      peer.spec.chain.members[0] !== row.inputId || peer.spec.chain.members[1] !== peer.inputId || peer.y <= row.y ||
-      isConnected('in', row.inputId) || isConnected('in', peer.inputId) || row.inert || peer.inert) continue
+    if (row.kind !== 'widget' || row.spec.chain === undefined || row.spec.chain.members[0] !== row.inputId) continue
+    const chain = row.spec.chain
+    const members = chain.members.map(id => rows[pairedRows.get(id) ?? -1])
+    if (members.some((member, i) => member?.kind !== 'widget' || member.spec.chain?.behavior !== chain.behavior ||
+      member.spec.chain.members.join('\0') !== chain.members.join('\0') ||
+      isConnected('in', member.inputId) || member.inert ||
+      (i > 0 && member.y < members[i - 1]!.y))) continue
+    const memberYs = new Set(members.map(member => member!.y))
+    if (rows.some(other => other.kind === 'widget' && memberYs.has(other.y) && !chain.members.includes(other.inputId))) continue
+    const peer = members[members.length - 1]!
+    if (peer.kind !== 'widget') continue
     const firstValue = node.values[row.valueKey] ?? row.spec.default
     const secondValue = node.values[peer.valueKey] ?? peer.spec.default
     const reserve = canvasPaintTokens.widget.opener.trailingReserve
-    rows[index] = { ...row, width: (row.width ?? width - row.inset * 2) - reserve,
-      shapeChain: { peer: peer.inputId, closed: (firstValue === 0) !== (secondValue === 0) } }
-    rows[peerIndex] = { ...peer, width: (peer.width ?? width - peer.inset * 2) - reserve }
+    for (const member of members) {
+      if (member?.kind !== 'widget') continue
+      if (members.some(other => other?.kind === 'widget' && other.y === member.y && other.inset > member.inset)) continue
+      rows[pairedRows.get(member.inputId)!] = { ...member, width: (member.width ?? width - member.inset * 2) - reserve }
+    }
+    rows[index] = { ...rows[index] as typeof row,
+      shapeChain: { peer: peer.inputId, closed: chain.behavior === 'follow_picture'
+        ? (firstValue === 0) !== (secondValue === 0) : node.numberChains?.[row.valueKey] !== undefined } }
   }
 
   // An unfolded editor and its row are one box: the space takes the row's

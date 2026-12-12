@@ -3107,7 +3107,8 @@ function projectSubgraphFrames(
     const headerExtra = repeatInset * 2
     const headerHeight = node.layout.headerHeight + headerExtra
     const view = input.document.view.graphs[input.graphId]?.nodes[node.id]?.frame
-    const stripWidth = view?.header?.stripWidth ?? (stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
+    const header = node.regionKind === 'repeat' ? undefined : view?.header
+    const stripWidth = header?.stripWidth ?? (stripRow?.kind !== 'widget' ? 0 : stripRow.repeatBinding === true
       ? input.measure(stripRow.label, 'label') + canvasPaintTokens.widget.labelWidthPadding
         + Math.max(...normalizedComboOptions(stripRow.spec).map((choice) => input.measure(choice.label, 'value')))
         + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
@@ -3217,7 +3218,7 @@ function projectSubgraphFrames(
     }
     const frame: SceneNode = { ...node, y: node.y - stripHeight - headerExtra,
       frame: { graphId, instancePath, depth: 0, offsetX, offsetY, stripHeight, headerExtra,
-        header: view?.header ?? { x: 0, width, stripWidth }, wallPadding: { left: leftPad, right: rightPad },
+        header: header ?? { x: 0, width, stripWidth }, wallPadding: { left: leftPad, right: rightPad },
         ...(body.occurrence === undefined ? {} : { occurrence: body.occurrence }),
         padding: { x: edgePad, y: verticalPad, bottom: verticalPad + returnRoom } },
       layout: { ...node.layout, headerHeight, width, height: height + stripHeight + headerExtra, minWidth,
@@ -3283,7 +3284,7 @@ function projectSubgraphFrames(
         spec: { widgetType: 'COMBO', default: pin.repeatChoice.choices[0]!.value, options: { options: pin.repeatChoice.choices.map((choice) => ({ ...choice })) } },
       }]
     })
-    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight, inset: stripRow.inset + (view?.header?.x ?? 0),
+    if (stripRow?.kind === 'widget') layout.rows = [{ ...stripRow, y: headerHeight, inset: stripRow.inset + (header?.x ?? 0),
       width: stripWidth }, ...layout.rows]
     delete layout.preview
     delete layout.textOutput

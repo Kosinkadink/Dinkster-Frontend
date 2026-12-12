@@ -531,6 +531,15 @@ export const WORKFLOW_SCHEMA = {
           type: 'object',
           additionalProperties: { enum: ['fixed', 'increment', 'decrement', 'randomize'] },
         },
+        numberChains: {
+          type: 'object',
+          additionalProperties: {
+            type: 'object',
+            properties: {
+              ratio: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', exclusiveMinimum: 0 } },
+            },
+          },
+        },
         mode: { enum: ['active', 'muted', 'bypassed'] },
         dynamic: {
           type: 'object',

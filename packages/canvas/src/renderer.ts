@@ -26,7 +26,7 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { NodePaintCache } from './node-paint-cache.js'
-import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
+import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
 import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
@@ -2200,6 +2200,7 @@ export class CanvasRenderer {
       readonly label: string
       readonly icon?: 'image' | 'film' | 'audio-lines' | undefined
       readonly detail: string
+      readonly detailParts?: readonly string[] | undefined
       readonly detailColor: string
       readonly detailFont: string
       readonly thumbnail?: CanvasImageSource
@@ -2242,11 +2243,18 @@ export class CanvasRenderer {
       : size !== undefined && (size.width ?? 0) > 0 && (size.height ?? 0) > 0
         ? Math.min(paint.thumbMaxWidth, paint.thumbHeight * size.width! / size.height!)
         : paint.thumbMaxWidth
-    const thumb = thumbWidth > 0 && room >= thumbWidth
     ctx.font = caption.detailFont
+    const fixedDetail = caption.detailParts?.[0] ?? ''
+    const thumb = thumbWidth > 0 && room >= thumbWidth + paint.gap + measureWidth(ctx, fixedDetail)
     ctx.fillStyle = caption.detailColor
     ctx.textAlign = 'right'
-    const detail = fitText(ctx, caption.detail, Math.max(0, room - (thumb ? thumbWidth + paint.gap : 0)))
+    const detailRoom = Math.max(0, room - (thumb ? thumbWidth + paint.gap : 0))
+    let detail = caption.detail
+    if (caption.detailParts !== undefined) {
+      const parts = [...caption.detailParts]
+      while (parts.length > 0 && measureWidth(ctx, parts.join(' | ')) > detailRoom) parts.pop()
+      detail = parts.join(' | ')
+    } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
       const detailWidth = detail === '' ? 0 : measureWidth(ctx, detail) + paint.gap
@@ -2280,11 +2288,17 @@ export class CanvasRenderer {
           measureWidth(context, suffix === '' ? '' : ` ${suffix}`, `${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`)
         const words = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) ?? preview?.statusMessage
         const caption = canvasPaintTokens.preview.caption
+        const detailFont = `${Math.max(canvasPaintTokens.type.smallMinSize, baseTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${baseTokens.fontFamily}`
+        const stateWidth = Math.max(...['from earlier', '\u2248 before running', 'no value yet', 'nothing yet', 'no picture yet', 'no sound yet', 'unavailable', 'loading...']
+          .map((text) => measureWidth(context, text, detailFont)))
+        const captionWidth = node.previewCapable !== true || node.layout.minimized === true ? 0 : baseTokens.padX * 2 + caption.padLeft + caption.padRight +
+          canvasPaintTokens.node.section.arrowHalfWidth * 2 + caption.gap * 2 +
+          measureWidth(context, 'Preview', `${baseTokens.fontSize}px ${baseTokens.fontFamily}`) + stateWidth
         const rowWidth = words === undefined ? 0 : measureWidth(context, words,
           `${Math.max(canvasPaintTokens.type.smallMinSize, baseTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${baseTokens.fontFamily}`) +
           baseTokens.padX * 2 + caption.padLeft + caption.padRight + baseTokens.fontSize + caption.gap * 2 +
           canvasPaintTokens.lensAffordance.previewSize + canvasPaintTokens.lensAffordance.previewInset
-        const minWidth = Math.max(node.layout.minWidth, titleWidth + TITLE_START + baseTokens.padX + canvasPaintTokens.node.titleWidthPadding, rowWidth)
+        const minWidth = Math.max(node.layout.minWidth, titleWidth + TITLE_START + baseTokens.padX + canvasPaintTokens.node.titleWidthPadding, rowWidth, captionWidth)
         node = { ...node, layout: { ...projectNodeLayoutWidth(node.layout, Math.max(node.layout.width, minWidth)), minWidth } }
       }
       const outputText = outputTexts[node.id] ?? (node.textResultRow === true ? { text: '' } : undefined)
@@ -2319,7 +2333,8 @@ export class CanvasRenderer {
         if (audio !== undefined) {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
           const height = audio.minHeight + tokens.previewCaptionHeight
-          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth,
+          layout = projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth))
+          layout = { ...layout, minWidth,
             height: layout.height - layout.preview!.height + height, preview: { ...layout.preview!, height } }
         }
         return { ...node, layout }
@@ -5748,18 +5763,20 @@ export class CanvasRenderer {
             const style = canvasPaintTokens.widget.shapeChain
             const cx = node.x + chain.x + chain.size / 2
             const cy = node.y + chain.y + chain.size / 2
-            const top = cy - style.bracketHeight / 2
-            const bottom = cy + style.bracketHeight / 2
+            const top = cy - chain.height / 2
+            const bottom = cy + chain.height / 2
             ctx.strokeStyle = color
             ctx.lineWidth = style.stroke
             ctx.beginPath()
-            ctx.moveTo(cx - style.bracketWidth, top)
-            ctx.arcTo(cx, top, cx, cy - style.gap / 2, style.cornerRadius)
-            ctx.lineTo(cx, cy - style.gap / 2)
-            ctx.moveTo(cx, cy + style.gap / 2)
-            ctx.arcTo(cx, bottom, cx - style.bracketWidth, bottom, style.cornerRadius)
-            ctx.lineTo(cx - style.bracketWidth, bottom)
-            ctx.stroke()
+            if (chain.height > 0) {
+              ctx.moveTo(cx - style.bracketWidth, top)
+              ctx.arcTo(cx, top, cx, cy - style.gap / 2, style.cornerRadius)
+              ctx.lineTo(cx, cy - style.gap / 2)
+              ctx.moveTo(cx, cy + style.gap / 2)
+              ctx.arcTo(cx, bottom, cx - style.bracketWidth, bottom, style.cornerRadius)
+              ctx.lineTo(cx - style.bracketWidth, bottom)
+              ctx.stroke()
+            }
             paintToolboxIcon(ctx, row.shapeChain!.closed ? 'link' : 'unlink', node.x + chain.x, node.y + chain.y, chain.size, color)
           }
         }
@@ -5854,19 +5871,9 @@ export class CanvasRenderer {
         // A ready video or audio player is DOM the host mounts over the media area.
       }
       if (contentDetail) {
-        // The approx prefix keeps a mirror-computed estimate distinguishable
-        // from real imagery even without color.
-        const stateLabel = preview.state === 'cached'
-          ? 'from earlier'
-          : preview.state === 'estimate' ? '\u2248 before running' : undefined
-        const countLabel = (preview.count ?? 0) > 1
-          ? `${(preview.index ?? 0) + 1}/${preview.count}`
+        const detailParts = (panel !== undefined || folded) && preview.statusCaption === undefined
+          ? panel !== undefined && this.previewHeadingControls[node.id] !== undefined ? [] : previewCaptionParts(preview)
           : undefined
-        const dimensionsLabel = preview.status === undefined && Number.isFinite(preview.width) && (preview.width ?? 0) > 0 &&
-          Number.isFinite(preview.height) && (preview.height ?? 0) > 0
-          ? `${Math.round(preview.width!)} x ${Math.round(preview.height!)}`
-          : undefined
-        const colorLabel = preview.colorTransform === undefined ? undefined : `Preview color: ${preview.colorTransform}`
         // Without a picture, App inputs' tick box sits at the caption's end, so the caption's words stop before it.
         const affordance = l.minimized || panel !== undefined ? undefined : this.lensCapabilities.previewSurfaceAffordance?.(sceneNode)
         const captionBox = affordance !== undefined && affordance.disabled !== true
@@ -5880,9 +5887,10 @@ export class CanvasRenderer {
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
-            ? [stateLabel, countLabel, preview.caption ?? dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
+            ? detailParts!.join(' | ')
             : rowText ?? statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
+          detailParts,
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
           hovered: captionHovered && (panel !== undefined || folded),

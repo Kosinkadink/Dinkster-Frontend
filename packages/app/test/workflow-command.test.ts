@@ -3,6 +3,85 @@ import { applyOps, documentResolver, loadDocument, type CommandInvocation, type 
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 
+it('preserves saved ratio anchors and shared-side edits through replay and undo', async () => {
+  for (const behavior of ['keep_ratio', 'share_number'] as const) {
+    const members = behavior === 'keep_ratio' ? ['wide', 'tall'] : ['left', 'top', 'right', 'bottom']
+    const schema: NodeSchema = { type: 'linked', displayName: 'Linked', category: 'test', source: 'v3', isOutputNode: false,
+      body: members.map(id => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: 'INT' },
+        widget: { widgetType: 'INT', default: 0, options: { min: 0, max: id === 'bottom' ? 20 : 4096, step: id === 'right' ? 8 : 1 },
+          chain: { members, behavior } } })),
+    }
+    let document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'typed-chains', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { node: { id: 'node', type: schema.type,
+        values: behavior === 'keep_ratio' ? { wide: 1024, tall: 576 } : { left: 1, top: 2, right: 3, bottom: 4 },
+      } }, links: {}, nets: {}, reroutes: {} } }, view: { graphs: {} },
+    }).document!
+    const run = async (invocation: CommandInvocation) => {
+      const before = document
+      const result = await workflowCommand({ document, schemas: new Map([[schema.type, schema]]),
+        typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+        locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [], invocation })
+      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error('The linked edit failed')
+      document = applyOps(before as unknown as Json, result.forward) as unknown as WorkflowDocument
+      expect(applyOps(document as unknown as Json, result.inverse)).toEqual(before)
+      document = loadDocument(JSON.parse(JSON.stringify(document))).document!
+      return document.graphs['root']!.nodes['node']!
+    }
+    const target = { graphId: 'root', nodeId: 'node' }
+    await run({ command: 'node.setNumberChain', params: { ...target, inputId: members[0]!,
+      state: behavior === 'keep_ratio' ? { ratio: [1024, 576] } : {} } })
+    if (behavior === 'keep_ratio') {
+      let node = await run({ command: 'node.setValue', params: { ...target, inputId: 'wide', value: 1000 } })
+      expect(node.values).toEqual({ wide: 1000, tall: 563 })
+      node = await run({ command: 'node.setValue', params: { ...target, inputId: 'wide', value: 1024 } })
+      expect(node.values).toEqual({ wide: 1024, tall: 576 })
+      node = await run({ command: 'node.setValue', params: { ...target, inputId: 'tall', value: 720 } })
+      expect(node.values).toEqual({ wide: 1280, tall: 720 })
+      expect(node.numberChains?.['wide']?.ratio).toEqual([1024, 576])
+      await run({ command: 'node.setNumberChain', params: { ...target, inputId: 'wide', state: {} } })
+      await run({ command: 'node.setValues', params: { ...target, values: { wide: 0, tall: 0 } } })
+      node = await run({ command: 'node.setValue', params: { ...target, inputId: 'wide', value: 300 } })
+      expect(node.values).toEqual({ wide: 300, tall: 0 })
+      expect(node.numberChains?.['wide']).toEqual({})
+      node = await run({ command: 'node.setValue', params: { ...target, inputId: 'tall', value: 200 } })
+      expect(node.numberChains?.['wide']?.ratio).toEqual([300, 200])
+    } else {
+      for (const inputId of members) {
+        const node = await run({ command: 'node.setValue', params: { ...target, inputId, value: inputId === 'bottom' ? 12 : 32 } })
+        expect(node.values).toEqual(inputId === 'bottom' ? { left: 12, top: 12, right: 16, bottom: 12 }
+          : { left: 32, top: 32, right: 32, bottom: 20 })
+      }
+    }
+    await run({ command: 'node.setNumberChain', params: { ...target, inputId: members[0]!, state: null } })
+    expect(document.graphs['root']!.nodes['node']!.numberChains).toBeUndefined()
+  }
+})
+
+it.each([
+  ['FLOAT', 0.1, 80.1, 45.1],
+  ['INT', 8, 20.7, 8],
+] as const)('rounds chained peers directly to their %s step', async (widgetType, step, value, expected) => {
+  const schema: NodeSchema = { type: 'ratio', displayName: 'Ratio', category: 'test', source: 'v3', isOutputNode: false,
+    body: ['wide', 'tall'].map(id => ({ kind: 'input', id, optional: false, type: { kind: 'concrete', name: widgetType },
+      widget: { widgetType, default: 0, options: { step }, chain: { members: ['wide', 'tall'], behavior: 'keep_ratio' } } })),
+  }
+  const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'ratio-step', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { node: { id: 'node', type: 'ratio',
+      values: { wide: 640, tall: 360 }, numberChains: { wide: { ratio: [640, 360] } },
+    } }, links: {}, nets: {}, reroutes: {} } }, view: { graphs: {} },
+  }).document!
+  const result = await workflowCommand({ document, schemas: new Map([[schema.type, schema]]),
+    typeDisplayNames: undefined, typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] },
+    locale: 'en', seedControllerEnabled: false, graphId: 'root', path: [],
+    invocation: { command: 'node.setValue', params: { graphId: 'root', nodeId: 'node', inputId: 'wide', value } },
+  })
+  expect(result.ok).toBe(true)
+  if (!result.ok) throw new Error('The ratio edit failed')
+  const changed = applyOps(document as unknown as Json, result.forward) as unknown as WorkflowDocument
+  expect(changed.graphs.root!.nodes.node!.values).toEqual({ wide: value, tall: expected })
+})
+
 it('keeps a declared shape pair closed when its auto side is edited, in one reversible edit', async () => {
   const schema: NodeSchema = { type: 'paired', displayName: 'Paired', category: 'test', source: 'v3', isOutputNode: false, body: [
     ...['wide', 'tall'].map(id => ({ kind: 'input' as const, id, optional: false, type: { kind: 'concrete' as const, name: 'INT' },

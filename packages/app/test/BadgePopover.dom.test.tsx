@@ -18,6 +18,7 @@ it('describes subgraph contents without internal ids and uses the right node plu
     try {
       expect(host.textContent).toContain('Subgraph: Number tools')
       expect(host.textContent).toContain(`${description} Edits affect every use of this subgraph.`)
+      expect(host.querySelector('[data-testid="badge-open-subgraph"]')?.textContent).toBe('Open subgraph')
       expect(host.textContent).not.toContain('internal-graph-id')
     } finally {
       dispose()

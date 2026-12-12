@@ -1,6 +1,153 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('typed drop refusals leave real workflow Problems unchanged', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'refusal-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  for (const surface of ['bare', 'ordinary', 'repeat']) {
+    expect(await page.evaluate((surface) => {
+      const app = window.__dinksterTest!.app
+      app.registerSchemas([
+        ...['IMAGE', 'LATENT'].map((name) => ({ type: name, displayName: name, category: 'test', source: 'v3' as const,
+          isOutputNode: false, body: [{ kind: 'output' as const, id: 'value', type: { kind: 'concrete' as const, name } }] })),
+        { type: 'UseImage', displayName: 'Use image', category: 'test', source: 'v3', isOutputNode: false,
+          body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] },
+      ])
+      const receiver = { id: 'receiver', type: 'UseImage', values: {} }
+      return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: `refusal-${surface}`, root: 'root', graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+          good: { id: 'good', type: 'IMAGE', values: {} }, bad: { id: 'bad', type: 'LATENT', values: {} },
+          unrelated: { id: 'unrelated', type: 'UseImage', values: {} },
+          ...(surface === 'bare' ? { receiver } : { frame: { id: 'frame', type: '#body', values: {},
+            ...(surface === 'repeat' ? { region: { kind: 'repeat' as const, countPort: '$times' } } : {}) } }),
+        }, links: {
+          existing: { id: 'existing', from: { node: 'good', port: 'value' }, to: { node: surface === 'bare' ? 'receiver' : 'frame', port: 'value' } },
+          problem: { id: 'problem', from: { node: 'bad', port: 'value' }, to: { node: 'unrelated', port: 'value' } },
+        } },
+        ...(surface === 'bare' ? {} : { body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { receiver }, links: {}, nets: {}, reroutes: {},
+          boundary: { body: [{ kind: 'input' as const, id: 'value', binds: { kind: 'port' as const, node: 'receiver', port: 'value' } }] } } }),
+      }, view: { graphs: {
+        root: { nodes: {
+          good: { position: { x: 50, y: 100 } }, bad: { position: { x: 50, y: 450 } }, unrelated: { position: { x: 400, y: 550 } },
+          ...(surface === 'bare' ? { receiver: { position: { x: 450, y: 100 } } }
+            : { frame: { position: { x: 400, y: 100 }, frame: { open: true } } }),
+        } },
+        ...(surface === 'bare' ? {} : { body: { nodes: { receiver: { position: { x: 60, y: 100 } } } } }),
+      } } }, 'Refusal with a real problem')
+    }, surface)).toEqual([])
+    await openRailPanel(page, 'Problems')
+    const panel = page.getByTestId('problems-panel')
+    await expect.poll(() => panel.locator('.problem-box-line').count()).toBeGreaterThan(0)
+    await page.getByTestId('canvas-fit-view').click()
+    const problems = () => panel.innerText()
+    const real = await problems()
+    const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+    const points = await page.evaluate(() => {
+      const r = window.__dinksterTest!.renderer!, scene = r.getScene(), v = r.getViewport()
+      const source = scene.nodes.find((node) => node.id === 'bad')!
+      const receiver = scene.nodes.find((node) => (node.source?.nodeId ?? node.id) === 'receiver')!
+      const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+      const input = receiver.layout.pins.find((pin) => pin.direction === 'in')!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { from: { x: rect.left + v.x + (source.x + source.layout.width) * v.scale, y: rect.top + v.y + (source.y + output.y) * v.scale },
+        to: { x: rect.left + v.x + receiver.x * v.scale, y: rect.top + v.y + (receiver.y + input.y) * v.scale } }
+    })
+    const drop = async () => {
+      await page.mouse.move(points.from.x, points.from.y)
+      await page.mouse.down()
+      await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
+      await page.mouse.up()
+      await expect(page.getByTestId('gesture-refusal-toast')).toContainText('needs an image')
+      expect(await problems()).toEqual(real)
+    }
+    await drop()
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+    await page.getByRole('button', { name: 'Dismiss refusal message' }).click()
+    await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+    expect(await problems()).toEqual(real)
+    await drop()
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app, tab = app.activeTab()!
+      await app.dispatchTo(tab, { command: 'node.setTitle', params: { graphId: 'root', nodeId: 'good', title: 'Renamed good source' } })
+    })
+    await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+    expect(await problems()).toEqual(real)
+    await drop()
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app, tab = app.activeTab()!
+      const saved = JSON.parse(JSON.stringify(app.exportDocument(tab.id)))
+      return app.openDocument(saved, 'Reopened refusal')
+    })
+    await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+    await expect.poll(problems).toEqual(real)
+  }
+})
+
+nativeTest('a converted Repeat keeps its times field and right-wall until socket usable', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'repeat-frame-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'Condition', displayName: 'Condition', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }])
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'converted-repeat', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      } },
+      body: { id: 'body', name: 'Converted frame', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        condition: { id: 'condition', type: 'Condition', values: {} },
+      } },
+    }, view: { graphs: {
+      root: { nodes: { loop: { position: { x: 100, y: 100 }, frame: { open: true, width: 450, height: 300,
+        origin: { x: 50, y: 80 }, header: { x: 0, width: 200, stripWidth: 0 } } } } },
+      body: { nodes: { condition: { position: { x: 0, y: 40 } } } },
+    } } }, 'Converted Repeat')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'condition'))).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  const points = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!, scene = renderer.getScene(), viewport = renderer.getViewport()
+    const frame = scene.nodes.find((node) => node.id === 'loop')!
+    const condition = scene.nodes.find((node) => node.source?.nodeId === 'condition')!
+    const output = condition.layout.pins.find((pin) => pin.direction === 'out')!
+    const controlPins = frame.layout.pins as readonly { repeatControl?: string; x?: number; y: number }[]
+    const until = controlPins.find((pin) => pin.repeatControl === 'until')!
+    const counter = controlPins.find((pin) => pin.repeatControl === 'round')!
+    const times = frame.layout.rows.find((row) => row.kind === 'widget' && row.inputId === '$times')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const screen = (x: number, y: number) => ({ x: canvas.left + viewport.x + x * viewport.scale,
+      y: canvas.top + viewport.y + y * viewport.scale })
+    return {
+      output: screen(condition.x + condition.layout.width, condition.y + output.y),
+      until: screen(frame.x + frame.layout.width - counter.x!, frame.y + until.y),
+      times: screen(frame.x + (times.inset ?? 0) + (times.width ?? 0) - 8, frame.y + times.y + times.height / 2),
+    }
+  })
+  await page.mouse.click(points.times.x, points.times.y)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.loop!.values.$times)).toBe(3)
+  await page.mouse.move(points.output.x, points.output.y)
+  await page.mouse.down()
+  await page.mouse.move(points.until.x, points.until.y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))
+      .map((link) => ({ from: link.from, to: link.to }))
+  })).toEqual([{ from: { kind: 'body', endpoint: { node: 'condition', port: 'done' } },
+    to: { kind: 'body', endpoint: { node: '$region', port: 'until' } } }])
+})
+
 nativeTest('entered Repeat input choices edit only the enclosing use and undo in one step', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))

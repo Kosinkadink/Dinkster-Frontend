@@ -124,6 +124,7 @@ import {
   sceneEndId,
   previewFoldedOf,
   replacementInputType,
+  scopedSceneId,
   type Scene,
   type SceneBoundaryNode,
   type SceneLink,
@@ -432,7 +433,8 @@ function routeCommandForScene(
       return { command: 'batch', params: { invocations: [
         { command: 'boundary.addItem', params: { graphId: graph.id, side: 'inputs', kind: 'unbound',
           itemId: id, displayName, type: type as unknown as Json } },
-        connect as unknown as Json,
+        ...connect.command === 'batch' && object(connect.params) && Array.isArray(connect.params.invocations)
+          ? connect.params.invocations : [connect as unknown as Json],
         ...growFrames(scene, next, new Set(scene.nodes.filter((node) =>
           node.frame?.graphId === graph.id).map((node) => node.id))) as unknown as Json[],
       ] } }
@@ -741,7 +743,8 @@ function routeCommandForScene(
             .find(({ binding }) =>
               (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
               binding.kind === 'construct' && binding.node === end.node && typeof end.port === 'string' && end.port.startsWith(`${binding.port}.`) ||
-              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute)
+              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) &&
+              (end.viaReroute === undefined || binding.viaReroute === end.viaReroute))
           let item = exposed?.item
           const inputKey = JSON.stringify([frameId, sourceKey])
           if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
@@ -1505,8 +1508,8 @@ export interface InteractionHost {
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
   /** Read an accepted value while the displayed occurrence is rebuilding. */
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
-  /** Which member of a pair the person edited last in this session. */
-  lastEditedPairField?(node: SceneNode, first: Extract<LayoutRow, { kind: 'widget' }>, second: Extract<LayoutRow, { kind: 'widget' }>): string | undefined
+  /** Which linked number the person edited last in this session. */
+  lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
   /** Accepted section overrides can be newer than the displayed geometry. */
   sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   onSelectionChange?(
@@ -3569,11 +3572,9 @@ export class InteractionController {
       )
       if (endpointDragMode('out', bindings.length > 0, shift) === 'move-source') {
         const sinks: PortEndpointJson[] = bindings
-          .filter((l): l is SceneLink & { to: Extract<SceneLink['to'], { kind: 'port' }> } => l.to.kind === 'port')
-          .map((l) => ({
-            node: l.to.node,
-            port: l.to.port,
-          }))
+          .flatMap((link) => link.to.kind === 'port' ? [{ node: link.to.node, port: link.to.port }]
+            : link.boundaryBinding?.kind === 'port'
+              ? [{ node: link.boundaryBinding.node, port: link.boundaryBinding.port }] : [])
         // Exclude sink nodes from the targets: dropping there would self-loop.
         const sinkNodes = new Set(sinks.map((s) => s.node))
         const targets = this.innerPinTargets(scene, hit.type, 'out')
@@ -4288,16 +4289,20 @@ export class InteractionController {
       // the wall and its inner socket must admit that replacement.
       for (const link of scene.links) {
         const { from, to } = link
-        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' || to.kind !== 'port' ||
+        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' ||
             !keys.has(dropTargetKey(from.node, from.port, 'in'))) continue
         const frame = scene.nodes.find((node) => node.id === from.node)
         if (!frame?.frame || frame.node.region || frame.source?.frameId !== origin?.source?.frameId) continue
-        const inner = scene.nodes.find((node) => node.id === to.node && node.source?.frameId === frame.id)
-        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
+        const binding = link.boundaryBinding
+        const target = to.kind === 'port' ? { node: to.node, port: to.port }
+          : binding?.kind === 'port' ? { node: scopedSceneId(frame.id, 'node', binding.node), port: binding.port } : undefined
+        if (target === undefined) continue
+        const inner = scene.nodes.find((node) => node.id === target.node && node.source?.frameId === frame.id)
+        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === target.port)
         if (!inner || pin?.matchVariable === undefined) continue
-        const replacement = this.replacementType(scene, inner, to.port, true)
+        const replacement = this.replacementType(scene, inner, target.port, true)
         if (replacement && linkTypesCompatible(scene, type, replacement, pin.acceptsList))
-          keys.add(dropTargetKey(to.node, to.port, 'in'))
+          keys.add(dropTargetKey(target.node, target.port, 'in'))
       }
     }
     for (const r of scene.reroutes) {
@@ -4561,6 +4566,31 @@ export class InteractionController {
     const node = scene.nodes.find((node) => node.id === nodeId)
     const first = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === inputId)
     if (node === undefined || first?.kind !== 'widget' || first.shapeChain === undefined) return
+    const chain = first.spec.chain!
+    const members = chain.members.map(id => node.layout.rows.find(row => row.kind === 'widget' && row.inputId === id))
+      .filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row?.kind === 'widget')
+    if (members.length !== chain.members.length || members.some(row => row.readOnly || row.disabled || row.inert)) return
+    const last = this.host.lastEditedNumberField?.(node, members)
+    if (chain.behavior !== 'follow_picture') {
+      const p = rowValueCommand(first, scene.graphId, node.id, 0).params as JsonObject
+      const target = { graphId: p.graphId!, nodeId: p.nodeId!, inputId: p.inputId! }
+      if (first.shapeChain.closed) {
+        this.host.dispatch({ command: 'node.setNumberChain', params: { ...target, state: null } })
+        return
+      }
+      const values = members.map(row => this.numberRowValue({ node, row }))
+      if (!values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) return
+      const state = chain.behavior === 'keep_ratio' && values.every(value => value > 0) ? { ratio: values } : {}
+      const close: CommandInvocation = { command: 'node.setNumberChain', params: { ...target, state } }
+      if (chain.behavior === 'keep_ratio') this.host.dispatch(close)
+      else {
+        const winner = members.findIndex(row => row.valueKey === last)
+        const index = winner < 0 ? 0 : winner
+        this.host.dispatch({ command: 'batch', params: { invocations: [close as unknown as Json,
+          rowValueCommand(members[index]!, scene.graphId, node.id, values[index]!) as unknown as Json] } })
+      }
+      return
+    }
     const second = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === first.shapeChain!.peer)
     if (second?.kind !== 'widget' || first.readOnly || second.readOnly || first.disabled || second.disabled || first.inert || second.inert) return
     const a = this.numberRowValue({ node, row: first })
@@ -4569,7 +4599,6 @@ export class InteractionController {
     const closed = (a === 0) !== (b === 0)
     const known = (row: typeof first, fallback: number): number =>
       typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : fallback
-    const last = this.host.lastEditedPairField?.(node, first, second)
     const values = closed ? [a === 0 ? known(first, b) : a, b === 0 ? known(second, a) : b]
       : (a !== 0 || b !== 0) && last === second.valueKey ? [0, b || known(second, Number(second.spec.default))]
         : [a || known(first, Number(first.spec.default)), 0]
@@ -5782,7 +5811,9 @@ export class InteractionController {
       this.host.dispatchOccurrenceMutation?.({ kind: 'restore', owner: occurrence.owner, bodyGraph: occurrence.bodyGraph, link: identity }, pin)
       return true
     }
-    return scene.links.some((link) => link.boundary && link.hidden !== true && link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port &&
+    return scene.links.some((link) => link.boundary && link.hidden !== true &&
+      (link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port ||
+        link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === end.port) &&
       (frame === undefined ? link.from.kind === 'boundary' && (item === undefined || link.from.item === item)
         : link.from.kind === 'port' && link.from.node === frame.id && (item === undefined || link.from.port === item)))
   }
@@ -6760,7 +6791,7 @@ export class InteractionController {
   private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
     const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
       link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
-      link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)
+      link.drivesValue !== false)
     return driver?.from.kind === 'boundary' ? driver.from.item : undefined
   }
 

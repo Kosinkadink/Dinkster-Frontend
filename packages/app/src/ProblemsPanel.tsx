@@ -458,7 +458,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
               <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
             </>}>
               {prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
-                : message('projectNeeds.environmentShared', { names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}
+                : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
+                  names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}
             </ProductNotice>
             <p>{message('projectNeeds.environmentSeparate')}</p>
           </>}</Show>

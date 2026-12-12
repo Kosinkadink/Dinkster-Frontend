@@ -147,6 +147,17 @@ export interface NodePreview {
 /** node id -> preview panel content. */
 export type PreviewMap = Readonly<Record<string, NodePreview>>
 
+/** Complete caption facts, shared by painting and hover when some do not fit. */
+export function previewCaptionParts(preview: NodePreview): string[] {
+  const state = preview.state === 'cached' ? 'from earlier' : preview.state === 'estimate' ? '\u2248 before running' : undefined
+  const count = (preview.count ?? 0) > 1 ? `${(preview.index ?? 0) + 1}/${preview.count}` : undefined
+  const dimensions = preview.status === undefined && Number.isFinite(preview.width) && (preview.width ?? 0) > 0 &&
+    Number.isFinite(preview.height) && (preview.height ?? 0) > 0
+    ? `${Math.round(preview.width!)} x ${Math.round(preview.height!)}` : undefined
+  const color = preview.colorTransform === undefined ? undefined : `Preview color: ${preview.colorTransform}`
+  return [state, count, preview.caption ?? dimensions, color].filter((part): part is string => part !== undefined)
+}
+
 /** One unambiguous text or scalar result projected into a node body. */
 export interface NodeOutputText {
   readonly text: string
