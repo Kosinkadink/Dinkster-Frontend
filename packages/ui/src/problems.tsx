@@ -117,7 +117,7 @@ export function ProductProblems(props: {
           })}>
           <Show when={shown()}><Show when={!block().notice} fallback={
             <div class="dinkster-problem-block" data-key={key} data-notice>
-              <ProblemLines inPanel lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
+              <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
             </div>
           }><ProductContextMenu
           label={messagePlainText(block().title)}
@@ -127,7 +127,7 @@ export function ProductProblems(props: {
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <ProblemLines inPanel lines={block().lines} leading={() => <>
+            <ProblemLines lines={block().lines} leading={() => <>
               <strong><Show when={block().group === 'packs'}><Box class="dinkster-problem-pack-icon" aria-hidden="true" /></Show><ProductMessageText parts={block().title} /></strong>{' '}
               <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>

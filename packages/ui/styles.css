@@ -2091,30 +2091,24 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-line { stroke: var(--dinkster-text-muted); }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-grid { opacity: var(--dinkster-interaction-disabled-opacity); }
 .dinkster-canvas-curve[data-disabled='true'] .dinkster-canvas-curve-point { fill: var(--dinkster-surface-raised); stroke: var(--dinkster-text-muted); }
-/* The node's problem box hangs below the node, as wide as its longest line up to a limit set by the screen, where lines wrap, at one type size, and is drawn as a part of the node: the node's small radius, its resting 1 px edge, the panel fill and the canvas row type. A problem's color is only on its icon and message. A line is one row high, with its action at the right end drawn as a quiet neutral button; under a narrow node the action wraps to its own line, still at the right end, so the message keeps at least half the line. */
+/* The node's box fits its longest line up to the caller's maximum. Actions share up to two lines of copy; longer messages put the complete action group below. */
 .problem-box { position: absolute; z-index: 11; box-sizing: border-box; width: max-content; max-height: var(--dinkster-problem-box-max-height); overflow-y: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-panel); color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); font-weight: var(--dinkster-type-canvas-weight); }
 .problem-box-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--dinkster-space-4); box-sizing: border-box; min-height: calc(var(--dinkster-input-canvas-height) + 2 * var(--dinkster-border-width)); padding: calc(var(--dinkster-space-4) / 2) calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); }
+.problem-box-line[data-message-row] { align-items: center; }
 .problem-box .problem-box-line:has(.dinkster-button) { padding-bottom: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2 + var(--dinkster-border-width)); }
 .problem-box-actions { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--dinkster-space-4); margin-left: auto; max-width: 100%; }
 .problem-box-line[data-run='true'] .problem-box-actions { flex-direction: row; flex-wrap: wrap; gap: var(--dinkster-space-12); align-items: center; }
-.problem-box-line[data-run='true'] .problem-box-text { flex-basis: min-content; }
 .problem-box-notice { margin: 0; padding: var(--dinkster-space-4); color: var(--dinkster-text-secondary); }
 .problem-box-line + .problem-box-line { border-top: var(--dinkster-border-width) solid var(--dinkster-border-faint); }
 .problem-box-line[data-highlighted='true'] { background: var(--dinkster-surface-selected); }
-.problem-box-icon { flex: none; width: var(--dinkster-space-12); height: var(--dinkster-space-12); margin-top: calc((var(--dinkster-input-canvas-height) - var(--dinkster-space-12)) / 2); stroke-width: 2; }
+.problem-box-icon { flex: none; align-self: start; width: var(--dinkster-space-12); height: var(--dinkster-space-12); margin-top: calc((var(--dinkster-input-canvas-height) - var(--dinkster-space-12)) / 2); stroke-width: 2; }
 .problem-box-line[data-kind='error'] .problem-box-icon { color: var(--dinkster-danger-foreground); }
 .problem-box-line[data-kind='warning'] .problem-box-icon { color: var(--dinkster-warning-foreground); }
 .problem-box-icon .dinkster-spinner { box-sizing: border-box; width: var(--dinkster-space-12); height: var(--dinkster-space-12); }
-.problem-box-text { flex: 1 1 50%; min-width: 0; margin: 0; padding: calc((var(--dinkster-input-canvas-height) - var(--dinkster-type-canvas-line)) / 2) 0; }
-.problem-box-line[data-measuring-action='true'] .problem-box-text { white-space: nowrap; }
+.problem-box-text { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; padding: calc((var(--dinkster-input-canvas-height) - var(--dinkster-type-canvas-line)) / 2) 0; }
 .problem-box-line[data-actions-below='false'] .problem-box-text { flex-basis: 0; }
 .problem-box-line[data-actions-below='true'] .problem-box-text { flex-basis: calc(100% - var(--dinkster-space-12) - var(--dinkster-space-4)); }
-.problem-box-line[data-action-wraps='true'] .problem-box-actions { width: calc(100% - var(--dinkster-space-12) - var(--dinkster-space-4)); }
-.problem-box-line[data-action-wraps='true'] .dinkster-button { max-width: 100%; height: auto; min-height: var(--dinkster-input-canvas-height); white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.problem-box-line[data-action-wraps='true']:not([data-measuring-action='true']) .dinkster-action-label { display: inline; white-space: normal; }
-.problem-box-line[data-action-wraps='true']:not([data-measuring-action='true']) .dinkster-action-label-reserve { display: none; }
-.problem-box-line[data-measuring-action='true'] .problem-box-actions { width: max-content; max-width: none; }
-.problem-box-line[data-measuring-action='true'] .dinkster-button { white-space: nowrap; max-width: none; }
+.problem-box-line .dinkster-name-chip-text { overflow: visible; text-overflow: clip; white-space: normal; }
 .problem-box-row { color: var(--dinkster-text-primary); }
 /* Names inside messages: a node's name bold; an input, output or other named thing a small neutral chip. */
 .dinkster-node-name { color: var(--dinkster-text-primary); font-weight: var(--dinkster-weight-bold); }
@@ -2152,7 +2146,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block .problem-box-line:not([data-working='true']) > .problem-box-icon { display: none; }
 .dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-secondary); }
 .dinkster-problem-block .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow-wrap: anywhere; white-space: normal; }
-.dinkster-problem-block .dinkster-name-chip-text { overflow: visible; text-overflow: clip; white-space: normal; }
 .dinkster-problem-block[data-notice] .problem-box-line[data-actions-below='true'] > .problem-box-text,
 .dinkster-problem-block .problem-box-line[data-working='true'][data-actions-below='true'] > .problem-box-text { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-4)); }
 .dinkster-problem-block[data-notice] { cursor: default; }

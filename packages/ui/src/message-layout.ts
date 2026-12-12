@@ -19,7 +19,7 @@ function textLines(element: HTMLElement, heading?: HTMLElement | null): number {
 }
 
 /** Measures the beside layout at host width, independently of the fitted card's current layout. */
-export function createMessageLayout(target: () => HTMLElement): void {
+export function createMessageLayout(target: () => HTMLElement, availableWidth?: () => number): void {
   onMount(() => {
     const element = target()
     if (element.closest('[popover]')) return
@@ -44,7 +44,7 @@ export function createMessageLayout(target: () => HTMLElement): void {
       }
       const parentStyle = getComputedStyle(parent)
       const style = getComputedStyle(element)
-      const width = parent.clientWidth - parseFloat(parentStyle.paddingLeft) - parseFloat(parentStyle.paddingRight)
+      const width = (availableWidth?.() ?? parent.clientWidth) - parseFloat(parentStyle.paddingLeft) - parseFloat(parentStyle.paddingRight)
         - parseFloat(style.marginLeft) - parseFloat(style.marginRight)
       return () => {
         if (disposed) return
