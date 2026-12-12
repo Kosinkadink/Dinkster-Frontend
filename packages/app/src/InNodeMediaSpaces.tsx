@@ -36,8 +36,9 @@ export function CropSpace(props: MediaSpaceProps) {
   const message = useAppMessage()
   const preview = props.preview
   const [draft, setDraft] = createSignal<CanvasCropBox>()
+  const [released, setReleased] = createSignal<CanvasCropBox>()
   const [failed, setFailed] = createSignal(false)
-  createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined) })
+  createEffect(() => { props.source?.src; props.regions; setFailed(false); setDraft(undefined); setReleased(undefined) })
   const size = () => ({ width: props.source?.media.width ?? number(props.field('last_width')) ?? 0,
     height: props.source?.media.height ?? number(props.field('last_height')) ?? 0 })
   const parts = () => props.choice('set_by') === 'rectangle' ? RECTANGLE : EDGES
@@ -52,7 +53,7 @@ export function CropSpace(props: MediaSpaceProps) {
   }
   const fixed = () => !props.source || !known() || parts().some(props.fixed)
   const draftValues = createMemo(() => {
-    const moved = draft()
+    const moved = draft() ?? released()
     if (!moved || fixed()) return undefined
     const dimensions = size(), percent = props.field('unit') === 'percent'
     const across = percent ? 100 : dimensions.width, down = percent ? 100 : dimensions.height
@@ -89,11 +90,15 @@ export function CropSpace(props: MediaSpaceProps) {
         fallbackSrc={source().fallbackSrc}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
-        <Show when={draft() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
+        <Show when={draft() ?? released() ?? normalized()}>{(box) => <CanvasCropOverlay box={box()} label={message('cropWidget.open')} disabled={fixed()}
           onMove={setDraft} onEnd={(cancelled) => {
-            const values = draftValues()
+            const moved = draft(), values = draftValues()
+            if (!moved || !values || cancelled || fixed()) { setDraft(undefined); return }
+            setReleased(moved)
             setDraft(undefined)
-            if (values && !cancelled && !fixed()) props.commit(values)
+            const accepted = props.commit(values)
+            const settle = () => { if (released() === moved) setReleased(undefined) }
+            void Promise.resolve(accepted).then(settle, settle)
           }} />}</Show>
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
@@ -105,6 +110,7 @@ export function CropSpace(props: MediaSpaceProps) {
 
 export function TrimSpace(props: MediaSpaceProps) {
   const message = useAppMessage()
+  const preview = props.preview
   const [draft, setDraft] = createSignal<{ start: number; end: number }>()
   const [released, setReleased] = createSignal<{ start: number; end: number }>()
   const [playing, setPlaying] = createSignal(false)
@@ -130,6 +136,13 @@ export function TrimSpace(props: MediaSpaceProps) {
   const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
   const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
   const to = createMemo(() => draft()?.end ?? released()?.end ?? end() ?? 0)
+  const draftValues = createMemo(() => {
+    const moved = draft() ?? released()
+    return moved && !fixed() ? { ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
+      ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) } : {}) } : undefined
+  })
+  createEffect(() => preview?.(draftValues()))
+  onCleanup(() => preview?.(undefined))
   const seek = (value: number) => { setPlaying(false); setSeekFrame(frames() ? value : Math.round(value * fps()!)) }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
@@ -171,8 +184,7 @@ export function TrimSpace(props: MediaSpaceProps) {
           if (!moved || cancelled || fixed()) { setDraft(undefined); return }
           setReleased(moved)
           setDraft(undefined)
-          const accepted = props.commit({ ...(!props.fixed(startPart()) ? { [startPart()]: moved.start } : {}),
-            ...(!props.fixed(lengthPart()) ? { [lengthPart()]: moved.end >= (total() ?? Infinity) ? 0 : Number((moved.end - moved.start).toFixed(2)) } : {}) })
+          const accepted = props.commit(draftValues()!)
           const settle = () => { if (released() === moved) setReleased(undefined) }
           void Promise.resolve(accepted).then(settle, settle)
         }} />

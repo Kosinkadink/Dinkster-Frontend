@@ -233,6 +233,7 @@ describe('represented output previews', () => {
   const representedScene = (dynamic?: Record<string, { selected?: string }>): Scene => {
     const value = scene([{ id: 'loader', type: 'test.loader' }])
     Object.assign(value.nodes[0]! as object, {
+      previewCapable: true,
       node: { id: 'loader', type: 'test.loader', values: { image: stored }, dynamic },
       layout: {
         width: 280,
@@ -344,6 +345,7 @@ describe('represented output previews', () => {
     const pending = deriveSceneOverlays({ ...representedBase(),
       companionSources: () => ({ sources: new Map(), pending: true }),
     })
+    expect(pending.previews['loader']?.status).toBe('loading')
     expect(pending.previewSources['loader']).toBeUndefined()
     expect(pending.selectedInputPreviews['loader']).toBeUndefined()
     const ready = deriveSceneOverlays({ ...representedBase(),

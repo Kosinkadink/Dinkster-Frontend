@@ -1527,6 +1527,10 @@ export function deriveSceneOverlays(args: {
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
+    if (mirrorsOn && viewedSnapshot.pending && !args.frozen && n.previewCapable && surface.preview === undefined) {
+      previews[n.id] = { status: 'loading' }
+      continue
+    }
     if (anyKindInput !== undefined && (surface.preview === undefined ||
         surface.preview.state === 'cached' && !args.frozen && exec?.status !== 'queued' && exec?.status !== 'running')) {
       // Before a value arrives the node says what is missing, or shows what

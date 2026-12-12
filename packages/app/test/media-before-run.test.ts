@@ -385,6 +385,11 @@ describe('media before a run', () => {
       const fromOutput = (frames: string, port: string) => ({ ...graph(frames), links: {
         l: { ...graph(frames).links['l']!, from: { node: asNodeId('load'), port: asPortId(port) } },
       } })
+      const fromFile = { ...graph('on'), links: {
+        l: { ...graph('on').links['l']!, from: { node: asNodeId('load'), tap: asPortId('file') } },
+      } } as unknown as GraphDef
+      expect(mediaBeforeRun(fromFile, resolve, { nodeId: 'read', inputId: 'video' }))
+        .toEqual({ asset, rendition: 'video', edits: [] })
       expect(mediaBeforeRun(fromOutput('on', 'frames.images'), resolve, { nodeId: 'read', inputId: 'video' }))
         .toEqual({ asset, rendition: 'video', edits: [
           { kind: 'frames', start: 5, count: 0, pick: { kind: 'every-nth', nth: 1 }, fps: 0, width: 0, height: 0 },

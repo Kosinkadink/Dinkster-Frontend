@@ -31,15 +31,19 @@ it('does not attach stored dimensions to an unknown crop footer', () => {
   }
 })
 
-it('previews crop numbers during a drag and writes them only on drop, clearing a cancelled preview', () => {
-  const values = { left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' }
+it('previews crop numbers during a drag and holds the released box until acceptance', async () => {
+  const [values, setValues] = createSignal<Record<string, number | string>>({ left: 10, top: 20, right: 30, bottom: 10, multiple_of: 1, unit: 'percent' })
   let written: unknown
   let preview: unknown
   let commits = 0
+  let accept!: () => void
   const element = root()
-  dispose = render(() => <CropSpace source={source} field={(part) => values[part as keyof typeof values]}
+  dispose = render(() => <CropSpace source={source} field={(part) => values()[part]}
     choice={() => 'edges'} fixed={() => false} preview={(value) => { preview = value }}
-    commit={(value) => { written = value; commits++ }} />, element)
+    commit={(value) => new Promise<void>((resolve) => {
+      written = value; commits++
+      accept = () => { setValues({ ...values(), ...value }); resolve() }
+    })} />, element)
   expect(written).toBeUndefined()
   expect(element.textContent).toContain('keeps 480 x 280')
   const held = () => {
@@ -53,17 +57,25 @@ it('previews crop numbers during a drag and writes them only on drop, clearing a
   expect(commits).toBe(0)
   drag(element, '[data-edge="se"]', [700, 450], [853, 351], held)
   expect(written).toEqual({ left: 10, top: 20, right: 14.7, bottom: 29.8 })
-  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 602 x 201')
   expect(commits).toBe(1)
+  accept()
+  await Promise.resolve()
+  expect(preview).toBeUndefined()
+  expect(element.textContent).toContain('keeps 602 x 201')
 })
 
 it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {
   const values = { start_time: 0.5, duration: 2 }
   let written: unknown
+  let preview: unknown
   const element = root()
   dispose = render(() => <TrimSpace source={source} field={(part) => part === 'last_duration' ? 6 : values[part as keyof typeof values]}
-    choice={() => 'time'} fixed={() => false} commit={(value) => { written = value }} />, element)
-  drag(element, '[data-handle="end"]', [417, 10], [750, 10])
+    choice={() => 'time'} fixed={() => false} preview={(value) => { preview = value }} commit={(value) => { written = value }} />, element)
+  drag(element, '[data-handle="end"]', [417, 10], [750, 10], () => {
+    expect(preview).toEqual({ start_time: 0.5, duration: 4 })
+    expect(written).toBeUndefined()
+  })
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
   expect(written).toEqual({ start_time: 0.5, duration: 0 })

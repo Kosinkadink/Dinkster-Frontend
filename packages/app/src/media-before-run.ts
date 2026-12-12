@@ -118,6 +118,12 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const source = 'inputId' in current
       ? companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
       : { kind: 'producer' as const, node: asNodeId(current.nodeId), output: asPortId(current.outputId) }
+    if (source?.kind === 'literal') {
+      const value = parseTypedLiteralWire(source.value)?.value ?? source.value
+      return isAssetRefValue(value) && (value.mediaType.startsWith('image/') || value.mediaType.startsWith('video/'))
+        ? { asset: value as unknown as AssetRef, rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
+        : undefined
+    }
     if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
     visited.add(source.node)
     const producer = graph.nodes[source.node]

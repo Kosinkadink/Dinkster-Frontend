@@ -1089,7 +1089,8 @@ describe('formulas', () => {
     for (const [unit, precision, step] of [['pixels', 0, 1], ['percent', 1, 0.1]] as const) {
       const values = { unit, size: 640 }
       const row = elabInputsOf(elaborateInterface(decoded.schema!, { values })).find((input) => input.spec.id === 'size')!
-      expect(row.spec.widget!.options).toEqual({ precision, step, unit: unit === 'percent' ? '%' : '' })
+      expect(row.spec.widget!.options).toEqual({ precision, step, unit: unit === 'percent' ? '%' : '',
+        ...(unit === 'percent' ? { min: 0, max: 100 } : {}) })
       expect(values.size).toBe(640)
     }
   })
