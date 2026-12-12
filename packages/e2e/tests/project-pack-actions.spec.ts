@@ -196,6 +196,8 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         const pressed = needs.getByRole('button', { name: all ? 'Install all' : 'Install', exact: true })
         const sourceButton = needs.locator('button[aria-pressed="true"]')
         await expect(sourceButton).toHaveCount(1)
+        await sourceButton.hover()
+        await expect(sourceButton).not.toHaveCSS('color', await sourceButton.evaluate((button) => getComputedStyle(button).backgroundColor))
         await sourceButton.click()
         await expect(needs.locator('.dinkster-problem-choice')).toHaveCount(0)
         expect(applications).toBe(0)
