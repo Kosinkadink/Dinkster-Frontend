@@ -531,9 +531,9 @@ it.each(['plain', 'repeat', 'carried', 'fan-out'])('keeps walls fixed during nod
   }
 })
 
-it('lets opened frames shrink around folded previews and grows them when previews open', () => {
+it.each([true, false])('lets opened frames shrink around folded previews and grows them when previews open (declared: %s)', (declared) => {
   const schema: NodeSchema = { type: 'Picture', displayName: 'Picture', category: 'test', source: 'v3', isOutputNode: false,
-    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, preview: true }] }
+    body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, ...(declared ? { preview: true } : {}) }] }
   const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'folded-frame', root: 'root', graphs: {
     root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { frame: { id: 'frame', type: '#body', values: {} } }, links: {}, nets: {}, reroutes: {} },
     body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { picture: { id: 'picture', type: 'Picture', values: {} } }, links: {}, nets: {}, reroutes: {} },

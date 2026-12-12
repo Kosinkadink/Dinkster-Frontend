@@ -3105,7 +3105,7 @@ function projectSubgraphFrames(
     const edgePad = wallPadding()
     const geometry = [...body.nodes.map((child) => {
       // A saved open Preview height is not occupied space while it is folded.
-      const layout = child.frame === undefined && child.previewCapable === true && child.previewSection !== false &&
+      const layout = child.frame === undefined && child.previewSection !== false &&
         child.previewInBody !== true && child.layout.minimized !== true && previewFoldedOf(child)
         ? withFoldedPreviewRegion(child.layout, input.tokens) : child.layout
       return { x: child.x, y: child.y, width: layout.width, height: layout.height }
