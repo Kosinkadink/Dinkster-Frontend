@@ -6858,13 +6858,13 @@ describe('subgraph wall pin creation and search', () => {
     expect(store.doc.view).toEqual(document.view)
   })
 
-  it('adds a shared wall-input binding in either direction or by Alt fan-out without replacing its source', () => {
+  it('adds shared wall-input bindings and Shift-disconnects them only on vacant owning-frame space with one Undo', () => {
     const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
     const mask: TypeExpr = { kind: 'concrete', name: 'MASK' }
     const schema = (type: string, input: TypeExpr): NodeSchema => ({ type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
       body: [{ kind: 'input', id: 'value', type: input, optional: false }, { kind: 'output', id: 'result', type: input }] })
     const resolve = (type: string) => schema(type, type === 'Mask' ? mask : image)
-    for (const fed of [false, true]) for (const mode of ['wall', 'reverse', 'alt']) {
+    for (const keep of [false, true]) for (const fed of [false, true]) for (const mode of ['wall', 'reverse', 'alt']) {
       const graph = (id: string, nodes: JsonObject, boundary?: JsonObject) => ({ id, name: id, nodes, boundary,
         links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 })
       const inner = { first: { id: 'first', type: 'Image', values: {} }, second: { id: 'second', type: 'Image', values: {} },
@@ -6874,7 +6874,7 @@ describe('subgraph wall pin creation and search', () => {
         root: { ...graph('root', { source: { id: 'source', type: 'Image', values: {} }, one: { id: 'one', type: '#body', values: {} },
           two: { id: 'two', type: '#body', values: {} }, unique: { id: 'unique', type: '#unique', values: {} } }),
           links: fed ? { incoming: { id: 'incoming', from: { node: 'source', port: 'result' }, to: { node: 'one', port: 'shared' } } } : {} },
-        body: graph('body', inner, boundary), unique: graph('unique', inner, boundary),
+        body: { ...graph('body', inner, boundary), keepUnusedPins: keep }, unique: graph('unique', inner, boundary),
       }, view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 450 } },
         one: { position: { x: 300, y: 100 }, frame: { open: true, width: 650, height: 700 } },
         two: { position: { x: 1200, y: 100 }, frame: { open: true, width: 650, height: 700 } },
@@ -6907,6 +6907,28 @@ describe('subgraph wall pin creation and search', () => {
       expect(store.doc.graphs.unique).toEqual(document.graphs.unique)
       for (const id of ['one', 'two']) expect(scene().links.filter((link) => link.boundary && link.from.kind === 'port' &&
         link.from.node === id && link.from.port === 'shared')).toHaveLength(2)
+      const bound = store.doc
+      const disconnectScene = scene()
+      const disconnectHarness = interactionHarness(disconnectScene, {
+        dispatch: (invocation) => store.dispatch(commandForScene(disconnectScene, invocation, store.doc)),
+      })
+      const bodyTarget = disconnectScene.nodes.find((node) => node.source?.frameId === 'one' && node.source.nodeId === 'wrong')!
+      const drag = (x: number, y: number) => {
+        disconnectHarness.fire('pointerdown', wall.x, wall.y, { shiftKey: true })
+        disconnectHarness.fire('pointermove', x, y, { shiftKey: true })
+        disconnectHarness.fire('pointerup', x, y, { shiftKey: true })
+      }
+      drag(bodyTarget.x + 50, bodyTarget.y + bodyTarget.layout.headerHeight + 10)
+      expect(store.doc).toEqual(bound)
+      drag(frame.x + frame.layout.width - 40, frame.y + frame.layout.height - 40)
+      expect(boundaryItems(store.doc.graphs.body!.boundary, 'inputs')).toEqual(keep ? [
+        { kind: 'input', id: 'shared', displayName: 'value', binds: { kind: 'unbound', type: image } },
+      ] : [])
+      expect(store.doc.graphs.root!.links).toEqual(keep ? bound.graphs.root!.links : {})
+      expect(store.doc.graphs.unique).toEqual(document.graphs.unique)
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(bound)
+      disconnectHarness.controller.dispose()
       expect(store.undo()).toBe(true)
       expect(store.doc).toEqual(document)
       expect(store.undo()).toBe(false)

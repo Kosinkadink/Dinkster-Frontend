@@ -678,8 +678,15 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
     await page.mouse.move(wall.x, wall.y)
     await page.mouse.down()
     await page.mouse.move(wall.x + 20, wall.y, { steps: 3 })
-    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
-    await page.mouse.move(canvas.x + 950, canvas.y + 650, { steps: 8 })
+    const interior = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const frame = renderer.getScene().nodes.find((node) => node.id === 'box')!
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + viewport.x + (frame.x + frame.layout.width - 40) * viewport.scale,
+        y: rect.top + viewport.y + (frame.y + frame.layout.height - 40) * viewport.scale }
+    })
+    await page.mouse.move(interior.x, interior.y, { steps: 8 })
     await page.mouse.up()
     await page.keyboard.up('Shift')
     await expect.poll(binding).toBeUndefined()
@@ -738,7 +745,8 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
       return { x: rect.left + viewport.x + x * viewport.scale,
         y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
         inward: wall && source.endsWith('open') ? (input ? 20 : -20) : 0,
-        emptyX: rect.left + 950, emptyY: rect.top + 650 }
+        emptyX: wall && source.endsWith('open') ? rect.left + viewport.x + (node.x + node.layout.width - 40) * viewport.scale : rect.left + 950,
+        emptyY: wall && source.endsWith('open') ? rect.top + viewport.y + (node.y + node.layout.height - 40) * viewport.scale : rect.top + 650 }
     }, source)
     await page.keyboard.down('Shift')
     await page.mouse.move(point.x, point.y)
