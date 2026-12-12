@@ -119,7 +119,7 @@ export function CropSpace(props: MediaSpaceProps) {
       </CanvasMediaPicture>}</Show>
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
-      <CanvasMediaSummary incoming={props.source ? message('inNodeCrop.incoming', size()) : ''} kept={note()} />
+      <CanvasMediaSummary incoming={props.source ? message('inNodeCrop.incoming', size()) : ''} kept={props.source ? note() : ''} />
     </CanvasEditorControls>
   </>
 }
