@@ -40,6 +40,7 @@ import {
 } from '@dinkster/client'
 import {
   ProductBrandMark,
+  createActionFailure,
   ProductButton,
   ProductDialog,
   ProductToast,
@@ -677,7 +678,7 @@ export function ProjectsView(props: {
   const [chosen, setChosen] = createSignal<string>()
   const [narrowDetail, setNarrowDetail] = createSignal(!!props.shell.selectedProjectId())
   const [bannerShown, setBannerShown] = createSignal(true)
-  const [folderFailed, setFolderFailed] = createSignal<string>()
+  const folderFailure = createActionFailure()
   const [installationChanging, setInstallationChanging] = createSignal(false)
   const [installationError, setInstallationError] = createSignal<string>()
   const [hiddenChange, setHiddenChange] = createSignal(0)
@@ -863,9 +864,10 @@ export function ProjectsView(props: {
         label: message('projects.facts.filesFolder'),
         value: <ProductPath value={(project().filesFolder ?? project().folder)!} />,
         action: <Show when={installations()?.openFolder}>
-          <ProductButton density="panel" icon={ExternalLink} onClick={() => {
-            setFolderFailed(undefined)
-            props.source.openFolder(project().id).catch(() => setFolderFailed(project().id))
+          <ProductButton density="panel" icon={ExternalLink} onClick={(event) => {
+            const anchor = event.currentTarget
+            folderFailure.clear()
+            props.source.openFolder(project().id).catch(() => folderFailure.show(anchor, message('projects.facts.folderFailed')))
           }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show>,
       }] : []),
@@ -954,7 +956,7 @@ export function ProjectsView(props: {
               </ProductButton>
             </Show>
           }
-          problem={<Show when={unsavedPage.error()}><ProductInlineProblem message={message('projects.unsaved.failed')}
+          problem={<Show when={unsavedPage.error()}><ProductInlineProblem message={message('projects.unsaved.failed')} retryPresentation="text"
             onRetry={() => { void unsavedPage.load(unsavedRead(), { loading: false }) }} retryDisabled={unsavedPage.pending()} /></Show>}
         />
         <Show when={here()?.failed !== undefined && bannerShown() && !isLibraryPauseErrorText(here()?.reason)}>
@@ -967,11 +969,7 @@ export function ProjectsView(props: {
         <Show when={logProject() === project().id}>
           <EngineLogDialog baseUrl="" onDismiss={() => setLogProject(undefined)} />
         </Show>
-        <Show when={folderFailed() === project().id}>
-          <ProductErrorBanner onDismiss={() => setFolderFailed(undefined)}>
-            {message('projects.facts.folderFailed')}
-          </ProductErrorBanner>
-        </Show>
+        <folderFailure.Notice />
         <ProductProjectFacts
           label={message('projects.facts.label')}
           columns={[

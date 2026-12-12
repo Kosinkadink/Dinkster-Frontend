@@ -58,6 +58,7 @@ import {
   ProductButton,
   ProductAssetField,
   ProductByteSizeInput,
+  createActionFailure,
   ProductCheckbox,
   ProductColorInput,
   ProductConfirmation,
@@ -1521,6 +1522,12 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#refusals'}>
+              <Section title="Failed button press" components="ProductRefusal">
+                {(() => {
+                  const failure = createActionFailure()
+                  return <><ProductButton icon={Download} onClick={(event) => failure.show(event.currentTarget, 'The download could not be completed.')}>Download</ProductButton><failure.Notice /></>
+                })()}
+              </Section>
               <Section title="Pointer refusals" components="ProductRefusal">
                 <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
                 <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {

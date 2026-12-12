@@ -200,6 +200,7 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
             return (
               <ProductInlineProblem
                 message={detail.message}
+                retryPresentation="text"
                 retryDisabled={page.pending()}
                 onRetry={retryable ? retry : undefined}
               />

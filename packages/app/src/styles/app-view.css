@@ -292,8 +292,6 @@
 /* A picture's stepping, download and open actions, at the right of the card's heading row. */
 .app-preview-actions { display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); min-height: var(--dinkster-control-compact-height); margin-left: auto; }
 .app-preview-actions > .app-preview-action:is(.product-button, .dinkster-button) { width: var(--dinkster-control-compact-height); min-width: 0; padding: 0; }
-.app-preview-actions:has(> [role='alert']) { flex: 0 1 auto; max-width: 100%; }
-.app-preview-actions > [role='alert'] { min-width: 0; overflow-wrap: anywhere; text-wrap: balance; }
 .app-preview-actions > [data-download-error] { flex: none; }
 /* Download and Open image are drawn while the pointer is over the card or one has keyboard
    focus. At rest they take no room but stay focusable, as on the canvas. */
@@ -312,7 +310,6 @@
   padding: 5px 10px;
   border-radius: 4px;
 }
-.app-preview-surface > .preview-download-error { align-self: stretch; margin: var(--dinkster-space-8); }
 .app-preview-text {
   box-sizing: border-box;
   width: 100%;

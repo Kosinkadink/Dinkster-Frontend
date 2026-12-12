@@ -21,6 +21,57 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
 import { createMessageLayout } from './message-layout.js'
+import { visibleAnchor } from './anchor-visibility.js'
+
+/** Failed presses use the pointer notice without taking space from the button's row. */
+export function createActionFailure() {
+  const [failure, setFailure] = createSignal<{ anchor: HTMLElement; message: string }>()
+  const clear = () => setFailure(undefined)
+  const Notice = () => <Show when={failure()} keyed>{(current) => {
+    let element!: HTMLDivElement
+    const position = () => {
+      const visible = visibleAnchor(current.anchor)
+      if (!visible) { clear(); return false }
+      const anchor = visible.rect
+      const box = element.getBoundingClientRect()
+      const above = window.innerHeight - anchor.bottom < box.height + 20 && anchor.top > window.innerHeight - anchor.bottom
+      const left = Math.max(12, Math.min(anchor.left + anchor.width / 2 - box.width / 2, window.innerWidth - box.width - 12))
+      element.style.left = `${left}px`
+      element.style.top = `${Math.max(12, Math.min(above ? anchor.top - box.height - 8 : anchor.bottom + 8, window.innerHeight - box.height - 12))}px`
+      element.style.setProperty('--dinkster-refusal-anchor-x', `${Math.max(12, Math.min(anchor.left + anchor.width / 2 - left, box.width - 12))}px`)
+      element.dataset['above'] = String(above)
+      return true
+    }
+    onMount(() => {
+      element.showPopover()
+      if (!position()) return
+      const outside = (event: PointerEvent) => { if (!element.contains(event.target as Node)) clear() }
+      const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') clear() }
+      const timer = setTimeout(clear, 4_000)
+      const resize = new ResizeObserver(position)
+      resize.observe(current.anchor)
+      const heading = current.anchor.parentElement!
+      resize.observe(heading)
+      const changes = new MutationObserver(position)
+      changes.observe(heading, { attributes: true, childList: true })
+      window.addEventListener('pointerdown', outside, true)
+      window.addEventListener('keydown', escape)
+      window.addEventListener('resize', position)
+      window.addEventListener('scroll', position, true)
+      onCleanup(() => {
+        clearTimeout(timer)
+        resize.disconnect()
+        changes.disconnect()
+        window.removeEventListener('pointerdown', outside, true)
+        window.removeEventListener('keydown', escape)
+        window.removeEventListener('resize', position)
+        window.removeEventListener('scroll', position, true)
+      })
+    })
+    return <ProductRefusal ref={element} popover="manual" data-action-failure="" onDismiss={clear}>{current.message}</ProductRefusal>
+  }}</Show>
+  return { show: (anchor: HTMLElement, message: string) => setFailure({ anchor, message }), clear, visible: () => failure() !== undefined, Notice }
+}
 
 /** A document-free editor surface; document controls belong to the mounted editor, not this view. */
 export function ProductNoDocument(props: {

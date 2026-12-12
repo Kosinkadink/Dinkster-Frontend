@@ -61,15 +61,16 @@ describe('explicit recorded download', () => {
     expect(URL.createObjectURL).not.toHaveBeenCalled()
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
   })
-  it.each([false, true])('shows failures without navigating and permits an explicit retry, compact message: %s', async (compactMessage) => {
-    dispose()
-    dispose = render(() => <PreviewDownload class="download" label="Download output" compactMessage={compactMessage}
-      download={{ src: 'https://remote.test/audio', name: 'recording.wav', load }} />, root)
+  it('shows a failed press at its button without navigating and permits an explicit retry', async () => {
+    const anchor = root.querySelector('a')!
+    vi.spyOn(anchor, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+    vi.spyOn(anchor, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+    vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+    vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
     load.mockRejectedValueOnce(new RequestFailure('GET', '/api/assets/recorded', 404))
     click(); await flush()
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe(compactMessage
-      ? 'The download could not be completed. Download output'
-      : 'The download could not be completed.')
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The download could not be completed.')
+    expect(root.querySelector('a')).toBe(anchor)
     expect(HTMLAnchorElement.prototype.click).not.toHaveBeenCalled()
     click(); await flush()
     expect(load).toHaveBeenCalledTimes(2)
