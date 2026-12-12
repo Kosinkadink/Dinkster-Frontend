@@ -132,7 +132,20 @@ export class FileFacts {
     return changed
   }
 
-  /** Retire execution authority; reconnects may preserve completed display facts. */
+  /** A connection gap pauses execution reads, not immutable facts already answered. */
+  setActive(active: boolean): void {
+    if (this.active === active) return
+    this.active = active
+    for (const [digest, entry] of this.entries) {
+      if (entry.facts !== undefined && !entry.reading) continue
+      entry.controller.abort()
+      this.entries.delete(digest)
+    }
+    invalidatePageReads(this, true)
+    this.generation.update((value) => value + 1)
+  }
+
+  /** Authority changes retire answers; display may retain the previous content facts. */
   reset(active = this.active, retainDisplay = false): void {
     this.active = active
     for (const entry of this.entries.values()) entry.controller.abort()

@@ -3,7 +3,7 @@ import { FileFacts } from '../src/file-facts.js'
 
 const digest = `blake3:${'a'.repeat(64)}`
 
-it('shares held decoded answers, remains unknown while loading and discards retired authority', async () => {
+it.each(['connection', 'authority'])('shares held answers and discards pending reads after a %s change', async (change) => {
   let complete!: (answer: unknown) => void
   let started!: () => void
   let admitted = new Promise<void>((resolve) => { started = resolve })
@@ -22,7 +22,10 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.isReading(digest)).toBe(true)
   expect(provider.retryUnknown()).toBe(false)
-  provider.reset()
+  if (change === 'connection') {
+    provider.setActive(false)
+    provider.setActive(true)
+  } else provider.reset()
   complete({ digest, metadata: { facts: { width: 99 } } })
   await Promise.all([first, second])
   expect(provider.read(digest)).toBeUndefined()
@@ -40,6 +43,15 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   expect(provider.reason(digest)).toContain('45 degrees')
   expect(provider.retryUnknown()).toBe(false)
   await provider.ensure(digest)
+  expect(reads).toBe(2)
+  provider.setActive(false)
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.snapshot()(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.frames).toBe(7)
+  await provider.ensure(digest)
+  provider.setActive(true)
+  await provider.ensure(digest)
+  expect(provider.read(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
   expect(reads).toBe(2)
   provider.reset(false, true)
   expect(provider.read(digest)).toBeUndefined()
