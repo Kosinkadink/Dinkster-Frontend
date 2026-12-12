@@ -11675,6 +11675,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={canvasListsShown()}>
         <div class="canvas-widget-a11y" role="group" aria-label="Canvas widget controls">
           <For each={widgetA11yTargets().map((item) => item.id)}>{(id) => {
+            const widgetTooltipOwner = Symbol('canvas-widget-focus')
+            onCleanup(() => props.tooltips?.hideMatching(() => true, widgetTooltipOwner))
             let retainedItem = widgetA11yById().get(id)!
             const item = () => {
               const current = widgetA11yById().get(id)
@@ -11685,7 +11687,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             createEffect(() => {
               const target = item().target
               if (previousTarget !== undefined && target !== undefined) {
-                props.tooltips?.refreshTarget(previousTarget, target, tooltipOwner)
+                props.tooltips?.refreshTarget(previousTarget, target, widgetTooltipOwner)
               }
               previousTarget = target
             })
@@ -11713,7 +11715,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                       canvas.top + (node.y + row.y) * viewport.scale + viewport.y,
                       node.layout.width * viewport.scale, row.height * viewport.scale)
                   },
-                }, undefined, true, tooltipOwner)
+                }, undefined, true, widgetTooltipOwner)
               }}
               onBlur={() => { if (item().focus !== undefined || rowFocus()?.tooltipOnly) setRowFocus(undefined); props.tooltips?.hide() }}
             >{item().label}</ProductButton>
