@@ -220,10 +220,10 @@ test('SE group corner grows the frame without moving members', async ({ page }) 
   const nodeBefore = before.view.graphs['g0']!.nodes['n0']!.position
   const from = await groupPoint(page, id, 'se')
   await drag(page, from, { x: from.x + 80, y: from.y + 50 })
-  const after = await activeDoc(page)
-  expect(after.view.graphs['g0']!.groups![id]!.bounds).toEqual({
+  await expect.poll(async () => (await groupsInDoc(page))[id]!.bounds).toEqual({
     ...bounds, width: bounds.width + 80, height: bounds.height + 50,
   })
+  const after = await activeDoc(page)
   expect(after.view.graphs['g0']!.nodes['n0']!.position).toEqual(nodeBefore)
 })
 
