@@ -1307,7 +1307,7 @@ test('previews and removes root-unreachable subgraph definitions', async ({ page
   await page.getByTestId('universal-search-input').fill('> Manage subgraph definitions')
   await page.locator('[data-group="core.commands"] [role="option"]', { hasText: 'Manage subgraph definitions' }).click()
   const emptyDialog = page.locator('[data-modal="subgraph-definitions"]')
-  await expect(emptyDialog.locator('[data-state="empty"] strong')).toHaveText('No unused definitions')
+  await expect(emptyDialog.locator('[data-state="empty"]').getByRole('status')).toHaveText('No unused definitions. Every subgraph definition is reachable from the workflow root.')
   await expect(emptyDialog).toContainText('Every subgraph definition is reachable')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app as any
