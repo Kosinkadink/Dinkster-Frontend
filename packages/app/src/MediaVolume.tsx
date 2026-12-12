@@ -42,7 +42,7 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
           <ProductIconButton fill="outline" label={message(props.value <= 0 ? 'mediaPlayer.unmute' : 'mediaPlayer.mute')}
             disabled={props.disabled} icon={props.value <= 0 ? VolumeX : Volume2}
             onClick={() => props.onInput(props.value <= 0 ? previousVolume : 0)} />
-          <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput} />
+          <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled === true} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput} />
         </div>
       </Show>
     </div>
