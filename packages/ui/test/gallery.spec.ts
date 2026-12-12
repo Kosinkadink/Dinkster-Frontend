@@ -1752,6 +1752,7 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   page,
 }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.goto('/#messages')
   await expect(page.getByRole('note').getByRole('button')).toHaveCount(0)
   const region = page.locator('.dinkster-toast')
@@ -1759,7 +1760,18 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await expect(region).toHaveText('Changes saved', { useInnerText: true })
+  await page.clock.runFor(32)
+  // Keep the actual CSS halfway frame without letting screenshot animation cleanup finish it.
+  await region.locator('.dinkster-toast-lifetime:visible').evaluate(async (bar) => {
+    for (const animation of bar.getAnimations()) {
+      animation.pause()
+      await animation.ready
+      animation.currentTime = 2500
+      animation.playbackRate = 0
+    }
+  })
   await expect(page).toHaveScreenshot('toast-visible.png', { fullPage: true })
+  await page.clock.resume()
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
