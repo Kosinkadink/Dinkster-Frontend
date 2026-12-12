@@ -181,7 +181,7 @@ test('finished rows keep their recorded status without local execution memory', 
   await expect(entryFor(page, 'job-failed').locator('.run-row-note')).toHaveText(/^Failed, .+ago$/)
 })
 
-test('unseen stored image/video rows show thumbnails without loading jobs, absent and unavailable media show none', async ({ page }) => {
+test('visible stored rows load details once and keep image/video thumbnails when details are unavailable', async ({ page }) => {
   const asset = (char: string, mediaType: string) => ({ digest: `blake3:${char.repeat(64)}`, name: '', size: 1, mediaType, virtualPath: '' })
   const image = asset('b', 'image/png'), video = asset('c', 'video/webm'), missing = asset('d', 'image/png')
   const records = [image, video, undefined, missing].map((thumbnail, index) => ({
@@ -215,7 +215,9 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
   await expect.poll(() => missingRequests).toBe(1)
   await expect(row('Unavailable image').getByTestId('run-thumbnail')).toHaveCount(0)
   await expect(row('No media output').getByTestId('run-thumbnail')).toHaveCount(0)
-  expect(hydrated).toEqual([])
+  await expect.poll(() => hydrated.map((url) => new URL(url).pathname).sort()).toEqual([
+    '/api/history/stored-0', '/api/history/stored-1', '/api/history/stored-2', '/api/history/stored-3',
+  ])
   expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   const proof = process.env['DINKSTER_THUMBNAIL_PROOF_DIR']
   for (const width of [1440, 390]) {
@@ -230,8 +232,9 @@ test('unseen stored image/video rows show thumbnails without loading jobs, absen
   }
   await page.setViewportSize({ width: 1440, height: 1000 })
   await row('Image output').click()
-  await expect(row('Image output').getByTestId('chosen-run')).toBeVisible()
-  await expect.poll(() => hydrated.length).toBe(1)
+  await expect(row('Image output')).toHaveAttribute('aria-selected', 'true')
+  await expect(row('Image output').getByRole('button', { name: /^More for / })).toBeVisible()
+  expect(hydrated).toHaveLength(4)
   await expect(row('Image output').getByTestId('run-thumbnail')).toBeVisible()
 
   await page.evaluate(async ({ doc, image, video }) => {
