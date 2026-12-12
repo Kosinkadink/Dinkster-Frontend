@@ -289,7 +289,8 @@ describe('media before a run', () => {
     } })
     expect(diagnostics).toEqual([])
     const node = { id: asNodeId('readout'), type: 'Readout', values: {} }
-    const elab = elaborateInterface(schemas.get('Readout')!, node, { isInputConnected: () => true }, { inputFacts: () => packed })
+    const elab = elaborateInterface(schemas.get('Readout')!, node,
+      { isInputConnected: () => true, isOutputConnected: () => false }, { inputFacts: () => packed })
     expect(elab.items.find(item => item.kind === 'note')).toMatchObject({ kind: 'note', text: '5 / 8' })
   })
 
