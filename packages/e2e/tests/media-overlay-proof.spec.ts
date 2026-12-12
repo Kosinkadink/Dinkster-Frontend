@@ -324,6 +324,7 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       await expect(play).toBeEnabled()
     }
     await expect(preview).not.toContainText(/Not reported|Window preview|backend|Gain/)
+    if (state === 'failure') await page.screenshot({ path: testInfo.outputPath('sound-failure-default.png') })
     await page.evaluate(() => {
       const layout = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'audio')!.layout
       window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setNodeSize', params: {
@@ -340,7 +341,7 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       else await expect(play).toBeVisible()
       const overflow = await preview.evaluate((overlay) => {
         const bounds = overlay.getBoundingClientRect()
-        return Array.from(overlay.querySelectorAll('.audio-waveform, .dinkster-panel-message, .media-player-row, button, [role="slider"], .media-player-time')).filter((node) => {
+        return Array.from(overlay.querySelectorAll('.audio-waveform, [role="alert"], .media-player-row, button, [role="slider"], .media-player-time')).filter((node) => {
           const rect = node.getBoundingClientRect()
           return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5 || rect.bottom > bounds.bottom + 0.5
         }).map((node) => node.className)
