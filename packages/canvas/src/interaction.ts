@@ -3569,11 +3569,9 @@ export class InteractionController {
       )
       if (endpointDragMode('out', bindings.length > 0, shift) === 'move-source') {
         const sinks: PortEndpointJson[] = bindings
-          .filter((l): l is SceneLink & { to: Extract<SceneLink['to'], { kind: 'port' }> } => l.to.kind === 'port')
-          .map((l) => ({
-            node: l.to.node,
-            port: l.to.port,
-          }))
+          .flatMap((link) => link.to.kind === 'port' ? [{ node: link.to.node, port: link.to.port }]
+            : link.boundaryBinding?.kind === 'port'
+              ? [{ node: link.boundaryBinding.node, port: link.boundaryBinding.port }] : [])
         // Exclude sink nodes from the targets: dropping there would self-loop.
         const sinkNodes = new Set(sinks.map((s) => s.node))
         const targets = this.innerPinTargets(scene, hit.type, 'out')
@@ -5758,7 +5756,9 @@ export class InteractionController {
       this.host.dispatchOccurrenceMutation?.({ kind: 'restore', owner: occurrence.owner, bodyGraph: occurrence.bodyGraph, link: identity }, pin)
       return true
     }
-    return scene.links.some((link) => link.boundary && link.hidden !== true && link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port &&
+    return scene.links.some((link) => link.boundary && link.hidden !== true &&
+      (link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port ||
+        link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === end.port) &&
       (frame === undefined ? link.from.kind === 'boundary' && (item === undefined || link.from.item === item)
         : link.from.kind === 'port' && link.from.node === frame.id && (item === undefined || link.from.port === item)))
   }

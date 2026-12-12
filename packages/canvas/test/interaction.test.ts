@@ -3837,6 +3837,23 @@ it('replaces a wall driver through its bend without adding an input and restores
     const target = scene.nodes.find((node) => entered ? node.id === 'gate' : node.source?.nodeId === 'gate')!
     const from = source.layout.pins.find((pin) => pin.portId === 'latent')!
     const to = target.layout.pins.find((pin) => pin.portId === 'value' && pin.direction === 'in')!
+    if (entered) {
+      const panel = scene.boundaryNodes.find((node) => node.side === 'inputs')!
+      const add = panel.layout.pins.find((pin) => pin.portId === BOUNDARY_ADD_SLOT)!
+      harness.fire('pointerdown', panel.x + panel.layout.width, panel.y + add.y)
+      harness.fire('pointermove', target.x, target.y + to.y)
+      harness.fire('pointerup', target.x, target.y + to.y)
+      expect(store.doc).toEqual(document)
+      const input = panel.layout.pins.find((pin) => pin.portId === 'value')!
+      harness.fire('pointerdown', panel.x + panel.layout.width, panel.y + input.y, { shiftKey: true })
+      harness.fire('pointermove', 1100, 700, { shiftKey: true })
+      harness.fire('pointerup', 1100, 700, { shiftKey: true })
+      expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual([])
+      expect(store.doc.graphs.sub!.reroutes).toEqual({})
+      expect(store.doc.graphs.root!.links).toEqual({})
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(document)
+    }
     harness.fire('pointerdown', source.x + source.layout.width, source.y + from.y)
     harness.fire('pointermove', target.x, target.y + to.y)
     harness.fire('pointerup', target.x, target.y + to.y)
