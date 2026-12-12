@@ -143,6 +143,7 @@ test('wired number rows and open editor facts keep the declared step without cha
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
   await mockProjectPacks(page)
   await openSampler(page, undefined, true)
+  await rowPoint(page, 'n1', 'notes')
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -435,8 +436,9 @@ test('promoted representations and Inputs edits stay with the entered instance t
     await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 250, y: 150, scale: 1 }))
   }
   const panelRow = (key = 'radius') => page.evaluate((key) => {
-    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')!
-    const row = panel.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)!
+    const panel = window.__dinksterTest!.renderer!.getScene().boundaryNodes.find((node) => node.side === 'inputs')
+    const row = panel?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === key)
+    if (panel === undefined || row === undefined) return undefined
     return { value: panel.fields!.node.values[key], view: row.viewId, owner: row.familyOwner }
   }, key)
   const openPanel = async (key = 'radius') => {
@@ -770,8 +772,8 @@ test('a selected automatic Slider explains its Number fallback and returns when 
     window.__dinksterTest!.renderer!.setViewport({ x: 200, y: 150, scale: 1 })
   })
   const rowView = () => page.evaluate(() => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')!
-    return node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'cfg')?.viewId
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')
+    return node?.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'cfg')?.viewId
   })
   await expect.poll(rowView).toBe('core.slider')
   const point = await rowPoint(page, 'n1', 'cfg')
@@ -1254,6 +1256,7 @@ test('an automatic field retries its retained lookup without fixing the value or
 test('slider: a drag puts the value under the pointer; Escape in the open field keeps it', async ({ page }) => {
   await openSampler(page)
   const at = (fraction: number) => rowPoint(page, 'n1', 'denoise', fraction)
+  const mid = await at(0.5)
   // The row spans the node minus its insets; aim inside it.
   const left = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')!
@@ -1263,7 +1266,6 @@ test('slider: a drag puts the value under the pointer; Escape in the open field 
     const width = row.width ?? node.layout.width - row.inset * 2
     return { x: rect.left + (node.x + row.inset) * viewport.scale + viewport.x, width: width * viewport.scale }
   })
-  const mid = await at(0.5)
   await page.mouse.move(mid.x, mid.y)
   await page.mouse.down()
   await page.mouse.move(left.x + left.width * 0.8, mid.y, { steps: 6 })
@@ -1562,6 +1564,7 @@ test('node buttons keep entered availability and edits when opened in place', as
 
 test('read-only node buttons keep their live face and refuse pointer and keyboard presses without editing', async ({ page }, testInfo) => {
   await openMixed(page, true)
+  await rowPoint(page, 'n1', 'steps')
   const buttonRect = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
