@@ -4712,6 +4712,65 @@ describe('modifier parity across link endpoint kinds', () => {
 
 })
 
+it('retains downstream constraints when replacing a generic input through a Repeat wall', () => {
+  const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
+  const latent: TypeExpr = { kind: 'concrete', name: 'LATENT' }
+  const variable: TypeExpr = { kind: 'variable', templateId: 'T' }
+  const schemas: NodeSchema[] = [
+    { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'input', id: 'value', type: variable, optional: true }, { kind: 'output', id: 'value', type: variable }] },
+    { type: 'Sink', displayName: 'Sink', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'image', type: image, optional: false }] },
+    ...[image, latent].map((type): NodeSchema => ({ type: type.name, displayName: type.name, category: 'test', source: 'v3',
+      isOutputNode: false, body: [{ kind: 'output', id: 'out', type }] })),
+  ]
+  const resolve = (type: string) => schemas.find((schema) => schema.type === type)
+  for (const repeat of [false, true]) for (const bent of [false, true]) for (const constrained of [true, false]) {
+    const document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'replacement-constraints', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+        image: { id: 'image', type: 'IMAGE', values: {} }, latent: { id: 'latent', type: 'LATENT', values: {} },
+        use: { id: 'use', type: '#body', values: {}, ...(repeat ? { region: { kind: 'repeat', countPort: '$times' } } : {}) },
+      }, links: { feed: { id: 'feed', from: { node: 'image', port: 'out' }, to: { node: 'use', port: 'value' } } } },
+      body: { id: 'body', name: 'Body', nextOrdinal: 10, nets: {}, nodes: {
+        pass: { id: 'pass', type: 'Pass', values: {} }, sink: { id: 'sink', type: 'Sink', values: {} },
+      }, reroutes: bent ? { bend: { id: 'bend' } } : {}, links: {
+        ...(bent ? { bentFeed: { id: 'bentFeed', from: { reroute: 'bend' }, to: { node: 'pass', port: 'value' } } } : {}),
+        ...(constrained ? { consume: { id: 'consume', from: { node: 'pass', port: 'value' }, to: { node: 'sink', port: 'image' } } } : {}),
+      }, boundary: { body: [{ kind: 'input', id: 'value', binds: { kind: 'port', node: 'pass', port: 'value',
+        ...(bent ? { viaReroute: 'bend' } : {}) } }] } },
+    }, view: { graphs: {
+      root: { nodes: { image: { position: { x: 0, y: 0 } }, latent: { position: { x: 0, y: 400 } },
+        use: { position: { x: 400, y: 100 }, frame: { open: true } } } },
+      body: { nodes: { pass: { position: { x: 40, y: 100 } }, sink: { position: { x: 350, y: 100 } } },
+        ...(bent ? { reroutes: { bend: { position: { x: 10, y: 200 } } } } : {}) },
+    } } }).document!
+    const store = new DocumentStore(document, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    const sceneOf = () => buildScene({ document: store.doc, graphId: 'root', resolve: documentResolver(store.doc, resolve),
+      tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+    const scene = sceneOf()
+    const harness = interactionHarness(scene, { dispatch: (invocation) => store.dispatch(commandForScene(sceneOf(), invocation, store.doc)) })
+    const source = scene.nodes.find((node) => node.id === 'latent')!
+    const target = scene.nodes.find((node) => node.source?.nodeId === 'pass')!
+    const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+    const input = target.layout.pins.find((pin) => pin.direction === 'in')!
+    harness.fire('pointerdown', source.x + source.layout.width, source.y + output.y)
+    harness.fire('pointermove', target.x, target.y + input.y)
+    harness.fire('pointerup', target.x, target.y + input.y)
+    if (constrained) expect(store.doc).toEqual(document)
+    else {
+      expect(Object.values(store.doc.graphs.root!.links).map(({ from, to }) => ({ from, to })))
+        .toEqual([{ from: { node: 'latent', port: 'out' }, to: { node: 'use', port: 'value' } }])
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.root!.links).toEqual(document.graphs.root!.links)
+      expect(store.doc.graphs.body).toEqual(document.graphs.body)
+      expect(store.doc.view).toEqual(document.view)
+    }
+    harness.controller.dispose()
+  }
+})
+
 describe('heterogeneous selection movement', () => {
   it.each(['none', 'stationary', 'moving'])('moves node ownership with a selected boundary panel and wire tag (%s)', (tagOwner) => {
     const schema: NodeSchema = { type: 'Pass', displayName: 'Pass', category: 'test', source: 'v3', isOutputNode: true,

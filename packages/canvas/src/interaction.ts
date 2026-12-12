@@ -4236,6 +4236,10 @@ export class InteractionController {
       if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
           scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind === 'repeat') &&
           target.elaborated !== undefined && crossed !== undefined) {
+        if (pin?.matchVariable !== undefined) {
+          const replacement = this.replacementType(scene, target, pin.portId, true)
+          return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, targetAcceptsList)
+        }
         const declared = elabInputsOf(target.elaborated).find((input) => input.address.port === to?.port)?.spec.type
         if (declared !== undefined) return linkTypesCompatible(scene, crossed, declared, targetAcceptsList)
       }
