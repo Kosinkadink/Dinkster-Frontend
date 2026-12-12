@@ -199,6 +199,8 @@ export function documentPrimitiveResolver(
   const resolve = documentResolver(doc, base)
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
+  // One trace of a graph's wires serves every primitive in it.
+  const arrivingIn = new Map<GraphDef, ReturnType<typeof companionSourcesOf>>()
   const resolvePrimitive: DocumentPrimitiveResolver = (graphId, node, instancePath) => {
     const schema = resolve(node.type)
     const shape = schema && primitiveOf(schema)
@@ -225,9 +227,11 @@ export function documentPrimitiveResolver(
     // A limit field holds its typed-in value, or the one its wire brings
     // when that is known before the run, such as another primitive's.
     const def = doc.graphs[graphId]
-    const arriving = def === undefined ? undefined : companionSourcesOf(def, undefined, undefined, resolve).get(node.id)
-    const wired = (inputId: string): boolean => def !== undefined && Object.values(def.links).some((link) =>
-      isPortEndpoint(link.to) && link.to.node === node.id && link.to.port === inputId)
+    let sources = def === undefined ? undefined : arrivingIn.get(def)
+    if (def !== undefined && sources === undefined) arrivingIn.set(def, sources = companionSourcesOf(def, undefined, undefined, resolve))
+    const arriving = sources?.get(node.id)
+    const wired = (inputId: string): boolean => def !== undefined &&
+      buildRerouteIndex(def).inputDriverOf.has(portRefKey({ node: node.id, port: asPortId(inputId) }))
     const limitValue = (inputId: string): Json | undefined => {
       const source = arriving?.get(inputId)
       if (source !== undefined) return source.kind === 'literal' ? source.value : undefined

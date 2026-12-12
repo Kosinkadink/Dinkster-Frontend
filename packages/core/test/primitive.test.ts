@@ -11,6 +11,7 @@ import { primitiveForField } from '../src/primitive.js'
 import type { NodeData, WorkflowDocument } from '../src/format/document.js'
 import { inputsOf, type InputSpec, type NodeSchema, type TypeExpr, type WidgetSpec } from '../src/schema/model.js'
 import { loadDocument } from '../src/format/migrate.js'
+import { countWork } from '../src/work-counts.js'
 
 const INT: TypeExpr = { kind: 'concrete', name: 'INT' }
 const COMBO: TypeExpr = { kind: 'concrete', name: 'COMBO' }
@@ -92,6 +93,19 @@ describe('a primitive works out its value widget', () => {
     expect(inputsOf(drawn).find((row) => row.id === 'default')!.widget).toMatchObject({ default: 4, automatic: true })
     // The value itself is never corrected by working out the range.
     expect(doc.graphs['g0']!.nodes['prim']!.values['value']).toBe(2)
+  })
+
+  it('reads the wires of a graph once however many primitives it holds', () => {
+    const tablesFor = (count: number): number => {
+      const ids = Array.from({ length: count }, (_, index) => `prim${index}`)
+      const doc = docOf({ ...Object.fromEntries(ids.map((id) => [id, { type: 'Int' }])), ...Object.fromEntries(ids.map((id) => [`fed-${id}`, { type: 'Steps' }])) },
+        ids.map((id) => [id, 'INT', `fed-${id}`, 'steps']))
+      const resolvePrimitive = documentPrimitiveResolver(doc, resolve)
+      return countWork(() => {
+        for (const id of ids) expect(resolvePrimitive('g0', doc.graphs['g0']!.nodes[id] as NodeData, [])!.spec?.options).toMatchObject({ min: 0, max: 8 })
+      }).counts.wiringIndexes
+    }
+    expect(tablesFor(12)).toBe(tablesFor(1))
   })
 
   it('lets its own limits win over the fed ones and draws them on the node', () => {

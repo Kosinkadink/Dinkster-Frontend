@@ -10,7 +10,7 @@ export interface WorkCounts {
   interfacesFromNothing: number
   /** Type solves of one graph. */
   typeSolves: number
-  /** Whole-graph wiring tables built (reroute index or connection table). */
+  /** Whole-graph wiring tables built (reroute index, connection table or the sources feeding every input). */
   wiringIndexes: number
   /** Scenes built for one graph. */
   scenes: number
