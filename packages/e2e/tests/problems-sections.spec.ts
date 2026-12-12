@@ -30,6 +30,9 @@ test('removed pack parts open with a notice for the replaced option, anchored ro
       } } } },
     }, 'After a pack update')
   })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['choice', 'group', 'option'])
   // The removed option is replaced and reported in the notice; the parts it cannot replace stay problems.
   const notice = page.getByTestId('fixes-notice')
   await expect(notice.locator('.dinkster-fixes-title')).toHaveText('1 thing was adjusted')
