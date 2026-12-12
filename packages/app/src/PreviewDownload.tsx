@@ -3,7 +3,7 @@ import type { NodePreview } from '@dinkster/canvas'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { requestFetch, requestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
-import { ProductIcon } from '@dinkster/ui'
+import { createActionFailure, ProductIcon } from '@dinkster/ui'
 import type { LucideIcon } from 'lucide-solid'
 
 export function PreviewDownload(props: {
@@ -17,13 +17,13 @@ export function PreviewDownload(props: {
   let request: AbortController | undefined
   let url: string | undefined
   const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal('')
+  const failure = createActionFailure()
   const release = () => {
     request?.abort()
     if (url) URL.revokeObjectURL(url)
     url = undefined
   }
-  createEffect(on(() => props.download, () => { release(); setBusy(false); setError('') }))
+  createEffect(on(() => props.download, () => { release(); setBusy(false); failure.clear() }))
   onCleanup(release)
   const save = async (event: MouseEvent) => {
     const download = props.download
@@ -31,10 +31,12 @@ export function PreviewDownload(props: {
     if (!download.load && !native) return
     event.preventDefault()
     if (busy()) return
+    const anchor = event.currentTarget as HTMLAnchorElement
+    failure.clear()
     release()
     const controller = new AbortController()
     request = controller
-    setBusy(true); setError('')
+    setBusy(true)
     try {
       const blob = download.load ? await download.load(controller.signal) : await (async () => {
         const response = await requestFetch(fetch)(download.src, { signal: controller.signal })
@@ -53,20 +55,25 @@ export function PreviewDownload(props: {
       document.body.append(link)
       link.click(); link.remove()
     } catch (cause) {
-      if (!controller.signal.aborted) setError(failureMessage(cause, 'The download could not be completed.'))
+      if (!controller.signal.aborted) {
+        const reason = failureMessage(cause, 'The download could not be completed.')
+        failure.show(anchor, reason)
+      }
     } finally {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
-  return <>
-    <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
+  const link = () => <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
+      data-download-error={failure.visible() ? '' : undefined}
       data-icon-only={props.icon === undefined ? undefined : ''}
       aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}
-      data-tooltip-label={props.icon === undefined ? undefined : props.label}
+      data-tooltip-label={props.icon === undefined || failure.visible() ? undefined : props.label}
       aria-busy={busy() ? 'true' : undefined}
       aria-disabled={busy()} onClick={(event) => void save(event)}>
       <Show when={props.icon} fallback={busy() ? 'Downloading...' : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
     </a>
-    <Show when={error()}><span role="alert">{error()}</span></Show>
+  return <>
+    {link()}
+    <failure.Notice />
   </>
 }

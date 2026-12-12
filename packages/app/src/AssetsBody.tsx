@@ -257,7 +257,7 @@ export function AssetsBody(props: {
                 <Icon icon={Info} />
                 <span class="asset-notice-text">{message('assets.notice.noOutput')}</span>
                 <Show when={props.onOpenStorage}>
-                  <ProductFilledButton icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductFilledButton>
+                  <ProductFilledButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductFilledButton>
                 </Show>
               </div>
             </Show>

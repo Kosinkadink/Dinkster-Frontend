@@ -1107,6 +1107,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <Show when={discovery.probeFailures().length > 0}>
                   <ProductInlineProblem
                     message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => placeLabel(f.mountId)).join(', ') })}
+                    retryPresentation="text"
                     onRetry={() => discovery.retryProbes()}
                     retryDisabled={discovery.probing()} />
                 </Show>

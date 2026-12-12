@@ -16,6 +16,7 @@ import type { MessageName, MessageParts } from '@dinkster/core'
 import { ProductButton, ProductSpinner, type ProductRole } from './controls.js'
 import { ProductMessageText } from './name-chip.js'
 import { ProductScrollbar } from './scroll.js'
+import { createMessageLayout } from './message-layout.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
@@ -104,6 +105,10 @@ export function ProblemBox(props: {
     >
       <Show when={props.notice}>{(notice) => <p class="problem-box-notice">{notice()}</p>}</Show>
       <ProblemLines lines={props.lines} highlighted={props.highlighted}
+        availableWidth={() => {
+          const style = getComputedStyle(element!)
+          return parseFloat(style.maxWidth) - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+        }}
         onPointLine={props.onPointLine} onAction={props.onAction} />
     </div>
     <ProductScrollbar target={() => element} />
@@ -114,37 +119,10 @@ export function ProblemBox(props: {
 /** A double-quoted name with the punctuation right after it, kept on one line unless it is wider than the line. */
 const quotedRun = /("[^"\n]+"[.,;:!?)]*)/
 
-const actionMeasurements = new Map<HTMLElement, { text: HTMLElement; actions: HTMLElement }>()
-let actionMeasurementFrame = 0
-function measureActions(): void {
-  if (actionMeasurementFrame !== 0) cancelAnimationFrame(actionMeasurementFrame)
-  actionMeasurementFrame = 0
-  const rows = [...actionMeasurements].filter(([element]) => element.isConnected).map(([element, content]) => {
-    const style = getComputedStyle(element)
-    return { element, ...content, width: element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), gap: parseFloat(style.columnGap) }
-  })
-  actionMeasurements.clear()
-  // Measure intrinsic actions together so each line does not force a separate layout.
-  for (const { element } of rows) element.dataset.measuringAction = 'true'
-  const measured = rows.map(({ element, text, actions, width, gap }) => {
-    const actionWidth = actions.getBoundingClientRect().width
-    const range = document.createRange()
-    range.selectNodeContents(text)
-    const messageWidth = range.getBoundingClientRect().width
-    const iconWidth = element.querySelector('svg')!.getBoundingClientRect().width
-    return { element, wraps: actionWidth > width - iconWidth - gap,
-      below: messageWidth + actionWidth + iconWidth + 2 * gap > width }
-  })
-  for (const { element, wraps, below } of measured) {
-    delete element.dataset.measuringAction
-    element.dataset.actionWraps = String(wraps)
-    element.dataset.actionsBelow = String(below)
-  }
-}
-
 /** The same problem sentence and actions in a node box or a Problems block. */
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
+  readonly availableWidth?: () => number
   readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
@@ -155,35 +133,7 @@ export function ProblemLines(props: {
         {(key) => {
           const line = () => props.lines.find((candidate) => candidate.key === key)!
           let element!: HTMLDivElement
-          let text!: HTMLParagraphElement
-          let actions: HTMLDivElement | undefined
-          const placeAction = () => {
-            if (!element.isConnected) return
-            if (!actions || line().actions.some((action) => action.id === 'show-log')) {
-              actionMeasurements.delete(element)
-              delete element.dataset.actionsBelow
-              delete element.dataset.actionWraps
-              return
-            }
-            // Beside a wrapped sentence the action reads as part of it, so it
-            // sits beside the message only when the whole message fits on one line.
-            actionMeasurements.set(element, { text, actions })
-            if (actionMeasurementFrame === 0) actionMeasurementFrame = requestAnimationFrame(measureActions)
-          }
-          createEffect(() => {
-            line()
-            queueMicrotask(() => {
-              placeAction()
-              queueMicrotask(measureActions)
-            })
-          })
-          onMount(() => {
-            const observer = new ResizeObserver(placeAction)
-            observer.observe(element)
-            if (actions) observer.observe(actions)
-            void document.fonts?.ready.then(placeAction)
-            onCleanup(() => { observer.disconnect(); actionMeasurements.delete(element) })
-          })
+          createMessageLayout(() => element, props.availableWidth)
           return <div
             ref={element}
             class="problem-box-line"
@@ -206,7 +156,7 @@ export function ProblemLines(props: {
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
-            <p ref={text} class="problem-box-text">
+            <p class="problem-box-text" data-message-copy>
               {props.leading?.()}
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText
@@ -218,7 +168,7 @@ export function ProblemLines(props: {
               </span>
             </p>
             <Show when={line().actions.length > 0}>
-              <div ref={actions} class="problem-box-actions">
+              <div class="problem-box-actions" data-message-actions>
                 <For each={line().actions.map((action) => action.id)}>
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!

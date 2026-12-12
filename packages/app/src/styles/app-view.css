@@ -292,10 +292,11 @@
 /* A picture's stepping, download and open actions, at the right of the card's heading row. */
 .app-preview-actions { display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); min-height: var(--dinkster-control-compact-height); margin-left: auto; }
 .app-preview-actions > .app-preview-action:is(.product-button, .dinkster-button) { width: var(--dinkster-control-compact-height); min-width: 0; padding: 0; }
+.app-preview-actions > [data-download-error] { flex: none; }
 /* Download and Open image are drawn while the pointer is over the card or one has keyboard
    focus. At rest they take no room but stay focusable, as on the canvas. */
 @media (hover: hover) {
-  .app-view-row:not(:hover) .app-preview-actions:not(:has(> .app-preview-hover-action:focus-visible)) > .app-preview-hover-action {
+  .app-view-row:not(:hover) .app-preview-actions:not(:has(> .app-preview-hover-action:focus-visible)) > .app-preview-hover-action:not([data-download-error]) {
     position: absolute;
     width: 1px;
     height: 1px;

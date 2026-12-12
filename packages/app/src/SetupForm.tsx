@@ -237,20 +237,25 @@ export function SetupForm(props: {
           }</ProductField></Show>
           <folderChooser.Content when={!isWsl() && canChange()}>
           <div class="setup-facts">
-          <ProductPanel fill="quiet">
+          <ProductPanel fill="quiet" fit={host() === 'wsl' ? 'message' : undefined}>
           <div class="dinkster-stack">
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
             <Show when={!hostChanging() && !hostError() && wslStatus()?.available && !preparation.failedRead() && !preparation.unresolvedStart()}>
-              <p>{message(wslStatus()!.ready ? 'wsl.readyDescription' : 'wsl.prepareDescription')}</p>
+              <Show when={wslStatus()!.ready} fallback={<ProductNotice tone="status" action={
+                <Show when={!busy()}><ProductButton icon={Wrench} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></Show>
+              }>{message('wsl.prepareDescription')}</ProductNotice>}>
+                <p>{message('wsl.readyDescription')}</p>
+              </Show>
             </Show>
             <Show when={!hostChanging() && !hostError() && wslStatus() && !wslStatus()!.ready}>
-              <Show when={wslStatus()!.available} fallback={<>
-                <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
-                <p class="dinkster-description">{wslStatus()!.detail}</p>
-                <Show when={!busy()}><div class="dinkster-actions"><ProductButton icon={RotateCw} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div></Show>
-              </>}>
-                <Show when={!busy()}><div class="dinkster-actions"><ProductButton icon={Wrench} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
+              <Show when={!wslStatus()!.available}>
+                <ProductNotice tone="warning" detail={wslStatus()!.detail} action={
+                  <Show when={!busy()}><ProductButton icon={RotateCw} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></Show>
+                }>{message('wsl.unavailable')}</ProductNotice>
+              </Show>
+              <Show when={wslStatus()!.available && (preparation.failedRead() || preparation.unresolvedStart()) && !busy()}>
+                <div class="dinkster-actions"><ProductButton icon={Wrench} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div>
               </Show>
             </Show>
             <WslJobProgress control={preparation} />

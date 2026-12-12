@@ -382,6 +382,7 @@ test('advanced controls stay collapsed, preserve saved device choices and invali
   await expect(page.getByRole('status').filter({ hasText: 'Remote binding saved' })).toHaveCount(0)
   await page.getByRole('button', { name: 'Try again', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveAttribute('aria-busy', 'true')
+  await page.getByRole('button', { name: 'Dismiss notification', exact: true }).click()
   await remoteName.click()
   await expect(remoteName).not.toBeFocused()
   await page.getByRole('button', { name: 'Save remote binding', exact: true }).click()
