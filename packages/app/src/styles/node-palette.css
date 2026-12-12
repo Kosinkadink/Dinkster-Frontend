@@ -47,6 +47,9 @@
   font-size: var(--dinkster-canvas-title-size);
   font-weight: var(--dinkster-canvas-title-weight);
 }
+.canvas-name-prompt input {
+  text-align: center;
+}
 
 .link-double-click-menu {
   position: fixed;

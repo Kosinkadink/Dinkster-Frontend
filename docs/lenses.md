@@ -64,17 +64,16 @@ Both controls opt into the shell's delegated tooltip system. The stable shell
 stage owns the cluster, so it remains available and names App while the App
 projection replaces CanvasHost.
 
-The Views menu also holds a **Named nets** section with three set-all
-actions (`net-display-all-noodle`, `net-display-all-tags`,
-`net-display-all-guide`) that put every net in the current definition into
-one display mode: full noodles, endpoint tags only, or tags plus a solid
-Set-to-Get guide curve. Each net also has its own mutually exclusive mode in
+The minimap bar's **Named wires** toggle (`named-wires-toggle`) shows or hides
+every named wire in the current definition. It is lit when every wire is
+shown; pressing an unlit toggle shows them all. It stays disabled when there
+are no named wires and is absent when the named-nets feature is off.
+Each net also has its own choice in
 its context menu (`core.net.display` submenu, backed by `view.setNetDisplay`;
 set-all dispatches `view.setAllNetsDisplay`). The mode is document view state
-(`collapsedNets`/`guideNets`), so it persists with the workflow and every
-change is one undoable step. Guide curves ride the same drag offsets as the
-endpoint tags and use screen-aware dashed strokes over a background casing so
-they stay readable at any zoom and over ordinary noodles.
+(`collapsedNets`), so it persists with the workflow and every change is one
+undoable step. Hidden wires keep name-only ends. Workflows saved with the
+former guide display open with those wires hidden.
 
 Press **D** while focus is outside an input field to select Results. Press
 **D** again to return to Standard. There are no other lens shortcuts.

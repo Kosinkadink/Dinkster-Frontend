@@ -78,6 +78,9 @@ async function tagAndNode(page: Page, nodeId: string): Promise<{
   stub: { x: number; y: number }
   node: { x: number; y: number }
 }> {
+  await expect.poll(() => page.evaluate((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().netStubs.some((stub) => stub.nodeId === nodeId), nodeId,
+  )).toBe(true)
   return page.evaluate((nodeId) => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     const stub = scene.netStubs.find((s) => s.nodeId === nodeId)
@@ -89,6 +92,9 @@ async function tagAndNode(page: Page, nodeId: string): Promise<{
 
 /** Page coordinates of a net noodle's midpoint. */
 async function netLinkPoint(page: Page, linkId: string): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate((linkId) =>
+    window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === linkId && link.hidden !== true), linkId,
+  )).toBe(true)
   return page.evaluate((linkId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -104,6 +110,9 @@ async function netLinkPoint(page: Page, linkId: string): Promise<{ x: number; y:
 
 /** Page coordinates of a collapsed-net endpoint tag's center. */
 async function stubPoint(page: Page, nodeId: string): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate((nodeId) =>
+    window.__dinksterTest!.renderer!.getScene().netStubs.some((stub) => stub.nodeId === nodeId), nodeId,
+  )).toBe(true)
   return page.evaluate((nodeId) => {
     const r = window.__dinksterTest!.renderer!
     const vp = r.getViewport()
@@ -191,11 +200,9 @@ async function openNetWorkflow(page: Page): Promise<void> {
     )
   })
   await identityViewport(page)
-  // Let the initial scene rebuilds finish before tests start menu
-  // interactions (any rebuild closes an open context menu).
-  await page.evaluate(() => new Promise<void>((resolve) => {
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-  }))
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'p0'),
+  )).toBe(true)
 }
 
 test.beforeEach(async ({ page }) => {
@@ -258,7 +265,8 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
     { node: 'c2', port: 'in0' },
   ])
 
-  // 3. Both sinks render as labeled noodles and authorable Get/Set views.
+  // Both sinks render with name-only ends and visible wires.
+  await expect.poll(async () => (await sceneShape(page)).netLinks).toHaveLength(2)
   let scene = await sceneShape(page)
   expect(scene.netLinks).toEqual([
     { id: 'net100:0', netName: 'latents' },
@@ -266,11 +274,14 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   ])
   expect(scene.stubs).toEqual(['sink:c1:latents', 'sink:c2:latents', 'source:p0:latents'])
 
-  // 4. Switch to Tags Only from a noodle's own context menu.
+  await evidenceShot(page, 'named-wires-shown.png', 'issue-2419')
+
+  // Hide this net's wires from its context menu.
   await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
   await chooseNetDisplay(page, 'tags')
   doc = await activeDoc(page)
   expect(doc.view.graphs['g0']!.collapsedNets).toEqual(['net100'])
+  await expect.poll(async () => (await sceneShape(page)).netLinks.every((link) => link.hidden === true)).toBe(true)
   scene = await sceneShape(page)
   // Collapse hides the noodles but keeps the deliveries in the scene, so
   // pins and widgets still read connected.
@@ -285,23 +296,39 @@ test('full net lifecycle: promote, connect, collapse, disconnect, rename, expand
   await menuItem(page, 'core.net.stubDisconnect').click()
   doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nets['net100']!.sinks).toEqual([{ node: 'c2', port: 'in0' }])
+  await expect.poll(async () => (await sceneShape(page)).stubs).toHaveLength(2)
   scene = await sceneShape(page)
   expect(scene.stubs).toEqual(['sink:c2:latents', 'source:p0:latents'])
 
   // 6. Rename from the source tag; the prompt pre-fills the current name.
+  await evidenceShot(page, 'named-wires-hidden.png', 'issue-2419')
+  const labelCenter = await stubPoint(page, 'p0')
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
+  await menuItem(page, 'core.net.display').hover()
+  await expect(menuItem(page, 'core.net.display.noodle')).toHaveText('Show wires')
+  await expect(menuItem(page, 'core.net.display.tags')).toHaveText('Hide wires')
+  await expect(menuItem(page, 'core.net.display.guide')).toHaveCount(0)
+  await expect(page.getByTestId('context-submenu')).toHaveCSS('opacity', '1')
+  await evidenceShot(page, 'named-wires-right-click.png', 'issue-2419')
   await menuItem(page, 'core.net.rename').click()
+  await expect(menu(page)).not.toBeVisible()
   const rename = page.getByTestId('net-prompt-input')
   await expect(rename).toBeVisible()
   await expect(rename).toHaveValue('latents')
+  const field = await rename.boundingBox()
+  expect(field).not.toBeNull()
+  expect(field!.x + field!.width / 2).toBeCloseTo(labelCenter.x, 0)
+  expect(field!.y + field!.height / 2).toBeCloseTo(labelCenter.y, 0)
+  await evidenceShot(page, 'named-wire-rename-in-place.png', 'issue-2419')
   await rename.fill('noise')
   await rename.press('Enter')
   doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nets['net100']!.name).toBe('noise')
 
-  // 7. Show the noodles again from a tag.
+  // Show the wires again from an end.
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
   await chooseNetDisplay(page, 'noodle')
+  await expect.poll(async () => (await sceneShape(page)).netLinks).toEqual([{ id: 'net100:0', netName: 'noise' }])
   scene = await sceneShape(page)
   expect(scene.stubs).toEqual(['sink:c2:noise', 'source:p0:noise'])
   expect(scene.netLinks).toEqual([{ id: 'net100:0', netName: 'noise' }])
@@ -519,7 +546,7 @@ test('Get/Set views move atomically and advisory geometry survives export/reopen
   const sink = await stubPoint(page, 'c1')
   await page.mouse.click(sink.x, sink.y)
   await page.keyboard.press('Delete')
-  expect((await activeDoc(page)).graphs['g0']!.nets['net100']!.sinks).toEqual([])
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nets['net100']!.sinks).toEqual([])
   await page.keyboard.press('Control+z')
   expect((await activeDoc(page)).graphs['g0']!.nets['net100']!.sinks).toEqual([{ node: 'c1', port: 'in0' }])
 })
@@ -609,6 +636,9 @@ test('Reset Tag Position returns an authored tag to its default spawn spot', asy
   const movedPoint = await stubPoint(page, 'c1')
   await page.mouse.click(movedPoint.x, movedPoint.y, { button: 'right' })
   await menuItem(page, 'core.net.stubResetPosition').click()
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().netStubs.find((stub) => stub.nodeId === 'c1')?.authored,
+  )).toBeUndefined()
   const reset = await page.evaluate(() => {
     const stub = window.__dinksterTest!.renderer!.getScene().netStubs.find((candidate) => candidate.nodeId === 'c1')!
     return { x: stub.x, y: stub.y, authored: stub.authored }
@@ -619,6 +649,9 @@ test('Reset Tag Position returns an authored tag to its default spawn spot', asy
 
   // One undo restores the authored placement exactly.
   await page.keyboard.press('Control+z')
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().netStubs.find((stub) => stub.nodeId === 'c1')?.authored,
+  )).toBe(true)
   const undone = await page.evaluate(() => {
     const stub = window.__dinksterTest!.renderer!.getScene().netStubs.find((candidate) => candidate.nodeId === 'c1')!
     return { x: stub.x, y: stub.y, authored: stub.authored }
@@ -634,6 +667,7 @@ test('connecting a net displaces the direct link driving that input', async ({ p
   await page.mouse.down()
   await page.mouse.move(to.x, to.y, { steps: 8 })
   await page.mouse.up()
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(1)
   let doc = await activeDoc(page)
   expect(Object.keys(doc.graphs['g0']!.links)).toHaveLength(1)
 
@@ -768,8 +802,74 @@ async function buildLatentsNet(page: Page, sinks: readonly string[]): Promise<vo
 
 const revisionOf = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
+test('a steep named wire edits its midpoint label in place', async ({ page }) => {
+  await buildLatentsNet(page, ['c1'])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const exported = JSON.parse(JSON.stringify(app.exportDocument(app.activeTab()!.id)))
+    exported.view.graphs['g0']!.nodes['p0']!.position = { x: 60, y: 80 }
+    exported.view.graphs['g0']!.nodes['c1']!.position = { x: 400, y: 580 }
+    await app.openDocument(exported, 'Steep named wire')
+  })
+  await identityViewport(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'c1')?.y,
+  )).toBe(580)
+  await evidenceShot(page, 'named-wire-steep.png', 'issue-2419')
+  const center = await netLinkPoint(page, 'net100:0')
+  await page.mouse.click(center.x, center.y, { button: 'right' })
+  await menuItem(page, 'core.net.rename').click()
+  await expect(menu(page)).not.toBeVisible()
+  const input = page.getByTestId('net-prompt-input')
+  await expect(input).toHaveValue('latents')
+  const box = await input.boundingBox()
+  expect(box!.x + box!.width / 2).toBeCloseTo(center.x, 0)
+  expect(box!.y + box!.height / 2).toBeCloseTo(center.y, 0)
+  await evidenceShot(page, 'named-wire-midpoint-rename.png', 'issue-2419')
+  await input.fill('longer latents name')
+  expect((await input.boundingBox())!.width).toBeGreaterThan(box!.width)
+  await input.press('Escape')
+  expect((await activeDoc(page)).graphs['g0']!.nets['net100']!.name).toBe('latents')
+})
+
+test('hidden endpoint rename keeps its label position and grows away from its pin at each zoom', async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 })
+  await buildLatentsNet(page, ['c1'])
+  await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
+  await chooseNetDisplay(page, 'tags')
+  for (const scale of [0.7, 1.3]) {
+    await page.evaluate((scale) => window.__dinksterTest!.renderer!.setViewport({ x: 30, y: 20, scale }), scale)
+    for (const nodeId of ['p0', 'c1']) {
+      const center = await stubPoint(page, nodeId)
+      const pin = await pinPoint(page, nodeId, nodeId === 'p0' ? 'out0' : 'in0', nodeId === 'p0' ? 'out' : 'in')
+      await page.mouse.click(...xy(center), { button: 'right' })
+      await menuItem(page, 'core.net.rename').click()
+      await expect(menu(page)).not.toBeVisible()
+      const input = page.getByTestId('net-prompt-input')
+      await expect(input).toHaveValue('latents')
+      const before = (await input.boundingBox())!
+      expect(before.x + before.width / 2).toBeCloseTo(center.x, 0)
+      expect(before.y + before.height / 2).toBeCloseTo(center.y, 0)
+      await input.fill('longer latents name')
+      const grown = (await input.boundingBox())!
+      expect(grown.width).toBeGreaterThan(before.width)
+      if (nodeId === 'p0') {
+        expect(grown.x).toBeCloseTo(before.x, 0)
+        expect(grown.x).toBeGreaterThan(pin.x)
+      } else {
+        expect(grown.x + grown.width).toBeCloseTo(before.x + before.width, 0)
+        expect(grown.x + grown.width).toBeLessThan(pin.x)
+      }
+      expect((await activeDoc(page)).graphs['g0']!.nets['net100']!.name).toBe('latents')
+      await evidenceShot(page, `named-wire-${nodeId}-rename-${scale}.png`, 'issue-2419')
+      await input.press('Escape')
+      await expect(input).not.toBeVisible()
+    }
+  }
+})
+
 /** Pick a display mode from an already-open net/noodle context menu. */
-async function chooseNetDisplay(page: Page, mode: 'noodle' | 'tags' | 'guide'): Promise<void> {
+async function chooseNetDisplay(page: Page, mode: 'noodle' | 'tags'): Promise<void> {
   await menuItem(page, 'core.net.display').hover()
   await menuItem(page, `core.net.display.${mode}`).click()
 }
@@ -781,7 +881,61 @@ const netViewState = (page: Page) =>
     return { collapsed: view?.collapsedNets ?? [], guides: view?.guideNets ?? [] }
   })
 
-test('per-net display modes are exclusive and the Views menu sets all nets at once', async ({ page }) => {
+test('the minimap toggle shows or hides all named wires and restores mixed state with undo', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  const toggle = page.getByTestId('named-wires-toggle')
+  await expect(toggle).toBeDisabled()
+  const emptyBar = (await page.locator('.canvas-corner-bar').boundingBox())!
+  await page.mouse.move(900, 400)
+  await evidenceShot(page, 'named-wires-bar-empty.png', 'issue-2419')
+  await buildLatentsNet(page, ['c1'])
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    doc.graphs['g0']!.nodes['c2'] = { id: 'c2', type: 'NetProducer', values: {} }
+    doc.graphs['g0']!.nets['spare'] = { id: 'spare', name: 'spare', source: { node: 'c2', port: 'out0' }, sinks: [] }
+    await app.openDocument(doc, 'Two named wires')
+  })
+  await expect(toggle).toBeEnabled()
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+  await expect(toggle).toHaveAccessibleName('Hide named wires')
+  const shownBar = (await page.locator('.canvas-corner-bar').boundingBox())!
+  expect(shownBar).toEqual(emptyBar)
+  await netLinkPoint(page, 'net100:0')
+  await page.mouse.move(900, 400)
+  await evidenceShot(page, 'named-wires-bar-shown.png', 'issue-2419')
+
+  await toggle.click()
+  await expect.poll(async () => (await netViewState(page)).collapsed.slice().sort()).toEqual(['net100', 'spare'])
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await expect.poll(async () => (await sceneShape(page)).netLinks).toEqual([{ id: 'net100:0', netName: 'latents', hidden: true }])
+  await page.mouse.move(900, 400)
+  await toggle.hover()
+  await expect(page.getByTestId('app-tooltip')).toContainText('Show named wires')
+  await evidenceShot(page, 'named-wires-bar-hidden.png', 'issue-2419')
+  await toggle.click()
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual([])
+
+  await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
+  await chooseNetDisplay(page, 'tags')
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual([])
+  await page.keyboard.press('Control+z')
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual(['net100'])
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(async () => (await netViewState(page)).collapsed).toEqual([])
+  await expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByTestId('views-switcher').click()
+  await expect(page.locator('.view-menu')).not.toContainText('Named nets')
+  await expect(page.locator('.view-menu [data-testid^="net-display-all"]')).toHaveCount(0)
+  await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.namedNets.enabled', false))
+  await expect(toggle).toHaveCount(0)
+})
+
+test('per-net wires are shown or hidden and display changes are undoable', async ({ page }) => {
   // Default-on evidence: the promote item appears with NO settings seed.
   await page.mouse.click(...xy(await pinPoint(page, 'p0', 'out0', 'out')), { button: 'right' })
   await expect(menuItem(page, 'core.pin.promoteToNet')).toBeVisible()
@@ -791,57 +945,40 @@ test('per-net display modes are exclusive and the Views menu sets all nets at on
 
   await buildLatentsNet(page, ['c1', 'c2'])
 
-  // The submenu marks the current mode; a fresh net renders noodles.
+  // A fresh net shows wires; there are exactly two choices.
   await page.mouse.click(...xy(await netLinkPoint(page, 'net100:0')), { button: 'right' })
   await menuItem(page, 'core.net.display').hover()
   await expect(menuItem(page, 'core.net.display.noodle')).toHaveClass(/checked/)
-  await expect(menuItem(page, 'core.net.display.guide')).not.toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.net.display.noodle')).toHaveText('Show wires')
+  await expect(menuItem(page, 'core.net.display.tags')).toHaveText('Hide wires')
+  await expect(menuItem(page, 'core.net.display.guide')).toHaveCount(0)
   await evidenceShot(page, 'display-submenu.png')
 
-  // Guide mode: one click collapses the noodles AND draws the dashed guide.
-  await menuItem(page, 'core.net.display.guide').click()
-  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: ['net100'] })
-  let scene = await page.evaluate(() => {
+  const revisionBefore = await revisionOf(page)
+  await menuItem(page, 'core.net.display.tags').click()
+  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
+  expect(await revisionOf(page)).toBeGreaterThan(revisionBefore)
+  await expect.poll(() => page.evaluate(() => {
     const s = window.__dinksterTest!.renderer!.getScene()
-    return {
-      guides: s.netStubs.filter((stub) => stub.guide === true).length,
-      hiddenNetLinks: s.links.filter((l) => l.netId !== undefined && l.hidden === true).length,
-    }
-  })
-  expect(scene).toEqual({ guides: 3, hiddenNetLinks: 2 })
-  await evidenceShot(page, 'display-guide.png')
+    return s.links.filter((l) => l.netId !== undefined && l.hidden === true).length
+  })).toBe(2)
 
-  // The check mark follows the persisted mode (reopened from a tag).
+  // The hidden choice stays checked when opened from an end.
   await page.mouse.click(...xy(await stubPoint(page, 'p0')), { button: 'right' })
   await menuItem(page, 'core.net.display').hover()
-  await expect(menuItem(page, 'core.net.display.guide')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.net.display.tags')).toHaveClass(/checked/)
   await expect(menuItem(page, 'core.net.display.noodle')).not.toHaveClass(/checked/)
   await page.keyboard.press('Escape')
   await expect(menu(page)).not.toBeVisible()
 
-  // Views menu set-all: one undoable document step back to noodles.
-  const revisionBefore = await revisionOf(page)
-  await page.getByTestId('views-switcher').click()
-  await page.getByTestId('net-display-all-noodle').click()
-  expect(await netViewState(page)).toEqual({ collapsed: [], guides: [] })
-  expect(await revisionOf(page)).toBeGreaterThan(revisionBefore)
-  scene = await page.evaluate(() => {
-    const s = window.__dinksterTest!.renderer!.getScene()
-    return {
-      guides: s.netStubs.filter((stub) => stub.guide === true).length,
-      hiddenNetLinks: s.links.filter((l) => l.netId !== undefined && l.hidden === true).length,
-    }
-  })
-  expect(scene).toEqual({ guides: 0, hiddenNetLinks: 0 })
-  await evidenceShot(page, 'display-all-noodles.png')
-
-  // Set-all to tags, then a single undo restores the previous view state.
-  await page.getByTestId('views-switcher').click()
-  await page.getByTestId('net-display-all-tags').click()
-  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
-  await evidenceShot(page, 'display-all-tags.png')
   await page.keyboard.press('Control+z')
   expect(await netViewState(page)).toEqual({ collapsed: [], guides: [] })
+  await expect.poll(() => page.evaluate(() => {
+    const s = window.__dinksterTest!.renderer!.getScene()
+    return s.links.filter((l) => l.netId !== undefined && l.hidden === true).length
+  })).toBe(0)
+  await page.keyboard.press('Control+Shift+z')
+  expect(await netViewState(page)).toEqual({ collapsed: ['net100'], guides: [] })
 
   // The display mode never touches the graph itself: net and sinks intact.
   const doc = await activeDoc(page)
@@ -948,6 +1085,9 @@ test('a collapsed net stays a real connection: hidden scene link, and dragging t
 
   // The delivery stays in the scene as a hidden link: painting and hit
   // testing skip it while pins, widgets, and gestures still see it.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().links.find((link) => link.id === 'net100:0')?.hidden,
+  )).toBe(true)
   const netLinks = await page.evaluate(() => {
     const s = window.__dinksterTest!.renderer!.getScene()
     return s.links.filter((l) => l.netId !== undefined).map((l) => ({ id: l.id, hidden: l.hidden === true }))
@@ -966,6 +1106,8 @@ test('a collapsed net stays a real connection: hidden scene link, and dragging t
   await page.mouse.move(to.x, to.y, { steps: 8 })
   await evidenceShot(page, 'sink-drag-mid.png', 'issue-177')
   await page.mouse.up()
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nets['net100']!.sinks)
+    .toEqual([{ node: 'c2', port: 'in0' }])
   let doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nets['net100']!.sinks).toEqual([{ node: 'c2', port: 'in0' }])
   expect(Object.keys(doc.graphs['g0']!.links)).toHaveLength(0)
@@ -1030,6 +1172,8 @@ test('Shift-dragging the net source pin onto another producer re-points the whol
   await page.mouse.up()
   await page.keyboard.up('Shift')
 
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nets['net0']!.source)
+    .toEqual({ node: 'p1', port: 'out0' })
   let doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nets['net0']!.source).toEqual({ node: 'p1', port: 'out0' })
   expect(doc.graphs['g0']!.nets['net0']!.sinks).toEqual([{ node: 'c1', port: 'in0' }])

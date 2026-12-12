@@ -33,6 +33,7 @@ import {
   boundarySceneId,
   GROUP_HEADER_HEIGHT,
   moveFrameOrigin,
+  netNameRect,
   previewFoldedOf,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
@@ -852,6 +853,18 @@ const structureCullPad = (scale: number, pinRadius: number, detailLevel: CanvasD
   )
 }
 
+function linkVisualBounds(link: Scene['links'][number], x1 = link.x1, y1 = link.y1, x2 = link.x2, y2 = link.y2): ReturnType<typeof linkBounds> {
+  const bounds = linkBounds(x1, y1, x2, y2)
+  const name = link.netName === undefined ? undefined : netNameRect({ ...link, x1, y1, x2, y2 })
+  if (name !== undefined) {
+    bounds.minX = Math.min(bounds.minX, name.x)
+    bounds.maxX = Math.max(bounds.maxX, name.x + name.width)
+    bounds.minY = Math.min(bounds.minY, name.y)
+    bounds.maxY = Math.max(bounds.maxY, name.y + name.height)
+  }
+  return bounds
+}
+
 /**
  * World-space bounds of everything the scene persistently paints: nodes,
  * boundary pseudo-nodes, reroute dots, groups,
@@ -882,7 +895,7 @@ export function sceneVisualBounds(
   for (const b of scene.boundaryNodes) include(b.x, b.y, b.layout.width, b.layout.height)
   for (const link of scene.links) {
     if (link.hidden === true) continue
-    const b = linkBounds(link.x1, link.y1, link.x2, link.y2)
+    const b = linkVisualBounds(link)
     include(
       b.minX - LINK_PAINT_PAD,
       b.minY - LINK_PAINT_PAD,
@@ -2761,7 +2774,7 @@ export class CanvasRenderer {
   private staticLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.staticLinkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.staticLinkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const bounds = linkBounds(from.x, from.y, to.x, to.y)
+    const bounds = linkVisualBounds(link, from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -2847,28 +2860,10 @@ export class CanvasRenderer {
       matched.add(id)
       this.invalidateGraphBounds(this.staticBoundaryNodePaintBounds(bnode))
     }
-    const movedNetIds = new Set<string>()
     for (const stub of this.scene.netStubs) {
       if (!ids.has(stub.id) && !ids.has(stub.nodeId)) continue
       if (ids.has(stub.id)) matched.add(stub.id)
       this.invalidateGraphBounds(this.staticStubPaintBounds(stub))
-      if (stub.guide === true) movedNetIds.add(stub.netId)
-    }
-    if (movedNetIds.size > 0) {
-      const pad = linkCullPad(this.viewport.scale)
-      const sources = new Map<string, { x: number; y: number }>()
-      for (const stub of this.scene.netStubs) {
-        if (stub.guide === true && stub.role === 'source') {
-          sources.set(stub.netId, { x: stub.x + stub.width, y: stub.y + stub.height / 2 })
-        }
-      }
-      for (const stub of this.scene.netStubs) {
-        if (stub.guide !== true || stub.role !== 'sink' || !movedNetIds.has(stub.netId)) continue
-        const source = sources.get(stub.netId)
-        if (!source) continue
-        const bounds = linkBounds(source.x, source.y, stub.x, stub.y + stub.height / 2)
-        this.invalidateGraphBounds({ minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad })
-      }
     }
     if (matched.size !== ids.size) {
       this.clearGraphTiles()
@@ -3245,7 +3240,7 @@ export class CanvasRenderer {
   private dynamicLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const bounds = linkBounds(from.x, from.y, to.x, to.y)
+    const bounds = linkVisualBounds(link, from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -3349,25 +3344,10 @@ export class CanvasRenderer {
               if (dynamicIds.has(reroute.id)) continue
               assignToGrid(scenes, this.staticReroutePaintBounds(reroute), (scene) => { scene.hasOtherContent = true })
             }
-            const staticGuideSources = new Map<string, { x: number; y: number; dynamic: boolean }>()
             for (const stub of this.scene.netStubs) {
               const stubDynamic = dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
-              if (stub.guide === true && stub.role === 'source') {
-                staticGuideSources.set(stub.netId, { x: stub.x + stub.width, y: stub.y + stub.height / 2, dynamic: stubDynamic })
-              }
               if (stubDynamic) continue
               assignToGrid(scenes, this.staticStubPaintBounds(stub), (scene) => { scene.hasOtherContent = true })
-            }
-            if (staticGuideSources.size > 0) {
-              const pad = linkCullPad(scale)
-              for (const stub of this.scene.netStubs) {
-                if (stub.guide !== true || stub.role !== 'sink') continue
-                const source = staticGuideSources.get(stub.netId)
-                if (!source || source.dynamic || dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)) continue
-                const bounds = linkBounds(source.x, source.y, stub.x, stub.y + stub.height / 2)
-                assignToGrid(scenes, { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad },
-                  (scene) => { scene.hasOtherContent = true })
-              }
             }
             for (const bnode of this.scene.boundaryNodes) {
               if (dynamicIds.has(boundarySceneId(bnode.side))) continue
@@ -3457,15 +3437,10 @@ export class CanvasRenderer {
         assignToGrid(dynBins, { minX: base.minX + o.dx, maxX: base.maxX + o.dx, minY: base.minY + o.dy, maxY: base.maxY + o.dy },
           (bin) => { bin.active = true })
       }
-      const guideSources = new Map<string, { x: number; y: number; originalX: number; originalY: number; moving: boolean }>()
       for (const stub of this.scene.netStubs) {
         const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
         const pinOff = off(stub.nodeId)
         const moving = dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
-        if (stub.guide === true && stub.role === 'source') {
-          guideSources.set(stub.netId, { x: stub.x + bodyOff.dx + stub.width, y: stub.y + bodyOff.dy + stub.height / 2,
-            originalX: stub.x + stub.width, originalY: stub.y + stub.height / 2, moving })
-        }
         if (!moving) continue
         const out = canvasPaintTokens.net.selectionOutset + canvasPaintTokens.net.leadCullPadding
         const bounds = {
@@ -3478,25 +3453,6 @@ export class CanvasRenderer {
         const combined = { minX: Math.min(bounds.minX, original.minX), minY: Math.min(bounds.minY, original.minY),
           maxX: Math.max(bounds.maxX, original.maxX), maxY: Math.max(bounds.maxY, original.maxY) }
         assignToGrid(dynBins, combined, (bin) => { bin.active = true })
-      }
-      if (guideSources.size > 0) {
-        const pad = linkCullPad(scale)
-        for (const stub of this.scene.netStubs) {
-          if (stub.guide !== true || stub.role !== 'sink') continue
-          const source = guideSources.get(stub.netId)
-          if (!source) continue
-          const moving = source.moving || dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
-          if (!moving) continue
-          const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
-          const bounds = linkBounds(source.x, source.y, stub.x + bodyOff.dx, stub.y + bodyOff.dy + stub.height / 2)
-          if (retainDrag) {
-            const original = linkBounds(source.originalX, source.originalY, stub.x, stub.y + stub.height / 2)
-            assignToGrid(dynBins, { minX: original.minX - pad, maxX: original.maxX + pad, minY: original.minY - pad, maxY: original.maxY + pad },
-              (bin) => { bin.active = true })
-          }
-          assignToGrid(dynBins, { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad },
-            (bin) => { bin.active = true })
-        }
       }
       for (const bnode of this.scene.boundaryNodes) {
         const bId = boundarySceneId(bnode.side)
@@ -3727,11 +3683,11 @@ export class CanvasRenderer {
       const y1 = from.y
       const x2 = to.x
       const y2 = to.y
-      // Cull on the curve's control hull (shared with hit testing), not the
-      // endpoint box: a long reverse link bulges far past both endpoints.
+      // Include the name backing and the curve's control hull: both can
+      // extend beyond the endpoints.
       // Pad by paint thickness so a selected stroke or the midpoint dot
       // does not pop at the viewport edge.
-      const bounds = linkBounds(x1, y1, x2, y2)
+      const bounds = linkVisualBounds(link, x1, y1, x2, y2)
       if (
         bounds.maxX + paintPad < view.x ||
         bounds.minX - paintPad > view.x + view.w ||
@@ -3801,13 +3757,20 @@ export class CanvasRenderer {
         ctx.lineWidth = midpointHovered ? canvasPaintTokens.link.hoveredMidpointStroke : canvasPaintTokens.link.midpointStroke
         ctx.stroke()
       }
-      // Net noodles carry their name at the midpoint (legible from ~50% zoom).
-      if (link.netName !== undefined && contentDetail && wireProgress === 1) {
+      // The canvas-colour backing keeps steep wires out of the name.
+      if (link.netName !== undefined && link.id !== this.renamingNetLabel && contentDetail && wireProgress === 1) {
         ctx.font = `${t.fontSize}px ${t.fontFamily}`
+        const rect = netNameRect({ ...link, x1, y1, x2, y2 }, link.netNameSize ?? {
+          width: ctx.measureText(link.netName).width, height: t.fontSize,
+        })!
+        ctx.fillStyle = t.colors.canvasBackground
+        ctx.beginPath()
+        ctx.roundRect(rect.x, rect.y, rect.width, rect.height, canvasPaintTokens.link.nameRadius)
+        ctx.fill()
         ctx.textAlign = 'center'
-        ctx.textBaseline = 'bottom'
+        ctx.textBaseline = 'middle'
         ctx.fillStyle = t.colors.label
-        ctx.fillText(link.netName, (x1 + x2) / 2, (y1 + y2) / 2 - canvasPaintTokens.link.nameOffset)
+        ctx.fillText(link.netName, (x1 + x2) / 2, (y1 + y2) / 2)
         ctx.textAlign = 'left'
         ctx.textBaseline = 'alphabetic'
       }
@@ -3952,6 +3915,10 @@ export class CanvasRenderer {
       ctx.moveTo(px, py)
       ctx.lineTo(stub.role === 'source' ? sx : sx + stub.width, sy + stub.height / 2)
       ctx.stroke()
+      if (stub.id === this.renamingNetLabel) {
+        ctx.globalAlpha = 1
+        continue
+      }
       // Tag body.
       ctx.fillStyle = t.colors.widgetBackground
       ctx.strokeStyle = color
@@ -3974,62 +3941,11 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.fillStyle = t.colors.label
       if (contentDetail) {
-        ctx.fillText(`${stub.role === 'source' ? 'Set' : 'Get'} ${stub.name}`, sx + stub.width / 2, sy + stub.height / 2 + paint.baselineOffset)
+        ctx.fillText(stub.name, sx + stub.width / 2, sy + stub.height / 2 + paint.baselineOffset)
       }
       ctx.textAlign = 'left'
       ctx.textBaseline = 'alphabetic'
       ctx.globalAlpha = 1
-    }
-
-    // Set-to-Get guide curves for nets in guide display mode: a dashed
-    // curve from the net's Set tag to every Get tag of the same net,
-    // drawn over a background-colored casing so it stays readable across
-    // ordinary noodles. Anchors reuse the tag positions and drag offsets
-    // computed exactly like the tag loop above, so curves track moves.
-    const guideStubs = scene.netStubs.filter((stub) => stub.guide === true)
-    if (guideStubs.length > 0) {
-      const anchorOf = (stub: SceneNetStub): { x: number; y: number } => {
-        const bodyOffset = this.overlay.netViewSelection?.has(stub.id)
-          ? off(stub.id)
-          : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
-        const sx = stub.x + bodyOffset.dx
-        const sy = stub.y + bodyOffset.dy
-        // The tag's free edge: the lead line owns the pin-facing edge.
-        return { x: stub.role === 'source' ? sx + stub.width : sx, y: sy + stub.height / 2 }
-      }
-      const sources = new Map<string, { point: { x: number; y: number }; color: string; moving: boolean }>()
-      for (const stub of guideStubs) {
-        if (stub.role !== 'source') continue
-        sources.set(stub.netId, {
-          point: anchorOf(stub),
-          color: stub.typeName ? typeColor(t, stub.typeName) : t.colors.linkDefault,
-          moving: isDynamic(stub.id) || isDynamic(stub.nodeId),
-        })
-      }
-      ctx.save()
-      for (const stub of guideStubs) {
-        if (stub.role !== 'sink') continue
-        const source = sources.get(stub.netId)
-        if (source === undefined) continue
-        const guideMoving = source.moving || isDynamic(stub.id) || isDynamic(stub.nodeId)
-        if (layer === 'static' && guideMoving) continue
-        if (dynamicPass && !guideMoving) continue
-        const to = anchorOf(stub)
-        const cdx = linkControlOffset(source.point.x, to.x)
-        const trace = (): void => {
-          ctx.beginPath()
-          ctx.moveTo(source.point.x, source.point.y)
-          ctx.bezierCurveTo(source.point.x + cdx, source.point.y, to.x - cdx, to.y, to.x, to.y)
-          ctx.stroke()
-        }
-        ctx.strokeStyle = t.colors.canvasBackground
-        ctx.lineWidth = screenAwareStroke(canvasPaintTokens.link.guideCasingStroke, scale, canvasPaintTokens.link.guideCasingMinScreenStroke)
-        trace()
-        ctx.strokeStyle = source.color
-        ctx.lineWidth = screenAwareStroke(canvasPaintTokens.link.guideStroke, scale, canvasPaintTokens.link.guideMinScreenStroke)
-        trace()
-      }
-      ctx.restore()
     }
 
     // Wall sockets cover their internal wires, below the frame's child nodes.
@@ -4943,6 +4859,14 @@ export class CanvasRenderer {
     if (this.renamingNode === nodeId) return
     this.renamingNode = nodeId
     this.requestRender()
+  }
+
+  private renamingNetLabel: string | undefined
+
+  setRenamingNetLabel(sceneId: string | undefined): void {
+    if (this.renamingNetLabel === sceneId) return
+    this.renamingNetLabel = sceneId
+    this.invalidate()
   }
 
   /**

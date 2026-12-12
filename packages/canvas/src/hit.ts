@@ -12,6 +12,7 @@ import {
   boundaryFieldNode,
   frameContentOccludedAt,
   frameOccludedAt,
+  netNameRect,
   scenePaintOrder,
   GROUP_HEADER_HEIGHT,
   REROUTE_RADIUS,
@@ -916,6 +917,9 @@ export function hitTestLink(
     // A collapsed net's noodle is not painted, so it cannot be hit; its
     // endpoint tags are the interactive surface.
     if (link.hidden === true) continue
+    const name = midpointHandle ? netNameRect(link) : undefined
+    if (name !== undefined && wx >= name.x && wx <= name.x + name.width &&
+        wy >= name.y && wy <= name.y + name.height) return link
     // Boundary binding noodles hit like any other noodle: selection and
     // delete are legal (delete lowers to boundary.unbind, never
     // link.disconnect - the host routes on link.boundary). Only gestures

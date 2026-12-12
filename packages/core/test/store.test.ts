@@ -1818,15 +1818,14 @@ describe('named net commands', () => {
         ],
       },
     })
-    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } })
+    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } })
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual(['net100'])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual(['net100'])
     const before = store.doc
 
     expect(store.dispatch({ command: 'net.remove', params: { graphId: 'g0', netId: 'net100' } }).ok).toBe(true)
     expect(store.doc.graphs.g0!.nets.net100).toBeUndefined()
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
+    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
     expect(netViewPositions(store.doc, 'g0')).toEqual([])
 
     expect(store.undo()).toBe(true)
@@ -1837,19 +1836,19 @@ describe('named net commands', () => {
     const store = makeNetStore()
     store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
     store.dispatch({ command: 'net.connectInput', params: { graphId: 'g0', netId: 'net100', to: { node: 'n3', port: 'ctx' } } })
-    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } })
+    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } })
     const before = store.doc
 
     expect(store.dispatch({ command: 'node.remove', params: { graphId: 'g0', nodeIds: ['n1'] } }).ok).toBe(true)
     expect(store.doc.graphs.g0!.nets.net100).toBeUndefined()
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
+    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
 
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(before)
     expect(store.redo()).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
+    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
   })
 
   it('graph.deleteItems and node.replace dropNets prune the display mode of removed nets', () => {
@@ -1862,7 +1861,7 @@ describe('named net commands', () => {
 
     const replaceStore = makeNetStore()
     replaceStore.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
-    replaceStore.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } })
+    replaceStore.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } })
     const replaced = replaceStore.dispatch({
       command: 'node.replace',
       params: { plan: {
@@ -1873,7 +1872,7 @@ describe('named net commands', () => {
     expect(replaced.ok, JSON.stringify(replaced.diagnostics)).toBe(true)
     expect(replaceStore.doc.graphs.g0!.nets.net100).toBeUndefined()
     expect(replaceStore.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(replaceStore.doc.view.graphs.g0!.guideNets).toEqual([])
+    expect(replaceStore.doc.view.graphs.g0!.guideNets).toBeUndefined()
   })
 
   it('view.setNetCollapsed toggles; matching state is a committed no-op', () => {
@@ -1892,32 +1891,28 @@ describe('named net commands', () => {
     expect(store.dispatch({ command: 'view.setNetCollapsed', params: { graphId: 'g0', netId: 'ghost', collapsed: true } }).ok).toBe(false)
   })
 
-  it('view.setNetCollapsed expanding a guide-mode net also leaves guide mode', () => {
+  it('view.setNetCollapsed shows hidden wires', () => {
     const store = makeNetStore()
     store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
-    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } })
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual(['net100'])
+    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } })
+    expect(store.doc.view.graphs.g0!.collapsedNets).toEqual(['net100'])
 
     expect(store.dispatch({ command: 'view.setNetCollapsed', params: { graphId: 'g0', netId: 'net100', collapsed: false } }).ok).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
+    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
   })
 
-  it('view.setNetDisplay picks one exclusive mode; guide implies collapsed', () => {
+  it('view.setNetDisplay shows or hides wires and rejects the retired guide mode', () => {
     const store = makeNetStore()
     store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
 
-    expect(store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } }).ok).toBe(true)
-    expect(store.doc.view.graphs.g0!.collapsedNets).toEqual(['net100'])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual(['net100'])
+    expect(store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } }).ok).toBe(false)
 
     expect(store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } }).ok).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual(['net100'])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
-
     expect(store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'noodle' } }).ok).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])
-    expect(store.doc.view.graphs.g0!.guideNets).toEqual([])
+    expect(store.doc.view.graphs.g0!.guideNets).toBeUndefined()
 
     // A matching mode is a committed no-op; unknown targets and modes fail.
     const rev = store.revision
@@ -1931,7 +1926,7 @@ describe('named net commands', () => {
     const store = makeNetStore()
     store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'ctx', source: { node: 'n1', port: 'out0' } } })
     store.dispatch({ command: 'net.create', params: { graphId: 'g0', name: 'aux', source: { node: 'n2', port: 'out0' } } })
-    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'guide' } })
+    store.dispatch({ command: 'view.setNetDisplay', params: { graphId: 'g0', netId: 'net100', mode: 'tags' } })
     const before = store.doc
 
     expect(store.dispatch({ command: 'view.setAllNetsDisplay', params: { graphId: 'g0', mode: 'tags' } }).ok).toBe(true)
@@ -1941,8 +1936,7 @@ describe('named net commands', () => {
     expect(store.undo()).toBe(true)
     expect(store.doc).toEqual(before)
 
-    expect(store.dispatch({ command: 'view.setAllNetsDisplay', params: { graphId: 'g0', mode: 'guide' } }).ok).toBe(true)
-    expect([...store.doc.view.graphs.g0!.guideNets!].sort()).toEqual(['net100', 'net101'])
+    expect(store.dispatch({ command: 'view.setAllNetsDisplay', params: { graphId: 'g0', mode: 'guide' } }).ok).toBe(false)
 
     expect(store.dispatch({ command: 'view.setAllNetsDisplay', params: { graphId: 'g0', mode: 'noodle' } }).ok).toBe(true)
     expect(store.doc.view.graphs.g0!.collapsedNets).toEqual([])

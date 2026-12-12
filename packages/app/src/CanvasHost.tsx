@@ -26,6 +26,7 @@ import {
   defaultTokens,
   presentedType,
   sceneEndId,
+  netNameRect,
   hitTest,
   hoveredNodeAt,
   InteractionController,
@@ -3163,6 +3164,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   })
   const closeCornerMenu = (): void => { setCornerMenu(undefined) }
   const minimapVisible = (): boolean => (settingsTick(), props.app.settings.get<boolean>('canvas.minimap.visible'))
+  const namedWiresScope = createMemo(() => {
+    const tab = activeTab()
+    return { tab, store: tab?.store, stack: stack() }
+  })
+  const namedWires = createMemo(() => {
+    settingsTick(); docTick()
+    if (!props.app.settings.get<boolean>('features.namedNets.enabled')) return undefined
+    const scope = namedWiresScope()
+    const tab = scope.tab
+    const graphId = tab === undefined ? undefined : currentGraphId(tab)
+    const nets = graphId === undefined ? [] : Object.keys(tab!.store.doc.graphs[graphId]?.nets ?? {})
+    const collapsed = graphId === undefined ? [] : tab!.store.doc.view.graphs[graphId]?.collapsedNets ?? []
+    const shown = nets.length > 0 && !nets.some((id) => collapsed.includes(id))
+    return {
+      scope, shown, disabled: tab === undefined || isReadOnlyTab(tab) || nets.length === 0,
+      onToggle: async () => {
+        if (tab === undefined || graphId === undefined) return
+        const outcome = await props.app.dispatchTo(tab, {
+          command: 'view.setAllNetsDisplay', params: { graphId, mode: shown ? 'tags' : 'noodle' },
+        })
+        if (namedWiresScope() === scope) return outcome
+      },
+    }
+  })
   const minimapSwitches = createMemo(() => {
     settingsTick()
     return Object.fromEntries([...MINIMAP_SWITCHES.map((item) => item.id), 'bookmarks'].map((id) =>
@@ -3345,6 +3370,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly tab: Tab
     readonly graphId: string
     readonly mode: 'create' | 'rename'
+    readonly labelSceneId?: string
+    readonly title?: { readonly width: number; readonly height: number; readonly fontSize: number; readonly fitName: true; readonly nameAnchor?: 'source' | 'sink' }
     /** create: the output being promoted. */
     readonly source?: { readonly node: string; readonly port: string }
     /** rename: the net being renamed. */
@@ -3726,6 +3753,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly editPath: readonly string[]
     readonly nodeSceneId?: string
     readonly groupSceneId?: string
+    readonly netStubSceneId?: string | undefined
+    readonly netLinkSceneId?: string | undefined
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
     documentRevision: number
@@ -4086,6 +4115,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     updateTheme()
     createEffect(() => renderer.setTypeDisplayNames((registry() ?? keptRegistry())?.typeDisplayNames))
     createEffect(() => renderer.setRenamingNode(nodePrompt()?.nodeId))
+    createEffect(() => renderer.setRenamingNetLabel(netPrompt()?.labelSceneId))
     // A picture whose heading controls are mounted shows its count and size there.
     // So does a video or a sound whose player is mounted, with its facts and Download.
     createEffect(() => renderer.setPreviewHeadingControls(Object.fromEntries([
@@ -4989,6 +5019,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : menuScene.nodes.find((node) => node.id === deletedLink?.source?.frameId)?.frame?.instancePath ?? targetSceneNode?.source?.instancePath ?? tab.instancePath.get(),
         ...(targetSceneNode === undefined ? {} : { nodeSceneId: targetSceneNode.id }),
         ...(target.kind === 'group' ? { groupSceneId: target.groupId } : {}),
+        ...(target.kind === 'net' ? { netStubSceneId: menuScene.netStubs.find((stub) =>
+          stub.netId === target.netId && stub.nodeId === target.nodeId && stub.role === target.role && stub.portId === target.portId)?.id } : {}),
+        ...(target.kind === 'link' && target.netId !== undefined ? { netLinkSceneId: target.linkId } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
         documentRevision: tab.store.revision,
       })
@@ -6422,7 +6455,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!tab || tab !== m.tab || typeof netId !== 'string') return
         const net = tab.store.doc.graphs[m.editGraphId]?.nets[netId]
         if (!net) return
-        setNetPrompt({ x: m.x, y: m.y, tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name })
+        const scene = renderer.getScene()
+        const stub = scene.netStubs.find((candidate) => candidate.id === m.netStubSceneId)
+        const link = scene.links.find((candidate) => candidate.id === m.netLinkSceneId) ??
+          scene.links.find((candidate) => candidate.netId === netId && candidate.hidden !== true)
+        const anchor = stub ?? (link === undefined ? undefined : netNameRect(link)) ??
+          scene.netStubs.find((candidate) => candidate.netId === netId && candidate.role === 'source')
+        if (anchor === undefined) return
+        setNetPrompt({
+          x: anchor.x, y: anchor.y,
+          labelSceneId: 'id' in anchor ? anchor.id : link!.id,
+          title: { width: anchor.width, height: anchor.height, fontSize: renderer.getDesignTokens().fontSize, fitName: true,
+            ...('role' in anchor ? { nameAnchor: anchor.role } : {}) },
+          tab: m.tab, graphId: m.editGraphId, mode: 'rename', netId, initial: net.name,
+        })
       },
       groupSelection: () => {
         if (refuseFrozenEdit()) return
@@ -11727,6 +11773,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         minimapRef={(element) => { minimapEl = element }}
         size={(settingsTick(), props.app.settings.get<string>('canvas.minimap.size'))}
         minimapVisible={minimapVisible()}
+        namedWires={namedWires()}
         settings={minimapSwitches()}
         zoom={editorViewport().scale}
         menu={cornerMenu()}
@@ -12040,8 +12087,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={netPrompt()} keyed>
         {(p) => (
           <NamePrompt
-            x={p.x}
-            y={p.y}
+            x={p.mode === 'rename' ? p.x * editorViewport().scale + editorViewport().x : p.x}
+            y={p.mode === 'rename' ? p.y * editorViewport().scale + editorViewport().y : p.y}
+            {...(p.title === undefined ? {} : { title: { ...p.title, scale: editorViewport().scale } })}
             testid="net-prompt"
             placeholder={p.mode === 'create' ? 'Net name...' : 'New net name...'}
             initial={p.initial}

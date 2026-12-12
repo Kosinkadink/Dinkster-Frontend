@@ -897,13 +897,9 @@ export interface GraphViewState {
    * never be reminted onto an unrelated group. Monotonic across undo.
    */
   readonly groupSeq?: number
-  /** Nets rendered collapsed (endpoint labels instead of full noodles). */
+  /** Named wires hidden while their endpoint names remain visible. */
   readonly collapsedNets?: readonly string[]
-  /**
-   * Collapsed nets that also draw a dashed Set-to-Get guide curve. Always a
-   * subset of collapsedNets: a net's display mode is exactly one of noodle
-   * (not collapsed), tags (collapsed), or tags + guide (collapsed + here).
-   */
+  /** Legacy guide display; loading moves these nets into collapsedNets and clears this list. */
   readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>
