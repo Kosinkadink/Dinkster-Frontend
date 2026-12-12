@@ -22,6 +22,7 @@ import ImageIcon from 'lucide-solid/icons/image'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Server from 'lucide-solid/icons/server'
 import Workflow from 'lucide-solid/icons/workflow'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { activeLocale, asConnectionId, formatByteSize, loadDocument, type ReadonlySignal, type SchemaResolver, type WorkflowDocument } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import {
@@ -870,6 +871,11 @@ export function ProjectsView(props: {
       setBannerShown(true)
       props.shell.openProject(project().id, target, project().name)
     }
+    const retryOpen = () => {
+      const failure = here()
+      open()
+      setRetryOpening(failure)
+    }
     const locationFacts = createMemo(() => [
       ...(project().filesFolder || project().folder ? [{
         label: message('projects.facts.filesFolder'),
@@ -959,11 +965,11 @@ export function ProjectsView(props: {
                     >
                       {message('projects.action.open')}
                     </ProductButton>
-                    }><ProductRetryButton data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={() => {
-                      const failure = here()
-                      open()
-                      setRetryOpening(failure)
-                    }} /></Show>
+                    }><Show when={openFailure()?.requiresEditorUpdate} fallback={
+                      <ProductRetryButton data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={retryOpen} />
+                    }><ProductButton density="panel" icon={retryFailure() === undefined ? RotateCw : undefined} data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={retryOpen}>
+                      {message('problemFix.checkAgain')}
+                    </ProductButton></Show></Show>
                   </Show>
                 </>
               }
