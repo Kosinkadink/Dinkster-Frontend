@@ -9548,17 +9548,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       mediaType.startsWith('video/') ? 'media/video' : mediaType.startsWith('audio/') ? 'media/audio'
         : mediaType === 'application/x-comfy-latent' ? 'data/latent' : 'media/image'
 
+    const fileDropNodeAt = (clientX: number, clientY: number) => {
+      const rect = canvasEl.getBoundingClientRect()
+      const world = renderer.toWorld(clientX - rect.left, clientY - rect.top)
+      return [...renderer.getScene().nodes].reverse().find((item) => item.frame === undefined &&
+        world.x >= item.x && world.x <= item.x + item.layout.width &&
+        world.y >= item.y && world.y <= item.y + item.layout.height)
+    }
+
     // A node field a dragged file would fill: the topmost node under the
     // pointer with exactly one open file field taking the file's type.
     const fileDropFieldAt = (clientX: number, clientY: number, mediaType: string, name: string) => {
       const tab = activeTab()
       if (tab === undefined || isReadOnlyTab(tab) || mediaType === '') return undefined
-      const rect = canvasEl.getBoundingClientRect()
-      const world = renderer.toWorld(clientX - rect.left, clientY - rect.top)
-      const node = [...renderer.getScene().nodes].reverse().find((item) => item.source === undefined && item.frame === undefined &&
-        !item.layout.minimized && world.x >= item.x && world.x <= item.x + item.layout.width &&
-        world.y >= item.y && world.y <= item.y + item.layout.height)
-      if (node === undefined) return undefined
+      const node = fileDropNodeAt(clientX, clientY)
+      if (node === undefined || node.source !== undefined || node.layout.minimized) return undefined
       const rows = node.layout.rows.flatMap((row) => {
         if (row.kind !== 'widget' || row.readOnly || row.disabled || row.ghost === true || row.spec === undefined ||
           !assetQuickListAllowed(row.spec, fileRowLiteralType(row), props.app.registryForTab(tab)?.mergeableTypes) || rowIsDriven(node.id, row)) return []
@@ -9878,6 +9882,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const transfer = event.dataTransfer
       if (!acceptedFileTransfer(transfer)) return
       event.preventDefault()
+      event.stopPropagation()
       fileDragDepth = 0
       controller.setFileDropTarget(undefined)
       if (transfer.types.includes(ASSET_DRAG_TYPE)) {
@@ -9903,6 +9908,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             }, asset))
             return
           }
+          if (fileDropNodeAt(event.clientX, event.clientY) !== undefined) return
           const loader = dropLoader([...(props.app.registryForTab(tab)?.schemas.values() ?? [])], data.asset.mediaType, data.asset.name)
           if (!loader) { dropRefused(data.asset.name, message('fileDrop.noLoader')); return }
           const rect = canvasEl.getBoundingClientRect()
@@ -9939,14 +9945,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }, files[0]!, { remember: false }, (reason) => dropRefused(files[0]!.name, reason))
         return
       }
+      if (fileDropNodeAt(event.clientX, event.clientY) !== undefined) return
       const rect = canvasEl.getBoundingClientRect()
       const world = renderer.toWorld(event.clientX - rect.left, event.clientY - rect.top)
       ingestCanvasFiles(files, { x: Math.round(world.x), y: Math.round(world.y) }, { x: event.clientX, y: event.clientY })
     }
-    canvasEl.addEventListener('dragenter', onFileDragEnter)
-    canvasEl.addEventListener('dragover', onFileDragOver)
-    canvasEl.addEventListener('dragleave', onFileDragLeave)
-    canvasEl.addEventListener('drop', onFileDrop)
+    // Preview players and in-node editors are siblings of the canvas. Capture
+    // their file drops before a native control can insert or open the file.
+    const fileDropSurface = canvasEl.parentElement!
+    fileDropSurface.addEventListener('dragenter', onFileDragEnter, true)
+    fileDropSurface.addEventListener('dragover', onFileDragOver, true)
+    fileDropSurface.addEventListener('dragleave', onFileDragLeave, true)
+    fileDropSurface.addEventListener('drop', onFileDrop, true)
 
     // -- presence ingress: remote cursors/selection into the renderer ------
     // Rebinds on tab switch, membership change, and graph navigation;
@@ -10495,10 +10505,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       window.removeEventListener('pointermove', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerdown', rememberWindowPointer, { capture: true })
       window.removeEventListener('pointerout', forgetPreviewPointer)
-      canvasEl.removeEventListener('dragenter', onFileDragEnter)
-      canvasEl.removeEventListener('dragover', onFileDragOver)
-      canvasEl.removeEventListener('dragleave', onFileDragLeave)
-      canvasEl.removeEventListener('drop', onFileDrop)
+      fileDropSurface.removeEventListener('dragenter', onFileDragEnter, true)
+      fileDropSurface.removeEventListener('dragover', onFileDragOver, true)
+      fileDropSurface.removeEventListener('dragleave', onFileDragLeave, true)
+      fileDropSurface.removeEventListener('drop', onFileDrop, true)
       for (const finish of [...activeFileDrops]) finish()
       if (savePressTimer !== undefined) clearTimeout(savePressTimer)
       camera.dispose()
