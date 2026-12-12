@@ -108,6 +108,9 @@ async function openauditInteractionFixture(page: Page): Promise<void> {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.id === 'audit-interaction' && 'status' in tab.store
   })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => [node.id, node.node.type]).sort(),
+  )).toEqual([['n0', 'auditPlacementTest'], ['n1', 'auditPlacementTest']])
 }
 
 test.beforeEach(async ({ page }, testInfo) => {
@@ -126,6 +129,9 @@ test.beforeEach(async ({ page }, testInfo) => {
     return backend.connection.status.get() === 'connected' &&
       backend.schemaState.get().status === 'ready' && backend.workerCatalog.get().status === 'ready'
   })).toBe(true)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => [node.id, node.node.type]).sort(),
+  )).toEqual([['n0', 'dinkster.image.empty_image'], ['n1', 'dinkster.utilities.preview']])
   await identityViewport(page)
 })
 
@@ -247,6 +253,8 @@ test('marquee-selected node and reroute move together and undo atomically', asyn
 
   const start = await pointOn(page, 'n0', { kind: 'header' })
   await drag(page, start, { x: start.x + 80, y: start.y + 40 })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.g0!.nodes.n0!.position)
+    .toEqual({ x: 280, y: 240 })
   let doc = await activeDoc(page)
   expect(doc.view.graphs.g0!.nodes.n0!.position).toEqual({ x: 280, y: 240 })
   expect(doc.view.graphs.g0!.reroutes!.r0!.position).toEqual({ x: 580, y: 300 })
@@ -511,6 +519,9 @@ test('double-click Add node arms a title-centered ghost and commits only on the 
   // Keyed widget defaults are materialized at creation - never positional.
   expect(node.values['steps']).toBeDefined()
   expect(doc.view.graphs['g0']!.nodes[id]!.position).toEqual({ x: Math.round(ghost.x), y: Math.round(ghost.y) })
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id),
+  id)).toBe(true)
   const sceneNode = await page.evaluate((id) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === id)!
     return { x: node.x, y: node.y, width: node.layout.width, headerHeight: node.layout.headerHeight }
@@ -623,6 +634,10 @@ test('selection toolbox keeps a 16px outline gap and clickable edge actions acro
     }, scale)
     await page.mouse.click(...xy(await pointOn(page, 'n0', { kind: 'header' })))
     await expect(canvas).toHaveAttribute('data-selection', '1')
+    await expect.poll(() => page.evaluate(() =>
+      window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.some(({ button }) =>
+        button.id === 'core.queueUpToHere' && button.reason === undefined && button.disabled !== true),
+    )).toBe(true)
 
     const geometry = await page.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!
