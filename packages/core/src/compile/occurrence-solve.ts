@@ -6,7 +6,7 @@ import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
 import { cardinalityOf, inputsOf, type OuterSource, type TypeExpr } from '../schema/model.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
-import { combineListCountFacts, solveGraphTypes, wireTouchedNodes, type ListCountFact, type SolveKeep, type SolveOptions, type SolveResult } from '../schema/solve.js'
+import { combineListCountFacts, graphWiresOf, solveGraphTypes, wireTouchedNodes, type GraphWires, type ListCountFact, type SolveKeep, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
 import { outerConstructAddress } from './crossing.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
@@ -33,7 +33,7 @@ export interface OccurrenceSolveOptions extends Pick<SolveOptions, 'fileFacts'> 
 
 /** The port tables one solve of a graph kept, with the graph they were read from. */
 export interface OccurrenceSolveKeep {
-  readonly graph: GraphDef
+  readonly wires: GraphWires
   readonly solve: SolveKeep
 }
 
@@ -271,7 +271,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     const keeping = options.kept !== undefined && effective === undefined && withoutDriver === undefined &&
       projectedInputs.length === 0 ? options.kept : undefined
     const before = keeping?.prior(sourceGraphId)
-    const touched = before === undefined ? undefined : wireTouchedNodes(before.graph, graph)
+    const touched = before === undefined ? undefined : wireTouchedNodes(before.wires, graph)
     const result = solveGraphTypes(withoutDriver === undefined ? solveGraph : { ...solveGraph,
       links: Object.fromEntries(Object.entries(solveGraph.links).filter(([, link]) => keepDriver(link.to))),
       nets: Object.fromEntries(Object.entries(solveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter(keepDriver) }])),
@@ -280,7 +280,7 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       ...(keeping === undefined ? {} : { kept: {
         prior: before?.solve,
         touched: (node: NodeId) => touched === undefined || touched.all || touched.nodes.has(node),
-        out: (solve: SolveKeep) => keeping.out(sourceGraphId, { graph, solve }),
+        out: (solve: SolveKeep) => keeping.out(sourceGraphId, { wires: graphWiresOf(graph), solve }),
       } }),
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,

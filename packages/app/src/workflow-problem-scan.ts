@@ -1,8 +1,8 @@
 import {
-  activeLocale, asNodeId, companionSourcesOf, effectiveOccurrenceTopology, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  activeLocale, asNodeId, companionSourcesOf, effectiveOccurrenceTopology, graphWiresOf, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
-  type GraphDef, type NodeData, type StoredSaveTargetFix, type WorkflowDocument,
+  type GraphWires, type NodeData, type StoredSaveTargetFix, type WorkflowDocument,
 } from '@dinkster/core'
 
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
@@ -21,7 +21,7 @@ interface KeptPlace {
  * nothing but the node, its declaration and which of its sockets are wired.
  */
 export interface ProblemScanKeep {
-  readonly graphs: ReadonlyMap<string, GraphDef>
+  readonly graphs: ReadonlyMap<string, GraphWires>
   readonly places: ReadonlyMap<string, KeptPlace>
   /** Everything else a check depends on; a difference checks every node again. */
   readonly whole: readonly unknown[]
@@ -163,7 +163,7 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       if (!saveTargets.has(key)) saveTargets.set(key, fix)
     }
   }
-  keeps?.out({ graphs: new Map(Object.entries(document.graphs)), places: keptPlaces!, whole })
+  keeps?.out({ graphs: new Map(Object.entries(document.graphs).map(([id, graph]) => [id, graphWiresOf(graph)])), places: keptPlaces!, whole })
   return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()],
     // Edit checks need fixes, not the linked values displayed by the Problems view.
     // Reading or transferring the complete result still includes those values.

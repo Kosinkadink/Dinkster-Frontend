@@ -272,7 +272,7 @@ export function documentPrimitiveResolver(
       return consumers
     }
     if (comparingFedFields && uncounted(() => JSON.stringify(query(base))) !== JSON.stringify(entry.consumers)) {
-      throw new Error('The fields primitives feed changed while the graphs stayed the same object: a graph was edited in place')
+      throw new Error('The kept fields primitives feed differ from a fresh walk: a graph was edited in place, or the walk read something its keep does not name')
     }
     return entry.consumers
   }

@@ -53,7 +53,12 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       }, { prior: scanKeeps.get(scanKey!), out: (keep) => { scanKeep = keep } })
       if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
       else {
-        if (scanKey !== undefined && scanKeep !== undefined) scanKeeps.set(scanKey, scanKeep)
+        if (scanKey !== undefined && scanKeep !== undefined) {
+          scanKeeps.delete(scanKey)
+          scanKeeps.set(scanKey, scanKeep)
+          // Two per workflow the receiver can hold; the one unused longest goes first.
+          if (scanKeeps.size > 32) scanKeeps.delete(scanKeeps.keys().next().value!)
+        }
         pending.delete(data.id)
         self.postMessage({ id: data.id, result, dependencies: [...requested.values()] })
       }

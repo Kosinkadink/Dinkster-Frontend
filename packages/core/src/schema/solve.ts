@@ -404,18 +404,39 @@ export interface SolveKeep {
  * changed wire runs through a reroute point, or the nets, boundary or
  * reroute points are not the same objects.
  */
-export function wireTouchedNodes(before: GraphDef, after: GraphDef): { readonly all: boolean; readonly nodes: ReadonlySet<string> } {
+export function wireTouchedNodes(before: GraphWires, after: GraphWires): WireTouched {
+  if (before.nets !== after.nets || before.boundary !== after.boundary || before.reroutes !== after.reroutes) return { all: true, nodes: new Set() }
+  if (before.links === after.links) return { all: false, nodes: new Set() }
+  // The picture, both solvers and the problem scan ask about the same two versions after one edit.
+  let known = wireChanges.get(before.links)
+  if (known === undefined) wireChanges.set(before.links, known = new WeakMap())
+  let found = known.get(after.links)
+  if (found === undefined) known.set(after.links, found = changedWireEnds(before.links, after.links))
+  return found
+}
+
+/** The parts of a graph that say what is wired to what. A keep holds these, not the graph, so a graph given a new member is seen to have changed. */
+export interface GraphWires {
+  readonly links: GraphDef['links']
+  readonly nets: GraphDef['nets']
+  readonly boundary?: GraphDef['boundary'] | undefined
+  readonly reroutes: GraphDef['reroutes']
+}
+export const graphWiresOf = (def: GraphDef): GraphWires => ({ links: def.links, nets: def.nets, boundary: def.boundary, reroutes: def.reroutes })
+type WireTouched = { readonly all: boolean; readonly nodes: ReadonlySet<string> }
+const wireChanges = new WeakMap<GraphDef['links'], WeakMap<GraphDef['links'], WireTouched>>()
+
+function changedWireEnds(before: GraphDef['links'], after: GraphDef['links']): WireTouched {
+  noteWork('wiringIndexes')
   const nodes = new Set<string>()
-  let all = before.nets !== after.nets || before.boundary !== after.boundary || before.reroutes !== after.reroutes
-  if (!all && before.links !== after.links) {
-    for (const id of new Set([...Object.keys(before.links), ...Object.keys(after.links)])) {
-      const was = before.links[id]
-      const is = after.links[id]
-      if (was === is) continue
-      for (const link of [was, is]) for (const end of link === undefined ? [] : [link.from, link.to]) {
-        if ('node' in end) nodes.add(end.node)
-        else all = true
-      }
+  let all = false
+  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const was = before[id]
+    const is = after[id]
+    if (was === is) continue
+    for (const link of [was, is]) for (const end of link === undefined ? [] : [link.from, link.to]) {
+      if ('node' in end) nodes.add(end.node)
+      else all = true
     }
   }
   return { all, nodes }
@@ -558,9 +579,10 @@ function prepareGraphTypes(def: GraphDef, resolve: SchemaResolver, options: Solv
   const candidate = keeping?.prior
   const prior = candidate !== undefined && candidate.locale === locale && candidate.plain.size === plain!.size &&
     [...candidate.plain].every(([key, value]) => plain!.has(key) && plain!.get(key) === value) ? candidate : undefined
-  const live: SolveLive | undefined = keeping === undefined ? undefined : prior?.live ?? { options, connectivityOf }
+  const live: SolveLive | undefined = keeping === undefined ? undefined : prior?.live ?? { options: {}, connectivityOf }
   if (live !== undefined) {
-    live.options = options
+    // Without the keep itself, or each solve would hold the one before it.
+    live.options = Object.fromEntries(Object.entries(options).filter(([key]) => !SOLVE_ONLY_OPTIONS.has(key))) as SolveOptions
     live.connectivityOf = connectivityOf
   }
   const keptNodes = keeping === undefined ? undefined : new Map<NodeId, PreparedNode>()

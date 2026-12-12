@@ -22,7 +22,8 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * the size of the workflow. An edit touches the node and its wired neighbours,
  * and each is asked for by the picture and the problem scan.
  * The picture reads wiring from three graphs it derives (the shown wires, the
- * wires as an occurrence sees them and the solver's) and the scan from a fourth.
+ * wires as an occurrence sees them and the solver's) and the scan from a fourth;
+ * after a wire edit the wires before and after are compared once for all of them.
  */
 const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, fedFieldWalks: 1, scenes: 1, nodeLayouts: 20 }
 
