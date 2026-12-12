@@ -197,6 +197,7 @@ describe('one press is one undo step, or nothing', () => {
         default: 0, ...(id === 'amount' ? { widget: { type: 'NUMBER', min: 0, max: 20, step: 4 } } : {}) })),
       validate: [
         { check: { formula: 'width <= cap' }, message: { formula: '"Width " + str(width) + " exceeds " + str(cap) + "."' }, fixLabel: 'Use less than the cap',
+          fixDescription: 'Keep the result below the current cap.',
           fix: [{ step: 'set', field: 'width', value: { formula: 'cap - 1' } }] },
         { check: { formula: 'width <= cap' }, message: 'Alternative width.', fixLabel: 'Use two less than the cap',
           fix: [{ step: 'set', field: 'width', value: { formula: 'cap - 2' } }] },
@@ -211,6 +212,7 @@ describe('one press is one undo step, or nothing', () => {
     const rules = storedRuleFixes(session.doc, target, host)
     const original = session.doc
     expect(rules.map((fix) => fix.label)).toEqual(['Use less than the cap', 'Use two less than the cap'])
+    expect(rules.map((fix) => fix.description)).toEqual(['Keep the result below the current cap.', undefined])
     expect(rules[0]!.message).toBe('Width 17 exceeds 9.')
     expect(await applyStoredProblemFixes(session, [...numeric, ...rules], host)).toMatchObject({ kind: 'failed' })
     expect(session.doc).toEqual(original)

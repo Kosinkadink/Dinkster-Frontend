@@ -667,6 +667,7 @@ export interface StoredRuleFix {
   readonly part: StepPart
   readonly rule: number
   readonly label: string
+  readonly description?: string
   readonly message: string
   readonly severity: 'error' | 'warning'
   readonly automaticFix?: 'itemOutsideList'
@@ -727,6 +728,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
       return outcome.kind === 'value'
     })
     return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, severity: rule.severity ?? 'warning', fields, cause, stamp,
+      ...(rule.fixDescription === undefined ? {} : { description: rule.fixDescription }),
       ...(automatic ? { automaticFix: rule.automaticFix! } : {}),
       part: { ...target, prefix: '', steps } }]
   })

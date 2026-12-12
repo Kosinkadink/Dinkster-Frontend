@@ -79,7 +79,7 @@ import { CollabPanel } from './CollabPanel.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
+import { problemFixDescription, problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { stoppedRepeats } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -2066,6 +2066,7 @@ export function App(props: {
         icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         message: problemFixMessage(fix),
+        description: problemFixDescription(fix),
         intent: fix.offered.kind === 'import-join' && fix.state === 'offered' ? 'remove' : undefined,
         disabled: fix.state === 'storing',
         run: () => {
