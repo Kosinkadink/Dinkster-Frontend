@@ -596,7 +596,8 @@ test('a kept promoted disabled row restores its boundary by undo and by choosing
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 150, scale: 0.9 }))
   const snapshot = () => page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
-    const node = scene.nodes.find((node) => node.id === 'radius')!
+    const node = scene.nodes.find((node) => node.id === 'radius')
+    if (node === undefined) return undefined
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     return {
       row: node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'mode.radius'),
@@ -614,7 +615,8 @@ test('a kept promoted disabled row restores its boundary by undo and by choosing
     await page.getByRole('option', { name: option, exact: true }).click()
     await page.keyboard.press('Escape')
   }
-  const before = await snapshot()
+  await expect.poll(snapshot).toMatchObject({ row: { subgraphMark: { item: 'radius' }, disabled: true } })
+  const before = (await snapshot())!
   expect(before.row).toMatchObject({ subgraphMark: { item: 'radius' }, disabled: true })
   expect(before.fields).toEqual(['radius'])
   expect(before.links).toHaveLength(2)
@@ -627,7 +629,8 @@ test('a kept promoted disabled row restores its boundary by undo and by choosing
   expect(before.projected).toEqual({ 'mode.radius': 12 })
   for (const restore of ['undo', 'choose']) {
     await choose('Fast')
-    const after = await snapshot()
+    await expect.poll(snapshot).toMatchObject({ row: { inactive: true, kept: 'Not used while Mode is Fast. Its wire gives nothing.' } })
+    const after = (await snapshot())!
     expect(after.row).toMatchObject({ subgraphMark: { item: 'radius' }, disabled: true,
       inactive: true, kept: 'Not used while Mode is Fast. Its wire gives nothing.' })
     expect(after.links).toMatchObject([{ id: 'l1', dimmed: true }])
