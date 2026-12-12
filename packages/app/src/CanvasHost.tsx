@@ -1218,11 +1218,11 @@ export function NodeMediaOverlay(props: {
   const actionsShown = () => hovered() || actionFocused() || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const headingLeft = () => pictureCaptionControls(defaultTokens.previewCaptionHeight,
     previewHeadingTextWidth('Preview', previewHeadingFonts().label), { download: false, open: false }).start
-  const headingFacts = () => [props.heading?.count, facts()].filter((text) => text !== undefined).join(' | ')
+  const headingFacts = () => [props.heading?.count, facts()].filter((text) => text !== undefined)
   const headingFit = () => pictureHeadingFit(1, 0, download() !== undefined, props.onOpen !== undefined,
     actionsShown(), headingFacts(), undefined, area().width / props.scale, actionFocused(), false, props.heading?.state)
   const fittedFacts = () => props.heading?.count === undefined ? headingFit().detail
-    : headingFit().detail?.slice(props.heading.count.length + ' | '.length) || undefined
+    : headingFit().detail?.slice(props.heading.count.length + 1) || undefined
   const forwardWheel = (event: WheelEvent): void => {
     event.preventDefault()
     props.canvas.dispatchEvent(new WheelEvent('wheel', {
@@ -1245,7 +1245,7 @@ export function NodeMediaOverlay(props: {
             data-actions-at-rest={actionsShown() ? undefined : ''}
             data-download-without-room={headingFit().hideDownload ? '' : undefined}
             data-open-without-room={headingFit().hideOpen ? '' : undefined}
-            data-tooltip-label={[heading().state, headingFacts()].filter(Boolean).join(' | ')}
+            data-tooltip-label={[heading().state, ...headingFacts()].filter(Boolean).join(' ')}
             style={{ left: `${headingLeft()}px`, height: `${caption()}px`, font: previewHeadingFonts().detail }}
             onFocusIn={(event) => setActionFocused((event.target as Element).matches(':focus-visible'))}
             onFocusOut={() => setActionFocused(false)}>
@@ -1653,7 +1653,7 @@ export function NodeOutputPager(props: {
   const [actionFocused, setActionFocused] = createSolidSignal<'download' | 'open' | undefined>(undefined)
   const actionsShown = () => props.hovered === true || actionFocused() !== undefined || globalThis.matchMedia?.('(hover: hover)').matches !== true
   const fit = () => pictureHeadingFit(props.count, props.index, props.download !== undefined, props.onOpen !== undefined,
-    actionsShown(), heading().size, heading().color, props.rect.width / props.scale, actionFocused() === 'download',
+    actionsShown(), [heading().size], heading().color, props.rect.width / props.scale, actionFocused() === 'download',
     props.count > 1 && props.play !== undefined, heading().state)
   const savedPaths = () => props.savedPaths ?? []
   const filename = (path: string) => path.split(/[\\/]/).at(-1) ?? path
@@ -1738,7 +1738,7 @@ export function NodeOutputPager(props: {
       <Show when={props.refusal}>{(reason) => <span class="visually-hidden" role="alert">{reason()}</span>}</Show>
       <Show when={inHeading()}>
         <div class="node-output-heading" role="group" aria-label={`${props.title} execution images`}
-          data-tooltip-label={[heading().state, props.count > 1 ? `${props.index + 1}/${props.count}` : undefined, heading().size, heading().color].filter(Boolean).join(' | ')}
+          data-tooltip-label={[heading().state, props.count > 1 ? `${props.index + 1}/${props.count}` : undefined, heading().size, heading().color].filter(Boolean).join(' ')}
           data-actions-at-rest={actionsShown() ? undefined : ''}
           data-actions-after={fit().actionsAfter ? '' : undefined}
           data-download-without-room={fit().hideDownload ? '' : undefined}
@@ -1846,7 +1846,7 @@ function pictureHeadingFit(
   download: boolean,
   open: boolean,
   shown: boolean,
-  size: string | undefined,
+  facts: readonly (string | undefined)[],
   color: string | undefined,
   width: number,
   downloadFocused = false,
@@ -1896,11 +1896,11 @@ function pictureHeadingFit(
   const rest = controls(false)
   const withActions = controls(true)
   const room = width - rest.start - rest.width - spacing.gap - spacing.detailMargin * 2
-  const full = [size, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined).join(' | ')
+  const full = [...facts, color === undefined ? undefined : `Preview color: ${color}`].filter((text) => text !== undefined)
   const fits = (space: number) => {
-    const parts = full.split(' | ')
-    while (parts.length > 0 && previewHeadingTextWidth(parts.join(' | '), fonts.detail) > space) parts.pop()
-    return parts.join(' | ') || undefined
+    const parts = [...full]
+    while (parts.length > 0 && previewHeadingTextWidth(parts.join(' '), fonts.detail) > space) parts.pop()
+    return parts.join(' ') || undefined
   }
   const detail = fits(room)
   const actions = withActions.width - rest.width
@@ -5525,7 +5525,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (target.kind === 'preview-caption') {
             const preview = renderer.getNodePreviews()[target.hit.node.id]
             tooltipTarget = { ...target, message: preview === undefined ? undefined
-              : preview.statusCaption === undefined ? previewCaptionParts(preview).join(' | ') || preview.statusMessage : preview.statusMessage }
+              : preview.statusCaption === undefined ? previewCaptionParts(preview).join(' ') || preview.statusMessage : preview.statusMessage }
           }
           if (target.kind === 'link') {
             const link = target.hit.link

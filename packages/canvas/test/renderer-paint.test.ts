@@ -3249,9 +3249,9 @@ describe('node chrome paint on the live renderer', () => {
     for (const folded of [false, true]) {
       const narrow = paint(100, folded)
       expect(narrow.texts).toContain('from earlier')
-      expect(narrow.texts).not.toContain('from earlier | 720 x 1800')
+      expect(narrow.texts).not.toContain('from earlier 720 x 1800')
       const wide = paint(400, folded)
-      expect(wide.texts).toContain('from earlier | 720 x 1800')
+      expect(wide.texts).toContain('from earlier 720 x 1800')
       expect(wide.layout.minWidth).toBe(narrow.layout.minWidth)
     }
   })

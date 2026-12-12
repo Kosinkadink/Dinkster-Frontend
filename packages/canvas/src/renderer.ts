@@ -2252,8 +2252,8 @@ export class CanvasRenderer {
     let detail = caption.detail
     if (caption.detailParts !== undefined) {
       const parts = [...caption.detailParts]
-      while (parts.length > 0 && measureWidth(ctx, parts.join(' | ')) > detailRoom) parts.pop()
-      detail = parts.join(' | ')
+      while (parts.length > 0 && measureWidth(ctx, parts.join(' ')) > detailRoom) parts.pop()
+      detail = parts.join(' ')
     } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
@@ -5887,7 +5887,7 @@ export class CanvasRenderer {
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
-            ? detailParts!.join(' | ')
+            ? detailParts!.join(' ')
             : rowText ?? statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts,
