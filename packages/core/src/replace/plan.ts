@@ -376,6 +376,8 @@ export const evaluatePredicate = (p: ReplacementPredicate, s: SourceState): bool
       return true
     case 'inputConnected':
       return isConnected(s, p.input)
+    case 'inputControlled':
+      return Object.hasOwn(s.node.controllers ?? {}, p.input)
     case 'inputTypeNotIn': {
       const types = s.incomingTypes.get(p.input)
       return !s.boundaryInputs.has(p.input) && types?.length === 1 &&
@@ -409,6 +411,7 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
     case 'valuePresent':
     case 'always':
     case 'inputConnected':
+    case 'inputControlled':
     case 'inputTypeNotIn':
     case 'outputConnected':
       return []

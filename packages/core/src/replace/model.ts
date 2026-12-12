@@ -29,6 +29,8 @@ export type ReplacementPredicate =
   | { readonly kind: 'always' }
   /** A link or net sink targets this source input. */
   | { readonly kind: 'inputConnected'; readonly input: string }
+  /** A controller supplies this source input's runtime value. */
+  | { readonly kind: 'inputControlled'; readonly input: string }
   /** A known saved incoming source-output type is outside `types`; unknown never matches. */
   | { readonly kind: 'inputTypeNotIn'; readonly input: string; readonly types: readonly string[] }
   /** A link, net sink or exposed graph output consumes this source output. */
@@ -240,6 +242,7 @@ const isPredicate = (v: unknown): v is ReplacementPredicate => {
     case 'always':
       return true
     case 'inputConnected':
+    case 'inputControlled':
     case 'valuePresent':
       return typeof v.input === 'string' && v.input.length > 0
     case 'inputTypeNotIn':
