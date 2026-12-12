@@ -401,6 +401,10 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 
 export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'> & {
   readonly occurrenceViewFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof occurrenceDynamicView>
+  /** The wires of the occurrence at `path`, when the host works them out once for all the nodes it looks at there. */
+  readonly occurrenceTopologyFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof effectiveOccurrenceTopology>
+  /** Told when looking at a node reads another node, a wire's far end, the type solve or the whole workflow. */
+  readonly onOutsideRead?: () => void
 }
 
 interface View {
@@ -441,7 +445,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   const schema = node && host.schemaOf(doc, target.graphId, node, path)
   if (graph === undefined || node === undefined || schema === undefined) return undefined
   const base = buildGraphConnectivity(graph)(node.id)
-  const topology = path.length === 0 ? undefined : effectiveOccurrenceTopology(doc, resolve, {
+  const topology = path.length === 0 ? undefined : host.occurrenceTopologyFor?.(doc, path) ?? effectiveOccurrenceTopology(doc, resolve, {
     instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!),
   })
   const inputs = new Set<string>()
@@ -500,6 +504,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     return type === undefined ? undefined : canonicalTypeIdOf(type)
   }
   const endpointRead = (graphId: string, instancePath: readonly string[], endpoint: LinkEndpoint, mode: 'value' | 'type', onRead?: (place: StepPlace, path: string) => void): Json | undefined => {
+    host.onOutsideRead?.()
     const sourceGraph = doc.graphs[graphId]
     if (sourceGraph === undefined) return undefined
     if (!isPortEndpoint(endpoint) && !isExactWidgetTapRef(endpoint)) {
@@ -572,6 +577,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   const contexts = new Map<string, FormulaContext>()
   let counts: ReturnType<typeof solveOccurrenceTypes>
   const listCountOf = (port: string): number | undefined => {
+    host.onOutsideRead?.()
     counts ??= solveOccurrenceTypes(doc, resolve, target.graphId, path.map(asNodeId))
     return counts?.listCountOf(node.id, 'input', port)
   }
@@ -589,6 +595,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
       return incomingTypes.get(port)
     },
     incomingCardinality: (port, source) => {
+      host.onOutsideRead?.()
       typeSolver ??= occurrenceTypeSolver(doc, resolve)
       return typeSolver.incomingCardinalityOf(graph.id, path.map(asNodeId), node.id, port, source)
     },
@@ -736,6 +743,8 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
   const failed = new Set(view.elaborated.diagnostics.filter((diagnostic) => diagnostic.code === 'node.rule.failed')
     .map((diagnostic) => diagnostic.data?.['rule']))
   if (failed.size === 0) return []
+  // The stamp below takes in every graph.
+  host.onOutsideRead?.()
   const incoming = elabInputsOf(view.elaborated).filter((field) => view.connectivity.isInputConnected(valueKeyOf(field)))
     .map((field) => {
       const path = valueKeyOf(field)
