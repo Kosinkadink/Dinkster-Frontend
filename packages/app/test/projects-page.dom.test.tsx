@@ -1246,19 +1246,24 @@ it('keeps search absent on project pages and shows live opening status even with
   }
 })
 
-it('explains a failed open with the project name and tries again on the installation it runs on', async () => {
+it.each([false, true])('shows one project failure line in the banner and selected row (requires update: %s)', async (requiresEditorUpdate) => {
   const navigation = shell({
     projectId: 'p-valley',
     line: 'Starting Nightly',
     failed: 'Nightly did not start',
+    requiresEditorUpdate,
     reason: 'port 3639 is taken',
   })
   const data = source(projects)
   data.projectInstallation = async () => nightly.root
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
+  const failure = requiresEditorUpdate
+    ? 'Update this installation to open Valley matte paintings.' : 'Could not open Valley matte paintings.'
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
   const row = document.querySelector('[role="option"][data-state="failed"]')!
+  expect(row.textContent).toContain(failure)
+  expect(row.getAttribute('aria-selected')).toBe('true')
   expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
   const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!
   again.click()

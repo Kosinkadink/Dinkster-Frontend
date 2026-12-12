@@ -166,7 +166,7 @@ export interface ProjectsPageShell {
     | { readonly kind: 'projects'; readonly newProject: boolean; readonly installationRoot?: string }
     | { readonly kind: 'editor'; readonly projectId: string }
   readonly opening: () =>
-    | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly showLog?: boolean }
+    | { readonly projectId: string; readonly line: string; readonly reason?: string; readonly failed?: string; readonly requiresEditorUpdate?: boolean; readonly showLog?: boolean }
     | undefined
   readonly selectedProjectId: () => string | undefined
   readonly editorProjectName: () => string | undefined
@@ -697,6 +697,9 @@ export function ProjectsView(props: {
     return view.kind === 'projects' && view.newProject
   }
 
+  const projectFailure = (project: LibraryProject, failure: NonNullable<ReturnType<ProjectsPageShell['opening']>>) =>
+    message(failure.requiresEditorUpdate ? 'projects.failed.updateInstallation' : 'projects.failed.banner', { project: project.name })
+
   const projectSubtitle = (project: LibraryProject) => {
     const time = projectTime(project)
     const opened = time === null ? message('projects.time.neverOpened') : message('projects.time.opened', { when: when(time) })
@@ -724,7 +727,7 @@ export function ProjectsView(props: {
         const pause = props.shell.recovery?.libraryPause()
         entry.state = activeOpening.failed !== undefined ? 'failed' : 'opening'
         entry.detail = activeOpening.failed !== undefined
-          ? activeOpening.failed
+          ? projectFailure(project, activeOpening)
           : pause !== undefined
           ? message(pause === 'moving' ? 'shell.library.movingWait' : 'shell.library.updatingWait')
           : activeOpening.line
@@ -964,7 +967,7 @@ export function ProjectsView(props: {
           <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={here()?.showLog
             ? <ProductButton density="panel" icon={ScrollText} onClick={() => setLogProject(project().id)}>{message('shell.engine.showLog')}</ProductButton>
             : undefined}>
-            {message('projects.failed.banner', { failed: here()!.failed!, project: project().name })}
+            {projectFailure(project(), here()!)}
           </ProductErrorBanner>
         </Show>
         <Show when={logProject() === project().id}>
