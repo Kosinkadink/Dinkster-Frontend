@@ -296,6 +296,7 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
   await expect(page.getByTestId('execution-log-panel')).toContainText('images')
 
   // The same diagnostic is listed in Problems (execution-level view).
+  await page.getByTestId('problems-panel').locator('summary').filter({ hasText: 'From the last run' }).click()
   await expect(page.getByTestId('problems-panel')).toContainText('preview exploded')
 })
 
