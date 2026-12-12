@@ -140,3 +140,50 @@ it('retries one failed file without losing other facts or duplicating an in-flig
   expect(provider.isReading(digest)).toBe(false)
   expect(provider.read(digest)).toBeUndefined()
 })
+
+it('keeps missing metadata answers through progress and retries only newly available files in the same scope', async () => {
+  const other = `blake3:${'b'.repeat(64)}`
+  const known = `blake3:${'c'.repeat(64)}`
+  const available = new Set([known])
+  const reads = new Map<string, number>()
+  const provider = new FileFacts(async (key) => {
+    reads.set(key, (reads.get(key) ?? 0) + 1)
+    if (!available.has(key)) throw new Error('asset not held here')
+    return { digest: key, metadata: { facts: { width: key === known ? 91 : 127 } } }
+  })
+  provider.reset(true)
+  const ensureAll = () => Promise.all([digest, other, known].map((key) => provider.ensure(key)))
+  await ensureAll()
+  const generation = provider.generation.get()
+  await provider.retryAvailable(async () => [])
+  await provider.retryAvailable(async () => { throw new Error('Engine restarting') })
+  await ensureAll()
+  expect(provider.generation.get()).toBe(generation)
+  expect(provider.reason(digest)).toBe('asset not held here')
+  expect([...reads.values()]).toEqual([1, 1, 1])
+  available.add(digest)
+  await provider.retryAvailable(async () => [digest, known])
+  await ensureAll()
+  expect(provider.read(digest)).toEqual({ width: 127 })
+  expect(provider.read(known)).toEqual({ width: 91 })
+  expect(provider.reason(other)).toBe('asset not held here')
+  expect([...reads.values()]).toEqual([2, 1, 1])
+
+  let finish!: (digests: readonly string[]) => void
+  let requestSignal!: AbortSignal
+  const pending = provider.retryAvailable(async (_, signal) => {
+    requestSignal = signal
+    return new Promise((resolve) => { finish = resolve })
+  })
+  let redundantChecks = 0
+  await provider.retryAvailable(async () => { redundantChecks += 1; return [other] })
+  expect(redundantChecks).toBe(0)
+  provider.reset(true)
+  await provider.ensure(other)
+  expect(requestSignal.aborted).toBe(true)
+  finish([other])
+  await pending
+  await provider.ensure(other)
+  expect(reads.get(other)).toBe(2)
+  expect(provider.reason(other)).toBe('asset not held here')
+})

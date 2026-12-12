@@ -694,6 +694,13 @@ describe('workflow asset presence', () => {
       refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'image', direction: 'input' }],
     })))
     expect(width()).toBe(-1)
+    const failedReads = metadata.mock.calls.length
+    vi.mocked(backend.connection.checkAssetAvailability).mockResolvedValue([{ digest: first.digest, status: 'missing' }])
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    await backend.fileFacts.ensure(first.digest)
+    expect(metadata).toHaveBeenCalledTimes(failedReads)
+    expect(backend.fileFacts.reason(first.digest)).toBe('This file is no longer readable in this library.')
   })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {

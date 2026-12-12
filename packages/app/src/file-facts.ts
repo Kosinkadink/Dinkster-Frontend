@@ -21,6 +21,7 @@ export class FileFacts {
   readonly generation = createSignal(0)
   private readonly entries = new Map<string, Entry>()
   private active = false
+  private availabilityRead: AbortController | undefined
 
   constructor(private readonly fetchMetadata: (digest: string, signal: AbortSignal) => Promise<unknown>) {}
 
@@ -116,10 +117,29 @@ export class FileFacts {
     return entry.completion
   }
 
+  /** Scan progress only retries metadata after the engine confirms local bytes. */
+  async retryAvailable(check: (digests: readonly string[], signal: AbortSignal) => Promise<readonly string[]>): Promise<void> {
+    if (!this.active || this.availabilityRead !== undefined) return
+    const candidates = new Map([...this.entries].filter(([, entry]) => entry.facts === undefined && !entry.reading))
+    if (candidates.size === 0) return
+    const controller = new AbortController()
+    this.availabilityRead = controller
+    try {
+      const available = await requestWithDeadline((signal) => check([...candidates.keys()], signal), undefined, controller.signal)
+      if (controller.signal.aborted) return
+      this.retryUnknown(new Set(available.filter((digest) => candidates.has(digest) && this.entries.get(digest) === candidates.get(digest))))
+    } catch {
+      // An unanswered availability check does not replace the last metadata answer.
+    } finally {
+      if (this.availabilityRead === controller) this.availabilityRead = undefined
+    }
+  }
+
   /** New files can satisfy failed reads without changing facts for immutable content. */
-  retryUnknown(): boolean {
+  retryUnknown(digests?: ReadonlySet<string>): boolean {
     let changed = false
     for (const [digest, entry] of this.entries) {
+      if (digests !== undefined && !digests.has(digest)) continue
       if (entry.facts !== undefined || entry.reading) continue
       entry.controller.abort()
       this.entries.delete(digest)
@@ -136,6 +156,8 @@ export class FileFacts {
   setActive(active: boolean): void {
     if (this.active === active) return
     this.active = active
+    this.availabilityRead?.abort()
+    this.availabilityRead = undefined
     for (const [digest, entry] of this.entries) {
       if (entry.facts !== undefined && !entry.reading) continue
       entry.controller.abort()
@@ -148,6 +170,8 @@ export class FileFacts {
   /** Authority changes retire answers; display may retain the previous content facts. */
   reset(active = this.active, retainDisplay = false): void {
     this.active = active
+    this.availabilityRead?.abort()
+    this.availabilityRead = undefined
     for (const entry of this.entries.values()) entry.controller.abort()
     this.entries.clear()
     invalidatePageReads(this, retainDisplay)

@@ -6061,7 +6061,10 @@ export class AppState {
       }
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
-          fileFacts.retryUnknown()
+          void fileFacts.retryAvailable(async (digests, signal) => {
+            const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
+            return assets.filter((asset) => asset.status === 'available').map((asset) => asset.digest)
+          })
           return
         }
         invalidatePageReads(connection, true)
