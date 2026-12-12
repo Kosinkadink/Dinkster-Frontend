@@ -811,6 +811,14 @@ export interface BuildSceneInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
   readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
+  /**
+   * Solvers made from this input's document and resolver: `types` with no
+   * facts, `projection` with this input's `fileFacts` and
+   * `listCountEstimateOf`. A caller that draws several graphs of one
+   * workflow passes the same pair to each, so between them they solve each
+   * occurrence, and find the fields primitives feed, once.
+   */
+  readonly solvers?: { readonly types: ReturnType<typeof occurrenceTypeSolver>; readonly projection: ReturnType<typeof occurrenceTypeSolver> }
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
@@ -1054,12 +1062,12 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 
 export function buildScene(input: BuildSceneInput, projectFrames = true): Scene {
   noteWork('scenes')
-  const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
-  const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
+  const typeSolver = input.solvers?.types ?? occurrenceTypeSolver(input.document, input.resolve)
+  const projectionSolver = input.solvers?.projection ?? (input.fileFacts === undefined && input.listCountEstimateOf === undefined
     ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
-    })
+    }))
   return buildSceneWithPrimitives(input,
     documentPrimitiveResolver(input.document, input.resolve, typeSolver), projectionSolver, projectFrames)
 }
