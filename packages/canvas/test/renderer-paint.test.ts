@@ -3204,12 +3204,12 @@ describe('node chrome paint on the live renderer', () => {
       renderer.setScene({ ...scene, nodes: scene.nodes.map((candidate) => candidate.id === node.id
         ? { ...node, previewCapable: true as const, layout: { ...node.layout, width, minWidth: Math.min(width, node.layout.minWidth) } }
         : candidate) })
-      expect(nodeOf(renderer.getScene(), node.id).layout.width).toBe(width)
+      const initialWidth = nodeOf(renderer.getScene(), node.id).layout.width
       renderer.setNodePreviews({ [node.id]: preview })
       if (next !== undefined) renderer.setNodePreviews({ [node.id]: next })
       const layout = nodeOf(renderer.getScene(), node.id).layout
       renderer.setNodePreviews({})
-      expect(nodeOf(renderer.getScene(), node.id).layout.width).toBe(width)
+      expect(nodeOf(renderer.getScene(), node.id).layout.width).toBe(initialWidth)
       renderer.dispose()
       return layout
     }
@@ -3217,7 +3217,8 @@ describe('node chrome paint on the live renderer', () => {
     const single = layoutOf(100, { ...picture, count: 1, index: 0 })
     const several = layoutOf(100, { ...picture, count: 12, index: 0 })
     expect(several.minWidth).toBe(single.minWidth)
-    expect(several.width).toBe(100)
+    expect(several.width).toBe(single.width)
+    expect(single.width).toBeGreaterThan(100)
     expect(several.preview!.width).toBe(single.preview!.width)
     expect(layoutOf(600, { ...picture, count: 12, index: 0 }).width).toBe(600)
     const cached = { ...picture, count: 12, index: 0, state: 'cached' as const }
@@ -3226,8 +3227,45 @@ describe('node chrome paint on the live renderer', () => {
     expect(layoutOf(200, { ...picture, count: 12 }, cached).width).toBe(retained.width)
     expect(layoutOf(200, cached, { ...cached, width: 12345, height: 6789 }).width).toBe(retained.width)
     expect(layoutOf(600, cached).width).toBe(600)
-    // Without host controls a counted picture keeps today's smallest width.
+    // Counts and dimensions never set the minimum, with or without host controls.
     expect(layoutOf(100, { image, width: 480, height: 240, count: 12, index: 0 }).minWidth).toBe(single.minWidth)
+  })
+
+  it('keeps the earlier state whole at the minimum and drops only whole run facts', () => {
+    const source = nodeOf(fixtureScene('clean'), 'img')
+    const image = {} as CanvasImageSource
+    const paint = (width: number, folded: boolean) => {
+      const { ctx, calls } = recordingCtx()
+      const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+      renderer.setScene(emptyScene({ nodes: [{ ...source, previewCapable: true, ...(folded ? { previewFolded: true as const } : {}),
+        layout: { ...source.layout, width, minWidth: 0 } }] }))
+      renderer.setNodePreviews({ [source.id]: { image, state: 'cached', width: 720, height: 1800 } })
+      renderer.renderNow()
+      const layout = nodeOf(renderer.getScene(), source.id).layout
+      const texts = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+      renderer.dispose()
+      return { layout, texts }
+    }
+    for (const folded of [false, true]) {
+      const narrow = paint(100, folded)
+      expect(narrow.texts).toContain('from earlier')
+      expect(narrow.texts).not.toContain('from earlier | 720 x 1800')
+      const wide = paint(400, folded)
+      expect(wide.texts).toContain('from earlier | 720 x 1800')
+      expect(wide.layout.minWidth).toBe(narrow.layout.minWidth)
+    }
+  })
+
+  it('gives an audio player the full row when its controls widen the node', () => {
+    const source = nodeOf(fixtureScene('clean'), 'img')
+    const { ctx } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene(emptyScene({ nodes: [{ ...source, previewCapable: true, audioPreview: true,
+      layout: { ...source.layout, width: 142, minWidth: 0 } }] }))
+    const layout = nodeOf(renderer.getScene(), source.id).layout
+    expect(layout.width).toBeGreaterThan(142)
+    expect(layout.preview!.width).toBe(layout.width - defaultTokens.padX * 2)
+    renderer.dispose()
   })
 
   it('suppresses the text region when an image preview is active', () => {
@@ -3306,7 +3344,7 @@ describe('node chrome paint on the live renderer', () => {
     const page = paintWith(scene, (renderer) => renderer.setNodePreviews({
       [node.id]: { image: {} as CanvasImageSource, width: 320, height: 240, count: 3, index: 1 },
     }))
-    expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], '2/3 | 320 x 240'))).toBe(true)
+    expect(page.some((call) => call.method === 'fillText' && call.args[0] === '2/3')).toBe(true)
   })
 
   it('projects preview geometry into scene hit testing', () => {

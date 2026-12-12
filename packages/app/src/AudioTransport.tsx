@@ -23,6 +23,8 @@ export function AudioTransport(props: {
 }) {
   const message = useAppMessage()
   let element: HTMLAudioElement | undefined
+  let playerRow: HTMLDivElement | undefined
+  let timeLabel: HTMLSpanElement | undefined
   let abort: AbortController | undefined
   let start = 0
   let span = 0
@@ -69,6 +71,32 @@ export function AudioTransport(props: {
     const whole = Math.max(0, Math.floor(seconds))
     return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
   }
+  const timeText = createMemo(() => `${clock(time())}${duration() > 0 ? ` / ${clock(duration())}` : ''}`)
+  const [timeFits, setTimeFits] = createSignal(true)
+  createEffect(() => {
+    timeText()
+    batches()
+    if (failure() || empty()) return
+    let current = true
+    let observer: ResizeObserver | undefined
+    onCleanup(() => { current = false; observer?.disconnect() })
+    // Keep time whole without letting a long duration set the player's width.
+    queueMicrotask(() => {
+      const row = playerRow, label = timeLabel
+      if (!current || !row || !label) return
+      const fit = () => {
+        const children = [...row.children] as HTMLElement[]
+        const controlsWidth = children.filter((child) => child !== label && !child.classList.contains('audio-waveform') && !child.classList.contains('media-player-gap'))
+          .reduce((sum, child) => sum + child.offsetWidth, 0)
+        const spacing = Number.parseFloat(getComputedStyle(row).columnGap) || 0
+        const margin = Number.parseFloat(getComputedStyle(label).marginLeft) || 0
+        setTimeFits(label.scrollWidth <= row.clientWidth - controlsWidth - spacing * (children.length - 1) - margin)
+      }
+      fit()
+      observer = new ResizeObserver(fit)
+      observer.observe(row)
+    })
+  })
   const load = async (position: number, selectedBatch: number, autoplay: boolean) => {
     const audio = props.media.audio
     if (!audio) {
@@ -219,7 +247,7 @@ export function AudioTransport(props: {
       ? <ProductPanelMessage message={message('preview.value.nothing')} />
       : <ProductPanelMessage tone="error" message={failure()} />}>
       <Show when={!props.row}>{waveformView()}</Show>
-      <div class="media-player-row">
+      <div ref={playerRow} class="media-player-row">
         <Show when={props.interactive !== false}>
           <ProductIconButton fill="outline" label={message(playing() ? 'audioPreview.pause' : 'audioPreview.play')} icon={playing() ? Pause : Play}
             pending={busy()} disabled={!src() || !!failure()} onClick={() => {
@@ -228,7 +256,8 @@ export function AudioTransport(props: {
             else void play()
           }} />
         </Show>
-        <span class="media-player-time">{clock(time())}<Show when={duration() > 0}> / {clock(duration())}</Show></span>
+        <span ref={timeLabel} class="media-player-time" data-whole-time="" data-without-room={timeFits() ? undefined : ''}
+          data-tooltip-label={timeText()}>{timeText()}</span>
         <Show when={props.row} fallback={<span class="media-player-gap" />}>{waveformView()}</Show>
         <Show when={props.interactive !== false}>
           <Show when={batches() > 1}>
