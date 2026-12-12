@@ -3773,7 +3773,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly netLinkSceneId?: string | undefined
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
-    documentRevision: number
   }
   const [menu, setMenu] = createSolidSignal<OwnedMenuAnchor | undefined>(undefined)
   const menuPresence = createProductMenuPresence(menu)
@@ -5039,13 +5038,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           stub.netId === target.netId && stub.nodeId === target.nodeId && stub.role === target.role && stub.portId === target.portId)?.id } : {}),
         ...(target.kind === 'link' && target.netId !== undefined ? { netLinkSceneId: target.linkId } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
-        documentRevision: tab.store.revision,
       })
       const opened = menu()
+      const openedDocument = tab.store.doc
+      const openedSelection = selectionIntentVersion
       refreshMenuScopes = menuNodeIds.length === 0 ? undefined : () => {
-        if (menu() === opened && activeTab() === tab && tab.store.revision === opened?.documentRevision) {
-          openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
+        if (menu() !== opened || opened === undefined) return
+        const current = activeTab()
+        if (current === undefined || current.id !== tab.id || currentGraphId(current) !== opened.graphId ||
+            (viewInstancePath(current) ?? []).join('/') !== opened.pathKey || selectionIntentVersion !== openedSelection ||
+            !props.app.isContinuingExecutionDocument(tab.store, openedDocument, current)) {
+          setMenu(undefined)
+          return
         }
+        openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
       }
     }
 
@@ -7641,7 +7647,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // The keyed menu must not remount: its retiring focusout would close
           // the equivalent replacement before the user can invoke it.
           openMenu.tab = tab
-          openMenu.documentRevision = tab.store.revision
         }
       } else setMenu(undefined)
       if (previousBuild?.key !== key || previousBuild.pathKey !== pathKey) setLinkDoubleClickMenu(undefined)
