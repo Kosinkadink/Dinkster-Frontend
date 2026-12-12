@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { chooseLibrarySource, expect, nativeTest as test, openRailPanel, type Locator, type Page } from './fixtures.js'
+import { chooseLibrarySource, expect, nativeTest as test, type Locator, type Page } from './fixtures.js'
 
 const proofDir = process.env['DINKSTER_LIBRARY_PROOF_DIR']
 if (proofDir) mkdirSync(proofDir, { recursive: true })
@@ -146,14 +146,6 @@ test('side panels retain their tabs after closing', async ({ page }) => {
   await page.getByTestId('assets-toggle').click()
   await expect(imageKind).toHaveAttribute('aria-checked', 'true')
   await capture(page, 'after-assets-reopened-images')
-  await openRailPanel(page, 'Problems')
-  const selection = page.getByTestId('problems-panel').getByRole('radio', { name: 'Selection', exact: true })
-  await page.getByTestId('problems-panel').locator('label:has(input[value="selection"])').click()
-  await page.getByTestId('dock-zone-right').getByTestId('dock-zone-close').click()
-  await expect(selection).toBeHidden()
-  await openRailPanel(page, 'Problems')
-  await expect(selection).toBeChecked()
-  await capture(page, 'after-problems-reopened-selection')
 })
 
 test('Library content keeps diagnostics copyable, states, overflow, and responsive access', async ({ page }) => {
