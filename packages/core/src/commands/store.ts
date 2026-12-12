@@ -30,7 +30,7 @@ import {
   type DocumentStoreContract,
   type TransactionRecord,
 } from './contract.js'
-import { applyOwnedOps, getAtPath, invertOps, type PatchOp } from './patch.js'
+import { applyOwnedOps, getAtPath, invertOps, patchRun, type PatchOp } from './patch.js'
 import { pruneDetachedBoundaryReroutes } from './occurrence-cleanup.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
 import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
@@ -1073,7 +1073,7 @@ export function replayHistoryOps(
   ops: readonly PatchOp[],
   options?: { readonly requireRecordedValues?: boolean },
 ): { doc: WorkflowDocument; applied: readonly PatchOp[]; stale?: PatchOp } {
-  let cur = doc as unknown as Json
+  const run = patchRun(doc as unknown as Json)
   const applied: PatchOp[] = []
   // FINAL semantic graph membership after this batch: a cursor skeleton
   // must not outlive its graph (I8 doc.view.danglingGraph). subgraph.
@@ -1086,7 +1086,7 @@ export function replayHistoryOps(
   // replacements count too; precomputed over the whole batch because
   // the inverse (reversed) order removes the view graph BEFORE the
   // graph.
-  const survivingGraphs = new Set<string>(Object.keys((cur as unknown as WorkflowDocument).graphs ?? {}))
+  const survivingGraphs = new Set<string>(Object.keys(doc.graphs ?? {}))
   for (const op of ops) {
     if (op.path.length === 1 && op.path[0] === 'graphs') {
       survivingGraphs.clear()
@@ -1097,7 +1097,7 @@ export function replayHistoryOps(
       else survivingGraphs.add(op.path[1])
     }
   }
-  const semanticFinal = applyOwnedOps(cur, ops.filter((op) =>
+  const semanticFinal = applyOwnedOps(doc as unknown as Json, ops.filter((op) =>
     op.path[0] === 'graphs' && (
       op.path.length <= 2 ||
       op.path[2] === 'nodes' && (op.path.length <= 4 || op.path[4] === 'type')
@@ -1183,7 +1183,7 @@ export function replayHistoryOps(
     return graph !== undefined
   }
   const occurrenceKeys = new Set([
-    ...Object.keys((cur as unknown as WorkflowDocument).occurrenceTopologies ?? {}),
+    ...Object.keys(doc.occurrenceTopologies ?? {}),
     ...Object.keys(semanticFinal.occurrenceTopologies ?? {}),
   ])
   const survivingOccurrences = new Set([...occurrenceKeys].filter(ownerSurvives))
@@ -1195,19 +1195,19 @@ export function replayHistoryOps(
       // A deliberate move may undo its restoration bookkeeping only while that
       // opening still exists. Close/reopen owns newer records, not edit history.
       const framePath = op.path.slice(0, 6)
-      const frame = getAtPath(cur, framePath)
+      const frame = run.read(framePath)
       if (!isJsonObject(frame) || frame['open'] !== true) continue
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       if (op.op === 'add') {
         if (current !== undefined || !isJsonObject(op.value)) continue
-        const position = getAtPath(cur, ['view', 'graphs', op.path[2]!,
+        const position = run.read(['view', 'graphs', op.path[2]!,
           op.path[6] === 'neighbours' ? 'nodes' : 'boundary', op.path[7]!, 'position'])
         if (!jsonSameValue(position, op.value['after'])) continue
         if (frame[op.path[6]] === undefined) {
           effective = { op: 'add', path: op.path.slice(0, 7), value: { [op.path[7]!]: op.value } }
         }
       } else if (!jsonSameValue(current, op.oldValue)) continue
-      cur = applyOwnedOps(cur, [effective])
+      run.apply(effective)
       applied.push(effective)
       continue
     }
@@ -1237,7 +1237,7 @@ export function replayHistoryOps(
       occurrencePos === 'outside' &&
       isActorCursorsMap(op.path)
     if (isNumericCursorOp) {
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       if (op.op === 'remove') continue // a cursor is never un-allocated
       if (typeof current === 'number' && typeof op.value === 'number') {
         if (op.value <= current) continue // rewind or no-op: keep the high-water mark
@@ -1263,7 +1263,7 @@ export function replayHistoryOps(
           : actorMapPos
             ? preserveActorCursorsMap
             : preserveView(viewPos, op.path)
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       if (options?.requireRecordedValues) {
         // Normalize allocation cursors and history-free frame navigation before comparing.
         // Other differences still refuse the replay so
@@ -1276,7 +1276,7 @@ export function replayHistoryOps(
           current === undefined
             ? allowed === undefined
             : allowed !== undefined && jsonSameValue(current, allowed)
-        if (!holds) return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
+        if (!holds) return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
       }
       if (op.op === 'remove') {
         const kept = preserveSeqCursors(current, undefined)
@@ -1300,21 +1300,21 @@ export function replayHistoryOps(
       // the document must still hold the value the record captured -
       // otherwise this replay would overwrite another actor's edit. Array
       // additions insert before the current element; they do not overwrite it.
-      const current = getAtPath(cur, op.path)
+      const current = run.read(op.path)
       const index = op.path.at(-1)
       const parent = op.op === 'add' && typeof index === 'number'
-        ? getAtPath(cur, op.path.slice(0, -1)) : undefined
+        ? run.read(op.path.slice(0, -1)) : undefined
       const holds =
         op.op === 'add'
           ? typeof index === 'number'
             ? Array.isArray(parent) && Number.isSafeInteger(index) && index >= 0 && index <= parent.length
             : current === undefined
           : current !== undefined && jsonSameValue(current, op.oldValue)
-      if (!holds) return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
+      if (!holds) return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied), stale: op }
     }
     // Trusted fast path: recorded/clamped ops are owned by construction.
-    cur = applyOwnedOps(cur, [effective])
+    run.apply(effective)
     applied.push(effective)
   }
-  return { doc: cur as unknown as WorkflowDocument, applied: Object.freeze(applied) }
+  return { doc: run.document() as unknown as WorkflowDocument, applied: Object.freeze(applied) }
 }

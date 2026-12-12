@@ -108,9 +108,9 @@ export function ProductAuthCard(props: {
   )
 }
 
-export function ProductPanel(props: { fill?: 'quiet'; children: JSX.Element }) {
+export function ProductPanel(props: { fill?: 'quiet'; fit?: 'message' | undefined; children: JSX.Element }) {
   return (
-    <div class="dinkster-panel" data-fill={props.fill}>
+    <div class="dinkster-panel" data-fill={props.fill} data-fit={props.fit}>
       {props.children}
     </div>
   )

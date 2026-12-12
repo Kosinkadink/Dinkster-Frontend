@@ -396,17 +396,57 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
 })
 
 test('queue-selection menu action submits a real partial prompt', async ({ page }) => {
+  await page.addInitScript(() => {
+    const pending: (() => void)[] = []
+    const gate = window as typeof window & { releaseSelectionScopes: () => void; selectionScopesWaiting: () => number }
+    let held = true
+    gate.selectionScopesWaiting = () => pending.length
+    gate.releaseSelectionScopes = () => { held = false; pending.splice(0).forEach(deliver => deliver()) }
+    const NativeWorker = window.Worker
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (!String(url).includes('selection-scopes-worker-entry')) return
+        let delivering = false
+        this.addEventListener('message', event => {
+          if (!held || delivering || event.data?.result === undefined) return
+          event.stopImmediatePropagation()
+          pending.push(() => {
+            delivering = true
+            this.dispatchEvent(new MessageEvent('message', { data: event.data }))
+            delivering = false
+          })
+        })
+      }
+    }
+  })
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    return tab.store.doc.graphs[tab.store.doc.root]!.nodes['n1']?.type
+  })).toBe('dinkster.utilities.preview')
   // Target the OUTPUT node (the server only counts OUTPUT_NODE classes as
   // partial targets); the submitted prompt is its upstream closure.
   await page.waitForFunction(() => {
     const app = window.__dinksterTest!.app
-    return app.backendForTab(app.activeTab()!).workerCatalog.get().status !== 'loading'
+    return app.backendForTab(app.activeTab()!).workerCatalog.get().status !== 'loading' &&
+      window.__dinksterTest!.renderer!.getScene().nodes.some(node => node.id === 'n1')
   })
   await identityViewport(page)
   await page.mouse.click(...xy(await pointOn(page, 'n1', { kind: 'header' })), { button: 'right' })
   const item = page
     .getByTestId('context-menu')
     .locator('[data-item-id="core.node.queueSelection"]')
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { selectionScopesWaiting: () => number }).selectionScopesWaiting())).toBeGreaterThan(0)
+  await expect(item).not.toBeVisible()
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return (await app.dispatchTo(app.activeTab()!, { command: 'view.setNodeSize', params: {
+      graphId: 'g0', nodeId: 'n0', size: { width: 200, height: 220 },
+    } })).ok
+  })).toBe(true)
+  await page.evaluate(() => (window as typeof window & { releaseSelectionScopes: () => void }).releaseSelectionScopes())
   await expect(item).toBeVisible()
   await item.click()
 

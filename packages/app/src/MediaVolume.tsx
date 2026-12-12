@@ -7,14 +7,16 @@ import { ProductSlider } from './ProductSlider.js'
 import { useAppMessage } from './locale.js'
 
 /**
- * A preview's Volume button. Pressing it opens a slider above it; a press
- * anywhere else or Escape closes it. Zero is muted, and the icon says so.
+ * A preview's Volume button opens its slider and mute button. Unmuting
+ * restores the last positive level; outside presses and Escape close it.
  */
 export function MediaVolume(props: { readonly value: number; readonly onInput: (value: number) => void; readonly disabled?: boolean }) {
   const message = useAppMessage()
   const [open, setOpen] = createSignal(false)
+  let previousVolume = props.value > 0 ? props.value : 1
   let root: HTMLDivElement | undefined
   let button: HTMLButtonElement | undefined
+  createEffect(() => { if (props.value > 0) previousVolume = props.value })
   createEffect(() => {
     if (!open()) return
     const outside = (event: PointerEvent): void => {
@@ -37,7 +39,10 @@ export function MediaVolume(props: { readonly value: number; readonly onInput: (
         aria-expanded={open()} onClick={() => setOpen(!open())} />
       <Show when={open()}>
         <div class="media-volume-popup">
-          <ProductSlider ariaLabel={message('mediaPlayer.volume')} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput} />
+          <ProductIconButton fill="outline" label={message(props.value <= 0 ? 'mediaPlayer.unmute' : 'mediaPlayer.mute')}
+            disabled={props.disabled} icon={props.value <= 0 ? VolumeX : Volume2}
+            onClick={() => props.onInput(props.value <= 0 ? previousVolume : 0)} />
+          <ProductSlider ariaLabel={message('mediaPlayer.volume')} disabled={props.disabled === true} min={0} max={1} step={0.01} value={props.value} onInput={props.onInput} />
         </div>
       </Show>
     </div>

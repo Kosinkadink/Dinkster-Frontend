@@ -1,5 +1,5 @@
 import { Show, type JSX } from 'solid-js'
-import { ProductScrollbar } from '@dinkster/ui'
+import { createMessageLayout, ProductScrollbar } from '@dinkster/ui'
 
 export function ProductPanelHeader(props: {
   readonly title: JSX.Element
@@ -38,18 +38,21 @@ export function ProductEmptyState(props: {
   readonly testId?: string
 }) {
   const tone = (): ProductEmptyStateTone => props.tone ?? 'empty'
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
   return (
     <div
+      ref={element}
       class={`product-empty-state${props.class ? ` ${props.class}` : ''}`}
       data-tone={tone()}
       data-testid={props.testId}
       role={tone() === 'error' ? 'alert' : 'status'}
       aria-live={tone() === 'loading' ? 'polite' : undefined}
     >
-      <p class="dinkster-description">
+      <p class="dinkster-description" data-message-copy>
         {props.title}<Show when={props.hint !== undefined}>{typeof props.title === 'string' && /[.!?]$/.test(props.title.trimEnd()) ? ' ' : '. '}{props.hint}</Show>
       </p>
-      <Show when={props.action}><div class="dinkster-message-actions">{props.action}</div></Show>
+      <Show when={props.action}><div class="dinkster-message-actions" data-message-actions>{props.action}</div></Show>
     </div>
   )
 }

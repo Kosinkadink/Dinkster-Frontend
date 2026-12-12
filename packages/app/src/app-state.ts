@@ -13900,6 +13900,16 @@ export class AppState {
     return this.tabs.get().find((tab) => !isReadOnlyTab(tab) && tab.store === current)
   }
 
+  /** View-only edits and identical-document authority swaps preserve execution answers. */
+  isContinuingExecutionDocument(session: DocumentSession, document: WorkflowDocument, current: Tab): boolean {
+    for (let next = this.sessionContinuations.get(session); next; next = this.sessionContinuations.get(session)) {
+      if (next.previous === undefined || next.adopted === undefined || !sameExecutionDocument(document, next.previous)) return false
+      document = next.adopted
+      session = next.session
+    }
+    return session === current.store && sameExecutionDocument(document, current.store.doc)
+  }
+
   /** Follow node identity only through an identical-document authority swap. */
   isContinuingNode(session: DocumentSession, graphId: string, source: GraphDef['nodes'][string], current: GraphDef['nodes'][string] | undefined): boolean {
     let node = source

@@ -4,7 +4,7 @@ import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
+import { createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
 import { observeMemoryStatus } from './memory-status.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { useSignal } from './solid-adapter.js'
@@ -46,6 +46,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
   const [details, setDetails] = createSignal<MemoryStatus['consumerDetails']>()
   const [settings, setSettings] = createSignal<RuntimeSettings>()
   const [error, setError] = createSignal('')
+  const unloadFailure = createActionFailure()
   const [pending, setPending] = createSignal(false)
   const [clock, setClock] = createSignal(Date.now())
   const [receivedAt, setReceivedAt] = createSignal(0)
@@ -153,16 +154,19 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
     if (next && !detailPage.value() && !detailPage.pending()) void detailPage.load(readDetails)
     controller?.setExpanded('resources', next)
   }
-  const act = async (run: () => Promise<unknown>): Promise<void> => {
+  const act = async (run: () => Promise<unknown>, anchor?: HTMLButtonElement): Promise<void> => {
     if (pending() || stale()) return
     setPending(true)
     setError('')
+    unloadFailure.clear()
     try {
       await run()
       accept(await connection().fetchMemoryStatus(), false)
       controller?.refreshDetails()
     } catch (cause) {
-      setError(failureMessage(cause, message('request.resourcesSaveFailed')))
+      const reason = failureMessage(cause, message('request.resourcesSaveFailed'))
+      if (anchor) unloadFailure.show(anchor, reason)
+      else setError(reason)
     }
     finally { setPending(false) }
   }
@@ -221,10 +225,10 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
               <div class="dinkster-resource-models-heading">{message('resources.loadedOnCard')}</div>
               <For each={models(device).map((model) => model.key)}>{(key) => {
                 const model = () => models(device).find((entry) => entry.key === key)!
-                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton density="panel" icon={MemoryStick} disabled={pending() || stale() || detailPage.pending() || !!detailPage.error()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={() => {
+                return <div class="dinkster-resource-model"><span data-tooltip-label={model().item.displayName} data-tooltip-visible-label>{model().item.displayName}</span><span>{formatByteSize(model().bytes)}</span><span class="dinkster-resource-model-action"><span aria-hidden="true">{message('resources.unload')}</span><Show when={model().item.inUse === true} fallback={<ProductButton density="panel" icon={MemoryStick} disabled={pending() || stale() || detailPage.pending() || !!detailPage.error()} aria-label={message('memory.action.unloadModel', { model: model().item.displayName })} onClick={(event) => {
                   if (detailPage.pending() || detailPage.error()) return
                   const selected = model()
-                  void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId))
+                  void act(() => connection().unloadMemory(device, selected.consumer, selected.item.itemId), event.currentTarget)
                 }}>{message('resources.unload')}</ProductButton>}><span>{message('resources.inUse')}</span></Show></span></div>
               }}</For>
               </div>
@@ -246,15 +250,16 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
         <Show when={cards().length > 0}><ResourceCards /></Show>
         <Show when={status() && cards().length === 0}><div class="dinkster-resource-work"><ProductFacts label={message('resources.work')} items={[{ label: message('resources.running'), value: status()!.queue.running.length }, { label: message('resources.queued'), value: status()!.queue.queued }]} /></div></Show>
         <Show when={error()}><ProductErrorBanner onDismiss={() => setError('')}>{error()}</ProductErrorBanner></Show>
+        <unloadFailure.Notice />
         <Show when={status() && stale()}><ProductPanelMessage tone="warning" message={message('resources.stale')} /></Show>
       </div>
       </ProductPageLoad>
       <ProductPageLoad page={detailPage} read={readDetails} reserve="heading" presentation="inline" feedback={page.value() !== undefined && !page.error() && cards().length === 0} loadingLabel={message('resources.modelDetailsLoading')} arrival="none">
         <Show when={details() !== undefined}><div class="dinkster-resource-footer">
           <span class="dinkster-metadata">{loadedModels().every((item) => item.inUse !== undefined) ? message('resources.loadedAndInUse', { loaded: loadedModels().length, inUse: loadedModels().filter((item) => item.inUse === true).length }) : message('resources.loadedCount', { loaded: loadedModels().length })}</span>
-          <ProductReservedControl visible={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending() || detailPage.pending() || !!detailPage.error()} onClick={() => {
+          <ProductReservedControl visible={unload().length > 0}><ProductButton density="panel" icon={MemoryStick} disabled={stale() || pending() || detailPage.pending() || !!detailPage.error()} onClick={(event) => {
             if (detailPage.pending() || detailPage.error()) return
-            void act(async () => { for (const device of unload()) await connection().unloadMemory(device) })
+            void act(async () => { for (const device of unload()) await connection().unloadMemory(device) }, event.currentTarget)
           }}>{message('resources.unloadUnused')}</ProductButton></ProductReservedControl>
         </div></Show>
       </ProductPageLoad>
