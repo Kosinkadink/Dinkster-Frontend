@@ -258,7 +258,11 @@ every core tab once.
   contain shared links. `ProductCodeBlock` preserves selectable multiline text
   and wraps long values without widening the page. `ProductCopyValue` adds a
   neutral Copy button, holds it pending until the clipboard write finishes,
-  and shows a dismissible error on refusal. Its caller owns success feedback
+  and uses `ProductCopyButton` for transient feedback without reflow. On refusal
+  the button reads Copy failed for two seconds, then returns to its normal
+  label; its copy icon stays. Icon-only copy controls show that label without
+  hover and use a check for two seconds on success. No failure banner is added.
+  Worded controls reserve their widest state label. Its caller owns success feedback
   through `onCopied` and must discard show-once secrets when the page leaves;
   the component stores nothing. `ProductDisclosure` uses native details/summary
   keyboard behavior for inactive history, initially closed unless `open`.
