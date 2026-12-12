@@ -3482,8 +3482,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   // Tab or graph navigation dismisses any pending name editors: the prompts
   // are anchored to a menu position that no longer means anything.
+  const promptActiveTab = createMemo(activeTab)
   createEffect(() => {
-    activeTab()
+    promptActiveTab()
     stack()
     setNetPrompt(undefined)
     setGroupPrompt(undefined)

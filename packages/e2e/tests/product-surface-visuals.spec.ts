@@ -1115,6 +1115,15 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await page.mouse.click(title.x, title.y, { button: 'right' })
   await page.getByRole('menuitem', { name: /^Rename/ }).click()
   await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value)).toBe('Sink')
+  const rename = page.getByTestId('node-prompt-input')
+  await rename.fill('Retained draft')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const tabs = app.tabs as unknown as { set(tabs: readonly unknown[]): void }
+    tabs.set([...app.tabs.get()])
+  })
+  await expect(rename).toBeFocused()
+  await expect(rename).toHaveValue('Retained draft')
   await page.keyboard.press('Escape')
   // What waits for the engine says why on a plain hover.
   const tooltip = page.getByTestId('app-tooltip')
