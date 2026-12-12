@@ -2128,7 +2128,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
-  const wireRefusalOwner = Symbol('wire-refusal')
   const [occurrencePlanner, setOccurrencePlanner] = createSolidSignal(props.occurrencePlanner)
   const [gestureRefusal, setGestureRefusal] = createSolidSignal<{
     readonly id: number
@@ -2153,7 +2152,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const hadFocus = refusalElement?.contains(document.activeElement) === true
     setReaderMenu(undefined)
     setGestureRefusal(undefined)
-    props.app.clearProblems(wireRefusalOwner)
     if (restoreFocus && hadFocus && refusalFocus?.isConnected) refusalFocus.focus()
   }
   const closeReaderMenu = (): void => {
@@ -2280,12 +2278,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       ...(wire === undefined || tab === undefined ? {} : { document: tab.store.doc }),
       ...(wire?.read === undefined ? {} : { read: wire.read }),
     })
-    const receiver = wire?.input?.receiver
-    props.app.replaceProblems(wireRefusalOwner, receiver?.nodeId === undefined || tab === undefined ? [] : [{
-      ...diagnostic,
-      refs: [receiver],
-      anchor: { occurrence: { instancePath: (wire?.input?.receiverInstancePath ?? viewInstancePath(tab) ?? []).map(asNodeId), node: asNodeId(receiver.nodeId) } },
-    }])
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
     if (wire?.read === undefined) gestureRefusalTimer = setTimeout(() => dismissRefusal(), 4_000)
   }
@@ -2362,7 +2354,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   onCleanup(() => {
     if (gestureRefusalTimer !== undefined) clearTimeout(gestureRefusalTimer)
-    props.app.clearProblems(wireRefusalOwner)
   })
 
   // The ACTIVE tab's backend schema registry (backends are never merged; a
@@ -5270,14 +5261,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id]
         return view?.sections?.[hit.row.sectionId]?.collapsed
       },
-      lastEditedPairField: (node, first, second) => {
+      lastEditedNumberField: (node, rows) => {
         const tab = activeTab()
         if (tab === undefined) return undefined
-        const order = (row: typeof first) => props.app.numberEditOrder(tab,
+        const order = (row: typeof rows[number]) => props.app.numberEditOrder(tab,
           row.familyOwner?.graphId ?? node.source?.graphId ?? scene.graphId,
           row.familyOwner?.nodeId ?? node.source?.nodeId ?? node.id,
           row.familyOwner?.valueKey ?? row.valueKey)
-        return order(second) > order(first) ? second.valueKey : first.valueKey
+        return rows.reduce((last, row) => order(row) > order(last) ? row : last).valueKey
       },
       storedWidgetValue: (node, row) => {
         const tab = activeTab()
@@ -8011,7 +8002,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : undefined
       const currentDiagnostics = composeCanvasProblemDiagnostics({
         owned: problems().filter((diagnostic) =>
-          diagnostic.owner === wireRefusalOwner ||
           (diagnostic.owner === tab.id && (diagnostic.origin === 'compile' || diagnostic.origin === 'validation' || diagnostic.origin === 'import' || diagnostic.code === 'schema.unreadableNode'))),
         scene: instanceDiagnostics(),
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
@@ -8242,12 +8232,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...widgetValueA11yTargets,
         ...scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
           if (row.kind !== 'widget' || row.shapeChain === undefined) return []
-          const peer = node.layout.rows.find((other) => other.kind === 'widget' && other.inputId === row.shapeChain!.peer)
+          const disabled = node.layout.rows.some(other => other.kind === 'widget' && row.spec.chain?.members.includes(other.inputId)
+            && (other.readOnly || other.disabled || other.inert))
           return [{
             id: `shape:${node.id}:${row.inputId}`,
-            label: `${node.layout.title}: ${message('numberWidget.keepShape')}`,
+            label: `${node.layout.title}: ${message(row.spec.chain?.behavior === 'keep_ratio' ? 'numberWidget.keepRatio'
+              : row.spec.chain?.behavior === 'share_number' ? 'numberWidget.shareNumber' : 'numberWidget.keepShape')}`,
             pressed: row.shapeChain.closed,
-            disabled: row.readOnly || row.disabled || (peer?.kind === 'widget' && (peer.readOnly || peer.disabled)) || frozen,
+            disabled: disabled || frozen,
             activate: () => { if (!refuseFrozenEdit()) controller.toggleShapePair(node.id, row.inputId) },
           }]
         })),

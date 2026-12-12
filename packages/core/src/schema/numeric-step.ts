@@ -183,6 +183,7 @@ function nextIntegerValue(current: bigint, direction: -1 | 1, constraints: Integ
 export function correctNumericValue(
   current: IntegerWidgetValue,
   constraints: NumericStepConstraints,
+  roundHalfUp = false,
 ): IntegerWidgetValue | undefined {
   if (!constraints.integer) {
     if (typeof current !== 'number' || !Number.isFinite(current)) return undefined
@@ -205,9 +206,9 @@ export function correctNumericValue(
   const floor = exact ?? BigInt(Math.floor(current as number))
   const lower = offset + floorDiv(floor - offset, step) * step
   const upper = lower + step
-  const nearer = exact !== undefined
-    ? exact - lower <= upper - exact ? lower : upper
-    : (current as number) - Number(lower) <= Number(upper) - (current as number) ? lower : upper
+  const lowerDistance = exact !== undefined ? exact - lower : (current as number) - Number(lower)
+  const upperDistance = exact !== undefined ? upper - exact : Number(upper) - (current as number)
+  const nearer = lowerDistance < upperDistance || lowerDistance === upperDistance && !roundHalfUp ? lower : upper
   return integerWidgetValue(nearer < first ? first : nearer > last ? last : nearer)
 }
 

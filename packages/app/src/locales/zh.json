@@ -1,5 +1,7 @@
 {
   "numberWidget.keepShape": "\u4fdd\u6301\u56fe\u7247\u6bd4\u4f8b",
+  "numberWidget.keepRatio": "\u4fdd\u6301\u6bd4\u4f8b",
+  "numberWidget.shareNumber": "\u5171\u7528\u4e00\u4e2a\u6570\u503c",
   "problemBox.replacementValuesDropped": "部分保存的字段值无法迁移到替代节点，请在运行前检查其值。",
   "problemBox.replacementControlDropped": "字段的自动值设置无法迁移到替代节点，请在运行前检查该字段。",
   "problemBox.replacementGroupDropped": "分组项目的部分连接无法迁移到替代节点，请在运行前检查其连接。",

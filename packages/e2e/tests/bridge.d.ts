@@ -177,6 +177,7 @@ interface DinksterBridgeTab {
               values: Record<string, unknown>
               region?: import('@dinkster/core').RegionContract
               controllers?: Record<string, string>
+              numberChains?: Readonly<Record<string, { readonly ratio?: readonly [number, number] }>>
               dynamic?: Record<string, {
                 selected?: string
                 members?: readonly string[]

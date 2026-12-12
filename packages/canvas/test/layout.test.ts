@@ -45,6 +45,27 @@ const doLayout = (items: NodeSchema['body'], displayName?: string) =>
   layoutNode(schemaOf(items, displayName), nodeData, defaultTokens, measure, widgetMeasure)
 
 describe('pairing', () => {
+  it('reserves chain space only on the last field of wholly tied rows', () => {
+    const ids = ['left', 'top', 'right', 'bottom']
+    const fields = ids.map(id => widget(id, { widget: { widgetType: 'INT', options: {},
+      chain: { members: ids, behavior: 'share_number' } } }))
+    const paired = (fields: InputSpec[]): NodeSchema['body'] => [
+      { kind: 'row', rows: fields.slice(0, 2) }, { kind: 'row', rows: fields.slice(2) },
+    ]
+    const plain = doLayout(paired(ids.map(id => widget(id))))
+    const tied = doLayout(paired(fields))
+    expect([tied.minWidth, tied.minHeight, tied.width, tied.height]).toEqual([plain.minWidth, plain.minHeight, plain.width, plain.height])
+    const before = plain.rows.filter(row => row.kind === 'widget')
+    const after = tied.rows.filter(row => row.kind === 'widget')
+    expect(after.map(row => [row.y, row.inset])).toEqual(before.map(row => [row.y, row.inset]))
+    for (const [index, row] of after.entries()) {
+      expect(row.width).toBe(before[index]!.width! - (index % 2 ? canvasPaintTokens.widget.opener.trailingReserve : 0))
+    }
+    expect(after.filter(row => row.shapeChain !== undefined)).toHaveLength(1)
+    const incomplete = doLayout([{ kind: 'row', rows: [fields[0]!, widget('untied')] }, ...fields.slice(1)])
+    expect(incomplete.rows.some(row => row.kind === 'widget' && row.shapeChain !== undefined)).toBe(false)
+  })
+
   it('keeps live resized boxes, editors and shared fields identical to the released layout', () => {
     const curve = widget('curve', { widget: { widgetType: 'CURVE', options: {} } })
     const fields = [widget('short'), widget('longer')]
