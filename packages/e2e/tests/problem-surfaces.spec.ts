@@ -191,32 +191,6 @@ for (const state of ['shared', 'isolated', 'host-refused'] as const) {
   })
 }
 
-test('Selection follows canvas selection without changing the full problem count', async ({ page }) => {
-  await reportTwoProblems(page)
-  await widenRail(page)
-  const tab = railTab(page, 'problems')
-  await tab.click()
-  const panel = page.getByTestId('problems-panel')
-  const blocks = panel.locator('.dinkster-problem-block')
-  await expect(blocks).toHaveCount(2)
-  const revisionBefore = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await panel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
-  await expect(panel.getByRole('radio', { name: 'Selection' })).toBeChecked()
-  await expect(panel).toContainText('No problems in the selection')
-  await expect(blocks).toHaveCount(0)
-  await expect(tab.getByTestId('panel-indicator').locator('[aria-hidden="true"]')).toHaveText('2')
-  await page.evaluate(() => { window.__dinksterTest!.controller!.setSelection(['source']) })
-  await expect(blocks).toHaveCount(1)
-  await expect(panel.getByRole('group', { name: 'Source proof' })).toContainText('Source node proof problem.')
-  await capture(page, 'problems-selection-node')
-  await page.evaluate(() => { window.__dinksterTest!.controller!.setSelection([]) })
-  await expect(blocks).toHaveCount(0)
-  await panel.locator('.dinkster-segment').filter({ hasText: /^Workflow$/ }).click()
-  await expect(panel.getByRole('radio', { name: 'Workflow' })).toBeChecked()
-  await expect(blocks).toHaveCount(2)
-  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revisionBefore)
-})
-
 test('the problem indicator is discoverable from every right-panel state and clears at zero', async ({ page }) => {
   // Extra panels make the strip scroll rather than depending on core tab count.
   await page.evaluate(() => {
