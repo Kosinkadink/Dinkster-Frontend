@@ -27,6 +27,7 @@ import { documentNodeResolver } from './compile/compile.js'
 import { innerConstructAddress, matchBoundaryItem } from './compile/crossing.js'
 import { subgraphDefIdOf } from './invariants.js'
 import { buildRerouteIndex, traceEndpoint, type RerouteIndex } from './reroute.js'
+import { noteWork } from './work-counts.js'
 import { outputsOf, type NodeSchema } from './schema/model.js'
 import { constructsOf } from './schema/body.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, valueKeyOf } from './schema/elaborate.js'
@@ -217,6 +218,7 @@ export function companionSourcesOf(
   resolveSchema?: (nodeType: string) => NodeSchema | undefined,
   occurrence?: CompanionOccurrence,
 ): CompanionSourceMap {
+  noteWork('wiringIndexes')
   const resolveFrom = companionResolver(def, index, resolveTapValue, resolveSchema, occurrence)
   if (occurrence !== undefined && resolveSchema !== undefined) {
     const { def: effective, topology } = companionOccurrenceGraph(def, resolveSchema, occurrence)

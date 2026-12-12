@@ -93,7 +93,7 @@ async function audit(page, id, note) {
       '[data-testid="context-summary"][data-context-kind="node"]',
     '07-rail-problems': '[data-testid="problems-panel"]',
     '08-rail-boundary': '[data-testid="boundary-panel"]',
-    '09-widget-combo-editor': '[data-testid="combo-dropdown"]',
+    '09-widget-combo-editor': '[data-editor-surface="in-row-list"]',
     '10-widget-int-editor': '[data-testid="widget-editor"]',
     '12-node-context-menu': '[data-testid="context-menu"]',
     '13-node-palette': '[data-testid="node-palette"]',

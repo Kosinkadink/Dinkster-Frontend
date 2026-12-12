@@ -30,10 +30,13 @@ import {
   elaborateInterface,
   fileRowPinType,
   groupBoxKey,
+  isNumberWidget,
   isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
+  numberWidgetUnit,
   normalizedComboOptions,
+  numericStepConstraints,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
   selectedMember,
@@ -62,6 +65,7 @@ import {
   type WidgetKind,
   type WidgetParts,
   type WidgetSpec,
+  noteWork,
 } from '@dinkster/core'
 import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 
@@ -252,6 +256,8 @@ export type LayoutRow = (
       readonly inset: number
       /** Explicit cell width for widgets sharing a horizontal line, or beside a remove cross. */
       readonly width?: number
+      /** The first declared number row owns the chain spanning all its members. */
+      readonly shapeChain?: { readonly peer: string; readonly closed: boolean; readonly unwired?: string }
       /** An editor shown in the node is unfolded under this row (its caret points down). */
       readonly unfolded?: true
       /**
@@ -638,6 +644,8 @@ export interface NodeLayout {
   readonly resizeHeightOffset?: number
   /** The manual size stored in view state, when the user resized the node. */
   readonly sizeOverride?: { readonly width: number; readonly height: number }
+  /** The saved preview height does not depend on the surrounding rows. */
+  readonly previewHeight?: number
   readonly headerHeight: number
   readonly title: string
   /** Quieter text after the title of a subgraph's Inputs panel ("of Soften", "defaults"). */
@@ -648,6 +656,8 @@ export interface NodeLayout {
   readonly titleSuffix?: string
   readonly rows: readonly LayoutRow[]
   readonly pins: readonly PinLayout[]
+  /** Index before which the declaration places its preview; absent keeps it at the bottom. */
+  readonly previewRowIndex?: number
   /** Room after the last body line for its transient button results, before output surfaces. */
   readonly trailingButtonNoticeHeight?: number
   /** Body rows are hidden while title, compact preview, and endpoint anchors remain visible. */
@@ -761,6 +771,22 @@ export function rowSideEdges(rows: readonly LayoutRow[], row: LayoutRow): { read
     left: !peers.some((other) => 'inset' in other && 'inset' in row && other.inset < row.inset),
     right: !peers.some((other) => 'inset' in other && 'inset' in row && other.inset > row.inset),
   }
+}
+
+/** The chain shares its geometry between painting and pointer targets. */
+export function shapeChainRect(layout: NodeLayout, row: Extract<LayoutRow, { kind: 'widget' }>) {
+  if (row.shapeChain === undefined) return undefined
+  const peer = layout.rows.find((other) => other.kind === 'widget' && other.inputId === row.shapeChain!.peer)
+  if (peer?.kind !== 'widget') return undefined
+  const size = canvasPaintTokens.widget.shapeChain.iconSize
+  const reserve = canvasPaintTokens.widget.opener.trailingReserve
+  const right = layout.rows.filter((other): other is typeof row => other.kind === 'widget' && other.y === row.y)
+    .reduce((right, other) => other.inset > right.inset ? other : right, row)
+  const edge = right.inset + (right.width ?? layout.width - right.inset * 2)
+  const top = row.y + row.height / 2
+  const bottom = peer.y + peer.height / 2
+  const height = bottom === top ? 0 : (row.spec.chain?.members.length ?? 2) > 2 ? bottom - top : canvasPaintTokens.widget.shapeChain.bracketHeight
+  return { x: edge + (reserve - size) / 2, y: (top + bottom - size) / 2, size, height }
 }
 
 /** Shared visible bounds for registry widget chrome and its overlay states. */
@@ -938,6 +964,35 @@ const projectedBoxes = (
   }
 }
 
+/** Move the automatic preview surface into the declaration's ordered rows. */
+export function positionDeclaredPreview(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
+  const index = layout.previewRowIndex
+  const region = layout.preview ?? layout.textOutput
+  if (index === undefined || layout.minimized || region === undefined || index >= layout.rows.length) return layout
+  const y = layout.rows[index]!.y
+  if (region.y < y) return layout
+  const shifted = shiftRowsAfterPreview(layout, region.height + tokens.previewGap)
+  return {
+    ...shifted,
+    ...(layout.preview === undefined ? {} : { preview: { ...layout.preview, y } }),
+    ...(layout.textOutput === undefined ? {} : { textOutput: { ...layout.textOutput, y } }),
+  }
+}
+
+function shiftRowsAfterPreview(layout: NodeLayout, delta: number): NodeLayout {
+  const index = layout.previewRowIndex
+  if (index === undefined || index >= layout.rows.length) return layout
+  const y = layout.rows[index]!.y
+  return {
+    ...layout,
+    rows: layout.rows.map((row, i) => i < index ? row : {
+      ...row, y: row.y + delta, ...('top' in row ? { top: row.top + delta } : {}),
+    }),
+    pins: layout.pins.map((pin) => pin.y < y ? pin : { ...pin, y: pin.y + delta }),
+    ...(layout.boxes === undefined ? {} : { boxes: layout.boxes.map((box) => box.first < index ? box : { ...box, y: box.y + delta }) }),
+  }
+}
+
 /** Reserve the one-line preview surface available before execution. */
 export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
   if (layout.preview !== undefined) return layout
@@ -957,18 +1012,19 @@ export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignToken
       },
     }
   }
-  // The node's resize surplus is the preview's: its text boxes keep their
-  // own heights, and the request opens the panel at that size later.
+  // Older workflows use the node's resize surplus until the preview's
+  // independent height is saved. Text boxes keep their own heights.
   const defaultHeight = previewPanelDefaultHeight(tokens)
   const baseHeight = boxedMinHeight(layout, tokens)
   const defaultActiveHeight = baseHeight + tokens.previewGap + defaultHeight
-  const activeHeight = layout.height > layout.minHeight
-    ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
-    : defaultActiveHeight
-  const bodyExtra = Math.max(0, activeHeight - defaultActiveHeight)
-  const activePanelHeight = activeHeight - baseHeight - tokens.previewGap - bodyExtra
+  const activeHeight = layout.previewHeight !== undefined
+    ? baseHeight + tokens.previewGap + Math.max(previewPanelMinHeight(tokens), layout.previewHeight)
+    : layout.height > layout.minHeight
+      ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
+      : defaultActiveHeight
+  const activePanelHeight = activeHeight - baseHeight - tokens.previewGap
   const minHeight = baseHeight + tokens.previewGap + compactHeight
-  const height = minHeight + bodyExtra
+  const height = minHeight
   const rows = ownHeightRows(layout, tokens)
   return {
     ...layout,
@@ -995,9 +1051,8 @@ export function withFoldedPreviewRegion(layout: NodeLayout, tokens: DesignTokens
 }
 
 /**
- * Activate the in-body preview region while preserving the persisted total
- * size as a request. The preview takes all of the node's resize surplus;
- * text boxes keep their own heights.
+ * Activate the preview at its saved height. Older workflows use the node's
+ * resize surplus until that height is saved; text boxes keep their own heights.
  */
 export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
   if (layout.minimized) {
@@ -1032,9 +1087,11 @@ export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): Nod
   const minHeight = boxedMinHeight(layout, tokens) + tokens.previewGap + panelMinHeight
   // A layout without manual-resize surplus carries no size request for the
   // panel: open it at the default height rather than the shrink floor.
-  const height = layout.height > layout.minHeight
-    ? Math.max(minHeight, layout.height)
-    : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
+  const height = layout.previewHeight !== undefined
+    ? boxedMinHeight(layout, tokens) + tokens.previewGap + Math.max(panelMinHeight, layout.previewHeight)
+    : layout.height > layout.minHeight
+      ? Math.max(minHeight, layout.height)
+      : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
   const rows = ownHeightRows(layout, tokens)
   const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), layout.headerHeight) + (layout.trailingButtonNoticeHeight ?? 0)
   return {
@@ -1151,14 +1208,16 @@ export function projectNodeLayoutHeight(
       height,
       preview: {
         ...layout.preview,
-        y: layout.minHeight - tokens.previewCaptionHeight - tokens.padBottom + extra,
+        y: layout.previewRowIndex === undefined || layout.previewRowIndex >= layout.rows.length
+          ? layout.minHeight - tokens.previewCaptionHeight - tokens.padBottom + extra
+          : layout.preview.y,
         height: tokens.previewCaptionHeight,
       },
     }
   }
   if (layout.preview !== undefined) {
     return {
-      ...layout,
+      ...shiftRowsAfterPreview(layout, height - layout.height),
       height,
       preview: {
         ...layout.preview,
@@ -1168,7 +1227,7 @@ export function projectNodeLayoutHeight(
   }
   if (layout.textOutput !== undefined && layout.textOutput.folded !== true) {
     return {
-      ...layout,
+      ...shiftRowsAfterPreview(layout, height - layout.height),
       height,
       textOutput: {
         ...layout.textOutput,
@@ -1213,6 +1272,8 @@ export interface LayoutOptions {
   readonly titleEndInset?: number
   /** Manual size override from view state (view.setNodeSize). */
   readonly size?: SizeOverride
+  /** Preview height saved separately from the total node size. */
+  readonly previewHeight?: number
   /** Persisted minimized presentation state. */
   readonly minimized?: true
   /** Per-section collapse overrides from view state (view.setSectionCollapsed). */
@@ -1303,6 +1364,7 @@ export function layoutNode(
   widgetMeasure: WidgetMeasure,
   options: LayoutOptions = {},
 ): NodeLayout {
+  noteWork('nodeLayouts')
   /** A box the elaborated interface declares. */
   interface BoxDecl {
     readonly id: string
@@ -1324,7 +1386,7 @@ export function layoutNode(
   /** A whole member's grip before its place is known. */
   type PendingGrip = Omit<MemberGrip, 'gripX'>
   interface PendingRow {
-    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus'
+    kind: 'ports' | 'widget' | 'section' | 'member' | 'growth' | 'note' | 'button' | 'editorSpace' | 'fieldStatus' | 'preview'
     /** Keys of the declared boxes around the row, outermost first. */
     boxes: readonly string[]
     input?: PortSlot
@@ -1581,6 +1643,10 @@ export function layoutNode(
   /** Top-level boxes that hold a row other than an output. */
   const holdsMoreThanOutputs = new Set<string>()
   for (const item of items) {
+    if (item.kind === 'preview') {
+      pending.push({ kind: 'preview', boxes: [] })
+      continue
+    }
     if (item.kind === 'section' || item.kind === 'box') {
       const decl = decls.get(item.kind === 'section' ? item.spec.id : item.id)!
       hold(decl.parents)
@@ -2037,7 +2103,8 @@ export function layoutNode(
     row.kind === 'widget' && row.widget!.viewId === 'core.text' && !row.widget!.inactive &&
       lines.get(row)!.find((sibling) => sibling.widget?.viewId === 'core.text' && !sibling.widget.inactive) === row,
   ).slice(-1)
-  const stackInsets = rowStackInsets(pending[0]?.kind, pending.at(-1)?.kind, tokens)
+  const stackKinds = pending.flatMap((row) => row.kind === 'preview' ? [] : [row.kind])
+  const stackInsets = rowStackInsets(stackKinds[0], stackKinds.at(-1), tokens)
 
   /**
    * Vertical placement. A row's field sits `verticalInset` inside its slot,
@@ -2056,6 +2123,7 @@ export function layoutNode(
     let flexibleIndex = 0
     let noticeHeight = 0
     let trailingNoticeHeight = 0
+    let previewRowIndex: number | undefined
     let y = tokens.headerHeight + stackInsets.top
     let slack = 0
     // Room under the last thing placed before the outline closing below it:
@@ -2125,6 +2193,11 @@ export function layoutNode(
     }
     for (const row of pending) {
       trailingNoticeHeight = 0
+      if (row.kind === 'preview') {
+        close(0)
+        previewRowIndex = rows.length
+        continue
+      }
       if (row.header !== undefined) {
         const decl = row.header
         enter(row.boxes)
@@ -2332,7 +2405,7 @@ export function layoutNode(
     }
     const endsInBox = open.length > 0
     close(0)
-    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight }
+    return { rows, pins, boxes, rowDepth, anchorY, rowIndex, bottom: y, endsInBox, noticeHeight, trailingNoticeHeight, previewRowIndex }
   }
 
   const natural = place(0, 0)
@@ -2379,8 +2452,28 @@ export function layoutNode(
   // Width: pure function of content. A row in boxes needs its insets too.
   const title = schema.source === 'subgraph' ? schema.displayName : node.title ?? schema.displayName
   const titleRenamed = title !== schema.displayName
-  const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title')
+  const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') +
+    (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
+  const numericFieldWidth = (label: string, spec: WidgetSpec): number => {
+    if (spec.options['unit'] === undefined && spec.looked?.unit === undefined) {
+      return measure(label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth
+    }
+    let valueWidth: number = canvasPaintTokens.node.widgetValueMinWidth
+    const maximum = spec.options['max']
+    if (typeof maximum === 'number' && Number.isFinite(maximum)) {
+      const precision = numericStepConstraints(spec).integer ? 0 : spec.options['precision']
+      const decimals = typeof precision === 'number' ? precision : 1
+      const minimum = spec.options['min']
+      const bounds = typeof minimum === 'number' && Number.isFinite(minimum) ? [minimum, maximum] : [maximum]
+      for (const bound of bounds) {
+        valueWidth = Math.max(valueWidth, measure(bound.toFixed(decimals) + numberWidgetUnit(spec), 'value'))
+      }
+    }
+    return measure(label, 'label') + tokens.rowGeometry.stepperLabelInset + canvasPaintTokens.widget.labelValueGap +
+      valueWidth + tokens.rowGeometry.stepperZone * 2 +
+      (spec.chain === undefined ? 0 : canvasPaintTokens.widget.opener.trailingReserve)
+  }
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!
@@ -2415,6 +2508,9 @@ export function layoutNode(
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      if (row.kind === 'widget' && isNumberWidget(row.spec)) {
+        content = Math.max(content, numericFieldWidth(row.label, row.spec) + extra)
+      }
       if (row.kind === 'widget' && row.viewId === 'core.mount') {
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
@@ -2454,18 +2550,25 @@ export function layoutNode(
   }
   width = Math.min(width, tokens.nodeMaxAutoWidth)
 
-  // Manual override: width may shrink to the global floor (content
-  // truncates), height may only grow (rows never compress). The floor grows
-  // with the nesting, so the innermost field is never narrower than a field
-  // on a node of the least width.
+  // Resizing keeps the measured title and row words readable. The floor
+  // also grows with nesting and shared fields; rows never compress.
   const depthExtra = (fieldInset(fieldDepth) - fieldInset(0)) * 2
   const columns = Math.max(1, ...[...lines.values()].map((line) => line.length))
   const cellGap = canvasPaintTokens.node.lineCellGap
-  const minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
+  let minWidth = columns * tokens.nodeMinWidth + (columns - 1) * cellGap + depthExtra
   for (const line of new Set(lines.values())) {
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
+    if (line.some(row => row.widget !== undefined && isNumberWidget(row.widget.spec) &&
+      (row.widget.spec.options['unit'] !== undefined || row.widget.spec.looked?.unit !== undefined))) {
+      // Shared cells have equal widths, and a chain shortens the last one.
+      const cellWidth = Math.max(...line.map(row => row.widget !== undefined && isNumberWidget(row.widget.spec)
+        ? numericFieldWidth(row.widget.label, row.widget.spec)
+        : measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth))
+      width = Math.max(width, cellWidth * line.length + (line.length - 1) * cellGap +
+        fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) * 2)
+    }
   }
   if (options.allBoxesOpen !== true && [...decls.values()].some((decl) => decl.closed)) {
     // Opening or closing a section or group never changes the node's width:
@@ -2473,7 +2576,8 @@ export function layoutNode(
     const { size: _size, minimized: _minimized, ...rest } = options
     width = Math.max(width, layoutNode(schema, node, tokens, measure, widgetMeasure, { ...rest, allBoxesOpen: true }).width)
   }
-  width = Math.max(minWidth, width)
+  minWidth = Math.max(minWidth, width)
+  width = minWidth
   const minHeight = naturalHeight
   const sizeOverride = options.size
   if (sizeOverride) {
@@ -2568,6 +2672,37 @@ export function layoutNode(
       rows[index] = field
     }
   }
+  const pairedRows = new Map(rows.flatMap((row, index) => row.kind === 'widget' ? [[row.inputId, index] as const] : []))
+  for (const [index, row] of rows.entries()) {
+    if (row.kind !== 'widget' || row.spec.chain === undefined || row.spec.chain.members[0] !== row.inputId) continue
+    const chain = row.spec.chain
+    const members = chain.members.map(id => rows[pairedRows.get(id) ?? -1])
+    const wired = chain.members.filter(id => isConnected('in', id))
+    if (wired.length > 0 && (chain.behavior !== 'follow_picture' || wired.length === chain.members.length)) continue
+    if (members.some((member, i) => member?.kind !== 'widget' || member.spec.chain?.behavior !== chain.behavior ||
+      member.spec.chain.members.join('\0') !== chain.members.join('\0') ||
+      member.inert ||
+      (i > 0 && member.y < members[i - 1]!.y))) continue
+    const memberYs = new Set(members.map(member => member!.y))
+    if (rows.some(other => other.kind === 'widget' && memberYs.has(other.y) && !chain.members.includes(other.inputId))) continue
+    const peer = members[members.length - 1]!
+    if (peer.kind !== 'widget') continue
+    const firstValue = node.values[row.valueKey] ?? row.spec.default
+    const secondValue = node.values[peer.valueKey] ?? peer.spec.default
+    const unwired = wired.length === 1 ? (wired[0] === row.inputId ? peer : row) : undefined
+    const reserve = canvasPaintTokens.widget.opener.trailingReserve
+    for (const member of members) {
+      if (member?.kind !== 'widget') continue
+      if (members.some(other => other?.kind === 'widget' && other.y === member.y && other.inset > member.inset)) continue
+      rows[pairedRows.get(member.inputId)!] = { ...member, width: (member.width ?? width - member.inset * 2) - reserve }
+    }
+    rows[index] = { ...rows[index] as typeof row,
+      shapeChain: { peer: peer.inputId, ...(unwired === undefined ? {} : { unwired: unwired.inputId }),
+        closed: unwired !== undefined ? (node.values[unwired.valueKey] ?? unwired.spec.default) === 0
+          : chain.behavior === 'follow_picture' ? (firstValue === 0) !== (secondValue === 0)
+            : node.numberChains?.[row.valueKey] !== undefined } }
+  }
+
   // An unfolded editor and its row are one box: the space takes the row's
   // place and width, so a member's grip and cross stay beside both.
   const editorRows = new Map<string, Extract<LayoutRow, { kind: 'widget' }>>()
@@ -2632,12 +2767,14 @@ export function layoutNode(
     minWidth,
     minHeight,
     ...(sizeOverride ? { sizeOverride: { width: sizeOverride.width, height: sizeOverride.height } } : {}),
+    ...(options.previewHeight === undefined ? {} : { previewHeight: options.previewHeight }),
     headerHeight: tokens.headerHeight,
     title,
     titleRenamed,
     ...(elaborated.titleSuffix !== undefined ? { titleSuffix: elaborated.titleSuffix } : {}),
     rows,
     pins,
+    ...(placed.previewRowIndex === undefined ? {} : { previewRowIndex: placed.previewRowIndex }),
     ...(placed.trailingNoticeHeight > 0 ? { trailingButtonNoticeHeight: placed.trailingNoticeHeight } : {}),
     ...(boxes.length > 0 ? { boxes } : {}),
     ...(layoutLines.length > 0 ? { lines: layoutLines } : {}),
@@ -2759,26 +2896,50 @@ export function layoutBoundaryNode(
   const pins: PinLayout[] = []
   const boxes: LayoutBox[] = []
   const trees: { first: number; last: number; width: number }[] = []
+  const addRepeatMark = (port: string, choice: PinLayout['repeatChoice'], centerY: number) => {
+    if (choice === undefined || choice.choices.length < 2) return
+    const roleSide = side === 'inputs' ? 'in' : 'out'
+    const key = `$repeat:${roleSide}:${port}`
+    rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port }, label: '', rows: 1,
+      repeatPin: { side: roleSide, port }, y: centerY - canvasPaintTokens.region.markHeight / 2,
+      height: canvasPaintTokens.region.markHeight, inset: 0,
+      width: canvasPaintTokens.region.wallWidth - canvasPaintTokens.region.markInset * 2,
+      type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
+      derivedValue: choice.value,
+      spec: { widgetType: 'COMBO', default: choice.choices[0]!.value,
+        options: { options: choice.choices.map((entry) => ({ ...entry })) } },
+    })
+  }
   let y = tokens.headerHeight
   for (const slot of slots) {
     const type: TypeExpr = slot.type ?? { kind: 'wildcard' }
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
+      const markedPorts = new Set(slot.pinless === true ? [] : tree.pins
+        .filter((pin) => (pin.repeatChoice?.choices.length ?? 0) > 1).map((pin) => pin.address.port))
+      if (slot.pinless !== true)
+        for (const pin of tree.pins) addRepeatMark(pin.address.port, pin.repeatChoice, pin.y + y)
       const first = rows.length
       if (slot.pinless !== true) {
         if (tree.pins.length > 0) pins.push(...tree.pins.map((pin) => ({ ...pin, y: pin.y + y })))
         else pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
       }
-      rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
-        ...('top' in row ? { top: row.top + y } : {}),
-      })))
+      rows.push(...tree.rows.map((row): LayoutRow => {
+        const port = row.kind === 'ports' ? row.input?.portId : row.kind === 'widget' ? row.inputId : undefined
+        const marked = port !== undefined && markedPorts.has(port)
+        return { ...row, y: row.y + y, ...('top' in row ? { top: row.top + y } : {}),
+          ...(marked && row.kind === 'ports' ? { nameInset: (row.nameInset ?? 0) + canvasPaintTokens.region.wallWidth } : {}),
+          ...(marked && row.kind === 'widget' ? { inset: row.inset + canvasPaintTokens.region.wallWidth } : {}),
+        }
+      }))
       trees.push({ first, last: rows.length, width: tree.width })
       boxes.push(...(tree.boxes ?? []).map((box) => ({ ...box, y: box.y + y, first: box.first + first, last: box.last + first })))
       y += tree.height
       continue
     }
     if (slot.fields !== undefined && slot.fields.length > 0 && direction === 'out') {
-      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: slot.acceptsList } : {}) })
+      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: slot.acceptsList } : {}), ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }) })
+      if (slot.pinless !== true) addRepeatMark(slot.id, slot.repeatChoice, y + tokens.rowHeight / 2)
       for (const [index, field] of slot.fields.entries()) {
         const height = field.viewId === 'core.text' ? multilineWidgetHeight(field.rows, tokens) : field.rows * tokens.rowHeight
         const fieldY = y
@@ -2800,19 +2961,7 @@ export function layoutBoundaryNode(
     }
     const height = tokens.rowHeight
     const label = slot.label
-    if (slot.repeatChoice !== undefined && slot.repeatChoice.choices.length > 1) {
-      const key = `$repeat:out:${slot.id}`
-      rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port: slot.id }, label: '', rows: 1,
-        repeatPin: { side: 'out', port: slot.id },
-        y: y + (height - canvasPaintTokens.region.markHeight) / 2,
-        height: canvasPaintTokens.region.markHeight, inset: 0,
-        width: canvasPaintTokens.region.wallWidth - canvasPaintTokens.region.markInset * 2,
-        type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
-        derivedValue: slot.repeatChoice.value,
-        spec: { widgetType: 'COMBO', default: slot.repeatChoice.choices[0]!.value,
-          options: { options: slot.repeatChoice.choices.map((choice) => ({ ...choice })) } },
-      })
-    }
+    addRepeatMark(slot.id, slot.repeatChoice, y + height / 2)
     const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}) }
     rows.push({
       kind: 'ports',
@@ -2875,12 +3024,21 @@ export function layoutBoundaryNode(
   width = Math.min(width, tokens.nodeMaxAutoWidth)
   // Shared-line cells already have their ordinary node widths. Keep that
   // floor so the panel's hit bounds contain every copied field.
-  const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree?.width ?? 0))
+  const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree === undefined ? 0
+    : slot.tree.width + (slot.tree.pins.some((pin) => (pin.repeatChoice?.choices.length ?? 0) > 1)
+      ? canvasPaintTokens.region.wallWidth : 0)))
   width = Math.max(width, minWidth)
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]!
-    if (row.kind === 'widget' && row.repeatPin !== undefined)
-      rows[index] = { ...row, inset: width - tokens.padX - row.width! }
+    if (row.kind === 'widget' && row.repeatPin !== undefined) {
+      const member = rows.find((candidate) => candidate.kind === 'ports'
+        ? (candidate.input ?? candidate.output)?.portId === row.repeatPin!.port
+        : candidate.kind === 'widget' && candidate.repeatPin === undefined && candidate.inputId === row.repeatPin!.port)
+      const grip = member?.kind === 'ports' || member?.kind === 'widget' ? member.reorder : undefined
+      rows[index] = { ...row, inset: side === 'inputs'
+        ? grip === undefined ? tokens.padX : Math.max(tokens.padX, grip.gripX + canvasPaintTokens.node.box.grip.hit / 2 + canvasPaintTokens.node.box.cross.fieldGap)
+        : width - tokens.padX - row.width! }
+    }
   }
 
   // As on an ordinary node, the first cell takes extra room and any

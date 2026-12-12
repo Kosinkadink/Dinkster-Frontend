@@ -10,7 +10,7 @@
  * never a declared range.
  */
 import { DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
-import { requestFetch, requestFailure } from '@dinkster/client'
+import { requestFetch, requestFailure, type SupervisorProgress } from '@dinkster/client'
 import { PROJECT_URL_PARAM, validProjectId } from './projects.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
@@ -40,6 +40,7 @@ export interface HomeStatus {
   readonly homeId?: string
   readonly state: string
   readonly detail?: string
+  readonly progress?: SupervisorProgress | undefined
   readonly libraryPause?: 'updating' | 'moving'
   readonly installationFrontend?: string
   readonly open?: ProjectInstallation

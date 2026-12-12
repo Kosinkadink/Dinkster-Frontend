@@ -1,6 +1,6 @@
 /** Geometry shared by widget painting and interaction for after-generate chips. */
 
-import { formatWidgetValue, isNumberWidget, t as translate, type Json } from '@dinkster/core'
+import { formatWidgetDisplayValue, isNumberWidget, t as translate, type Json } from '@dinkster/core'
 import type { LayoutRow } from './layout.js'
 import { measureWidth, rowLabelFloor } from './text-fit.js'
 import { canvasPaintTokens, type DesignTokens, type RowGeometry } from './tokens.js'
@@ -22,7 +22,7 @@ export function automaticNumberLayout(
   const dot = row.automatic.state === 'default' ? paint.automaticDot.radius * 2 + paint.automaticDot.gap : 0
   const mode = row.controllerMode !== undefined && tokens.widgetEditing === 'in-row'
     ? paint.modeIconLead + paint.modeIconSize + paint.modeIconGap : 0
-  const readout = Math.ceil(measureWidth(ctx, formatWidgetValue(row.automatic.value, row.spec)))
+  const readout = Math.ceil(measureWidth(ctx, formatWidgetDisplayValue(row.automatic.value, row.spec)))
     + measureWidth(ctx, translate('automaticField.auto')) + paint.valueWordGap + dot + mode + paint.textPadding * 2
   const labelFloor = marks + rowLabelFloor(ctx, row.label) + tokens.rowGeometry.stepperLabelInset + paint.labelValueGap
   const fieldRight = row.controllerMode !== undefined && tokens.widgetEditing !== 'in-row'

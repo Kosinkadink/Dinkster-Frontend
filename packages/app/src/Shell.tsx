@@ -409,6 +409,7 @@ export function Shell(props: {
       if (run === attempt) editorInstallation = openInstallation
     } catch (error) {
       if (run !== attempt) return
+      console.warn('Project editor could not open', error)
       const detail = detailOf(error)
       if (isLibraryPauseErrorText(detail)) recovery.reportLibraryError(detail)
       push({ kind: 'projects', newProject: false })
@@ -511,7 +512,7 @@ export function Shell(props: {
         setEditorProjectName(undefined)
         await mounting.catch(() => undefined)
       }
-      clearProjectBrowserState(projectId)
+      await clearProjectBrowserState(projectId)
       if (notify) setNotification({ message: message('projects.delete.elsewhere'), tone: 'info' })
     },
     openProject: (projectId, installation, projectName) => void open(projectId, installation, projectName),

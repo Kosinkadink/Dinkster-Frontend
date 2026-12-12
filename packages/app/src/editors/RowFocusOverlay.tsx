@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, type JSX } from 'solid-js'
-import { CanvasRowFocus, CanvasSidePart } from '@dinkster/ui'
+import { CanvasRowFocus, CanvasSidePart, canvasListLayout } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -21,6 +21,7 @@ interface RowFocusDetails extends RowBox {
   readonly tabId: string
   readonly graphId: string
   readonly nodeId: string
+  readonly readout?: { readonly label: string; readonly value: string; readonly choice?: boolean }
   /** Navigation marks the row without showing its default or help. */
   readonly markOnly?: boolean
   /** The declared default, as the row shows it. */
@@ -49,8 +50,8 @@ export type RowFocusState = RowFocusDetails & (
 /**
  * Draws the open field's outline around the row the keyboard is on, with a
  * side part holding the row's default and help text unless navigation asks
- * for the mark alone. The canvas still draws the row; Buttons get a semantic
- * focus target for their keyboard actions.
+ * for the mark alone. Choice rows get a readable readout below normal zoom;
+ * other rows keep their canvas painting. Buttons get a semantic focus target.
  */
 export function RowFocusOverlay(props: {
   focus: RowFocusState
@@ -59,13 +60,17 @@ export function RowFocusOverlay(props: {
   /** Switch the row's look; called only with a choice other than the current one. */
   onRepresentation: (id: string) => void
   onClose: (restoreFocus: boolean) => void
+  onOpen: () => void
   onKeyDown: (event: KeyboardEvent) => void
 }) {
   const message = useAppMessage()
   const [sideSize, setSideSize] = createSignal({ width: 0, height: 0 })
   const bounds = visibleCanvas(props.boundary)
+  const enlarged = () => props.viewport().scale < 1 && props.focus.readout !== undefined && props.focus.note === undefined && !props.focus.tooltipOnly
   const placement = createMemo(() => {
-    const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), true)
+    const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), !enlarged())
+    if (enlarged() && props.focus.readout?.choice)
+      return { ...row, ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale, row.sideEdges) }
     return { ...row, sideMaxWidth: row.sideMaxWidth ?? bounds().width / Math.max(1, row.scale) }
   })
   // A scene refresh updates inspection in place, without remounting its open list.
@@ -117,6 +122,7 @@ export function RowFocusOverlay(props: {
         <CanvasRowFocus
           rowWidth={placement().rowWidth}
           rowHeight={placement().screen.height}
+          readout={enlarged() ? { ...props.focus.readout!, onOpen: props.onOpen } : undefined}
           look={props.focus.look}
           neutral={props.focus.note !== undefined}
           zoomed={placement().scale > 1}

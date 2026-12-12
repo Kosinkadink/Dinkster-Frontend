@@ -7,10 +7,13 @@
 import type { TypeExpr } from '@dinkster/core'
 import type { LayoutLine, LayoutRow, MemberGrip, MemberRemoval, PinLayout } from './layout.js'
 import { canvasPaintTokens, defaultTokens, type CanvasDetailLevel } from './tokens.js'
-import { noteLookupRetryRect } from './layout.js'
+import { noteLookupRetryRect, shapeChainRect } from './layout.js'
 import {
   boundaryFieldNode,
+  frameContentOccludedAt,
   frameOccludedAt,
+  netNameRect,
+  scenePaintOrder,
   GROUP_HEADER_HEIGHT,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
@@ -85,6 +88,7 @@ export type Hit =
       /** Pointer offset from the row origin, used by compact controls. */
       readonly localX: number
       readonly localY: number
+      readonly shapeChain?: true
       /** Set for a field on a subgraph's Inputs panel; `node` is the panel's face (boundaryFieldNode). */
       readonly bnode?: SceneBoundaryNode
     }
@@ -259,7 +263,7 @@ export function nodeResizeHandle(
  */
 export function previewEdgeShown(node: SceneNode): boolean {
   const l = node.layout
-  if (l.minimized === true) return false
+  if (l.minimized === true || node.audioPreview === true) return false
   return l.preview !== undefined ? l.preview.compact !== true : l.textOutput !== undefined && l.textOutput.folded !== true
 }
 
@@ -341,6 +345,7 @@ export function previewCaptionAt(node: SceneNode, wx: number, wy: number): boole
  * and must win against a neighboring node's body).
  */
 export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions): Hit {
+  const nodes = scenePaintOrder(scene).nodes
   const contentDetail = opts?.detailLevel !== 'overview'
   const pinHitRadius = overviewHitRadius(PIN_HIT_RADIUS, canvasPaintTokens.hit.overviewPinRadius, opts)
   const linkHitRadius = overviewHitRadius(LINK_HIT_RADIUS, canvasPaintTokens.hit.overviewLinkRadius, opts)
@@ -356,8 +361,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
   // wins, and a field's output pin wins a tie.
   let tap: Extract<Hit, { kind: 'widgetTap' }> | undefined
   let tapDistance = pinHitRadius
-  for (let i = scene.nodes.length - 1; i >= 0 && tap === undefined; i--) {
-    const node = scene.nodes[i]!
+  for (let i = nodes.length - 1; i >= 0 && tap === undefined; i--) {
+    const node = nodes[i]!
     if (node.layout.minimized || frameOccludedAt(scene, node, wx, wy)) continue
     for (const pin of node.layout.pins) {
       // A kept row's pin keeps its wire; no wire starts or ends on it.
@@ -429,8 +434,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
   if (stub) return { kind: 'netStub', stub }
 
   let frameBody: SceneNode | undefined
-  for (let i = scene.nodes.length - 1; i >= 0; i--) {
-    const node = scene.nodes[i]!
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]!
     if (frameOccludedAt(scene, node, wx, wy)) continue
     const l = node.layout
     const right = node.x + l.width
@@ -462,6 +467,12 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
       const grip = gripAt(node, wx, wy)
       if (grip !== undefined) return { kind: 'grip', node, grip }
       for (const row of l.rows) {
+        const chain = row.kind === 'widget' ? shapeChainRect(l, row) : undefined
+        if (row.kind === 'widget' && chain !== undefined && wx >= node.x + chain.x && wx <= node.x + chain.x + chain.size &&
+          wy >= node.y + chain.y && wy <= node.y + chain.y + chain.size) return {
+          kind: 'widget', node, row, shapeChain: true, x: node.x + chain.x, y: node.y + chain.y,
+          width: chain.size, height: chain.size, localX: wx - node.x - chain.x, localY: wy - node.y - chain.y,
+        }
         if (row.kind === 'note' && row.lookup?.retry !== undefined) {
           const retry = noteLookupRetryRect(row, l.width)!
           if (wy >= node.y + retry.y && wy <= node.y + retry.y + retry.height && wx >= node.x + retry.x && wx <= node.x + retry.x + retry.width) {
@@ -550,7 +561,8 @@ export function hitTest(scene: Scene, wx: number, wy: number, opts?: HitOptions)
 
   // Revealed ghost sockets (hovered reroute only) also sit on the noodles.
   if (contentDetail && opts?.rerouteSockets !== undefined) {
-    const hovered = scene.reroutes.find((r) => r.id === opts.rerouteSockets)
+    const hovered = scene.reroutes.find((r) => r.id === opts.rerouteSockets &&
+      !frameContentOccludedAt(scene, r.source?.frameId, wx, wy))
     const side = hovered && rerouteSocketAt(hovered, wx, wy)
     if (hovered && side) {
       const x = hovered.x + (side === 'in' ? -REROUTE_SOCKET_OFFSET : REROUTE_SOCKET_OFFSET)
@@ -588,6 +600,7 @@ export function hitTestGroup(
   const corner = RESIZE_HIT_SIZE / Math.max(scale, Number.EPSILON)
   for (let i = scene.groups.length - 1; i >= 0; i--) {
     const g = scene.groups[i]!
+    if (frameContentOccludedAt(scene, g.source?.frameId, wx, wy)) continue
     const right = g.x + g.width
     const bottom = g.y + g.height
     let handle: ResizeHandle | undefined
@@ -629,6 +642,7 @@ export function hitTestRerouteRevealZone(scene: Scene, wx: number, wy: number): 
   let best: SceneReroute | undefined
   let bestDist = REROUTE_REVEAL_RADIUS
   for (const r of scene.reroutes) {
+    if (frameContentOccludedAt(scene, r.source?.frameId, wx, wy)) continue
     const d = Math.hypot(wx - r.x, wy - r.y)
     if (d <= bestDist) {
       bestDist = d
@@ -644,8 +658,9 @@ export function hitTestRerouteRevealZone(scene: Scene, wx: number, wy: number): 
  * only - real gestures resolve through hitTest.
  */
 export function hoveredNodeAt(scene: Scene, wx: number, wy: number): SceneNode | undefined {
-  for (let i = scene.nodes.length - 1; i >= 0; i--) {
-    const node = scene.nodes[i]!
+  const nodes = scenePaintOrder(scene).nodes
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]!
     if (frameOccludedAt(scene, node, wx, wy)) continue
     const l = node.layout
     if (
@@ -670,6 +685,7 @@ export function hitTestReroute(
   let best: SceneReroute | undefined
   let bestDist = hitRadius
   for (const r of scene.reroutes) {
+    if (frameContentOccludedAt(scene, r.source?.frameId, wx, wy)) continue
     const d = Math.hypot(wx - r.x, wy - r.y)
     if (d <= bestDist) {
       bestDist = d
@@ -683,6 +699,8 @@ export function hitTestReroute(
 export function hitTestNetStub(scene: Scene, wx: number, wy: number): SceneNetStub | undefined {
   for (let i = scene.netStubs.length - 1; i >= 0; i--) {
     const s = scene.netStubs[i]!
+    const owner = scene.nodes.find(node => node.id === s.nodeId)?.source?.frameId
+    if (frameContentOccludedAt(scene, owner, wx, wy)) continue
     if (wx >= s.x && wx <= s.x + s.width && wy >= s.y && wy <= s.y + s.height) return s
   }
   return undefined
@@ -895,9 +913,13 @@ export function hitTestLink(
   let best: SceneLink | undefined
   let bestDist = hitRadius
   for (const link of scene.links) {
+    if (frameContentOccludedAt(scene, link.source?.frameId, wx, wy)) continue
     // A collapsed net's noodle is not painted, so it cannot be hit; its
     // endpoint tags are the interactive surface.
     if (link.hidden === true) continue
+    const name = midpointHandle ? netNameRect(link) : undefined
+    if (name !== undefined && wx >= name.x && wx <= name.x + name.width &&
+        wy >= name.y && wy <= name.y + name.height) return link
     // Boundary binding noodles hit like any other noodle: selection and
     // delete are legal (delete lowers to boundary.unbind, never
     // link.disconnect - the host routes on link.boundary). Only gestures
@@ -949,8 +971,9 @@ export function hitTestPin(
 ): Extract<Hit, { kind: 'pin' }> | undefined {
   let best: Extract<Hit, { kind: 'pin' }> | undefined
   let bestDist = hitRadius
-  for (let i = scene.nodes.length - 1; i >= 0; i--) {
-    const node = scene.nodes[i]!
+  const nodes = scenePaintOrder(scene).nodes
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const node = nodes[i]!
     if (node.layout.minimized || frameOccludedAt(scene, node, wx, wy)) continue
     for (const pin of node.layout.pins) {
       if (pin.widgetTap === true || pin.stacked === true || pin.lineHidden === true) continue

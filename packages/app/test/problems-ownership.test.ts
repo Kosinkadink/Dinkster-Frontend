@@ -5,7 +5,7 @@
  * documents use the same graph ids.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildDinksterRegistry, type ModelPresence } from '@dinkster/client'
+import { buildDinksterRegistry, DinksterConnection, type ModelPresence } from '@dinkster/client'
 import { AppState, GLOBAL_PROBLEMS_OWNER, visibleProblems, type Backend, type Tab } from '../src/app-state.js'
 import { asNodeId, diag, DINKSTER_SCHEMA_WIRE_VERSION, type DinksterNodesPayload, type InputSpec, type Json, type NodeSchema } from '@dinkster/core'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
@@ -240,6 +240,8 @@ async function nativeSetup(): Promise<{ backend: Extract<Backend, { protocol: 'd
 }
 
 it('counts missing files on wired loads and keeps all affected rows without counting disconnected loads', async () => {
+  vi.stubGlobal('requestAnimationFrame', () => 1)
+  vi.stubGlobal('cancelAnimationFrame', () => {})
   const { backend } = await nativeSetup()
   const schema: NodeSchema = {
     type: 'FileLoader', displayName: 'Load file', category: 'test', source: 'v3', isOutputNode: false,
@@ -250,23 +252,35 @@ it('counts missing files on wired loads and keeps all affected rows without coun
     ],
   }
   const registry = backend.registry.get()!
-  backend.registry.set({ ...registry, schemas: new Map([...registry.schemas, [schema.type, schema]]),
-    resolve: (type) => type === schema.type ? schema : registry.resolve(type) })
+  const output = { ...registry.resolve('std.math.add_ints')!, type: 'FileOutput', isOutputNode: true }
+  backend.registry.set({ ...registry, schemas: new Map([...registry.schemas, [schema.type, schema], [output.type, output]]),
+    resolve: (type) => type === schema.type ? schema : type === output.type ? output : registry.resolve(type) })
   expect(await app.openDocument({ ...CHAIN_DOC, lineage: 'missing-run-files', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
     nodes: {
       n0: { id: 'n0', type: schema.type, values: { file: 'shared.mp4' } },
       second: { id: 'second', type: schema.type, values: { file: 'shared.mp4' } },
       unused: { id: 'unused', type: schema.type, values: { file: 'disconnected.mp4' } },
-      n1: { id: 'n1', type: 'std.math.add_ints', values: {} },
+      n1: { id: 'n1', type: output.type, values: {} },
+      other: { id: 'other', type: 'std.math.add_ints', values: { b: 1 } },
     }, links: { ...CHAIN_DOC.graphs.g0.links,
       l3: { id: 'l3', from: { node: 'second', port: 'sum' }, to: { node: 'n1', port: 'b' } },
-    }, nextOrdinal: 4,
+      l4: { id: 'l4', from: { node: 'unused', port: 'sum' }, to: { node: 'other', port: 'a' } },
+    }, nextOrdinal: 5,
   } } }, 'Missing run files')).toEqual([])
   const tab = app.activeTab()!
   app.setTabTarget(tab.id, backend.id)
+  const comparison = app.compileTabCached(tab)
+  expect(comparison?.ok).toBe(true)
   await vi.waitFor(() => expect(app.missingRunAssets(tab).files).toBe(1))
   expect(app.missingRunAssets(tab).diagnostics.map((entry) => entry.refs?.[0]?.nodeId).sort()).toEqual(['n0', 'second'])
   expect(app.missingRunAssets(tab).models).toBe(0)
+  backend.lookupGeneration.update(value => value + 1)
+  expect(app.missingRunAssets(tab).files).toBe(1)
+  backend.composition.set({ done: 1, total: 3, phase: 'packs' })
+  expect(app.compileTabCached(tab)).toBeUndefined()
+  expect(app.missingRunAssets(tab).files).toBe(1)
+  backend.composition.set(undefined)
+  expect(app.compileTabCached(tab)?.ok).toBe(true)
   await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n0', inputId: 'file', value: null } })
   await app.dispatchTo(tab, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'second', inputId: 'file', value: null } })
   await vi.waitFor(() => expect(app.missingRunAssets(tab)).toEqual({ files: 0, models: 0, diagnostics: [] }))
@@ -478,6 +492,9 @@ describe('workflow model presence', () => {
   })
 
   it('checks active flattened model fields, not dormant choices, media, selections or digest references', async () => {
+    vi.spyOn(DinksterConnection.prototype, 'checkAssetAvailability').mockResolvedValue([
+      { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
+    ])
     const { backend, tab } = await setup({ 'files.model': 'active.safetensors', media: 'picture.png', selection: 'baked-in',
       digest: { digest: 'blake3:' + 'a'.repeat(64), name: 'stored.safetensors', size: 1, mediaType: 'application/octet-stream', virtualPath: 'models/stored.safetensors' },
       'mode.offline': 'dormant.safetensors',
@@ -489,9 +506,6 @@ describe('workflow model presence', () => {
     await vi.waitFor(() => expect(models(tab).filter((entry) => entry.code === 'model.availability.missing')).toHaveLength(1))
     expect(models(tab)[0]?.data?.['input']).toBe('files.model')
     expect(models(tab)[0]?.data?.['name']).toBe('active.safetensors')
-    vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
-      { digest: 'blake3:' + 'a'.repeat(64), status: 'missing' },
-    ])
     await app.openDocument({ ...tab.store.doc, lineage: 'digest-model-review' }, 'Digest models')
     const reopened = app.activeTab()!
     app.setTabTarget(reopened.id, backend.id)
@@ -633,7 +647,7 @@ describe('workflow asset presence', () => {
     }
   })
 
-  it('retires a known formula fact when the library changes and records the new refusal', async () => {
+  it('keeps formula reads through scan progress but retires facts when library authority changes', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
     backend.fileFacts.reset(true)
@@ -650,9 +664,8 @@ describe('workflow asset presence', () => {
       schemas: new Map([[schema.type, schema]]) })
     vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([{ digest: first.digest, status: 'available' }])
     vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
-    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockResolvedValue({
-      digest: first.digest, metadata: { facts: { width: 13 } },
-    })
+    const initialFacts = deferred<unknown>()
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockReturnValue(initialFacts.promise)
     await app.openDocument({ ...CHAIN_DOC, lineage: 'file-facts-library', graphs: { g0: { ...CHAIN_DOC.graphs.g0,
       nodes: { n0: { id: 'n0', type: schema.type, values: { image: first } } }, links: {},
     } }, ext: { 'dinkster.exposed': [{ graphId: 'g0', nodeId: 'n0', inputId: 'width' }] } }, 'Image width')
@@ -663,6 +676,12 @@ describe('workflow asset presence', () => {
       if (row.kind !== 'live') throw new Error('expected live width row')
       return row.value
     }
+    const pending = backend.fileFacts.ensure(first.digest)
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    expect(backend.fileFacts.ensure(first.digest)).toBe(pending)
+    initialFacts.resolve({ digest: first.digest, metadata: { facts: { width: 13 } } })
+    await pending
     await vi.waitFor(() => expect(width()).toBe(13))
     const denied = deferred<never>()
     metadata.mockReturnValue(denied.promise)
@@ -707,6 +726,7 @@ describe('workflow asset presence', () => {
     expect(tab.store.revision).toBe(0)
     const empty = app.addBackend('http://empty:8000', 'Empty library', false, 'dinkster')!
     if (empty.protocol !== 'dinkster') throw new Error('native backend required')
+    empty.registry.set(buildDinksterRegistry(empty.id, nodesPayload))
     vi.spyOn(empty.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(empty.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'missing' },
@@ -765,6 +785,7 @@ describe('workflow asset presence', () => {
     await callStarted(paths)
     const empty = app.addBackend('http://empty:8000', 'Empty library', false, 'dinkster')!
     if (empty.protocol !== 'dinkster') throw new Error('native backend required')
+    empty.registry.set(buildDinksterRegistry(empty.id, nodesPayload))
     vi.spyOn(empty.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(empty.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'missing' },
@@ -807,6 +828,7 @@ describe('workflow asset presence', () => {
     })
     const empty = app.addBackend('http://empty:8000', 'Empty library', false, 'dinkster')!
     if (empty.protocol !== 'dinkster') throw new Error('native backend required')
+    empty.registry.set(buildDinksterRegistry(empty.id, nodesPayload))
     vi.spyOn(empty.connection.status, 'get').mockReturnValue('connected')
     vi.spyOn(empty.connection, 'checkAssetAvailability').mockResolvedValue([
       { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'available' },
@@ -841,12 +863,25 @@ describe('workflow asset presence', () => {
 
     const unrelated = app.addBackend('http://other:8000', 'Other library', false, 'dinkster')!
     if (unrelated.protocol !== 'dinkster') throw new Error('native backend required')
-    check.mockResolvedValue([
-      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
-    ])
+    const refreshed = deferred<readonly { digest: string; status: 'available' }[]>()
+    check.mockReturnValue(refreshed.promise)
+    const beforeRefresh = check.mock.calls.length
     unrelated.connection.ingest({ type: 'library_changed' })
     expect(shownCodes(tab.id)).toContain('asset.availability.missing')
     backend.connection.ingest({ type: 'library_changed' })
+    await vi.waitFor(() => expect(check.mock.calls.length).toBeGreaterThan(beforeRefresh))
+    expect(shownCodes(tab.id)).toContain('asset.availability.missing')
+    backend.composition.set({ done: 1, total: 2, phase: 'packs' })
+    refreshed.resolve([
+      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
+    ])
+    await refreshed.promise
+    await Promise.resolve()
+    expect(shownCodes(tab.id)).toContain('asset.availability.missing')
+    check.mockResolvedValue([
+      { digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' },
+    ])
+    backend.composition.set(undefined)
     await vi.waitFor(() => expect(shownCodes(tab.id)).not.toContain('asset.availability.missing'))
     expect(shownCodes(tab.id)).toContain('unrelated.notice')
     expect(JSON.stringify(tab.store.doc)).toBe(before)
@@ -873,7 +908,7 @@ describe('workflow asset presence', () => {
     await callStarted(check)
     check.mockRejectedValue(new Error('network unavailable'))
     expect((await app.dispatchTo(tab, { command: 'node.setValue', params: {
-      graphId: 'g0', nodeId: 'n0', inputId: 'a', value: other,
+      graphId: 'g0', nodeId: 'n0', inputId: 'a', value: { ...other, digest: 'blake3:' + 'c'.repeat(64) },
     } })).ok).toBe(true)
     await vi.waitFor(() => expect(shownCodes(tab.id)).toContain('asset.availability.unchecked'))
     pending.resolve([{ digest: first.digest, status: 'missing' }])
@@ -1025,6 +1060,8 @@ describe('late async results and dead owners', () => {
   it('blocks a retired session captured-body retry before transport', async () => {
     const { backend, tab } = (await nativeSetup())
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'a'.repeat(64))
+    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     const retryWithAssets = vi.fn()
     vi.spyOn(backend.connection, 'submit').mockResolvedValue({
       ok: false,
@@ -1032,10 +1069,12 @@ describe('late async results and dead owners', () => {
       assetsMissing: {
         error: 'assets-missing',
         assets: [{ digest: 'blake3:model', name: 'Model', status: 'missing', sources: [], fetchable: false }],
+        models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }],
       },
       retryWithAssets,
     })
     await app.queueSelection(tab, ['n1'])
+    await app.assetConsent.get()!.reviewModel!(0)
     const request = app.assetConsent.get()
     expect(request).toBeDefined()
     expect((await app.openDocument(CHAIN_DOC, 'replacement'))).toEqual([])

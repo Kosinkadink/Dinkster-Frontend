@@ -22,6 +22,7 @@ import {
   canvasTypePaintForTheme,
   createRegistryPainter,
   defaultTokens,
+  presentedType,
   type DesignTokens,
   type LayoutRow,
   type Scene,
@@ -41,6 +42,7 @@ import {
   CanvasRowPopup,
   CanvasSidePart,
   ProductButton,
+  ProductRepeatChoiceLabel,
   ProductSection,
   canvasListLayout,
   canvasListBox,
@@ -213,11 +215,10 @@ const defaultLink = { key: 'default', value: 'portrait', link: true }
 const presetSide: SideContent = { facts: [defaultLink], help: PRESET_HELP }
 const missingSide: SideContent = {
   problem: 'Not in the current list. Kept until you choose another.',
-  facts: [{ key: 'saved', value: 'portrait-old' }, defaultLink],
+  facts: [{ key: 'saved', value: 'portrait-old', transient: true }, defaultLink],
   help: PRESET_HELP,
 }
 const refresh = ['Refresh']
-const refreshing = [{ label: 'Refresh', disabled: true }] as const
 
 const groups: readonly { readonly title: string; readonly examples: readonly ListExample[] }[] = [
   {
@@ -299,16 +300,16 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         caption: 'Loading options. The stored value stays; nothing can be chosen until these arguments have an answer. Refresh waits for it.',
         node: 'preset',
         open: 'preset',
-        list: { options: [], status: { tone: 'busy', text: 'Loading options' }, actions: refreshing },
+        list: { options: [], status: { tone: 'busy', text: 'Loading options' } },
         side: presetSide,
       },
       {
         id: 'refresh',
         title: 'Refresh in progress',
-        caption: 'The earlier answer for these same arguments stays selectable while it refreshes, and filtering still works. The message sits under the list beside Refresh, so the options do not move.',
+        caption: 'The earlier answer for these same arguments stays selectable while it refreshes, and filtering still works. The message sits under the list, so the options do not move.',
         node: 'preset',
         open: 'preset',
-        list: { options: presets(), highlight: 0, status: { tone: 'busy', text: 'Refreshing options' }, actions: refreshing },
+        list: { options: presets(), highlight: 0, status: { tone: 'busy', text: 'Refreshing options' } },
         side: presetSide,
       },
       {
@@ -353,7 +354,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
         caption: 'Category changed from photo to drawing while photo was loading. The late photo answer is kept for photo and not shown here.',
         node: 'preset',
         open: 'preset',
-        list: { options: [], status: { tone: 'busy', text: 'Loading options' }, actions: refreshing },
+        list: { options: [], status: { tone: 'busy', text: 'Loading options' } },
         side: presetSide,
       },
       {
@@ -709,7 +710,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     const nodeBelow = ((node.y + node.layout.height) * s - screen.y) / zoom + MARGIN / 2
     const nodeAbove = (screen.y - node.y * s) / zoom + MARGIN / 2
     const layout: CanvasListLayout = example().list === undefined
-      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
+      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeBelow, nodeAbove), sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
       : canvasListLayout(screen, bounds, listSize(), sideSize(), s)
     return { row, rowWidth: screen.width / zoom, screen, ...layout }
   }
@@ -803,8 +804,41 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
 export function RowListsGallery(props: { theme: 'dark' | 'light' }) {
   const registry = createWidgetRegistry()
   registerCoreWidgets(widgetRegistrationDoors(registry))
+  const repeatColor = presentedType(defaultTokens, { kind: 'concrete', name: 'INT' }).color
   return (
     <>
+    <ProductSection title="Repeat pin choices">
+      <div class="dinkster-canvas-examples">
+      <For each={[
+        { label: 'out', options: [
+          { value: 'gather', label: 'collect into a list' },
+          { value: 'compact', label: 'collect, skipping empty rounds' },
+          { value: 'flatten', label: "join the rounds' lists" },
+          { value: 'last', label: 'last value' },
+        ] },
+        { label: 'in', options: [
+          { value: 'element', label: 'each item' },
+          { value: 'broadcast', label: 'same every time' },
+        ] },
+      ]}>{(list) => {
+        const [saved, setSaved] = createSignal(0)
+        const [highlight, setHighlight] = createSignal(0)
+        return <figure class="dinkster-canvas-example"><div class="dinkster-canvas-example-stage dinkster-canvas-popup-stage">
+          <CanvasRowList rowWidth={340} place="right" filter={false}
+          label={list.label} inputLabel={`Repeat ${list.label}`} query="" onQuery={() => {}}
+          options={list.options.map((option, index) => ({ key: option.value, label: option.label, saved: saved() === index,
+            labelContent: <ProductRepeatChoiceLabel {...option} color={repeatColor} shape={option.value === 'last' || option.value === 'element' ? 'circle' : 'diamond'} /> }))}
+          highlight={highlight()} onHighlight={setHighlight} onPick={setSaved}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+              event.preventDefault()
+              setHighlight((current) => Math.max(0, Math.min(list.options.length - 1, current + (event.key === 'ArrowDown' ? 1 : -1))))
+            } else if (event.key === 'Enter') { event.preventDefault(); setSaved(highlight()) }
+          }} />
+        </div></figure>
+      }}</For>
+      </div>
+    </ProductSection>
     <For each={groups}>
       {(group) => (
         <ProductSection title={group.title}>

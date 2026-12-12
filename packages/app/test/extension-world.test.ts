@@ -616,7 +616,8 @@ describe('submission-owned extension world lifetime', () => {
     ok: true, execution: { connection: backend.id, prompt: asPromptId(job) },
   })
   const missing = (retryWithAssets: Extract<DinksterSubmitResult, { assetsMissing: unknown }>['retryWithAssets']): DinksterSubmitResult => ({
-    ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [] }, retryWithAssets,
+    ok: false, diagnostics: [], assetsMissing: { error: 'assets-missing', assets: [],
+      models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }] }, retryWithAssets,
   })
   const expectFrozenWorld = async (job = 'held') => {
     const ref = accepted(job).execution
@@ -636,6 +637,8 @@ describe('submission-owned extension world lifetime', () => {
     backend = added
     vi.spyOn(backend, 'refreshDiagnostics').mockImplementation(() => {})
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:source')
+    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     await refresh('a')
     tab = (await openNativeFixture(app))
     app.setTabTarget(tab.id, backend.id)
@@ -674,6 +677,7 @@ describe('submission-owned extension world lifetime', () => {
     const retry = vi.fn(async (): Promise<DinksterSubmitResult> => ({ ok: false, diagnostics: [] }))
     vi.spyOn(backend.connection, 'submit').mockResolvedValue(missing(retry))
     await app.queue(tab)
+    await app.assetConsent.get()!.reviewModel!(0)
     const request = app.assetConsent.get()!
     expect(request).toBeDefined()
     await refresh('b')

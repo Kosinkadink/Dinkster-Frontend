@@ -579,16 +579,15 @@ const pinConnectToNet: MenuContribution = {
   },
 }
 
-/** Shared net management items (noodle right-click and endpoint tags). */
+/** Shared net management items (wire right-click and endpoint labels). */
 function netManageItems(ctx: MenuContext, netId: string): MenuItem[] {
   if (ctx.features?.namedNets === false) return []
   const net = ctx.doc.graphs[ctx.graphId]?.nets[netId]
   if (!net) return []
   const view = ctx.doc.view.graphs[ctx.graphId]
   const collapsed = view?.collapsedNets?.includes(netId) ?? false
-  const guide = collapsed && (view?.guideNets?.includes(netId) ?? false)
-  const mode = !collapsed ? 'noodle' : guide ? 'guide' : 'tags'
-  const modeItem = (target: 'noodle' | 'tags' | 'guide', label: string): MenuItem => ({
+  const mode = collapsed ? 'tags' : 'noodle'
+  const modeItem = (target: 'noodle' | 'tags', label: string): MenuItem => ({
     id: `core.net.display.${target}`,
     label,
     checked: mode === target,
@@ -605,9 +604,8 @@ function netManageItems(ctx: MenuContext, netId: string): MenuItem[] {
       id: 'core.net.display',
       label: `Display for '${net.name}'`,
       children: [
-        modeItem('noodle', 'Noodles'),
-        modeItem('tags', 'Tags only'),
-        modeItem('guide', 'Tags + guide'),
+        modeItem('noodle', 'Show wires'),
+        modeItem('tags', 'Hide wires'),
       ],
     },
     {

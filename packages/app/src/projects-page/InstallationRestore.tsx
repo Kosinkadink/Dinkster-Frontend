@@ -263,6 +263,7 @@ interface Change {
 
 export function InstallationRestore(props: {
   readonly root: string
+  readonly name: string
   readonly entry: number
   readonly time: string
   readonly jobs: ReturnType<typeof createInstallationJobs>
@@ -365,8 +366,8 @@ export function InstallationRestore(props: {
   return <ProductDialog title={message('installations.restore.dialogTitle', { time: time() })} pending={props.jobs.changing()} onDismiss={props.onDismiss} growth="down"
     action={!view() || restorable() ? button() : undefined}>
     <p class="dinkster-description">{projects() === null
-      ? message('installations.restore.explanation', { root: props.root })
-      : message('installations.restore.explanationUsed', { root: props.root, count: projects()! })}</p>
+      ? message('installations.restore.explanation', { name: props.name })
+      : message('installations.restore.explanationUsed', { name: props.name, count: projects()! })}</p>
     <Show when={!page.error() && !page.pending() && restorable() && outcome()}>{(line) => <ProductPanelMessage tone="error" message={message(`installations.restore.outcome.${line()}`)} />}</Show>
     <ProductPageLoad page={page} read={read} loadingLabel={message('installations.restore.loading')}>
       {() => <Show when={view()?.alternatives.length} fallback={<ProductPanelMessage tone="error" message={message('installations.restore.unavailable')} />}>

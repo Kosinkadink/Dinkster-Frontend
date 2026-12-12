@@ -10,16 +10,19 @@ export function visibleAnchor(element: HTMLElement) {
     const style = getComputedStyle(parent)
     const clipsX = /^(auto|scroll|hidden|clip)$/.test(style.overflowX)
     const clipsY = /^(auto|scroll|hidden|clip)$/.test(style.overflowY)
-    if (!clipsX && !clipsY) continue
-    const bounds = parent.getBoundingClientRect()
-    if (clipsX) {
-      left = Math.max(left, bounds.left + parent.clientLeft)
-      right = Math.min(right, bounds.left + parent.clientLeft + parent.clientWidth)
+    if (clipsX || clipsY) {
+      const bounds = parent.getBoundingClientRect()
+      if (clipsX) {
+        left = Math.max(left, bounds.left + parent.clientLeft)
+        right = Math.min(right, bounds.left + parent.clientLeft + parent.clientWidth)
+      }
+      if (clipsY) {
+        top = Math.max(top, bounds.top + parent.clientTop)
+        bottom = Math.min(bottom, bounds.top + parent.clientTop + parent.clientHeight)
+      }
     }
-    if (clipsY) {
-      top = Math.max(top, bounds.top + parent.clientTop)
-      bottom = Math.min(bottom, bounds.top + parent.clientTop + parent.clientHeight)
-    }
+    // Top-layer surfaces escape their DOM ancestors' clipping.
+    if (parent.matches(':modal, :popover-open')) break
   }
   if (rect.bottom <= top || rect.top >= bottom || rect.right <= left || rect.left >= right ||
       rect.width <= 0 || rect.height <= 0 || top >= bottom || left >= right) return undefined

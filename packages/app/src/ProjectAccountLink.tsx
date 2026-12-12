@@ -109,7 +109,7 @@ export function ProjectAccountLink(props: {
         <p class="dinkster-description">{message('projectAccount.project', { name: record().name })}</p>
         <ProductNotice>{message('projectAccount.notice')}</ProductNotice>
         <Show when={record().accountProject} fallback={<p class="dinkster-description">{message('projectAccount.unlinked')}</p>}>
-          {(link) => <div class="dinkster-stack"><p class="dinkster-description">{message('projectAccount.current')}</p><p class="dinkster-metadata">{link().issuer}</p><p class="dinkster-metadata">{link().id}</p></div>}
+          <div class="dinkster-stack"><p class="dinkster-description">{message('projectAccount.current')}</p></div>
         </Show>
         <Show when={removing()} fallback={<>
           <Show when={status()?.signedIn && status()?.signIn !== 'pending'} fallback={<ProductNotice>{message('projectAccount.signIn')}</ProductNotice>}>

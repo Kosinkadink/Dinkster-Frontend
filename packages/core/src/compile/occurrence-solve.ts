@@ -289,24 +289,26 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     }
     return solveProjectionGraph(graphId, instancePath)?.result.incomingCardinalityOf(nodeId, port) ?? 'unknown'
   }
-  return { constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf }
+  const parentTypesOf = (topology: EffectiveOccurrenceTopology | undefined, graphId: string, owner?: OccurrenceRef) => {
+    const graph = document.graphs[graphId]
+    const instancePath = owner === undefined ? [] : [...owner.instancePath, owner.node]
+    return {
+      constraints: constraintsOf(topology, graphId), types,
+      boundaryTypes: boundaryTypesOf(owner, topology),
+      ...(graph === undefined ? {} : {
+        outputListCountOf: outputListCountOf(graph, instancePath),
+        outputListCountEstimateOf: outputListCountEstimateOf(graph, instancePath),
+        outputListCountFilesOf: outputListCountFilesOf(graph, instancePath),
+        outputListCountEstimateReadOf: outputListCountEstimateReadOf(graph, instancePath),
+      }),
+    }
+  }
+  return { constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
 export function projectedParentTypes(document: WorkflowDocument, resolve: SchemaResolver, topology: EffectiveOccurrenceTopology | undefined, graphId: string, owner?: OccurrenceRef, options: OccurrenceSolveOptions = {}) {
-  const solver = occurrenceTypeSolver(document, resolve, options)
-  const graph = document.graphs[graphId]
-  const instancePath = owner === undefined ? [] : [...owner.instancePath, owner.node]
-  return {
-    constraints: solver.constraintsOf(topology, graphId), types: solver.types,
-    boundaryTypes: solver.boundaryTypesOf(owner, topology),
-    ...(graph === undefined ? {} : {
-      outputListCountOf: solver.outputListCountOf(graph, instancePath),
-      outputListCountEstimateOf: solver.outputListCountEstimateOf(graph, instancePath),
-      outputListCountFilesOf: solver.outputListCountFilesOf(graph, instancePath),
-      outputListCountEstimateReadOf: solver.outputListCountEstimateReadOf(graph, instancePath),
-    }),
-  }
+  return occurrenceTypeSolver(document, resolve, options).parentTypesOf(topology, graphId, owner)
 }
 
 /** Solve one occurrence without sharing its incoming constraints with sibling instances. */

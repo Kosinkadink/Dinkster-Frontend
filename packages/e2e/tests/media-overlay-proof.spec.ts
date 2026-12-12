@@ -510,6 +510,18 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   await tiles.first().click()
   await expect(stage.locator('video')).toBeVisible()
   await expect(viewer.getByText('saved-result.mp4').first()).toBeVisible()
+  await page.evaluate(() => {
+    Object.assign(window, { dinksterDesktop: { saveFile: async () => { throw new Error('The download could not be completed.') } } })
+  })
+  await viewer.getByRole('link', { name: 'Download', exact: true }).click()
+  const refusal = viewer.getByRole('alert')
+  await expect(refusal).toHaveText('The download could not be completed.')
+  await expect(refusal).toBeVisible()
+  await viewer.getByRole('link', { name: 'Download', exact: true }).focus()
+  await expect(page.getByRole('tooltip')).toHaveCount(0)
+  await refusal.getByRole('button', { name: 'Dismiss refusal message' }).click()
+  await expect(refusal).toHaveCount(0)
+  await expect(stage.locator('video')).toBeVisible()
   expect(popups).toEqual([])
 })
 

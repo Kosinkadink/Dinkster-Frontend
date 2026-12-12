@@ -242,7 +242,6 @@ const fieldSettings = (invalid = false) => (
     </Setting>
     <Setting label="Show">
       <ProductSelect
-        class="boundary-show-select"
         ariaLabel="Show"
         selectedId="condition"
         options={[

@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, type CanvasLayerContribution, type CanvasLayerNode, type CommandInvocation, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -26,19 +26,21 @@ import {
 import { automaticNumberLayout, controllerChipRect, controllerChipTextRight, CONTROLLER_CHIP_TEXT_GAP, EDGE_ACTION_GLYPH_HALF, edgeActionCenterX, widgetFieldBounds } from './controller-chip.js'
 import { linkBounds, linkControlOffset, minimizeArrowRect, previewEdgeShown } from './hit.js'
 import { NodePaintCache } from './node-paint-cache.js'
-import { animationFrameAt, containRect, minimizedStripContent, previewHasPanel, splitPreviewRect, type OutputTextMap, type PreviewMap } from './previews.js'
-import { memberSpans, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
+import { animationFrameAt, containRect, minimizedStripContent, paintContainedImage, previewCaptionParts, previewHasPanel, splitPreviewRect, type NodePreview, type OutputTextMap, type PreviewMap } from './previews.js'
+import { memberSpans, positionDeclaredPreview, projectNodeLayoutHeight, projectNodeLayoutWidth, projectPictureHeight, projectTextBoxLines, sectionSubgraphMarkRect, shapeChainRect, TITLE_START, widgetChromeRect, withCompactPreviewRegion, withFoldedPreviewRegion, withPreviewRegion, withTextOutputRegion, type LayoutLine, type LayoutRow, type MemberGrip, type MemberRemoval, type NodeLayout, type NoteLookupLine, type PinLayout, noteLookupRows, noteLookupRetryRect } from './layout.js'
 import {
   boundaryFieldNode,
   boundarySceneId,
   GROUP_HEADER_HEIGHT,
+  moveFrameOrigin,
+  netNameRect,
   previewFoldedOf,
   REROUTE_RADIUS,
   REROUTE_SOCKET_OFFSET,
   REROUTE_SOCKET_RADIUS,
   sceneEndId,
+  scenePaintOrder,
   structuralEqual,
-  withPendingSceneEdits,
   type Scene,
   type SceneBoundaryNode,
   type SceneGroup,
@@ -56,9 +58,9 @@ import {
   type ToolboxLayout,
   type ToolboxRow,
 } from './toolbox.js'
-import { paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
+import { paintRepeatChoice, paintSeedControllerIcon, paintToolboxIcon } from './icons.js'
 import { isButtonIcon, paintButtonIcon } from './button-icons.js'
-import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
+import { canvasDetailLevel, canvasPaintTokens, defaultTokens, IN_NODE_EDITORS, presentedType, previewKindLabel, typeColor, type CanvasDetailLevel, type DesignTokens } from './tokens.js'
 import { fitFileName, fitText, measureWidth, paintCenteredText, rowLabelFloor, rowValueWidth, wrapText } from './text-fit.js'
 import { foldChanged, foldForPaint, type FoldPaint } from './motion.js'
 
@@ -851,6 +853,18 @@ const structureCullPad = (scale: number, pinRadius: number, detailLevel: CanvasD
   )
 }
 
+function linkVisualBounds(link: Scene['links'][number], x1 = link.x1, y1 = link.y1, x2 = link.x2, y2 = link.y2): ReturnType<typeof linkBounds> {
+  const bounds = linkBounds(x1, y1, x2, y2)
+  const name = link.netName === undefined ? undefined : netNameRect({ ...link, x1, y1, x2, y2 })
+  if (name !== undefined) {
+    bounds.minX = Math.min(bounds.minX, name.x)
+    bounds.maxX = Math.max(bounds.maxX, name.x + name.width)
+    bounds.minY = Math.min(bounds.minY, name.y)
+    bounds.maxY = Math.max(bounds.maxY, name.y + name.height)
+  }
+  return bounds
+}
+
 /**
  * World-space bounds of everything the scene persistently paints: nodes,
  * boundary pseudo-nodes, reroute dots, groups,
@@ -881,7 +895,7 @@ export function sceneVisualBounds(
   for (const b of scene.boundaryNodes) include(b.x, b.y, b.layout.width, b.layout.height)
   for (const link of scene.links) {
     if (link.hidden === true) continue
-    const b = linkBounds(link.x1, link.y1, link.x2, link.y2)
+    const b = linkVisualBounds(link)
     include(
       b.minX - LINK_PAINT_PAD,
       b.minY - LINK_PAINT_PAD,
@@ -940,7 +954,7 @@ export function canvasGridLayer(tokens: DesignTokens, paint: Readonly<{ spacing:
 }
 
 const NODE_SKIP_PAINT_KEYS = new Set([
-  'x', 'y', 'elaborated', 'replacementInputTypes', 'replacementBindingInputTypes', 'fieldRows', 'source', 'frame',
+  'x', 'y', 'elaborated', 'fieldRows', 'source', 'frame',
 ])
 
 function sameNodeTilePaintWithoutPosition(a: SceneNode, b: SceneNode): boolean {
@@ -987,9 +1001,15 @@ function stripPreviewCallbacks(preview: PreviewMap[string] | undefined): unknown
   }
 }
 
+export interface CanvasFrame {
+  readonly timestamp: number
+  readonly work: Readonly<{ started: number; ended: number }>
+  readonly painted: boolean
+  readonly continuing: boolean
+}
+
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private pendingEdits: readonly CommandInvocation[] = []
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private connectedInputPins: ReadonlySet<string> = new Set()
   /**
@@ -1021,6 +1041,7 @@ export class CanvasRenderer {
   private paintEnded = -Infinity
   private paintDuration = 0
   private frameWork: Readonly<{ started: number; ended: number }> | undefined
+  private readonly frameListeners = new Set<(frame: CanvasFrame) => void>()
   private disposed = false
   private hasRunningNodes = false
   private reducedMotion = false
@@ -1091,7 +1112,83 @@ export class CanvasRenderer {
     this.requestRender()
   }
 
+  private readonly releasedGestures = new Set<symbol>()
+  private sceneAfterGestures: { scene: Scene; animate: boolean } | undefined
+
+  /** Keep the released geometry available to both paint and the next pointer. */
+  retainGesturePresentation(): () => void {
+    const overlay = this.overlay
+    if (overlay.dragOffsets === undefined && overlay.resizePreview === undefined &&
+        overlay.groupDragOffset === undefined && overlay.groupResizeGhost === undefined) return () => {}
+    const token = Symbol()
+    this.releasedGestures.add(token)
+    this.sceneAfterGestures ??= { scene: this.baseScene, animate: false }
+    const move = <T extends { x: number; y: number }>(item: T, id: string): T => {
+      const offset = overlay.dragOffsets?.get(id)
+      return offset === undefined ? item : { ...item, x: item.x + offset.dx, y: item.y + offset.dy }
+    }
+    const paintedNodes = this.scene.nodes.map((node) => this.nodeForPaint(node))
+    const deltas = new Map(paintedNodes.map((node, index) => [node.id, {
+      dx: node.x - this.scene.nodes[index]!.x, dy: node.y - this.scene.nodes[index]!.y,
+    }]))
+    const rebaseSource = <T extends { readonly source?: { readonly frameId: string; readonly offsetX: number; readonly offsetY: number } }>(item: T): T => {
+      const delta = item.source === undefined ? undefined : deltas.get(item.source.frameId)
+      if (delta === undefined || delta.dx === 0 && delta.dy === 0) return item
+      return { ...item, source: { ...item.source!, offsetX: item.source!.offsetX + delta.dx, offsetY: item.source!.offsetY + delta.dy } }
+    }
+    const scene: Scene = { ...this.scene,
+      nodes: paintedNodes.map((node) => {
+        const rebased = rebaseSource(node)
+        const delta = deltas.get(node.id)!
+        return node.frame === undefined || delta.dx === 0 && delta.dy === 0 ? rebased
+          : { ...rebased, frame: moveFrameOrigin(node.frame, delta.dx, delta.dy) }
+      }),
+      links: this.scene.links.map((link) => {
+        const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
+        const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
+        return rebaseSource({ ...link, x1: from.x, y1: from.y, x2: to.x, y2: to.y })
+      }),
+      reroutes: this.scene.reroutes.map((item) => rebaseSource(move(item, item.id))),
+      netStubs: this.scene.netStubs.map((item) => {
+        const pin = overlay.dragOffsets?.get(item.nodeId) ?? ZERO_OFFSET
+        const body = overlay.netViewSelection?.has(item.id) ? overlay.dragOffsets?.get(item.id) ?? ZERO_OFFSET
+          : item.authoredAbsolute === true ? ZERO_OFFSET : pin
+        return { ...item, x: item.x + body.dx, y: item.y + body.dy, pinX: item.pinX + pin.dx, pinY: item.pinY + pin.dy }
+      }),
+      boundaryNodes: this.scene.boundaryNodes.map((item) => move(item, boundarySceneId(item.side))),
+      groups: this.scene.groups.map((item) => {
+        const moved = rebaseSource(move(item, item.id))
+        const drag = overlay.groupDragOffset
+        const resize = overlay.groupResizeGhost
+        return resize?.groupId === item.id ? { ...moved, x: resize.x, y: resize.y, width: resize.width, height: resize.height }
+          : drag?.groupId === item.id ? { ...moved, x: moved.x + drag.dx, y: moved.y + drag.dy } : moved
+      }),
+    }
+    const { dragOffsets: _drag, resizePreview: _resize, groupDragOffset: _groupDrag,
+      groupResizeGhost: _groupResize, ...rest } = overlay
+    // Retained drag tiles still contain the source geometry beneath the moving surface.
+    this.invalidateNodeTiles(this.dynamicOverlayIds(overlay))
+    this.overlay = rest
+    this.baseScene = scene
+    this.replacePaintScene(scene)
+    this.refreshSceneGeometry()
+    return () => {
+      if (!this.releasedGestures.delete(token) || this.releasedGestures.size > 0) return
+      const next = this.sceneAfterGestures
+      this.sceneAfterGestures = undefined
+      if (next !== undefined) this.setScene(next.scene, next.animate)
+    }
+  }
+
   setScene(scene: Scene, animate = false): void {
+    if (this.releasedGestures.size > 0) {
+      if (scene.graphId === this.scene.graphId) {
+        this.sceneAfterGestures = { scene, animate }
+        return
+      }
+      this.releasedGestures.clear()
+      this.sceneAfterGestures = undefined
+    }
     const previous = this.scene
     const withoutCounts = (value: Scene): Scene => ({ ...value,
       nodes: value.nodes.map(node => ({ ...node, layout: { ...node.layout,
@@ -1102,7 +1199,7 @@ export class CanvasRenderer {
     const countsOnly = !structuralEqual(this.baseScene, scene) &&
       structuralEqual(withoutCounts(this.baseScene), withoutCounts(scene))
     this.baseScene = scene
-    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(scene, this.pendingEdits)))
+    this.replacePaintScene(this.sceneWithBodyRegions(scene))
     // Captured pin geometry remains valid when only value-count metadata changes.
     if (countsOnly) return
     if (!animate || this.reducedMotion) {
@@ -1379,14 +1476,6 @@ export class CanvasRenderer {
     return this.scene
   }
 
-  /** Pending input changes paint and hit testing, never accepted scene ownership or gesture lifetime. */
-  setPendingEdits(edits: readonly CommandInvocation[]): void {
-    if (edits === this.pendingEdits || (edits.length === 0 && this.pendingEdits.length === 0)) return
-    this.pendingEdits = edits
-    this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, edits)))
-    this.refreshSceneGeometry()
-  }
-
   private measureCtx: CanvasRenderingContext2D | null | undefined
 
   /** Measure a tab's text in the font drawBadgeTabs paints it with. */
@@ -1617,13 +1706,13 @@ export class CanvasRenderer {
     this.updateNodePaint(this.rowMarks, marks, () => { this.rowMarks = marks })
   }
 
-  private previewHeadingControls: Readonly<Record<string, true>> = {}
+  private previewHeadingControls: Readonly<Record<string, boolean>> = {}
 
   /**
    * Nodes whose host draws the open preview heading's count, size and
-   * actions itself; their heading paints only its arrow and "Preview".
+   * actions itself; false leaves only the fold arrow, without "Preview".
    */
-  setPreviewHeadingControls(nodes: Readonly<Record<string, true>>): void {
+  setPreviewHeadingControls(nodes: Readonly<Record<string, boolean>>): void {
     this.updateNodePaint(this.previewHeadingControls, nodes, () => { this.previewHeadingControls = nodes })
   }
 
@@ -2029,6 +2118,21 @@ export class CanvasRenderer {
     return CanvasRenderer.outputTextLineCount(layout, text, this.canvas, this.tokens)
   }
 
+  private static valueRowText(preview: NodePreview | undefined, layout: NodeLayout, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): string | undefined {
+    const value = preview?.value
+    if (value?.kind === 'message' && value.empty === true) return value.message
+    if (value?.kind === 'lines' && value.lines.length === 1) return value.lines[0]
+    if (value?.kind === 'text' && CanvasRenderer.outputTextLineCount(layout, value.text, canvas, tokens) === 1) return value.text
+    return undefined
+  }
+
+  private static previewTitleSuffix(node: SceneNode, preview: NodePreview | undefined, tokens: DesignTokens): string {
+    const typeId = node.previewType === undefined ? undefined : canonicalTypeIdOf(node.previewType)
+    const kind = typeId === undefined ? undefined : previewKindLabel(typeId, tokens.typeDisplayNames)
+    return [node.layout.titleSuffix, preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : kind]
+      .filter((part) => part !== undefined && part !== '').join(' ')
+  }
+
   private static outputTextLineCount(layout: NodeLayout, text: string, canvas: HTMLCanvasElement | undefined, tokens: DesignTokens): number {
     const maxWidth = Math.max(0, layout.width - tokens.padX * 2 - canvasPaintTokens.preview.outputPadding * 2)
     const canonical = text.replace(/\r\n?/g, '\n').split('\n')
@@ -2077,7 +2181,7 @@ export class CanvasRenderer {
     ctx.fillStyle = this.previewChecker ?? t.colors.previewChecker
     ctx.fillRect(fit.x + inset, fit.y + inset, Math.max(0, fit.width - inset * 2), Math.max(0, fit.height - inset * 2))
     try {
-      ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
+      paintContainedImage(ctx, image, fit)
     } catch {
       // A closed/detached ImageBitmap must never kill the frame loop.
     }
@@ -2094,7 +2198,9 @@ export class CanvasRenderer {
     caption: {
       readonly arrow?: 'open' | 'folded' | undefined
       readonly label: string
+      readonly icon?: 'image' | 'film' | 'audio-lines' | undefined
       readonly detail: string
+      readonly detailParts?: readonly string[] | undefined
       readonly detailColor: string
       readonly detailFont: string
       readonly thumbnail?: CanvasImageSource
@@ -2119,6 +2225,10 @@ export class CanvasRenderer {
       paintDisclosureArrow(ctx, x + arrowWidth / 2, cy, caption.arrow === 'open')
       x += arrowWidth + paint.gap
     }
+    if (caption.icon !== undefined) {
+      paintToolboxIcon(ctx, caption.icon, x, cy - t.fontSize / 2, t.fontSize, caption.detailColor)
+      x += t.fontSize + paint.gap
+    }
     const right = rect.x + rect.width - paint.padRight
     ctx.font = `${t.fontSize}px ${t.fontFamily}`
     ctx.textAlign = 'left'
@@ -2133,11 +2243,18 @@ export class CanvasRenderer {
       : size !== undefined && (size.width ?? 0) > 0 && (size.height ?? 0) > 0
         ? Math.min(paint.thumbMaxWidth, paint.thumbHeight * size.width! / size.height!)
         : paint.thumbMaxWidth
-    const thumb = thumbWidth > 0 && room >= thumbWidth
     ctx.font = caption.detailFont
+    const fixedDetail = caption.detailParts?.[0] ?? ''
+    const thumb = thumbWidth > 0 && room >= thumbWidth + paint.gap + measureWidth(ctx, fixedDetail)
     ctx.fillStyle = caption.detailColor
     ctx.textAlign = 'right'
-    const detail = fitText(ctx, caption.detail, Math.max(0, room - (thumb ? thumbWidth + paint.gap : 0)))
+    const detailRoom = Math.max(0, room - (thumb ? thumbWidth + paint.gap : 0))
+    let detail = caption.detail
+    if (caption.detailParts !== undefined) {
+      const parts = [...caption.detailParts]
+      while (parts.length > 0 && measureWidth(ctx, parts.join(' ')) > detailRoom) parts.pop()
+      detail = parts.join(' ')
+    } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
       const detailWidth = detail === '' ? 0 : measureWidth(ctx, detail) + paint.gap
@@ -2157,15 +2274,42 @@ export class CanvasRenderer {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
         !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
+    const context = canvas?.getContext('2d')
     let nodes = scene.nodes.map((node) => {
       if (node.frame !== undefined) return node
       if (node.previewSection === false) return node
       if (node.previewInBody === true && node.layout.minimized !== true) return node
       const folded = previewFoldedOf(node)
       const preview = previews[node.id]
+      if (context != null) {
+        const suffix = CanvasRenderer.previewTitleSuffix(node, preview, baseTokens)
+        const titleWidth = measureWidth(context, node.layout.title,
+          `${node.layout.titleRenamed ? 'italic ' : ''}${canvasPaintTokens.type.semiboldWeight} ${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`) +
+          measureWidth(context, suffix === '' ? '' : ` ${suffix}`, `${baseTokens.titleFontSize}px ${baseTokens.fontFamily}`)
+        const words = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) ?? preview?.statusMessage
+        const caption = canvasPaintTokens.preview.caption
+        const detailFont = `${Math.max(canvasPaintTokens.type.smallMinSize, baseTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${baseTokens.fontFamily}`
+        const stateWidth = Math.max(...['from earlier', '\u2248 before running', 'no value yet', 'nothing yet', 'no picture yet', 'no sound yet', 'unavailable', 'loading...']
+          .map((text) => measureWidth(context, text, detailFont)))
+        const captionWidth = node.previewCapable !== true || node.layout.minimized === true ? 0 : baseTokens.padX * 2 + caption.padLeft + caption.padRight +
+          canvasPaintTokens.node.section.arrowHalfWidth * 2 + caption.gap * 2 +
+          measureWidth(context, 'Preview', `${baseTokens.fontSize}px ${baseTokens.fontFamily}`) + stateWidth
+        const rowWidth = words === undefined ? 0 : measureWidth(context, words,
+          `${Math.max(canvasPaintTokens.type.smallMinSize, baseTokens.fontSize - canvasPaintTokens.type.smallReduction)}px ${baseTokens.fontFamily}`) +
+          baseTokens.padX * 2 + caption.padLeft + caption.padRight + baseTokens.fontSize + caption.gap * 2 +
+          canvasPaintTokens.lensAffordance.previewSize + canvasPaintTokens.lensAffordance.previewInset
+        const minWidth = Math.max(node.layout.minWidth, titleWidth + TITLE_START + baseTokens.padX + canvasPaintTokens.node.titleWidthPadding, rowWidth, captionWidth)
+        node = { ...node, layout: { ...projectNodeLayoutWidth(node.layout, Math.max(node.layout.width, minWidth)), minWidth } }
+      }
       const outputText = outputTexts[node.id] ?? (node.textResultRow === true ? { text: '' } : undefined)
       const audio = preview?.kind === 'audio' || node.audioPreview === true ? canvasPaintTokens.node.audioPreview : undefined
-      const tokens = audio === undefined ? baseTokens : { ...baseTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+      const firstPicture = node.layout.sizeOverride === undefined && (preview?.width ?? 0) > 0 && (preview?.height ?? 0) > 0 &&
+        (preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)
+      const tokens = audio !== undefined
+        ? { ...baseTokens, previewMinHeight: audio.minHeight, previewDefaultHeight: audio.minHeight }
+        : firstPicture ? { ...baseTokens, previewDefaultHeight: Math.min(baseTokens.previewDefaultHeight,
+            Math.max(baseTokens.previewMinHeight, (node.layout.width - baseTokens.padX * 2) * preview!.height! / preview!.width!)) }
+          : baseTokens
       if (node.layout.minimized === true) {
         const content = minimizedStripContent(preview, outputText)
         return content === 'picture'
@@ -2175,7 +2319,8 @@ export class CanvasRenderer {
             : node
       }
       // Only the caption row: before a picture, while it loads or failed, and folded.
-      const panel = preview !== undefined && previewHasPanel(preview) && !folded
+      const valueRow = CanvasRenderer.valueRowText(preview, node.layout, canvas, baseTokens) !== undefined
+      const panel = (audio !== undefined || preview !== undefined && previewHasPanel(preview)) && !folded && !valueRow
       let baseLayout = node.previewCapable === true || (preview !== undefined && !panel)
         ? withCompactPreviewRegion(node.layout, tokens)
         : node.layout
@@ -2187,14 +2332,21 @@ export class CanvasRenderer {
         let layout = withPreviewRegion(baseLayout, tokens)
         if (audio !== undefined) {
           const minWidth = Math.max(layout.minWidth, audio.minWidth)
-          layout = { ...projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth)), minWidth }
+          const height = audio.minHeight + tokens.previewCaptionHeight
+          layout = projectNodeLayoutWidth(layout, Math.max(layout.width, minWidth))
+          layout = { ...layout, minWidth,
+            height: layout.height - layout.preview!.height + height, preview: { ...layout.preview!, height } }
         }
         return { ...node, layout }
       }
-      if (preview !== undefined && folded && previewHasPanel(preview)) {
+      if ((audio !== undefined || preview !== undefined && previewHasPanel(preview)) && folded && !valueRow) {
         return { ...node, layout: withFoldedPreviewRegion(baseLayout, baseTokens) }
       }
       if (preview === undefined && outputText !== undefined) {
+        if (node.textResultRow === true || (outputText.summary !== true && outputText.unknown !== true &&
+            CanvasRenderer.outputTextLineCount(node.layout, outputText.text, canvas, baseTokens) === 1)) {
+          return { ...node, layout: withCompactPreviewRegion(node.layout, baseTokens) }
+        }
         // The text result takes the place of the caption row a node that
         // can preview reserves before its first picture.
         const previous = outputText.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
@@ -2213,6 +2365,7 @@ export class CanvasRenderer {
       }
       return baseLayout === node.layout ? node : { ...node, layout: baseLayout }
     })
+    nodes = nodes.map((node) => ({ ...node, layout: positionDeclaredPreview(node.layout, baseTokens) }))
     for (const frame of nodes.filter((node) => node.frame !== undefined).sort((a, b) => b.frame!.depth - a.frame!.depth)) {
       const children = nodes.filter((node) => node.source?.frameId === frame.id)
       const padding = frame.frame!.padding!
@@ -2292,10 +2445,13 @@ export class CanvasRenderer {
     }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
+    const layouts = new Map(this.baseScene.nodes.map((node) => [node.id, node.layout]))
     const regionSignature = (map: PreviewMap): string => [
       ...Object.keys(map).sort().map((id) => {
         const preview = map[id]!
-        return `${id}:${previewHasPanel(preview) ? 'panel' : 'caption'}`
+        const layout = layouts.get(id)
+        const row = layout !== undefined && CanvasRenderer.valueRowText(preview, layout, this.canvas, this.tokens) !== undefined
+        return `${id}:${row ? 'row' : previewHasPanel(preview) ? 'panel' : 'caption'}`
       }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)
@@ -2308,7 +2464,7 @@ export class CanvasRenderer {
     this.updateNodePaint(beforeStripped, afterStripped, () => {
       this.previews = previews
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
+        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2333,7 +2489,7 @@ export class CanvasRenderer {
     this.updateNodePaint(this.outputTexts, outputTexts, () => {
       this.outputTexts = outputTexts
       if (before !== after) {
-        this.replacePaintScene(this.sceneWithBodyRegions(withPendingSceneEdits(this.baseScene, this.pendingEdits)))
+        this.replacePaintScene(this.sceneWithBodyRegions(this.baseScene))
         for (const listener of this.sceneReplacedListeners) listener(this.scene)
       }
     })
@@ -2545,7 +2701,7 @@ export class CanvasRenderer {
       const nextNode = nextScene.nodes[index]!
       if (nextDynamicIds.has(nextNode.id) && prevDynamicIds.has(nextNode.id)) continue
       if (prevNode === nextNode) continue
-      const moved = Math.abs(nextNode.x - prevNode.x) > 1e-2 || Math.abs(nextNode.y - prevNode.y) > 1e-2
+      const moved = nextNode.x !== prevNode.x || nextNode.y !== prevNode.y
       if (moved || !sameNodeTilePaintWithoutPosition(prevNode, nextNode)) {
         if (!prevDynamicIds.has(prevNode.id)) prevInvalidateIds.add(prevNode.id)
         if (!nextDynamicIds.has(nextNode.id)) nextInvalidateIds.add(nextNode.id)
@@ -2581,10 +2737,10 @@ export class CanvasRenderer {
       if (wasDynamic && isDynamic) continue
       if (prevLink === nextLink && wasDynamic === isDynamic) continue
       const moved =
-        Math.abs(nextLink.x1 - prevLink.x1) > 1e-2 ||
-        Math.abs(nextLink.y1 - prevLink.y1) > 1e-2 ||
-        Math.abs(nextLink.x2 - prevLink.x2) > 1e-2 ||
-        Math.abs(nextLink.y2 - prevLink.y2) > 1e-2
+        nextLink.x1 !== prevLink.x1 ||
+        nextLink.y1 !== prevLink.y1 ||
+        nextLink.x2 !== prevLink.x2 ||
+        nextLink.y2 !== prevLink.y2
       if (wasDynamic !== isDynamic || moved || !sameLinkTilePaintWithoutPosition(prevLink, nextLink)) {
         if (!wasDynamic) {
           prevInvalidateIds.add(prevFromId)
@@ -2641,7 +2797,7 @@ export class CanvasRenderer {
   private staticLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.staticLinkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.staticLinkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const bounds = linkBounds(from.x, from.y, to.x, to.y)
+    const bounds = linkVisualBounds(link, from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -2727,28 +2883,10 @@ export class CanvasRenderer {
       matched.add(id)
       this.invalidateGraphBounds(this.staticBoundaryNodePaintBounds(bnode))
     }
-    const movedNetIds = new Set<string>()
     for (const stub of this.scene.netStubs) {
       if (!ids.has(stub.id) && !ids.has(stub.nodeId)) continue
       if (ids.has(stub.id)) matched.add(stub.id)
       this.invalidateGraphBounds(this.staticStubPaintBounds(stub))
-      if (stub.guide === true) movedNetIds.add(stub.netId)
-    }
-    if (movedNetIds.size > 0) {
-      const pad = linkCullPad(this.viewport.scale)
-      const sources = new Map<string, { x: number; y: number }>()
-      for (const stub of this.scene.netStubs) {
-        if (stub.guide === true && stub.role === 'source') {
-          sources.set(stub.netId, { x: stub.x + stub.width, y: stub.y + stub.height / 2 })
-        }
-      }
-      for (const stub of this.scene.netStubs) {
-        if (stub.guide !== true || stub.role !== 'sink' || !movedNetIds.has(stub.netId)) continue
-        const source = sources.get(stub.netId)
-        if (!source) continue
-        const bounds = linkBounds(source.x, source.y, stub.x, stub.y + stub.height / 2)
-        this.invalidateGraphBounds({ minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad })
-      }
     }
     if (matched.size !== ids.size) {
       this.clearGraphTiles()
@@ -2809,6 +2947,8 @@ export class CanvasRenderer {
 
   dispose(): void {
     this.cancelViewportAnimation()
+    this.releasedGestures.clear()
+    this.sceneAfterGestures = undefined
     clearTimeout(this.detailSettleTimer)
     clearTimeout(this.scaleSettleTimer)
     this.scaleSettleTimer = undefined
@@ -2820,6 +2960,7 @@ export class CanvasRenderer {
     this.sceneReplacedListeners.clear()
     this.presentationListeners.clear()
     this.viewportListeners.clear()
+    this.frameListeners.clear()
     this.clearGraphTiles()
     this.graphTileSurface = undefined
     this.dynamicTileSurface = undefined
@@ -2833,6 +2974,11 @@ export class CanvasRenderer {
   /** Application work in the latest frame callback, excluding browser frame pacing. */
   getFrameWork(): Readonly<{ started: number; ended: number }> | undefined {
     return this.frameWork
+  }
+
+  onFrame(listener: (frame: CanvasFrame) => void): () => void {
+    this.frameListeners.add(listener)
+    return () => this.frameListeners.delete(listener)
   }
 
   private loop(timestamp: number): void {
@@ -2876,6 +3022,7 @@ export class CanvasRenderer {
     }
     const animateStructure = this.placements.size > 0 || this.wirePlacements.size > 0 || this.folds.size > 0
     if (animateStructure) this.dirty = true
+    const painted = this.dirty
     if (this.dirty) {
       this.dirty = false
       const started = performance.now()
@@ -2885,6 +3032,10 @@ export class CanvasRenderer {
     }
     if (this.dirty || animateExecution || animateStructure || this.viewportAnimation) this.scheduleFrame()
     this.frameWork = { started, ended: performance.now() }
+    if (this.frameListeners.size > 0) {
+      const frame: CanvasFrame = { timestamp, work: this.frameWork, painted, continuing: this.rafId !== undefined }
+      for (const listener of this.frameListeners) listener(frame)
+    }
   }
 
   private refreshConnectivity(): void {
@@ -3123,7 +3274,7 @@ export class CanvasRenderer {
   private dynamicLinkPaintBounds(link: Scene['links'][number]): ReturnType<typeof linkBounds> {
     const from = this.linkEndForPaint(link.from, 'out', link.x1, link.y1, link.source?.frameId)
     const to = this.linkEndForPaint(link.to, 'in', link.x2, link.y2, link.source?.frameId)
-    const bounds = linkBounds(from.x, from.y, to.x, to.y)
+    const bounds = linkVisualBounds(link, from.x, from.y, to.x, to.y)
     const pad = linkCullPad(this.viewport.scale)
     return { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad }
   }
@@ -3227,25 +3378,10 @@ export class CanvasRenderer {
               if (dynamicIds.has(reroute.id)) continue
               assignToGrid(scenes, this.staticReroutePaintBounds(reroute), (scene) => { scene.hasOtherContent = true })
             }
-            const staticGuideSources = new Map<string, { x: number; y: number; dynamic: boolean }>()
             for (const stub of this.scene.netStubs) {
               const stubDynamic = dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
-              if (stub.guide === true && stub.role === 'source') {
-                staticGuideSources.set(stub.netId, { x: stub.x + stub.width, y: stub.y + stub.height / 2, dynamic: stubDynamic })
-              }
               if (stubDynamic) continue
               assignToGrid(scenes, this.staticStubPaintBounds(stub), (scene) => { scene.hasOtherContent = true })
-            }
-            if (staticGuideSources.size > 0) {
-              const pad = linkCullPad(scale)
-              for (const stub of this.scene.netStubs) {
-                if (stub.guide !== true || stub.role !== 'sink') continue
-                const source = staticGuideSources.get(stub.netId)
-                if (!source || source.dynamic || dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)) continue
-                const bounds = linkBounds(source.x, source.y, stub.x, stub.y + stub.height / 2)
-                assignToGrid(scenes, { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad },
-                  (scene) => { scene.hasOtherContent = true })
-              }
             }
             for (const bnode of this.scene.boundaryNodes) {
               if (dynamicIds.has(boundarySceneId(bnode.side))) continue
@@ -3335,15 +3471,10 @@ export class CanvasRenderer {
         assignToGrid(dynBins, { minX: base.minX + o.dx, maxX: base.maxX + o.dx, minY: base.minY + o.dy, maxY: base.maxY + o.dy },
           (bin) => { bin.active = true })
       }
-      const guideSources = new Map<string, { x: number; y: number; originalX: number; originalY: number; moving: boolean }>()
       for (const stub of this.scene.netStubs) {
         const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
         const pinOff = off(stub.nodeId)
         const moving = dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
-        if (stub.guide === true && stub.role === 'source') {
-          guideSources.set(stub.netId, { x: stub.x + bodyOff.dx + stub.width, y: stub.y + bodyOff.dy + stub.height / 2,
-            originalX: stub.x + stub.width, originalY: stub.y + stub.height / 2, moving })
-        }
         if (!moving) continue
         const out = canvasPaintTokens.net.selectionOutset + canvasPaintTokens.net.leadCullPadding
         const bounds = {
@@ -3356,25 +3487,6 @@ export class CanvasRenderer {
         const combined = { minX: Math.min(bounds.minX, original.minX), minY: Math.min(bounds.minY, original.minY),
           maxX: Math.max(bounds.maxX, original.maxX), maxY: Math.max(bounds.maxY, original.maxY) }
         assignToGrid(dynBins, combined, (bin) => { bin.active = true })
-      }
-      if (guideSources.size > 0) {
-        const pad = linkCullPad(scale)
-        for (const stub of this.scene.netStubs) {
-          if (stub.guide !== true || stub.role !== 'sink') continue
-          const source = guideSources.get(stub.netId)
-          if (!source) continue
-          const moving = source.moving || dynamicIds.has(stub.id) || dynamicIds.has(stub.nodeId)
-          if (!moving) continue
-          const bodyOff = this.overlay.netViewSelection?.has(stub.id) ? off(stub.id) : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
-          const bounds = linkBounds(source.x, source.y, stub.x + bodyOff.dx, stub.y + bodyOff.dy + stub.height / 2)
-          if (retainDrag) {
-            const original = linkBounds(source.originalX, source.originalY, stub.x, stub.y + stub.height / 2)
-            assignToGrid(dynBins, { minX: original.minX - pad, maxX: original.maxX + pad, minY: original.minY - pad, maxY: original.maxY + pad },
-              (bin) => { bin.active = true })
-          }
-          assignToGrid(dynBins, { minX: bounds.minX - pad, maxX: bounds.maxX + pad, minY: bounds.minY - pad, maxY: bounds.maxY + pad },
-            (bin) => { bin.active = true })
-        }
       }
       for (const bnode of this.scene.boundaryNodes) {
         const bId = boundarySceneId(bnode.side)
@@ -3453,6 +3565,41 @@ export class CanvasRenderer {
     layer: 'all' | 'tile-merged' | 'static' | 'dynamic' = 'all',
     dynamicIds?: ReadonlySet<string>,
   ): void {
+    if (!scenePaintOrder(this.scene).hasFrames) {
+      this.drawGraphContents(ctx, view, scale, scene, layer, dynamicIds, undefined, () => {})
+      if (layer === 'all') this.drawTopGraphOverlays(ctx, scale)
+      return
+    }
+    const nodes = new Map(scene.nodes.map(node => [node.id, node]))
+    const owners = new Map(this.scene.nodes.map(node => [node.id, node.source?.frameId]))
+    const paint = (frameId?: string): void => {
+      const contents: Scene = {
+        ...scene,
+        nodes: this.scene.nodes.filter(node => node.source?.frameId === frameId &&
+          (nodes.has(node.id) || node.frame !== undefined)),
+        links: scene.links.filter(link => link.source?.frameId === frameId),
+        groups: scene.groups.filter(group => group.source?.frameId === frameId),
+        reroutes: scene.reroutes.filter(reroute => reroute.source?.frameId === frameId),
+        netStubs: scene.netStubs.filter(stub => owners.get(stub.nodeId) === frameId),
+        boundaryNodes: frameId === undefined ? scene.boundaryNodes : [],
+      }
+      this.drawGraphContents(ctx, view, scale, contents, layer, dynamicIds,
+        frameId === undefined ? undefined : nodes.get(frameId), paint)
+    }
+    paint()
+    if (layer === 'all') this.drawTopGraphOverlays(ctx, scale)
+  }
+
+  private drawGraphContents(
+    ctx: CanvasRenderingContext2D,
+    view: Readonly<{ x: number; y: number; w: number; h: number }>,
+    scale: number,
+    scene: Scene,
+    layer: 'all' | 'tile-merged' | 'static' | 'dynamic',
+    dynamicIds: ReadonlySet<string> | undefined,
+    frame: SceneNode | undefined,
+    paintFrame: (frameId: string) => void,
+  ): void {
     const t = this.tokens
     const detailLevel = this.getDetailLevel()
     const contentDetail = detailLevel !== 'overview'
@@ -3467,9 +3614,8 @@ export class CanvasRenderer {
       (link.source?.frameId !== undefined && isDynamic(link.source.frameId))
     const dynamicPass = layer === 'dynamic'
 
-    // Open bodies sit below their wires and children, like their parent canvas.
-    for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame === undefined) continue
+    // A frame and its contents occupy its ordinary node position in the parent.
+    for (const sceneNode of frame === undefined ? [] : [frame]) {
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3479,7 +3625,7 @@ export class CanvasRenderer {
     }
 
     // Groups draw first: rectangles UNDER links and nodes.
-    for (const group of this.scene.groups) {
+    for (const group of scene.groups) {
       const gOff = layer === 'static' ? undefined : this.overlay.groupDragOffset
       const groupMoving = isDynamic(group.id) || this.overlay.groupDragOffset?.groupId === group.id
       const receiving = this.overlay.receivingGroups?.has(group.id) === true
@@ -3571,11 +3717,11 @@ export class CanvasRenderer {
       const y1 = from.y
       const x2 = to.x
       const y2 = to.y
-      // Cull on the curve's control hull (shared with hit testing), not the
-      // endpoint box: a long reverse link bulges far past both endpoints.
+      // Include the name backing and the curve's control hull: both can
+      // extend beyond the endpoints.
       // Pad by paint thickness so a selected stroke or the midpoint dot
       // does not pop at the viewport edge.
-      const bounds = linkBounds(x1, y1, x2, y2)
+      const bounds = linkVisualBounds(link, x1, y1, x2, y2)
       if (
         bounds.maxX + paintPad < view.x ||
         bounds.minX - paintPad > view.x + view.w ||
@@ -3645,13 +3791,20 @@ export class CanvasRenderer {
         ctx.lineWidth = midpointHovered ? canvasPaintTokens.link.hoveredMidpointStroke : canvasPaintTokens.link.midpointStroke
         ctx.stroke()
       }
-      // Net noodles carry their name at the midpoint (legible from ~50% zoom).
-      if (link.netName !== undefined && contentDetail && wireProgress === 1) {
+      // The canvas-colour backing keeps steep wires out of the name.
+      if (link.netName !== undefined && link.id !== this.renamingNetLabel && contentDetail && wireProgress === 1) {
         ctx.font = `${t.fontSize}px ${t.fontFamily}`
+        const rect = netNameRect({ ...link, x1, y1, x2, y2 }, link.netNameSize ?? {
+          width: ctx.measureText(link.netName).width, height: t.fontSize,
+        })!
+        ctx.fillStyle = t.colors.canvasBackground
+        ctx.beginPath()
+        ctx.roundRect(rect.x, rect.y, rect.width, rect.height, canvasPaintTokens.link.nameRadius)
+        ctx.fill()
         ctx.textAlign = 'center'
-        ctx.textBaseline = 'bottom'
+        ctx.textBaseline = 'middle'
         ctx.fillStyle = t.colors.label
-        ctx.fillText(link.netName, (x1 + x2) / 2, (y1 + y2) / 2 - canvasPaintTokens.link.nameOffset)
+        ctx.fillText(link.netName, (x1 + x2) / 2, (y1 + y2) / 2)
         ctx.textAlign = 'left'
         ctx.textBaseline = 'alphabetic'
       }
@@ -3694,7 +3847,7 @@ export class CanvasRenderer {
 
     // Reroute dots: over their noodles, under nodes. Colored by the traced
     // effective type so a whole chain reads as one wire.
-    for (const r of this.scene.reroutes) {
+    for (const r of scene.reroutes) {
       if (batchedOverviewReroutes.has(r.id)) continue
       const moving = isDynamic(r.id)
       if (layer === 'static' && moving) continue
@@ -3758,7 +3911,7 @@ export class CanvasRenderer {
     // Collapsed-net endpoint tags: a short lead from the pin plus a rounded
     // name tag. Same band as links (under nodes never matters: tags sit
     // outside node bounds by construction).
-    for (const stub of this.scene.netStubs) {
+    for (const stub of scene.netStubs) {
       const moving = isDynamic(stub.id) || isDynamic(stub.nodeId)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3796,6 +3949,10 @@ export class CanvasRenderer {
       ctx.moveTo(px, py)
       ctx.lineTo(stub.role === 'source' ? sx : sx + stub.width, sy + stub.height / 2)
       ctx.stroke()
+      if (stub.id === this.renamingNetLabel) {
+        ctx.globalAlpha = 1
+        continue
+      }
       // Tag body.
       ctx.fillStyle = t.colors.widgetBackground
       ctx.strokeStyle = color
@@ -3818,67 +3975,15 @@ export class CanvasRenderer {
       ctx.textBaseline = 'middle'
       ctx.fillStyle = t.colors.label
       if (contentDetail) {
-        ctx.fillText(`${stub.role === 'source' ? 'Set' : 'Get'} ${stub.name}`, sx + stub.width / 2, sy + stub.height / 2 + paint.baselineOffset)
+        ctx.fillText(stub.name, sx + stub.width / 2, sy + stub.height / 2 + paint.baselineOffset)
       }
       ctx.textAlign = 'left'
       ctx.textBaseline = 'alphabetic'
       ctx.globalAlpha = 1
     }
 
-    // Set-to-Get guide curves for nets in guide display mode: a dashed
-    // curve from the net's Set tag to every Get tag of the same net,
-    // drawn over a background-colored casing so it stays readable across
-    // ordinary noodles. Anchors reuse the tag positions and drag offsets
-    // computed exactly like the tag loop above, so curves track moves.
-    const guideStubs = this.scene.netStubs.filter((stub) => stub.guide === true)
-    if (guideStubs.length > 0) {
-      const anchorOf = (stub: SceneNetStub): { x: number; y: number } => {
-        const bodyOffset = this.overlay.netViewSelection?.has(stub.id)
-          ? off(stub.id)
-          : stub.authoredAbsolute === true ? ZERO_OFFSET : off(stub.nodeId)
-        const sx = stub.x + bodyOffset.dx
-        const sy = stub.y + bodyOffset.dy
-        // The tag's free edge: the lead line owns the pin-facing edge.
-        return { x: stub.role === 'source' ? sx + stub.width : sx, y: sy + stub.height / 2 }
-      }
-      const sources = new Map<string, { point: { x: number; y: number }; color: string; moving: boolean }>()
-      for (const stub of guideStubs) {
-        if (stub.role !== 'source') continue
-        sources.set(stub.netId, {
-          point: anchorOf(stub),
-          color: stub.typeName ? typeColor(t, stub.typeName) : t.colors.linkDefault,
-          moving: isDynamic(stub.id) || isDynamic(stub.nodeId),
-        })
-      }
-      ctx.save()
-      for (const stub of guideStubs) {
-        if (stub.role !== 'sink') continue
-        const source = sources.get(stub.netId)
-        if (source === undefined) continue
-        const guideMoving = source.moving || isDynamic(stub.id) || isDynamic(stub.nodeId)
-        if (layer === 'static' && guideMoving) continue
-        if (dynamicPass && !guideMoving) continue
-        const to = anchorOf(stub)
-        const cdx = linkControlOffset(source.point.x, to.x)
-        const trace = (): void => {
-          ctx.beginPath()
-          ctx.moveTo(source.point.x, source.point.y)
-          ctx.bezierCurveTo(source.point.x + cdx, source.point.y, to.x - cdx, to.y, to.x, to.y)
-          ctx.stroke()
-        }
-        ctx.strokeStyle = t.colors.canvasBackground
-        ctx.lineWidth = screenAwareStroke(canvasPaintTokens.link.guideCasingStroke, scale, canvasPaintTokens.link.guideCasingMinScreenStroke)
-        trace()
-        ctx.strokeStyle = source.color
-        ctx.lineWidth = screenAwareStroke(canvasPaintTokens.link.guideStroke, scale, canvasPaintTokens.link.guideMinScreenStroke)
-        trace()
-      }
-      ctx.restore()
-    }
-
-    // Frame sockets and names stay under ordinary nodes, like the frame itself.
-    for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame === undefined) continue
+    // Wall sockets cover their internal wires, below the frame's child nodes.
+    for (const sceneNode of frame === undefined ? [] : [frame]) {
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3956,7 +4061,10 @@ export class CanvasRenderer {
     }
 
     for (const sceneNode of scene.nodes) {
-      if (sceneNode.frame !== undefined) continue
+      if (sceneNode.frame !== undefined) {
+        paintFrame(sceneNode.id)
+        continue
+      }
       const moving = isDynamic(sceneNode.id)
       if (layer === 'static' && moving) continue
       if (dynamicPass && !moving) continue
@@ -3991,7 +4099,7 @@ export class CanvasRenderer {
 
     // Boundary pseudo-nodes: drawn after regular nodes (they sit at the
     // periphery and must never be buried under a dragged-over node).
-    for (const bnode of this.scene.boundaryNodes) {
+    for (const bnode of scene.boundaryNodes) {
       const bId = boundarySceneId(bnode.side)
       const moving = isDynamic(bId)
       if (layer === 'static' && moving) continue
@@ -4011,10 +4119,6 @@ export class CanvasRenderer {
       ctx.translate(o.dx, o.dy)
       this.drawBadgeTabs(ctx, face, this.getNodeBadgeLayout(face))
       ctx.restore()
-    }
-
-    if (layer === 'all') {
-      this.drawTopGraphOverlays(ctx, scale)
     }
   }
 
@@ -4791,6 +4895,14 @@ export class CanvasRenderer {
     this.requestRender()
   }
 
+  private renamingNetLabel: string | undefined
+
+  setRenamingNetLabel(sceneId: string | undefined): void {
+    if (this.renamingNetLabel === sceneId) return
+    this.renamingNetLabel = sceneId
+    this.invalidate()
+  }
+
   /**
    * A title suffix one space after the title, in the row names' dim regular
    * type. It gives way before the title: cut with an ellipsis when `cut`,
@@ -4915,10 +5027,11 @@ export class CanvasRenderer {
     const decoration = this.nodeDecorations[sceneNode.id]
     const nodeColor = decoration?.color ?? sceneNode.color
     const title = this.paintedTitle(sceneNode)
+    const preview = this.previews[sceneNode.id]
     // The declared suffix first, then an extension's; neither while the title is being renamed.
     const suffix = this.renamingNode === sceneNode.id
       ? undefined
-      : [l.titleSuffix, decoration?.titleSuffix].filter((part) => part !== undefined && part !== '').join(' ') || undefined
+      : [CanvasRenderer.previewTitleSuffix(sceneNode, preview, t), decoration?.titleSuffix].filter((part) => part !== undefined && part !== '').join(' ') || undefined
     const progress = this.nodeStates[sceneNode.id]
     // Local alias with the drag offset applied; everything below reads node.x/y.
     const node = dx === 0 && dy === 0 ? sceneNode : { ...sceneNode, x: sceneNode.x + dx, y: sceneNode.y + dy }
@@ -5617,9 +5730,11 @@ export class CanvasRenderer {
             ctx.fillStyle = t.colors.label
             const mark = panel === undefined ? undefined : l.rows.find((candidate) =>
               candidate.kind === 'widget' && candidate.repeatPin?.port === row.input!.portId)
-            const labelWidth = mark?.kind === 'widget' ? mark.inset - t.rowGeometry.portLabelInset - t.padX : t.nodeMinWidth
             const left = node.x + t.rowGeometry.portLabelInset + (row.nameInset ?? 0)
             const right = node.x + (halves ? l.width / 2 : l.width) - t.rowGeometry.portLabelInset
+            const labelWidth = mark?.kind === 'widget'
+              ? panel?.side === 'inputs' ? right - left : mark.inset - t.rowGeometry.portLabelInset - t.padX
+              : t.nodeMinWidth
             const keptWidth = row.input.kept === undefined ? 0 : measureWidth(ctx, INACTIVE_ROW_LABEL) + canvasPaintTokens.widget.labelValueGap
             paintPinLabel(ctx, t, keptWidth > 0 ? fitText(ctx, row.input.label, Math.max(0, right - left - keptWidth))
               : panel === undefined ? row.input.label : fitText(ctx, row.input.label, labelWidth), left, rowY + row.height / 2, 'left')
@@ -5630,14 +5745,40 @@ export class CanvasRenderer {
             if (row.output.ghost) ctx.globalAlpha = rowAlpha * GHOST_ALPHA
             if (row.output.inactive) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
             ctx.fillStyle = t.colors.label
+            const mark = panel?.side !== 'inputs' ? undefined : l.rows.find((candidate) =>
+              candidate.kind === 'widget' && candidate.repeatPin?.port === row.output!.portId)
             const right = row.crossInset === undefined
               ? node.x + l.width - t.rowGeometry.portLabelInset - (row.nameInset ?? 0)
               : node.x + l.width - row.crossInset - boxPaint.cross.size - boxPaint.cross.fieldGap
-            paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, t.nodeMinWidth), right, rowY + row.height / 2, 'right')
+            const labelWidth = mark?.kind === 'widget'
+              ? right - node.x - mark.inset - mark.width! - t.padX : t.nodeMinWidth
+            paintPinLabel(ctx, t, panel === undefined ? row.output.label : fitText(ctx, row.output.label, labelWidth), right, rowY + row.height / 2, 'right')
             ctx.globalAlpha = rowAlpha
           }
         } else if (row.kind === 'widget') {
           this.drawFieldRow(ctx, sceneNode, node, row, panel?.fields?.wired[row.valueKey])
+          const chain = shapeChainRect(l, row)
+          if (chain !== undefined) {
+            const color = row.shapeChain!.closed ? t.colors.widgetAffordanceActive : t.colors.label
+            const style = canvasPaintTokens.widget.shapeChain
+            const cx = node.x + chain.x + chain.size / 2
+            const cy = node.y + chain.y + chain.size / 2
+            const top = cy - chain.height / 2
+            const bottom = cy + chain.height / 2
+            ctx.strokeStyle = color
+            ctx.lineWidth = style.stroke
+            ctx.beginPath()
+            if (chain.height > 0) {
+              ctx.moveTo(cx - style.bracketWidth, top)
+              ctx.arcTo(cx, top, cx, cy - style.gap / 2, style.cornerRadius)
+              ctx.lineTo(cx, cy - style.gap / 2)
+              ctx.moveTo(cx, cy + style.gap / 2)
+              ctx.arcTo(cx, bottom, cx - style.bracketWidth, bottom, style.cornerRadius)
+              ctx.lineTo(cx - style.bracketWidth, bottom)
+              ctx.stroke()
+            }
+            paintToolboxIcon(ctx, row.shapeChain!.closed ? 'link' : 'unlink', node.x + chain.x, node.y + chain.y, chain.size, color)
+          }
         }
         if (clip !== undefined) ctx.restore()
       }
@@ -5652,7 +5793,15 @@ export class CanvasRenderer {
 
     if (panel !== undefined) return
 
-    const preview = this.previews[node.id]
+    const preview = this.previews[node.id] ?? (node.audioPreview === true ? { kind: 'audio' as const } : undefined)
+    let previewType = preview?.typeId === undefined ? sceneNode.previewType : typeExprFromTypeId(preview.typeId)
+    while (previewType?.kind === 'list' || previewType?.kind === 'asset' || previewType?.kind === 'stream') previewType = previewType.element
+    const previewKind = previewType === undefined || canonicalTypeIdOf(previewType) === undefined
+      ? undefined : presentedType(t, previewType)
+    const iconType = typeDisplayAliases[previewKind?.canonicalName ?? ''] ?? previewKind?.canonicalName
+    const previewIcon = iconType === 'VIDEO' ? 'film'
+      : iconType === 'IMAGE' || iconType === 'MASK' ? 'image'
+        : iconType === 'AUDIO' ? 'audio-lines' : undefined
     const outputText = this.outputTexts[node.id]
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
@@ -5666,6 +5815,7 @@ export class CanvasRenderer {
       }
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
+      const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
       const statusLabel = preview.statusMessage ?? (preview.reservePanel === true && preview.status === undefined
         ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
         : preview.status === 'failed' ? 'failed'
@@ -5700,9 +5850,12 @@ export class CanvasRenderer {
           const animated = preview.animation !== undefined && !this.reducedMotion
             ? animationFrameAt(preview.animation, this.animationTimeMs)
             : undefined
+          ctx.save()
+          if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
-        } else if (preview.status !== undefined && contentDetail) {
-          // A page of a list output that is loading or failed.
+          ctx.restore()
+        } else if (preview.status !== undefined && preview.status !== 'loading' && contentDetail) {
+          // Loading uses the shared DOM indicator; failures stay readable without a player.
           ctx.fillStyle = t.colors.label
           ctx.font = `${t.fontSize}px ${t.fontFamily}`
           ctx.textAlign = 'center'
@@ -5718,38 +5871,37 @@ export class CanvasRenderer {
         // A ready video or audio player is DOM the host mounts over the media area.
       }
       if (contentDetail) {
-        // The approx prefix keeps a mirror-computed estimate distinguishable
-        // from real imagery even without color.
-        const stateLabel = preview.state === 'cached'
-          ? 'last resolved'
-          : preview.state === 'estimate' ? '\u2248 before running' : undefined
-        const countLabel = (preview.count ?? 0) > 1
-          ? `${(preview.index ?? 0) + 1}/${preview.count}`
+        const detailParts = (panel !== undefined || folded) && preview.statusCaption === undefined
+          ? panel !== undefined && this.previewHeadingControls[node.id] !== undefined ? [] : previewCaptionParts(preview)
           : undefined
-        const dimensionsLabel = preview.status === undefined && Number.isFinite(preview.width) && (preview.width ?? 0) > 0 &&
-          Number.isFinite(preview.height) && (preview.height ?? 0) > 0
-          ? `${Math.round(preview.width!)} x ${Math.round(preview.height!)}`
-          : undefined
-        const colorLabel = preview.colorTransform === undefined ? undefined : `Preview color: ${preview.colorTransform}`
         // Without a picture, App inputs' tick box sits at the caption's end, so the caption's words stop before it.
         const affordance = l.minimized || panel !== undefined ? undefined : this.lensCapabilities.previewSurfaceAffordance?.(sceneNode)
         const captionBox = affordance !== undefined && affordance.disabled !== true
         const lens = canvasPaintTokens.lensAffordance
         this.paintPreviewCaption(ctx, panel?.caption ?? (captionBox ? { ...rect, width: rect.width - lens.previewSize - lens.previewInset } : rect), {
           arrow: panel !== undefined ? 'open' : folded ? 'folded' : undefined,
-          label: 'Preview',
+          label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
+            : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
+          icon: panel === undefined && !folded ? previewIcon : undefined,
           detail: preview.statusCaption !== undefined ? preview.statusCaption
-            : panel !== undefined && this.previewHeadingControls[node.id] === true
+            : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
-            ? [stateLabel, countLabel, preview.caption ?? dimensionsLabel, colorLabel].filter((label) => label !== undefined).join(' | ')
-            : statusLabel,
-          detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : t.colors.valueMark,
+            ? detailParts!.join(' ')
+            : rowText ?? statusLabel,
+          detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
+          detailParts,
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
           hovered: captionHovered && (panel !== undefined || folded),
         })
       }
+    } else if (outputText !== undefined && l.preview?.compact === true && contentDetail) {
+      this.paintPreviewCaption(ctx, {
+        x: node.x + l.preview.x, y: node.y + l.preview.y, width: l.preview.width, height: l.preview.height,
+      }, { label: '=', detail: outputText.unknown === true || outputText.text === '' ? 'nothing yet' : outputText.text,
+        detailColor: outputText.stale === true ? t.colors.companionUnproven : t.colors.companionValue,
+        detailFont: `${t.fontSize}px ${t.fontFamily}`, hovered: false })
     } else if (outputText !== undefined && l.textOutput !== undefined) {
       const rect = {
         x: node.x + l.textOutput.x,
@@ -5862,7 +6014,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.valueMark, detailFont: smallFont, hovered: false })
+      }, { label: previewKind === undefined ? 'Preview' : previewIcon === undefined ? '=' : '', icon: previewIcon, detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'nothing yet', detailColor: previewKind?.color ?? t.colors.valueMark, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
@@ -6143,9 +6295,10 @@ export class CanvasRenderer {
     const l = node.layout
     const rowY = node.y + row.y
     if (row.repeatPin !== undefined) {
-      const direction = sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
-      const pin = node.layout.pins.find((pin) => pin.portId === row.repeatPin!.port && pin.direction === direction)!
-      const paint = canvasPaintTokens.region
+      const direction = sceneNode.id === boundarySceneId('inputs') ? 'out'
+        : sceneNode.id === boundarySceneId('outputs') ? 'in' : row.repeatPin.side
+      const pin = node.layout.pins.find((pin) => (sceneNode.id === boundarySceneId('inputs')
+        ? pin.address.port : pin.portId) === row.repeatPin!.port && pin.direction === direction)!
       const x = node.x + row.inset
       const width = row.width!
       const y = rowY + row.height / 2
@@ -6153,45 +6306,7 @@ export class CanvasRenderer {
       ctx.fillStyle = this.openRows[sceneNode.id] === row.valueKey ? t.colors.buttonFillPressed
         : hovered ? t.colors.buttonFillHover : t.colors.buttonFill
       ctx.fillRect(x, rowY, width, row.height)
-      ctx.save()
-      ctx.strokeStyle = pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type)
-      ctx.lineWidth = paint.glyphStroke
-      ctx.lineCap = 'butt'
-      const value = pin.repeatChoice!.value
-      const leftMany = value === 'element' || value === 'flatten' || value === 'last'
-      const rightMany = value === 'gather' || value === 'compact' || value === 'flatten'
-      const middle = x + width / 2
-      const line = (x1: number, y1: number, x2: number, y2: number): void => {
-        ctx.beginPath()
-        ctx.moveTo(x1, y1)
-        ctx.lineTo(x2, y2)
-        ctx.stroke()
-      }
-      if (value === 'broadcast') line(x + paint.markInset, y, x + width - paint.markInset, y)
-      else {
-        const gap = paint.markLineGap
-        line(middle, y - gap, middle, y + gap)
-        for (const side of ['left', 'right'] as const) {
-          const many = side === 'left' ? leftMany : rightMany
-          for (const level of many ? [-1, 0, 1] : [0]) {
-            ctx.save()
-            if (value === 'last' && side === 'left' && level < 1) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
-            if (value === 'compact' && side === 'right' && level === 0) ctx.setLineDash([paint.glyphStroke, paint.glyphStroke])
-            const edge = side === 'left' ? x + paint.markInset : x + width - paint.markInset
-            if (value === 'last' && side === 'left' && level === 1) {
-              ctx.beginPath()
-              ctx.moveTo(edge, y + gap)
-              ctx.lineTo(middle - paint.markInset, y + gap)
-              ctx.lineTo(middle - paint.markInset, y)
-              ctx.lineTo(middle, y)
-              ctx.stroke()
-            } else line(edge, y + level * gap, side === 'left' && value === 'last'
-              ? middle - paint.markInset : middle, y + level * gap)
-            ctx.restore()
-          }
-        }
-      }
-      ctx.restore()
+      paintRepeatChoice(ctx, pin.repeatChoice!.value, x, y, width, pinColorOf(t, pin.wallType ?? pin.innerType ?? pin.type))
       return
     }
     if (this.openRows[sceneNode.id] === row.valueKey) {
@@ -6953,12 +7068,12 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     const valueLeft = paintCompanionValue(args) ?? x + field.right
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
-    const labelLeft = x + field.left + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
+    const labelLeft = x + (row.readOnly && numeric ? 0 : field.left) + (numeric && !row.readOnly ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
     paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft - markReserve), labelLeft + markReserve, y + rowHeight / 2, tokens.fontSize)
     marks(labelLeft)
     return
   }
-  const text = formatWidgetValue(value, row.spec).split('\n')[0] ?? ''
+  const text = formatWidgetDisplayValue(value, row.spec).split('\n')[0] ?? ''
   const controller = row.controllerMode !== undefined
     ? controllerChipRect(width, rowHeight, tokens.rowGeometry)
     : undefined
@@ -7217,7 +7332,7 @@ export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly
         ctx.stroke()
       } else {
         ctx.clip()
-        ctx.drawImage(part.thumbnail, Math.round(left), top, size, size)
+        paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
       }
       ctx.restore()
       left += size + fileNameGap
@@ -7251,7 +7366,7 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   const prevAlpha = ctx.globalAlpha
   const words = companionWords(companion)
   const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-  const text = words ?? (numeric ? formatWidgetValue(companion.value, row.spec)
+  const text = words ?? (numeric ? formatWidgetDisplayValue(companion.value, row.spec)
     : summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap

@@ -98,6 +98,20 @@ describe('pollSupervisor', () => {
     expect(h.scheduled).toHaveLength(0)
   })
 
+  it('keeps a known supervisor through an HTTP outage while the WS stays connected', async () => {
+    const h = harness([
+      status('starting'),
+      { kind: 'unreachable', error: 'ECONNREFUSED' },
+      status('ready'),
+    ], { connected: () => true })
+    await flush()
+    await h.tick()
+    expect(h.set?.state).toBe('starting')
+    await h.tick()
+    expect(h.set?.state).toBe('ready')
+    expect(h.readyCalls).toBe(1)
+  })
+
   it('FR10 rejected probe is contained and the poll keeps running', async () => {
     const scheduled: { fn: () => void; ms: number }[] = []
     let probes = 0
@@ -146,12 +160,13 @@ describe('pollSupervisor', () => {
     ])
     await flush()
     expect(h.set?.progress).toEqual({ done: 2, total: 5, phase: 'packs' })
-    expect(h.readyCalls).toBe(1)
+    expect(h.readyCalls).toBe(0)
     await h.tick()
     expect(h.set?.progress).toEqual({ done: 4, total: 5 })
-    expect(h.readyCalls).toBe(1) // still the same ready, not a new transition
+    expect(h.readyCalls).toBe(0)
     await h.tick()
     expect(h.set?.progress).toBeUndefined()
+    expect(h.readyCalls).toBe(1)
     expect(h.scheduled[0]?.ms).toBe(POLL_MS.ready)
     const first = h.set
     await h.tick()

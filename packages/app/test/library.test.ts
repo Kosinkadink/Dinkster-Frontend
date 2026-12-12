@@ -939,9 +939,11 @@ describe('Board card sources', () => {
     })
     let posted = 0
     const execution = { connection: backend.id, prompt: asPromptId('card-consent') }
+    vi.spyOn(backend.connection, 'planModelDownload').mockResolvedValue({ name: 'held.safetensors', kind: 'model/checkpoint', status: 'local' })
+    vi.spyOn(backend.connection, 'fetchModelDownloads').mockResolvedValue({ instance: 'test', jobs: [] })
     vi.spyOn(backend.connection, 'submit').mockImplementation(async () => {
       posted++
-      return { ok: false, assetsMissing: { assets: [{ digest: DIGEST, kind: 'media/image', name: 'Image' }] },
+      return { ok: false, assetsMissing: { assets: [], models: [{ name: 'held.safetensors', kind: 'model/checkpoint' }] },
         diagnostics: [], retryWithAssets: async () => { posted++; return { ok: true, execution } } }
     })
     const cancelled = app.queueBoardCard(board, card)
@@ -963,6 +965,7 @@ describe('Board card sources', () => {
     expect(board.session.undo()).toBe(true)
     const accepted = app.queueBoardCard(board, card)
     await vi.waitFor(() => expect(app.assetConsent.get()).toBeDefined())
+    await app.assetConsent.get()!.reviewModel!(0)
     await app.assetConsent.get()!.retry?.([DIGEST])
     expect(await accepted).toEqual(execution)
     expect(posted).toBe(3)

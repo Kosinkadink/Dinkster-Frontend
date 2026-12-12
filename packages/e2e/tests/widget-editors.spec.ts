@@ -26,10 +26,19 @@ catalogTest('a value preview follows every drag and resize frame, including rele
       ],
     }])
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-attachment', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'Root', nodes: { preview: { id: 'preview', type: 'preview', values: {} } },
+      graphs: { g0: { id: 'g0', name: 'Root', nodes: { preview: { id: 'preview', type: 'preview', values: { input: 'A preview value\nwith another line' } } },
         links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
       view: { graphs: { g0: { nodes: { preview: { position: { x: 120, y: 100 } } } } } },
     }, 'Preview attachment')
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error(`compile failed: ${JSON.stringify(compiled?.diagnostics)}`)
+    const execution = { connection: compiled.artifact.connection, prompt: 'preview-attachment' }
+    app.store.register(execution, compiled.artifact, Date.now())
+    app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
+    app.store.apply({ kind: 'nodeStates', execution, timestamp: Date.now(),
+      nodes: { preview: { state: 'done', outputs: { output: { typeId: 'STRING', value: 'A preview value\nwith another line' } } } },
+    })
+    app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
   const preview = page.locator('.node-value-overlay[data-node-id="preview"]')
@@ -140,7 +149,11 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
     await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
     if (index === 0) {
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      await expect.poll(() => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => {
+        const controls = element.querySelector('.dinkster-canvas-editor-controls')!
+        return controls.getBoundingClientRect().bottom + parseFloat(getComputedStyle(element).paddingBottom)
+          === element.getBoundingClientRect().bottom
+      }))).toEqual([true, true])
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
   }
@@ -1160,7 +1173,7 @@ test.beforeEach(async ({ page, widgetDocument }) => {
   })
 })
 
-test('mouse-opened Repeat choices ignore earlier keys while typing fields and keyboard use keep their ring', async ({ page }, testInfo) => {
+test('Repeat choices keep their cyan frame while keyboard navigation identifies the active option', async ({ page }, testInfo) => {
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
@@ -1197,7 +1210,7 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
   })
   await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
     node.id === 'loop' && node.layout.rows.some((row) => row.kind === 'widget' && row.inputId === '$repeat:in:value')))
-  const picker = page.getByTestId('combo-dropdown')
+  const picker = page.getByRole('combobox', { name: 'in', exact: true })
   const repeatRowPoint = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'loop')!
@@ -1220,11 +1233,11 @@ test('mouse-opened Repeat choices ignore earlier keys while typing fields and ke
   await open()
   await expect(picker).toHaveCSS('outline-style', 'none')
   await page.screenshot({ path: testInfo.outputPath('repeat-mouse-opened.png'), animations: 'disabled' })
+  await page.keyboard.press('Home')
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'each item', exact: true }).getAttribute('id') as string)
   await page.keyboard.press('ArrowDown')
-  await expect(picker).toHaveCSS('outline-style', 'solid')
-  await expect(picker).toHaveCSS('outline-width', '1px')
-  await expect(picker).toHaveCSS('outline-color', 'rgb(164, 181, 183)')
-  await expect(picker).toHaveCSS('outline-offset', '2px')
+  await expect(picker).toHaveAttribute('aria-activedescendant', await page.getByRole('option', { name: 'same every time Saved', exact: true }).getAttribute('id') as string)
+  await expect(picker).toHaveCSS('outline-style', 'none')
   await page.screenshot({ path: testInfo.outputPath('repeat-keyboard-focus.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const textPoint = await nodeRowPoint(page, 'texts', 'texts')

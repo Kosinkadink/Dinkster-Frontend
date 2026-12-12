@@ -608,7 +608,18 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'chain', 'autoValue', 'unit', 'unitSpace'], where, diags)
+      if (descriptor['chain'] !== undefined) {
+        const chain = descriptor['chain'] as Record<string, unknown>
+        if (chain === null || typeof chain !== 'object' || Array.isArray(chain)
+          || !Array.isArray(chain['members']) || chain['members'].length < 2
+          || !chain['members'].every(isRowId) || new Set(chain['members']).size !== chain['members'].length
+          || !['follow_picture', 'keep_ratio', 'share_number'].includes(String(chain['behavior']))
+          || chain['behavior'] !== 'share_number' && chain['members'].length !== 2) {
+          throw new Error(`${where}.chain must name distinct number fields and a chain behavior`)
+        }
+      }
+      if (descriptor['autoValue'] !== undefined) wireFormula(descriptor['autoValue'], `${where}.autoValue`)
       for (const key of ['min', 'max', 'step', 'offset']) {
         const value = descriptor[key]
         const finiteNumber = typeof value === 'number' && Number.isFinite(value)
@@ -635,11 +646,21 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       ) {
         throw new Error(`${where}.step must be positive`)
       }
-      if (
+      if (isLookedWire(descriptor['precision'])) {
+        wireFormula(descriptor['precision'], `${where}.precision`)
+      } else if (
         descriptor['precision'] !== undefined &&
         (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
         throw new Error(`${where}.precision must be a whole number from 0 to 100`)
+      }
+      if (isLookedWire(descriptor['unit'])) {
+        wireFormula(descriptor['unit'], `${where}.unit`)
+      } else if (descriptor['unit'] !== undefined && typeof descriptor['unit'] !== 'string') {
+        throw new Error(`${where}.unit must be text or a formula`)
+      }
+      if (descriptor['unitSpace'] !== undefined && typeof descriptor['unitSpace'] !== 'boolean') {
+        throw new Error(`${where}.unitSpace must be a boolean`)
       }
       if (
         descriptor['multiple'] !== undefined &&
@@ -664,7 +685,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
         throw new Error(`${where}.reason must be non-empty text`)
       }
-      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
+      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'unit'].every((key) => descriptor[key] === undefined)) {
         throw new Error(`${where} requires a constraint`)
       }
       return
@@ -898,6 +919,8 @@ function widgetFor(
       step?: unknown
       display?: unknown
       precision?: unknown
+      unit?: unknown
+      unitSpace?: unknown
       multiple?: unknown
       multiline?: unknown
       placeholder?: unknown
@@ -907,6 +930,8 @@ function widgetFor(
       offset?: unknown
       special?: unknown
       reason?: unknown
+      chain?: WidgetSpec['chain']
+      autoValue?: unknown
       alpha?: unknown
     }
     if (descriptor.type === 'REPRESENTATIONS') {
@@ -1199,7 +1224,13 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.precision)) {
+          looked.precision = wireFormula(descriptor.precision, `${nodeType}.${id} widget.precision`)
+        } else if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.unit)) {
+          looked.unit = wireFormula(descriptor.unit, `${nodeType}.${id} widget.unit`)
+        } else if (descriptor.unit !== undefined) options['unit'] = descriptor.unit
+        if (descriptor.unitSpace !== undefined) options['unitSpace'] = descriptor.unitSpace
         if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)
@@ -1208,6 +1239,8 @@ function widgetFor(
         return {
           widgetType: numericKind,
           options,
+          ...(descriptor.chain === undefined ? {} : { chain: descriptor.chain }),
+          ...(descriptor.autoValue === undefined ? {} : { autoValue: wireFormula(descriptor.autoValue, `${nodeType}.${id} widget.autoValue`) }),
           ...(Object.keys(looked).length > 0 ? { looked } : {}),
           ...(dflt !== undefined ? { default: dflt } : {}),
         }
@@ -2038,6 +2071,10 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         ...(!wireBoolean(entry['openName'], `${where}.openName`, true) ? { openName: false as const } : {}),
       }
     }
+    case 'preview': {
+      rejectUnknownFields(entry, ['kind', 'id'], where)
+      return { kind: 'preview', id: wireLayoutId(entry['id'], `${where}.id`) }
+    }
     case 'note': {
       rejectUnknownFields(entry, ['kind', 'id', 'text', 'unknown', 'visible'], where)
       const unknown = wireOptionalString(entry['unknown'], `${where}.unknown`)
@@ -2134,7 +2171,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
       }
     }
     case 'choice': {
-      rejectUnknownFields(entry, ['kind', 'id', 'options', 'shared', 'leader', 'default', 'required', 'hidden', 'onEdit', ...COMMON_FIELDS], where)
+      rejectUnknownFields(entry, ['kind', 'id', 'options', 'shared', 'leader', 'default', 'required', 'hidden', 'disabled', 'onEdit', ...COMMON_FIELDS], where)
       const id = wireRowId(entry['id'], `${where}.id`)
       const shared = decodeRows(nodeType, entry['shared'] ?? [], `${where}.shared`, diags)
       const sharedScope = scopeRowsOf(shared)
@@ -2164,6 +2201,7 @@ function decodeOptionRow(nodeType: string, raw: unknown, where: string, diags: D
         kind: 'choice',
         id,
         ...wireCommon(entry, where),
+        ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),
         options,
         shared,
         ...(entry['leader'] !== undefined ? { leader: wireString(entry['leader'], `${where}.leader`) } : {}),

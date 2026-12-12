@@ -32,7 +32,7 @@ import Workflow from 'lucide-solid/icons/workflow'
 import LayoutTemplate from 'lucide-solid/icons/layout-template'
 import type { LucideIcon } from 'lucide-solid'
 import { defaultProductStrings, ProductImageUnavailable, ProductSpellcheckProvider, ProductStringsProvider } from '@dinkster/ui'
-import { backendConnectionStatus, backendMetadataError, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
+import { backendConnectionStatus, currentGraphId, GLOBAL_PROBLEMS_OWNER, isReadOnlyTab, LIBRARY_SCOPE, viewInstancePath, visibleProblems, type AppState, type Backend, type Tab } from './app-state.js'
 import { formatWorkflowDeepLink, resolveDeepLinkBackend } from './connection-profiles.js'
 import { LogPanel } from './LogPanel.js'
 import { BoundaryPanel } from './BoundaryPanel.js'
@@ -73,7 +73,7 @@ import { useSignal } from './solid-adapter.js'
 import { comboFromEvent, isNativeTextScopeTarget, shortcutSuppressed, type CommandRegistry, type KeybindingRegistry } from './settings.js'
 import { SettingsDialog, type SettingsViewState } from './SettingsDialog.js'
 import { SubgraphDefinitionsDialog } from './SubgraphDefinitionsDialog.js'
-import { AssetConsentDialog } from './AssetConsentDialog.js'
+import { ModelReviewDialogs } from './ModelReviewDialogs.js'
 import { AssetsBody } from './AssetsBody.js'
 import { CollabPanel } from './CollabPanel.js'
 import { ModalSurface } from './ModalSurface.js'
@@ -86,7 +86,7 @@ import { ProductSelect } from './ProductSelect.js'
 import { BackendsPanel } from './BackendsPanel.js'
 import { createAreaNavigation, type NavigationDirection } from './navigation-history.js'
 import { StoragePanel } from './StoragePanel.js'
-import { ProjectsDialog } from './ProjectsDialog.js'
+import { urlForView } from './shell-route.js'
 import { activeProjectId, clearProjectBrowserState, DEFAULT_PROJECT_ID, PROJECT_URL_PARAM } from './projects.js'
 import {
   desktopBridge,
@@ -571,6 +571,7 @@ export function App(props: {
   const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged)
   const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
+  const solveDiagnosticsLoading = useSignal(app.solveDiagnosticsLoading)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
@@ -601,6 +602,13 @@ export function App(props: {
     locale()
     return t(key, params)
   }
+  const recoveryProblemsOwner = Symbol('engine-recovery')
+  createEffect(() => {
+    app.replaceProblems(recoveryProblemsOwner, homeRecovery?.state() === 'failed'
+      ? [diag('error', 'command', 'engine.notResponding', message('shell.status.notAnsweringSentence'))]
+      : [])
+  })
+  onCleanup(() => app.clearProblems(recoveryProblemsOwner))
   const modalPanel = useSignal(app.modalPanel)
   const searchOpen = useSignal(app.searchOpen)
   const nodeInstallRequest = useSignal(app.nodeInstallRequest)
@@ -851,7 +859,7 @@ export function App(props: {
       return
     }
   }
-  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean> => {
+  const libraryEntryAction = (sourceId: string, entry: CollectionEntry, actionId: string, value?: string): void | Promise<boolean | void> => {
     if (sourceId === 'blueprints') {
       if (entry.owner === undefined) return Promise.resolve(false)
       if (actionId === 'rename' && value !== undefined) void app.renameSavedBlueprint(entry.id, entry.owner, value)
@@ -864,12 +872,11 @@ export function App(props: {
     if (sourceId === 'workflows' && actionId === 'copy-link') {
       if (entry.owner === undefined) return
       const backend = app.backends.get().find((candidate) => candidate.id === entry.owner)
-      void copyText(formatWorkflowDeepLink({
+      return copyText(formatWorkflowDeepLink({
         projectId: activeProjectId(),
         workflowId: entry.id,
         ...(backend && backend.baseUrl !== '' ? { backendUrl: backend.baseUrl } : {}),
       }))
-      return
     }
     if (sourceId !== 'runs' || entry.owner === undefined) return
     const runId = runIdOfEntry(entry)
@@ -1514,7 +1521,7 @@ export function App(props: {
     const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const reason = (): string | undefined => p.exec.status === 'error'
       ? p.exec.errors.map((error) => error.message).join(' ') || undefined : undefined
-    const copyDetails = () => { void copyText(JSON.stringify(p.exec, null, 2)) }
+    const copyDetails = () => copyText(JSON.stringify(p.exec, null, 2))
     const pin = () => {
       const tab = live()
       if (!tab) return
@@ -1557,40 +1564,6 @@ export function App(props: {
   // from the registry, so moving a surface is a descriptor change, not a
   // JSX rewrite. Bodies stay local components so they can close over App
   // state.
-  const BackendMetadataState = (props: { readonly children: JSX.Element; readonly failureMessage: string; readonly inset?: boolean; readonly independentMounts?: boolean; readonly backend?: () => Backend }) => {
-    const [retrying, setRetrying] = createSolidSignal(false)
-    const disconnected = () => {
-      backendsTick()
-      return (props.backend?.() ?? activeBackend()).connection.status.get() !== 'connected'
-    }
-    const error = () => {
-      backendsTick()
-      const backend = props.backend?.() ?? activeBackend()
-      if (props.independentMounts && backend.schemaState.get().status !== 'error') return undefined
-      return backendMetadataError(backend)
-    }
-    const retry = async (): Promise<void> => {
-      if (retrying()) return
-      const backend = props.backend?.() ?? activeBackend()
-      setRetrying(true)
-      try {
-        if (disconnected()) {
-          await app.startBackend(backend)
-          return
-        }
-        await Promise.all([
-          backend.schemaState.get().status === 'error' ? app.refreshBackendSchemas(backend) : undefined,
-          backend.protocol === 'dinkster' && backend.connection.mountError.get() !== undefined
-            ? backend.connection.fetchMountSettings().catch(() => undefined) : undefined,
-        ])
-      } finally { setRetrying(false) }
-    }
-    return <Show when={(!homeRecovery || homeRecovery.state() === 'ready') && (disconnected() || error())} fallback={props.children}>
-      <ProductEmptyState class={props.inset ? 'rail-panel-body' : ''} tone={disconnected() ? 'warning' : 'error'} title={disconnected() ? message('panel.engineNotConnected') : props.failureMessage} action={
-        <SharedProductButton density="panel" icon={RotateCcw} disabled={retrying()} onClick={() => void retry()}>{message('common.tryAgain')}</SharedProductButton>
-      } />
-    </Show>
-  }
   const newBoardAvailable = (): boolean => {
     settingsTick()
     backendsTick()
@@ -1604,7 +1577,6 @@ export function App(props: {
   const LibraryBody = () => {
     onCleanup(() => app.blueprintLibraryRequest.set(undefined))
     return (
-    <BackendMetadataState inset failureMessage={message('panel.libraryLoadFailed')}>
     <LibraryPanel
       sources={librarySources()}
       initialSourceId={librarySourceId}
@@ -1624,7 +1596,6 @@ export function App(props: {
       onActivate={activateLibraryEntry}
       onAction={libraryEntryAction}
     />
-    </BackendMetadataState>
     )
   }
   const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
@@ -1664,7 +1635,7 @@ export function App(props: {
     {(backend) => {
       const project = activeProjectId()
       return backend.protocol === 'dinkster'
-      ? <BackendMetadataState independentMounts inset failureMessage={message('panel.assetsLoadFailed')}><AssetsBody
+      ? <AssetsBody
           connection={backend.connection}
           backendId={String(backend.id)}
           baseUrl={backend.baseUrl}
@@ -1689,7 +1660,7 @@ export function App(props: {
               stillCurrent: () => backends().includes(backend) && activeProjectId() === project,
             })
           }}
-        /></BackendMetadataState>
+        />
       : <ProductEmptyState title={message('shell.backend.assetsRequireNative')} />
     }}
   </Show>
@@ -1912,6 +1883,7 @@ export function App(props: {
       return run?.state === 'failed' ? run.error?.message : undefined
     }
     const act = (actionId: 'resubmit' | 'open' | 'delete') => () => libraryEntryAction('runs', p.entry, actionId)
+    const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const chosen = () => <ChosenRun name={known() ? runName(known()!) : p.entry.title} reason={reason()} facts={facts()}
       detailsOpen={detailsOpen()} onDetails={setDetailsOpen}
       pinned={known() !== undefined && overlayRoleOf(known()!) === 'pinned'}
@@ -1924,7 +1896,8 @@ export function App(props: {
       } : undefined}
       onRunAgain={record()?.state === 'interrupted' && record()?.sourceDocument !== undefined ? act('resubmit') : undefined}
       onOpenWorkflow={record()?.sourceDocument !== undefined ? act('open') : undefined}
-      onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void copyText(p.entry.diagnostics) }}
+      menuMount={menuMount()}
+      onCopyDetails={async () => { if (p.entry.diagnostics !== undefined) await copyText(p.entry.diagnostics) }}
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
       <div class="run-row-line">
@@ -1942,6 +1915,7 @@ export function App(props: {
         <Show when={known()?.artifact && known()}>{(execution) =>
           <ExecutionOpenButton entry={execution()} title={p.entry.title} onOpen={() => { void app.openExecutionView(execution().ref) }} />
         }</Show>
+        <Show when={p.selected()}><span class="run-row-menu" ref={setMenuMount} /></Show>
       </div>
       <Show when={p.selected()}>
         <Show when={loading()}><p role="status">{message('runs.loading')}</p></Show>
@@ -1997,7 +1971,6 @@ export function App(props: {
         </RunSection>
       </Show>
       <Show when={shownRunScope() === 'workflow'} fallback={<>
-        <BackendMetadataState independentMounts failureMessage={message('panel.runsLoadFailed')}>
         <CollectionPanel sources={[activeBackend().protocol === 'dinkster' ? storedRuns : browserHistory]}
           listOnly populatedTitle={message('runs.section.finished')} refreshTick={libraryTick} searchLabel={message('runs.search')}
           renderState={(state) => state.kind === 'empty'
@@ -2008,7 +1981,6 @@ export function App(props: {
           onAction={libraryEntryAction}
           sourceActions={[{ sourceId: 'runs', id: 'clear', label: message('runs.clear.action') }]}
           onSourceAction={librarySourceAction} />
-        </BackendMetadataState>
       </>}>
       <Show when={workflowExecutions().length > 0} fallback={<ProductEmptyState title={message('runs.empty')} />}>
         <Show when={workflowExecutions().some((execution) => !runIsPending(execution))}>
@@ -2048,6 +2020,7 @@ export function App(props: {
   })
   // The indicator always counts the full list, regardless of the selection filter.
   const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
+    if (solveDiagnosticsLoading()) return []
     boundaryStateTick()
     backendsTick()
     settingsTick()
@@ -2286,12 +2259,6 @@ export function App(props: {
         connection={target.backend.connection} project={target.project} kind={target.kind}
         onCopy={(record) => app.copyProjectLibraryRecord(record, target.backend.id, target.project, target.kind.label)}
       />}</Show>,
-    }),
-    registerBuiltinPanel({
-      id: 'projects', get title() { return message('shell.panel.projects.title') },
-      get description() { return message('shell.panel.projects.description') }, get ariaLabel() { return message('shell.panel.projects.title') },
-      placement: 'modal', allowedPlacements: ['modal'], order: 18,
-      component: () => <ProjectsDialog connection={activeBackend().connection} onSwitch={switchProject} onOpenWindow={openProjectWindow} focusNewProject={projectsFocusNew()} />,
     }),
     registerBuiltinPanel({
       id: 'subgraph-definitions', get title() { return message('shell.panel.subgraphDefinitions.title') },
@@ -3105,8 +3072,7 @@ export function App(props: {
         if (props.shell?.projectDeleted) void props.shell.projectDeleted(project, true)
         else {
           app.dispose()
-          clearProjectBrowserState(project)
-          location.assign('/')
+          void clearProjectBrowserState(project).then(() => location.assign('/'))
         }
       })
     }
@@ -3145,15 +3111,15 @@ export function App(props: {
     onCleanup(() => controller?.abort())
     return { page, read: connection ? retainedPageRead(connection, JSON.stringify(['project-menu', generation]), read) : read }
   })
-  const [projectsFocusNew, setProjectsFocusNew] = createSolidSignal(false)
   // The menu shows the first page of projects, read again each time it opens.
   const readProjectList = (): void => {
     const current = projectList()
     void current.page.load(current.read)
   }
   const openProjects = (focusNewProject: boolean): void => {
-    setProjectsFocusNew(focusNewProject)
-    app.modalPanel.set('projects')
+    if (!props.projectOpening) app.flushPersistTabs(true)
+    if (props.shell) props.shell.showProjects({ newProject: focusNewProject })
+    else window.location.assign(urlForView(new URL(window.location.href), { kind: 'projects', newProject: focusNewProject }).toString())
   }
   // The account lives in the left bar. While that bar is hidden the Dinkster menu
   // carries it as one row that opens the left bar button's menu, so Settings stays in view.
@@ -3319,7 +3285,6 @@ export function App(props: {
       const unsubscribe = tab.graphStack.subscribe((stack) => setPaneGraphStack(stack))
       onCleanup(unsubscribe)
     })
-    const paneCommandScope = createMemo(() => ({ tab: paneActiveTab(), store: paneActiveTab()?.store, stack: paneGraphStack() }))
     const [viewMenu, setViewMenu] = createSolidSignal(false)
     const [lensMenu, setLensMenu] = createSolidSignal(false)
     const paneCanvasLens = () => {
@@ -3648,14 +3613,6 @@ export function App(props: {
               lensMenuOpen={lensMenu()}
               onToggleViewMenu={() => { setLensMenu(false); setViewMenu((open) => !open) }}
               onToggleLensMenu={() => { setViewMenu(false); setLensMenu((open) => !open) }}
-              commandScope={paneCommandScope()}
-              onSetAllNetsDisplay={async (mode) => {
-                const tab = paneActiveTab()
-                if (!tab) return
-                const scope = paneCommandScope()
-                const outcome = await app.dispatchTo(tab, { command: 'view.setAllNetsDisplay', params: { graphId: currentGraphId(tab), mode } })
-                if (paneCommandScope() === scope) return outcome
-              }}
               onSelectView={(kind) => {
                 const tab = paneActiveTab()
                 if (tab) app.setTabEditorKind(tab.id, kind)
@@ -3702,10 +3659,15 @@ export function App(props: {
                       owner={{ id: tab().id, title: tab().title, lineage: tab().store.doc.lineage }}
                       executions={paneWorkflowExecutions()}
                       missingAssets={paneMissingAssets()}
-                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined || (app.backendForTab(tab()).id === 'local' && homeRecovery !== undefined && homeRecovery.state() !== 'ready'))}
+                      canQueue={(backendsTick(), app.registryForTab(tab()) !== undefined &&
+                        (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready'))}
                       blockedReason={(backendsTick(), app.engineOffReason(tab(), message))}
-                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined && (app.backendForTab(tab()).id !== 'local' || !homeRecovery || homeRecovery.state() === 'ready') ? app.backendForTab(tab()).supervisor.get() : undefined)} fallback={runButton()}>
+                      runControl={(runButton) => <Show when={(backendsTick(), tab().execution === undefined
+                        ? app.backendForTab(tab()).supervisor.get() ?? (app.backendForTab(tab()).id === 'local' && homeRecovery
+                          ? { protocol: 1 as const, state: 'starting' as const } : undefined) : undefined)} fallback={runButton()}>
                         {(status) => <EngineRunControl status={status()} baseUrl={app.backendForTab(tab()).baseUrl}
+                          recovery={app.backendForTab(tab()).id === 'local' ? homeRecovery?.state() : undefined}
+                          catalogPending={(backendsTick(), app.backendForTab(tab()).schemaState.get().status !== 'ready')}
                           onOpenInstallation={props.shell && status().role === 'home' && status().open && app.backendForTab(tab()).baseUrl === ''
                             ? () => props.shell!.showProjects({ installationRoot: status().open!.root }) : undefined}
                           onRestart={async () => { await app.restartEngine(app.backendForTab(tab())) }}>{runButton()}</EngineRunControl>}
@@ -3802,7 +3764,7 @@ export function App(props: {
       )}</Show>
       <Show when={managedContext().kind !== 'panel'}>
       <div class="shell" aria-busy={props.projectOpening === true} ref={(el) => { shellEl = el }}>
-      <AssetConsentDialog app={app} />
+      <ModelReviewDialogs app={app} />
       <MachineSignInDialog session={account} />
       <Show when={pendingClose()} keyed>
         {(pending) => (
@@ -3839,7 +3801,7 @@ export function App(props: {
           <Show when={managedContext().kind === 'primary'}>
             {/* Until the library names the project, the button is the folder alone. */}
             <Show when={projectName()} keyed fallback={
-              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => props.shell ? props.shell.showProjects() : openProjects(false)} />
+              <ProductIconButton label={message('shell.panel.projects.title')} icon={FolderOpen} data-testid="projects-button" data-tooltip-label={message('shell.panel.projects.title')} data-tooltip-detail={message('shell.panel.projects.description')} onClick={() => openProjects(false)} />
             }>{(name) => (
               <ProductProjectMenu
                 name={name}
@@ -3848,12 +3810,8 @@ export function App(props: {
                 onOpen={readProjectList}
                 onSwitch={switchProject}
                 onOpenWindow={openProjectWindow}
-                onAllProjects={() => {
-                  if (!props.projectOpening) app.flushPersistTabs(true)
-                  if (props.shell) props.shell.showProjects()
-                  else openProjects(false)
-                }}
-                onNewProject={() => props.shell ? props.shell.showProjects({ newProject: true }) : openProjects(true)}
+                onAllProjects={() => openProjects(false)}
+                onNewProject={() => openProjects(true)}
               />
             )}</Show>
           </Show>
@@ -3950,24 +3908,6 @@ export function App(props: {
         }}
       </Show>
 
-      <Show when={problems().find((problem) => problem.code === 'workspace.recovery.storageFailed')} keyed>
-        {(problem) => (
-          <div class="dinkster-root" data-testid="recovery-storage-error">
-            <ProductErrorBanner onDismiss={() => app.clearProblems(problem.owner)}>
-              {problem.message}
-            </ProductErrorBanner>
-          </div>
-        )}
-      </Show>
-
-      <Show when={homeRecovery?.state() === 'failed' && !homeRecovery.bannerDismissed()}>
-        <div class="dinkster-root">
-          <ProductErrorBanner onDismiss={() => homeRecovery?.dismissBanner()}
-            action={<SharedProductButton density="panel" icon={homeRecovery?.retrying() ? undefined : RotateCcw} pending={homeRecovery?.retrying() === true} onClick={() => { void homeRecovery?.retry() }}>{message('common.tryAgain')}</SharedProductButton>}>
-            {message('shell.status.notAnsweringSentence')}
-          </ProductErrorBanner>
-        </div>
-      </Show>
       <div class="body" inert={props.projectOpening === true} ref={bodyElement} onPointerDown={beginPanelDrag}>
         <IconBar
           hidden={!activityBarVisible()}

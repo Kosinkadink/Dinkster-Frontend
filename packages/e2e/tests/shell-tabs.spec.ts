@@ -211,8 +211,6 @@ test('tab close affordances retain activation semantics', async ({ page }) => {
   const untitled = tab(page, 'Untitled')
   await untitled.hover()
   await untitled.getByTestId('tab-close').click()
-  await page.getByRole('dialog', { name: 'Close "Untitled"?' })
-    .getByRole('button', { name: 'Close and discard' }).click()
   await expect(page.getByTestId('tab-bar').locator('.tab')).toHaveCount(1)
   await expect(tab(page, 'Basic')).toHaveClass(/active/)
   await expect(tab(page, 'Basic').locator('.tab-select')).toBeFocused()

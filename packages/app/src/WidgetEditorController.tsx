@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
   asPortId,
@@ -94,7 +95,7 @@ export type EditorTarget =
       readonly commit: (value: Json) => void
       readonly cancel: () => void
       /** A Pick's lookup list that is not ready; Try again asks the lookup again. */
-      readonly list?: { readonly state: 'stale' | 'failed' | 'paused'; readonly retry?: () => void }
+      readonly list?: LocalEditRequest['list']
     }
 
 /**
@@ -118,7 +119,7 @@ export interface RowLookups {
     readonly looked: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   } | undefined
   /** Refresh or Try again for one field: asks its call again. Nothing is stored. */
-  readonly refresh: (field: LookedWidgetField) => void
+  readonly refresh: (field: LookedWidgetField) => void | Promise<void>
 }
 
 export interface WidgetEditorState {
@@ -140,6 +141,8 @@ export interface WidgetEditorState {
   readonly viewId?: string
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
+  /** A source-backed draft checks its own inputs rather than unrelated document revisions. */
+  contentCurrent?: () => boolean
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -188,7 +191,7 @@ export interface WidgetEditorState {
      */
     readonly automatic?: () => AutomaticState
     /** Ask the current automatic lookup again without storing a value. */
-    readonly retryAutomatic?: () => void
+    readonly retryAutomatic?: () => void | Promise<void>
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */
@@ -247,7 +250,7 @@ export interface WidgetEditorProps {
 export interface WidgetEditorImplementationProps {
   bindPopover: (el: HTMLDivElement) => void
   close: () => void
-  commitValue: (value: Json) => Promise<boolean>
+  commitValue: (value: Json, closeOnAccept?: boolean) => Promise<boolean>
   commitCommand: (invocation: CommandInvocation, closeOnAccept?: boolean) => Promise<boolean>
   commitPending: () => boolean
   commitError: () => string | undefined
@@ -362,6 +365,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       : undefined
     const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
       ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.closest('.widget-commit-content')
+      ? document.activeElement : undefined
     setCommitPending(true)
     setCommitError(undefined)
     try {
@@ -386,27 +391,29 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     } finally {
       if (live) {
         setCommitPending(false)
+        // Inert clears focus while saving; restore it only if no other control took it.
+        if (focused?.isConnected && document.activeElement === document.body) focused.focus()
         if (commitError() && popoverEl) popoverEl.scrollTop = 0
       }
     }
   }
 
   /** All expanded editors converge on the same undoable document command. */
-  const commitEditorValue = (value: Json): Promise<boolean> => {
+  const commitEditorValue = (value: Json, closeOnAccept = true): Promise<boolean> => {
     // Chrome fires blur when a focused field is detached, so an Escape-close
     // (or any unmount) would otherwise re-enter here and commit the discarded
     // text. Closed editors never commit.
     if (!live) return Promise.resolve(false)
     if (ed.target.kind === 'local') {
       ed.target.commit(value)
-      close()
+      if (closeOnAccept) close()
       return Promise.resolve(true)
     }
     if (wiredWrite !== undefined) {
       setCommitError(message('widgetEditor.writeWired', { row: wiredWrite }))
       return Promise.resolve(false)
     }
-    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value))
+    return commitCommand(widgetInputValueCommand(ed.graphId, ed.target, value), closeOnAccept)
   }
 
   const clickAway = (): void => {

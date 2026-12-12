@@ -63,9 +63,11 @@ import { primitiveForField, primitiveOf } from '../primitive.js'
 import { importLitegraphSubgraphs } from './import-litegraph-subgraphs.js'
 import { convertLitegraphListConsumers } from './import-litegraph-loops.js'
 import { createTransactionBuilder } from '../commands/contract.js'
+import type { HistorySnapshotRecord } from '../commands/store.js'
 import { coreCommandRegistry } from '../commands/core-commands.js'
 import { REPLACE_COMMANDS } from '../commands/replace-commands.js'
 import { planReplacement } from '../replace/plan.js'
+import { isConcreteTypeId, SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY } from '../replace/model.js'
 import { isImportRule, isRepeatReplacementRule, type ImportRule } from '../replace/import-model.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../replace/join-plan.js'
 import type { ReplacementPredicate, ReplacementRule } from '../replace/model.js'
@@ -176,6 +178,14 @@ export interface ImportLitegraphResult {
   readonly diagnostics: readonly Diagnostic[]
   /** Created replacements, for the host to place using rendered bodies and wires. */
   readonly helperGroups?: readonly { readonly graphId: string; readonly nodeId: string; readonly nodes: readonly string[] }[]
+  /** Successful direct translations, for the host's reversible adjustment notice. */
+  readonly replacements?: readonly {
+    readonly graphId: string
+    readonly nodeId: string
+    readonly nodeName: string
+    readonly warnings: readonly string[]
+    readonly record: HistorySnapshotRecord
+  }[]
 }
 
 /** Import-only interfaces never join the installed schema registry. */
@@ -836,6 +846,7 @@ function* importLitegraphSteps(
   let document = result.document
   const diagnostics = [...sourceDiagnostics, ...result.diagnostics]
   const helperGroups: { graphId: string; nodeId: string; nodes: string[] }[] = []
+  const replacements: NonNullable<ImportLitegraphResult['replacements']>[number][] = []
   for (const graph of Object.values(document.graphs)) for (const node of Object.values(graph.nodes)) {
     if (ambiguous.has(node.type)) diagnostics.push(imp('warning', 'import.translation.ambiguous', `node ${node.id} ('${node.type}'): multiple registry replacements; original node kept for review`, {
       refs: [{ graphId: graph.id, nodeId: node.id }], data: { nodeName: node.title ?? resolveForImport(node.type)?.displayName ?? node.type },
@@ -964,7 +975,11 @@ function* importLitegraphSteps(
           ...(record.version !== undefined ? { version: record.version } : {}),
         },
       })
-      document = tx.result().doc
+      const { doc, forward, inverse } = tx.result()
+      document = doc
+      replacements.push({ graphId, nodeId, record: { forward, inverse },
+        nodeName: translatedNode.title ?? resolveForImport(translatedNode.type)?.displayName ?? translatedNode.type,
+        warnings: planned.diagnostics.filter((entry) => entry.code === 'replace.case.warning').map((entry) => entry.message) })
       const ancestry = [...sources, node.type]
       if (translatedNode.type !== node.type) pending.push({ nodeId, sources: ancestry, sourceClass })
       helperGroups.push({ graphId, nodeId, nodes: (planned.plan.createdNodes ?? []).map((helper) => helper.nodeId) })
@@ -1002,7 +1017,7 @@ function* importLitegraphSteps(
   const invariants = checkDocument(retained.value as unknown as WorkflowDocument)
   diagnostics.push(...invariants)
   if (invariants.some((entry) => entry.severity === 'error')) return { diagnostics }
-  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups }
+  return { diagnostics, document: retained.value as unknown as WorkflowDocument, helperGroups, replacements }
 }
 
 /**
@@ -2054,7 +2069,9 @@ function importLitegraphGraph(
     }
 
     if (schema === undefined) {
-      diags.push(imp('warning', 'import.schema.missing', `node ${n.id} ('${n.type}'): no such node type is installed; widget values kept raw for review`))
+      diags.push(imp('warning', 'import.schema.missing', `node '${n.type}': no such node type is installed; widget values kept raw for review`, {
+        data: { sourceNodeId: n.id },
+      }))
       if (widgetValues !== undefined) ext['importer.rawWidgetValues'] = widgetValues as Json
       if (widgetValues !== undefined && !Array.isArray(widgetValues)) {
         values = Object.fromEntries(Object.entries(widgetValues))
@@ -2351,6 +2368,16 @@ function importLitegraphGraph(
       ? { reroute: `r${feed.id}` }
       : importedOutputEndpoints.get(feed.node)?.get(feed.slot)
 
+  // Capture before replacing producers, whose output names and types can change.
+  const savedTypeData = (source: { node: number; slot: number } | undefined): { ext?: JsonObject } => {
+    const type = source === undefined ? undefined : byId.get(source.node)?.outputs?.[source.slot]?.type
+    return isConcreteTypeId(type) ? { ext: { [SAVED_SOURCE_OUTPUT_TYPE_EXT_KEY]: type } } : {}
+  }
+  const savedLinkTypeData = (linkId: number): { ext?: JsonObject } => {
+    const upstream = resolveUpstream(linkId)
+    return savedTypeData(upstream?.kind === 'net' ? setSources.get(upstream.name) : upstream)
+  }
+
   const links: Record<string, Json> = {}
   const netSinks = new Map<string, JsonObject[]>()
   for (const [lgId, wire] of wires) {
@@ -2415,7 +2442,7 @@ function importLitegraphGraph(
     const from = fromEndpoint(feed)
     if (from === undefined) continue
     const id = `l${lgId}`
-    links[id] = { id, from, to: toEndpoint }
+    links[id] = { id, from, to: toEndpoint, ...savedLinkTypeData(lgId) }
   }
 
   // -- Materialize nets ---------------------------------------------------------
@@ -2439,13 +2466,14 @@ function importLitegraphGraph(
       name,
       source,
       sinks: netSinks.get(name) ?? [],
+      ...savedTypeData(src),
     }
     netCount++
   }
   if (netCount > 0) diags.push(imp('info', 'import.net.converted', `${netCount} Set/Get pair(s) converted to named nets`))
 
   const usedNetNames = new Set(Object.values(nets).map((net) => (net as JsonObject)['name']).filter((name): name is string => typeof name === 'string'))
-  const ueGroups = new Map<string, { source: JsonObject; sinks: JsonObject[] }>()
+  const ueGroups = new Map<string, { source: JsonObject; sinks: JsonObject[]; ext?: JsonObject }>()
   for (const entry of ueTargets.values()) {
     const source = importedOutputEndpoints.get(entry.upstream)?.get(entry.upstreamSlot)
     const targetNode = byId.get(entry.downstream)
@@ -2461,7 +2489,7 @@ function importLitegraphGraph(
       continue
     }
     const key = canonicalJson(source)
-    const group = ueGroups.get(key) ?? { source, sinks: [] }
+    const group = ueGroups.get(key) ?? { source, sinks: [], ...savedTypeData({ node: entry.upstream, slot: entry.upstreamSlot }) }
     group.sinks.push(sink)
     ueGroups.set(key, group)
   }
@@ -2472,7 +2500,7 @@ function importLitegraphGraph(
     usedNetNames.add(name)
     maxOrdinal += 1
     const id = `net${maxOrdinal}`
-    nets[id] = { id, name, source: group.source, sinks: group.sinks }
+    nets[id] = { id, name, source: group.source, sinks: group.sinks, ...(group.ext === undefined ? {} : { ext: group.ext }) }
   }
   if (ueGroups.size > 0) diags.push(imp('info', 'import.ue.converted', `${ueLinks.length} Use Everywhere connection(s) converted to ${ueGroups.size} named net(s)`))
 

@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -99,7 +99,7 @@ export function CollectionPanel(props: {
     readonly start: (entry: CollectionEntry, event: DragEvent, owner?: string) => void
   }
   /** Optional handler for per-entry actions (entry.actions clicks). */
-  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
+  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => unknown
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
   /** Host actions placed after the view toggle, scoped to the selected source. */
@@ -391,7 +391,7 @@ export function CollectionPanel(props: {
   const panelState = (): CollectionPanelState | undefined => {
     if (visibleItems().length > 0) return undefined
     const common = { query: query().trim(), sourceLabel: source()?.label ?? '' }
-    if (error() !== undefined) return { ...common, kind: 'error', message: error()?.message }
+    if (firstLoadFailed()) return { ...common, kind: 'error', message: error()?.message }
     if (loading() && pageLoad.value() === undefined) return (props.immediateLoading || pageLoad.loading()) ? { ...common, kind: 'loading' } : undefined
     if (props.pick && items().length > 0) return { ...common, kind: 'no-compatible' }
     if (hostFolderEntries().length > 0) return undefined
@@ -400,6 +400,7 @@ export function CollectionPanel(props: {
   }
 
   const firstLoadFailed = (): boolean => error() !== undefined && visibleItems().length === 0
+    && (pageLoad.value() === undefined || pageLoad.value()?.error !== undefined)
   const inlineReadStatus = (): boolean => props.keepControlsOnError === true || source()?.loadingLabel !== undefined
   const showCount = (): boolean => props.hideCount !== true && !firstLoadFailed() && total() !== undefined && items().filter((entry) => entry.folder === undefined).length < total()!
 
@@ -465,31 +466,35 @@ export function CollectionPanel(props: {
       setFocusedPage(undefined)
     }
     setLoading(true)
-    setError(undefined)
+    if (changed) setError(undefined)
     if (!append) setPageOwner(undefined)
-    const reading = pageLoad.load(() => requestWithDeadline(async (signal) => {
-      const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
-        onPage: (page: CollectionPage) => queueMicrotask(() => {
-          if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
-          batch(() => {
-            setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
-            setTotal(undefined)
-          })
-        }),
-      } satisfies CollectionPageRequest
-      const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
-      if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
-      request.signal.throwIfAborted()
-      let page = await src.page(request)
-      const refreshed = [...page.items]
-      // Refresh the loaded range, not just its first page, so readers do not lose later rows.
-      while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+    const reading = pageLoad.load(async () => {
+      if (src.ready !== undefined) await src.ready
+      req.signal.throwIfAborted()
+      return requestWithDeadline(async (signal) => {
+        const request = { ...req, signal: AbortSignal.any([req.signal, signal]),
+          onPage: (page: CollectionPage) => queueMicrotask(() => {
+            if (gen !== generation || request.signal?.aborted || loadedScope !== scope || loadedOwner !== identity.owner) return
+            batch(() => {
+              setItems([...new Map([...retainedItems, ...page.items].map((entry) => [entry.id, entry])).values()])
+              setTotal(undefined)
+            })
+          }),
+        } satisfies CollectionPageRequest
+        const refreshCount = append ? 0 : untrack(pageLoad.value)?.items.length ?? 0
+        if (delay > 0) await new Promise<void>((resolve) => setTimeout(resolve, delay))
         request.signal.throwIfAborted()
-        page = await src.page({ ...request, cursor: page.cursor })
-        refreshed.push(...page.items)
-      }
-      return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
-    }), { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
+        let page = await src.page(request)
+        const refreshed = [...page.items]
+        // Refresh the loaded range, not just its first page, so readers do not lose later rows.
+        while (page.cursor !== undefined && page.error === undefined && refreshed.length < refreshCount) {
+          request.signal.throwIfAborted()
+          page = await src.page({ ...request, cursor: page.cursor })
+          refreshed.push(...page.items)
+        }
+        return { ...page, items: append ? [...new Map([...previous, ...refreshed].map((entry) => [entry.id, entry])).values()] : refreshed }
+      })
+    }, { cache: { owner: identity.owner, key: scope }, cacheable: (page) => page.error === undefined })
     if (!append && changed) {
       const kept = untrack(pageLoad.value)
       batch(() => {
@@ -731,9 +736,9 @@ export function CollectionPanel(props: {
   // Entry actions render on the SELECTED entry only; a click routes to the
   // action handler and never doubles as activation (stopPropagation).
   const Actions = (p: { entry: CollectionEntry }) => (
-    <div class="collection-actions" data-testid="collection-actions">
+    <div class="collection-actions" data-testid="collection-actions" onClick={(event) => event.stopPropagation()}>
       <For each={p.entry.actions ?? []}>
-        {(a) => <ProductButton
+        {(a) => <Show when={a.id === 'copy-link'} fallback={<ProductButton
           class="collection-action"
           size="compact"
           data-testid="collection-action"
@@ -746,7 +751,11 @@ export function CollectionPanel(props: {
           }}
         >
           {a.label}
-        </ProductButton>}
+        </ProductButton>}>
+          <ProductCopyButton data-density="panel" fill="outline" label={a.label}
+            data-testid="collection-action" data-action={a.id}
+            copy={async () => { await props.onAction?.(sourceId(), p.entry, a.id) }} />
+        </Show>}
       </For>
     </div>
   )
@@ -920,7 +929,7 @@ export function CollectionPanel(props: {
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
         <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
-          ? <SharedButton density="panel" icon={RotateCcw} data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)}>{message('common.tryAgain')}</SharedButton> : undefined} />
+          ? <ProductRetryButton data-testid="collection-retry" pending={loading()} onClick={() => runPage(false)} /> : undefined} />
       }>
       {props.renderState?.(stateProps.state) ?? (
         <ProductEmptyState
@@ -1086,7 +1095,7 @@ export function CollectionPanel(props: {
         </nav>
       </Show>
 
-      <Show when={!inlineReadStatus() && error() !== undefined && visibleItems().length > 0}>
+      <Show when={error() !== undefined && !firstLoadFailed() && (!inlineReadStatus() || visibleItems().length === 0)}>
         <div class="collection-continuation-error">
           <StatePresentation state={{ kind: 'error', query: query().trim(), sourceLabel: source()?.label ?? '', message: error()?.message }} />
         </div>

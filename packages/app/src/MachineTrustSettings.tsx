@@ -145,7 +145,7 @@ export function MachineTrustSettings(props: {
               <ProductSettingRow id={id} label={label(machine())} description={status(machine())} error={rowError()}
                 modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: label(machine()) })}
                 copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.(machine().name)}
-                menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
+                menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: machine().name, copy: true, onSelect: () => props.onCopyId?.(machine().name) }] : []}>
                 <Show when={machine().canChangeTrust && machine().machineId !== null && machine().trustSource !== 'account' && machine().trustSource !== 'service'} fallback={
                   // The engine knows nothing about an offline machine without an identity, so its row says nothing about trust.
                   <Show when={machine().machineId !== null || machine().status === 'connected'}><div class="machine-trust-locked" data-insecure={machine().machineId === null}>
@@ -172,7 +172,7 @@ export function MachineTrustSettings(props: {
             </div>
           }}</Index>
           <Show when={page.error()} keyed>{(failure) => <p class="dinkster-settings-note">
-            <ProductInlineProblem message={failure.message} retryDisabled={page.pending()}
+            <ProductInlineProblem message={failure.message} retryPending={page.pending()}
               onRetry={!(failure instanceof PageLoadError) || failure.retryable ? () => { void page.load(read()) } : undefined} />
           </p>}</Show>
         </div>

@@ -29,6 +29,7 @@ export type WorkerRequest =
   | { readonly id: number; readonly kind: 'fetch-ops'; readonly after: number }
   | { readonly id: number; readonly kind: 'put-snapshot'; readonly revision: number; readonly document: unknown }
   | { readonly id: number; readonly kind: 'adopt-exclusive'; readonly op: CollabClientOp; readonly document: unknown }
+  | { readonly id: number; readonly kind: 'adopt-initial'; readonly op: CollabClientOp; readonly document: unknown }
   | { readonly id: number; readonly kind: 'presence'; readonly actorId: string; readonly payload: Json }
   | { readonly id: number; readonly kind: 'heartbeat' }
   | { readonly id: number; readonly kind: 'close' }
@@ -95,6 +96,9 @@ export class SharedWorkerDocumentAuthority {
       case 'replace-authoritative': return this.replaceAuthoritative(session, port, request.op, request.document)
       case 'adopt-exclusive':
         if (session.ports.size !== 1) return { kind: 'conflict' }
+        return this.replaceAuthoritative(session, port, request.op, request.document)
+      case 'adopt-initial':
+        if (session.revision !== 0) return { kind: 'conflict' }
         return this.replaceAuthoritative(session, port, request.op, request.document)
       case 'fetch-snapshot': return { revision: session.revision, document: session.document }
       case 'fetch-ops':

@@ -6,7 +6,6 @@ import Square from 'lucide-solid/icons/square'
 import Folder from 'lucide-solid/icons/folder'
 import Eye from 'lucide-solid/icons/eye'
 import LogIn from 'lucide-solid/icons/log-in'
-import Copy from 'lucide-solid/icons/copy'
 import Play from 'lucide-solid/icons/play'
 import Link from 'lucide-solid/icons/link'
 import Locate from 'lucide-solid/icons/locate'
@@ -14,12 +13,12 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import ListChecks from 'lucide-solid/icons/list-checks'
 import Check from 'lucide-solid/icons/check'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductErrorBanner, ProductFacts, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDialog, ProductFacts, ProductField, ProductModelDownloads, ProductRadio, ProductTextInput, ProductToast, type ProductModelDownloadRow } from '@dinkster/ui'
 import type { ModelSettingsState } from '@dinkster/client'
 import type { AssetConsentRequest, ModelConsentState } from './dialog-requests.js'
 import { useAppMessage, useModelKindLabel } from './locale.js'
 import { ModelProvider } from './ModelProvider.js'
-import { ModelLicenseFacts } from './ModelLicenseReview.js'
+import { ModelLicenseFacts } from './ModelLicenseFacts.js'
 import { modelDownloadTotals } from './model-downloads.js'
 import { useSignal } from './solid-adapter.js'
 
@@ -34,7 +33,7 @@ function ModelSourceChoices(props: { readonly sources: readonly string[]; readon
     <For each={props.sources}>{(url) => <ProductRadio name={props.name} label={url} checked={source() === url} onChange={() => setSource(url)} />}</For>
     <div class="dinkster-model-download-source-check">
       <ProductField label={message('modelDownloads.pasteSource')}>{(attributes) => <ProductTextInput id={attributes.id} type="url" value={source()} onInput={(event) => setSource(event.currentTarget.value)} />}</ProductField>
-      <ProductButton icon={RotateCw} disabled={!source()} onClick={() => props.check(source())}>{message('modelDownloads.check')}</ProductButton>
+      <ProductButton icon={RotateCw} disabled={!source()} onClick={() => props.check(source())}>{message('common.refresh')}</ProductButton>
     </div>
   </div>
 }
@@ -59,13 +58,12 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     }
     const read = retainedPageRead(connection, JSON.stringify(['model-download-settings', principal]),
       () => connection.fetchModelSettings!())
-    onCleanup(connection.onMountsChanged?.(() => { invalidatePageReads(connection); void settingsPage.load(read, { loading: false }) }) ?? (() => {}))
+    onCleanup(connection.onMountsChanged?.(() => { invalidatePageReads(connection, true); void settingsPage.load(read, { loading: false }) }) ?? (() => {}))
     untrack(() => { void settingsPage.load(read, { loading: false }) })
   })
   const [unchecked, setUnchecked] = createSignal<ReadonlySet<string>>(new Set())
   const [sourceOpen, setSourceOpen] = createSignal<ReadonlySet<string>>(new Set())
   const [signInOpen, setSignInOpen] = createSignal<ReadonlySet<string>>(new Set())
-  const [copyError, setCopyError] = createSignal('')
   const [copied, setCopied] = createSignal<{ message: string }>()
   let live = true
   onCleanup(() => { live = false })
@@ -85,13 +83,8 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
   }
   const location = () => locations().find((entry) => entry.id === locationId())
   const copyIdentity = async (revision: string, checksum: string) => {
-    setCopyError('')
-    try {
-      await copyText(`Revision: ${revision}\nSHA-256: ${checksum}`)
-      if (live) setCopied({ message: message('modelDownloads.copied') })
-    } catch {
-      if (live) setCopyError(message('modelDownloads.copyFailed'))
-    }
+    await copyText(`Revision: ${revision}\nSHA-256: ${checksum}`)
+    if (live) setCopied({ message: message('modelDownloads.copied') })
   }
   const kindLabel = useModelKindLabel()
   const indexOf = (key: string) => models().findIndex((row) => keyOf(row) === key)
@@ -145,7 +138,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     const folder = folderLabel(parent, root)
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
     const action = (label: string, onClick: () => void, icon: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
-    const retry = action('modelDownloads.tryAgain', () => review(key), RotateCw)
+    const retry = { ...action('modelDownloads.tryAgain', () => review(key), RotateCw), pending: row.pending }
     if (row.error || row.interrupted || job?.status === 'failed' || job?.status === 'cancelled') return {
       ...base, state: 'failed', reason: row.error ?? job?.error ?? message('modelDownloads.stopped'), action: retry,
     }
@@ -161,11 +154,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       }
     }
     if (plan?.status === 'consent-required' && plan.licenseDecision && !plan.licenseDecision.permitted) return {
-      ...base, state: 'needs', reason: message(plan.licenseDecision.action === 'refuse' ? 'modelLicenses.refusedOne' : 'modelLicenses.warningOne'),
-      ...(plan.licenseDecision.action === 'refuse' ? {} : { action: {
-        icon: Check, label: message('modelLicenses.acknowledge'), disabled: row.pending,
-        onClick: () => { void props.request.modelDownloadController?.acknowledgeLicense(row.requirement) },
-      } }),
+      ...base, state: 'needs', reason: message('modelLicenses.refusedOne'),
       details: <div class="dinkster-model-download-facts"><ProductFacts label={row.requirement.name} items={[
         { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
         { label: message('modelDownloads.license'), value: plan.license },
@@ -182,7 +171,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         ...(plan.licenseDecision ? [{ label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> }] : []),
         { label: message('modelDownloads.file'), value: plan.destination },
       ],
-      factsAction: { icon: Copy, label: message('modelDownloads.copyIdentity'), onClick: () => { void copyIdentity(plan.revision, plan.sha256) } },
+      factsAction: { label: message('modelDownloads.copyIdentity'), copy: () => copyIdentity(plan.revision, plan.sha256) },
     }
     if (!plan) return { ...base, state: 'checking', progressLabel: message('modelDownloads.lookingUp') }
     switch (plan.status) {
@@ -242,8 +231,8 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
         ...(!settings() && settingsConnection()?.fetchModelSettings ? { status: {
-          label: message(!settingsPage.pending() && settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
-          ...(!settingsPage.pending() && settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, onClick: () => {
+          label: message(settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
+          ...(settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, pending: settingsPage.pending(), onClick: () => {
             const connection = settingsConnection()!
             void settingsPage.load(retainedPageRead(connection, JSON.stringify(['model-download-settings', settingsOwner().principal()]),
               () => connection.fetchModelSettings!()), { loading: false })
@@ -259,8 +248,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         })),
         onSelect: (location) => { void props.request.selectModelLocation?.(location) },
       }}
-      notice={<><Show when={copyError()}><ProductErrorBanner onDismiss={() => setCopyError('')}>{copyError()}</ProductErrorBanner></Show>
-        <ProductToast notification={copied()} onDismiss={() => setCopied(undefined)} /></>}
+      notice={<ProductToast notification={copied()} onDismiss={() => setCopied(undefined)} />}
       summary={message(ready() ? 'modelDownloads.summaryReady' :
       rows().some((row) => row.state === 'needs' || row.state === 'failed') ?
         remaining() === 1 ? 'modelDownloads.summaryNeedsOne' : 'modelDownloads.summaryNeeds' :

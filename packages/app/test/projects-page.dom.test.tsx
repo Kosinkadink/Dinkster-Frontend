@@ -3,11 +3,12 @@
 import { render } from 'solid-js/web'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { asConnectionId, loadDocument, setLocale, type CollectionEntry, type WorkflowDocument } from '@dinkster/core'
+import { asConnectionId, createSignal as createCoreSignal, loadDocument, setLocale, type CollectionEntry, type WorkflowDocument } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, subscribeRequestFailures, type LibraryProject, type ProjectCreation } from '@dinkster/client'
 import '../src/locale.js'
 import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
 import { InstallationSandbox } from '../src/projects-page/InstallationSandbox.js'
+import { readImportProjects } from '../src/ProjectImportDialog.js'
 import {
   processSource,
   ProjectsPage,
@@ -49,6 +50,7 @@ afterEach(() => {
   localStorage.clear()
   setLocale('en')
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -629,12 +631,13 @@ it('shows sandbox repair commands separately and copies only the chosen command'
   await settle()
   document.querySelector('summary')!.click()
   expect([...document.querySelectorAll('pre code')].map((code) => code.textContent)).toEqual(commands)
-  expect(document.querySelector('details p')?.textContent).toBe('Ubuntu blocks what the sandbox needs. Run these in a terminal, then press Check again.')
+  expect(document.querySelector('details [role="status"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs. Run these in a terminal, then press Check again. Check again')
   expect(document.body.textContent).not.toContain('AppArmor restricts')
   const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
   secondCopy.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not copy')
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy failed')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.querySelector('button[aria-label="Copied"]')).toBeNull()
   secondCopy.click()
   await settle()
@@ -707,7 +710,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
   expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.This installation does not start until this is fixed or the sandbox is turned off. Check again')
   expect(document.querySelector('details')?.open).toBe(false)
   expect(document.querySelector('summary')?.textContent).toBe('Details')
   expect(document.querySelector('details p')?.textContent).toBe(detail)
@@ -1528,6 +1531,71 @@ it('renames an installation everywhere and keeps empty or refused saves in the s
   expect(document.querySelector('.dinkster-project-facts')?.textContent).not.toContain('Feature branch')
 })
 
+it('shares project discovery across page readers and returns every engine page', async () => {
+  const connection = new DinksterConnection({ id: asConnectionId('shared-projects'), baseUrl: '', clientId: 'shared-projects' })
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  const list = vi.spyOn(connection, 'listProjects').mockImplementation(async (cursor) => {
+    await pending
+    return cursor === undefined
+      ? { items: [projects[0]!], cursor: 'next' }
+      : { items: [projects[1]!], cursor: null }
+  })
+  const first = processSource(connection).listProjects()
+  const second = processSource(connection).listProjects()
+  release()
+  expect((await first).map(({ id }) => id)).toEqual(['p-bookshop', 'p-film'])
+  expect(await second).toEqual(await first)
+  expect(list).toHaveBeenCalledTimes(2)
+})
+
+it('offers the selected project window and account actions and omits unavailable entries', async () => {
+  const selected = { ...projects[1]!, uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457' }
+  const data = source([selected, ...projects.filter((entry) => entry.id !== selected.id)])
+  const getProject = vi.fn(async (id: string) => ({ ...selected, id }))
+  const connection = {
+    principalGeneration: createCoreSignal(0), getProject,
+    accountStatus: async () => ({ available: true, signedIn: false, canStartSignIn: true, signInUnavailableReason: null, profile: null, signIn: 'idle' as const }),
+    accountProjects: async () => ({ issuer: 'https://identity.test', projects: [] }),
+    setProjectAccountLink: vi.fn(),
+  }
+  const [available, setAvailable] = createSignal(true)
+  const openWindow = vi.fn()
+  const dispose = render(() => <ProjectsView shell={{ ...shell(), selectedProjectId: () => selected.id }} source={data}
+    accountConnection={available() ? connection : undefined} onOpenWindow={available() ? openWindow : undefined} />, document.body)
+  try {
+    await vi.waitFor(() => expect(rows()).toHaveLength(3))
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((entry) => entry.textContent)).toEqual([
+      'Open in new window', 'Rename', 'Account link', 'Delete',
+    ])
+    menuItem('Open in new window')!.click()
+    expect(openWindow).toHaveBeenCalledWith(selected.id)
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    menuItem('Account link')!.click()
+    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Project: Film grain tests'))
+    expect(getProject).toHaveBeenCalledWith(selected.id, expect.any(AbortSignal))
+    setAvailable(false)
+    await settle()
+    expect(document.querySelector('dialog')).toBeNull()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(menuItem('Open in new window')).toBeUndefined()
+    expect(menuItem('Account link')).toBeUndefined()
+    expect(menuItem('Rename')).toBeDefined()
+    expect(menuItem('Delete')).toBeDefined()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    setAvailable(true)
+    const other = [...document.querySelectorAll<HTMLElement>('[data-project-selection]')].find((entry) => entry.textContent?.includes('Valley matte paintings'))!
+    other.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
+    expect(menuItem('Open in new window')).toBeDefined()
+    expect(menuItem('Account link')).toBeUndefined()
+    menuItem('Open in new window')!.click()
+    expect(openWindow).toHaveBeenLastCalledWith('p-valley')
+  } finally { dispose() }
+})
+
 it('renames the selected project at the revision it read', async () => {
   vi.useFakeTimers({ now: NOW, toFake: ['Date'] })
   const data = source(projects)
@@ -1563,7 +1631,7 @@ it('renames the selected project at the revision it read', async () => {
 
 it('keeps the Delete consequence and selected project after a refused deletion', async () => {
   const data = source(projects)
-  data.deleteProject = async () => { throw new RequestFailure('DELETE', '/api/projects/test', 409, 'Project changed. Try again.') }
+  data.deleteProject = async () => { throw new RequestFailure('DELETE', '/api/projects/private-id', 500, 'DELETE /api/projects/private-id: HTTP 500') }
   render(() => <ProjectsView shell={shell()} source={data} />, document.body)
   await settle()
   document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
@@ -1574,7 +1642,8 @@ it('keeps the Delete consequence and selected project after a refused deletion',
   button('Delete project')!.click()
   await settle()
   expect(document.querySelector('dialog .dinkster-description')?.textContent).toBe(consequence)
-  expect(document.querySelector('dialog')?.textContent).toContain('Project changed. Try again.')
+  expect(document.querySelector('dialog')?.textContent).toContain('This project could not be deleted. Try again.')
+  expect(document.querySelector('dialog')?.textContent).not.toContain('/api/projects/private-id')
   expect(document.querySelector('h2')?.textContent).toBe('Film grain tests')
   button('Cancel')!.click()
   await settle()
@@ -1742,6 +1811,50 @@ it('does not suggest opening a project to create workflows without an installati
   expect(document.body.textContent).not.toContain('Open the project to make one.')
 })
 
+it('shares paged project discovery without a dismissed importer cancelling another reader', async () => {
+  let release!: () => void
+  let held = new Promise<void>((resolve) => { release = resolve })
+  const requested: (string | null)[] = []
+  let current = project('current', 'Current', hoursAgo(1))
+  const older = project('older', 'Older', hoursAgo(4), hoursAgo(3))
+  const recent = project('recent', 'Recent', hoursAgo(5), hoursAgo(2))
+  const deleted = { ...project('deleted', 'Deleted', hoursAgo(6)), deleted: true }
+  const connection = new DinksterConnection({
+    id: asConnectionId('project-discovery'), baseUrl: 'http://test', clientId: 'project-discovery',
+    fetchFn: async (url, init) => {
+      if (init?.method === 'PATCH') {
+        current = { ...current, name: 'Renamed', revision: current.revision + 1 }
+        return Response.json({ project: current })
+      }
+      const cursor = new URL(url).searchParams.get('cursor')
+      const items = cursor === null ? [current, older] : [recent, deleted]
+      requested.push(cursor)
+      await held
+      init?.signal?.throwIfAborted()
+      return Response.json({ items, cursor: cursor === null ? 'next' : null })
+    },
+  })
+  const controller = new AbortController()
+  const dismissed = readImportProjects(connection, current.id, controller.signal)().catch((error: Error) => error)
+  const all = processSource(connection).listProjects()
+  const importing = readImportProjects(connection, current.id)()
+  controller.abort()
+  release()
+  expect(await dismissed).toMatchObject({ name: 'AbortError' })
+  expect((await all).map(({ id }) => id)).toEqual(['current', 'older', 'recent', 'deleted'])
+  expect((await importing).map(({ id }) => id)).toEqual(['recent', 'older'])
+  expect(requested).toEqual([null, 'next'])
+  await processSource(connection).listProjects()
+  expect(requested).toEqual([null, 'next', null, 'next'])
+  held = new Promise<void>((resolve) => { release = resolve })
+  const beforeRename = processSource(connection).listProjects()
+  await processSource(connection).renameProject(current, 'Renamed')
+  const afterRename = processSource(connection).listProjects()
+  release()
+  expect((await beforeRename)[0]?.name).toBe('Current')
+  expect((await afterRename)[0]?.name).toBe('Renamed')
+})
+
 it('shows unlabeled workflows across library pages without including tagged non-workflows', async () => {
   const records = [
     { id: 'w1', name: 'Imported scene', mediaType: 'application/x-dinkster-workflow+json', labels: [] },
@@ -1889,7 +2002,12 @@ it('shows the Files parent with an output fallback and offers local folder revea
   await settle()
   expect(facts()).toContain('Files' + parent)
   expect(facts()).not.toContain(folder)
-  button('Show in folder')!.click()
+  const reveal = button('Show in folder')!
+  vi.spyOn(reveal, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(reveal, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+  reveal.click()
   await settle()
   expect(opened).toHaveBeenCalledWith('p-film')
   expect(document.body.textContent).toContain('The folder could not be opened on this computer.')
@@ -2180,7 +2298,8 @@ it.each(['found', 'unconfirmed'] as const)('restores only the shown replacement 
     expect(posts).toBe(0)
     const dialog = () => document.querySelector('dialog')
     expect(dialog()!.querySelector('h2')!.textContent).toMatch(/^Restore to .*2026/)
-    expect(dialog()!.textContent).toContain(`Changes the software in ${stable.root}, used by 23 projects.`)
+    expect(dialog()!.textContent).toContain('Changes the software in Stable, used by 23 projects.')
+    expect(dialog()!.textContent).not.toContain(stable.root)
     // The recorded 1.7 is gone; the only replacement is shown as plain text and is what Restore approves.
     const cells = [...dialog()!.querySelectorAll('tbody td')].map((cell) => cell.textContent)
     expect(cells).toEqual(['Dinkster1.7 is no longer available', '2.0', '1.8'])

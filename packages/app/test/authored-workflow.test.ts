@@ -1,11 +1,12 @@
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { asNodeId, boundaryItems, coreCommandRegistry, createTransactionBuilder, documentResolver, executeCommand, resolveImportedNodePacks } from '@dinkster/core'
-import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop } from '@dinkster/canvas'
+import { asNodeId, boundaryItems, documentResolver, resolveImportedNodePacks } from '@dinkster/core'
+import { buildScene, CanvasRenderer, defaultTokens } from '@dinkster/canvas'
 import type { CommandOutcome, DinksterNodesPayload, NodeSchema, WorkflowDocument } from '@dinkster/core'
 import { buildDinksterRegistry } from '@dinkster/client'
 import { historicalRegistry } from './historical-schemas.js'
 import { AppState } from '../src/app-state.js'
+import { canvasMeasures } from '../src/canvas-measures.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { problemFixIsImmediate, problemFixLabel, problemFixMessage } from '../src/problem-fixes.js'
 import seedBasic from '../../core/fixtures/workflows/seed-basic.json'
@@ -74,22 +75,19 @@ it.each([false, true])('keeps the empty Repeat walls fixed after its last node m
   const tab = app.activeTab()!
   const resolve = app.registryForTab(tab)!.resolve
   const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
-    resolve: documentResolver(document, resolve), tokens: defaultTokens, measure: (text) => text.length * 7,
-    widgetMeasure: () => ({ viewId: 'core.line', rows: 1 }) })
+    resolve: documentResolver(document, resolve), tokens: defaultTokens,
+    ...canvasMeasures(() => app.widgetRegistryForTab(tab)) })
   expect((await app.dispatchEditInBackground(tab, { command: 'link.connect', params: {
     graphId: 'root', from: { node: 'moving', port: 'image' }, to: { node: 'sink', port: 'images' },
   } })).ok).toBe(true)
   const drop = async (id: string, x: number, y: number) => {
-    const before = tab.store.doc
-    const plan = planNodeDrop(sceneOf(before), before, { [id]: { x, y } }, { x: x + 50, y: y + 13 }, (invocation) => {
-      const tx = createTransactionBuilder(before, tab.store.allocationActor)
-      const diagnostics = executeCommand(coreCommandRegistry().get(invocation.command)!, before, invocation.params, tx,
-        { kind: 'initial', schemaResolverFor: () => resolve })
-      expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
-      return { document: tx.current, scene: sceneOf(tx.current) }
-    }, tab.store.allocationActor, {}, resolve)
-    expect(plan).toBeDefined()
-    expect((await app.dispatchEditInBackground(tab, plan!.invocation)).ok).toBe(true)
+    const result = await app.dispatchEditInBackground(tab, { command: 'node.drop', params: {
+      positions: { [id]: { x, y } }, point: { x: x + 50, y: y + 13 },
+    } })
+    expect(result.ok).toBe(true)
+    const selected = sceneOf(tab.store.doc).nodes.filter((node) => result.selection?.nodeIds.includes(node.id))
+    expect(selected.map((node) => ({ x: node.x, y: node.y, type: node.node.type })))
+      .toEqual([{ x, y, type: 'EmptyImage' }])
   }
   await drop('moving', 850, 220)
   const inside = tab.store.doc
@@ -314,8 +312,7 @@ describe('authored workflows on a native backend', () => {
     }
     if (!obstacles) {
       expect(first.y).toBe(125)
-      if (chained) expect(next.y - first.y - first.layout.height).toBe(30)
-      else expect(next.y).toBe(125)
+      if (!chained) expect(next.y).toBe(125)
     }
     for (const helper of [first, next]) for (const other of scene.nodes) {
       if (helper.id === other.id) continue
@@ -498,6 +495,8 @@ describe('authored workflows on a native backend', () => {
     }))
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'known.png', held: true,
       confidence: 'path' as const, virtualPath: 'imports/known.png', size: 17, mediaType: 'image/png' }
+    const requestedName = completion === 'accepted' ? '/granted/known.png' : asset.name
+    vi.spyOn(backend.connection, 'resolveAssetPath').mockImplementation(async (path) => path === requestedName ? asset : undefined)
     vi.spyOn(backend.connection, 'guessAssets').mockImplementation(async (names) => names.map((query) => ({
       query, candidates: query === asset.name ? [asset] : [],
     })))
@@ -511,7 +510,7 @@ describe('authored workflows on a native backend', () => {
       return delivered as unknown as CommandOutcome
     })
     await app.openDocument({ version: 0.4, nodes: [
-      { id: 1, type: 'AssetLoader', pos: [100, 100], widgets_values: ['known.png'] },
+      { id: 1, type: 'AssetLoader', pos: [100, 100], widgets_values: [requestedName] },
       { id: 2, type: 'AssetLoader', pos: [400, 100], widgets_values: ['missing.png'] },
     ], links: [] }, 'Imported assets')
     const tab = app.activeTab()!
@@ -533,7 +532,14 @@ describe('authored workflows on a native backend', () => {
       expect(tab.store.doc.graphs.g0!.nodes.n1!.values.file).toEqual(completion === 'accepted'
         ? { digest: asset.digest, name: asset.name, virtualPath: asset.virtualPath, size: asset.size, mediaType: asset.mediaType }
         : 'known.png')
-      if (completion === 'accepted') { expect(tab.store.undo()).toBe(true); expect(tab.store.doc).toEqual(original) }
+      if (completion === 'accepted') {
+        const notice = app.problems.get().find((entry) => entry.code === 'import.assets.autoResolved')!
+        expect(notice.message).toContain('known.png')
+        expect(notice.message).not.toContain('blake3:')
+        expect(notice.data?.digest).toBe(asset.digest)
+        expect(tab.store.undo()).toBe(true)
+        expect(tab.store.doc).toEqual(original)
+      }
     } else {
       expect(app.toastNotifications.get()).toEqual([])
       expect(app.problems.get().some((entry) => entry.code === 'import.assets.autoResolved')).toBe(false)
@@ -563,9 +569,9 @@ describe('authored workflows on a native backend', () => {
     }
   })
 
-  it.each([false, true])('refuses LiteGraph import before schemas with translations available=%s without changing the active document', async (available) => {
+  it.each([false, true])('waits for complete schemas before importing a dropped workflow, translations available=%s', async (available) => {
+    const backend = app.backends.get()[0]!
     if (available) {
-      const backend = app.backends.get()[0]!
       const schema = historicalRegistry(backend.id).resolve('EmptyImage')!
       backend.comfyTranslations.set([{
         pack: 'dinkster-image', version: '0.0.1', schema,
@@ -574,10 +580,31 @@ describe('authored workflows on a native backend', () => {
     }
     const tab = app.activeTab()!
     const authored = structuredClone(tab.store.doc)
-    expect((await app.openDocument(imageWorkflow, 'Image chain'))).toContainEqual(expect.objectContaining({ code: 'import.registryMissing' }))
+    let settled = false
+    const opening = app.importWorkflowFile({ name: 'Image chain.json', text: async () => JSON.stringify(imageWorkflow) })
+      .then((result) => { settled = true; return result })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
     expect(app.activeTab()).toBe(tab)
     expect(tab.store.doc).toEqual(authored)
     expect(tab.store.canUndo).toBe(false)
+    backend.schemaState.set({ status: 'loading' })
+    loadNativeSchemas()
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    expect(settled).toBe(false)
+    backend.schemaState.set({ status: 'ready' })
+    expect(await opening).toBe(true)
+    expect(app.activeTab()!.title).toBe('Image chain')
+    expect(Object.values(app.activeTab()!.store.doc.graphs.g0!.nodes).map((node) => node.type)).toEqual(['EmptyImage', 'PreviewImage'])
+    expect(app.problems.get().some((entry) => entry.code === 'import.registryMissing' || entry.code === 'workflow.importFailed')).toBe(false)
+
+    backend.schemaState.set({ status: 'loading' })
+    const cancelled = app.importWorkflowFile({ name: 'Cancelled.json', text: async () => JSON.stringify(imageWorkflow) })
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    await app.openDocument(seedBasic, 'Chosen instead')
+    expect(await cancelled).toBe(false)
+    backend.schemaState.set({ status: 'ready' })
+    expect(app.activeTab()!.title).toBe('Chosen instead')
   })
 
   it.each([false, true])('keeps a native document intact when schemas are initially available=%s', async (available) => {
@@ -854,8 +881,10 @@ it('waits for pending background wire commits before compiling a run', async () 
   const started = new Promise<void>((resolve) => { began = resolve })
   vi.spyOn(tab.store as { prepareDispatchAsync: typeof prepare }, 'prepareDispatchAsync').mockImplementation((invocation, evaluate) =>
     prepare(invocation, async (...args) => {
-      began()
-      await blocked
+      if (invocation.historyGroup?.continuation === true) {
+        began()
+        await blocked
+      }
       return evaluate(...args)
     }))
 
@@ -864,10 +893,10 @@ it('waits for pending background wire commits before compiling a run', async () 
     params: { graphId: 'root', from: { node: 'wrap', port: 'out' }, to: { node: 'preview', port: 'images' } },
   })
   await started
+  expect((await connect).ok).toBe(true)
   const queued = app.queue(tab)
   expect(submitted).toHaveLength(0)
   release()
-  expect((await connect).ok).toBe(true)
   await queued
 
   expect(app.problems.get().filter((entry) => entry.code === 'compile.input.missing')).toEqual([])

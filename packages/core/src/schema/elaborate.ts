@@ -28,6 +28,8 @@ import { diag, type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { boundaryItems, type DynamicPortState, type GraphDef, type Json, type NodeData, type WorkflowDocument } from '../format/document.js'
 import { outerConstructAddress, projectConstructs } from '../compile/crossing.js'
 import { activeLocale, t } from '../i18n/index.js'
+import { noteWork } from '../work-counts.js'
+import { oncePerGraph } from '../once-per-graph.js'
 import { formatReadOnlyValue } from '../value-display.js'
 import { asPortId, isExactWidgetTapRef, isPortEndpoint, portAddressKey, type DynamicMemberId, type NodeId } from '../ids.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaScope, type FormulaValue, type FormulaValues, type Unknown } from '../mirror/formula.js'
@@ -114,12 +116,22 @@ export const EMPTY_CONNECTIVITY: Connectivity = {
  * Build per-node connectivity for a graph definition in one pass over links
  * and nets. Returns an accessor; nodes with no attachments share a constant.
  */
-export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connectivity {
+export const buildGraphConnectivity: (def: GraphDef) => (node: NodeId) => Connectivity = oncePerGraph(connectedPortsOf, connectivityOf)
+
+interface ConnectedPorts {
+  readonly inputs: ReadonlyMap<NodeId, ReadonlySet<string>>
+  readonly boundInputs: ReadonlyMap<NodeId, ReadonlySet<string>>
+  readonly outputs: ReadonlyMap<NodeId, ReadonlySet<string>>
+  readonly inputPorts: ReadonlyMap<NodeId, ReadonlySet<string>>
+}
+
+const producerKey = (kind: 'port' | 'tap', port: string): string => JSON.stringify([kind, port])
+
+function connectedPortsOf(def: GraphDef): ConnectedPorts {
   const inputs = new Map<NodeId, Set<string>>()
   const boundInputs = new Map<NodeId, Set<string>>()
   const outputs = new Map<NodeId, Set<string>>()
   const inputPorts = new Map<NodeId, Set<string>>()
-  const producerKey = (kind: 'port' | 'tap', port: string): string => JSON.stringify([kind, port])
   const add = (map: Map<NodeId, Set<string>>, node: NodeId, key: string): void => {
     let set = map.get(node)
     if (!set) map.set(node, (set = new Set()))
@@ -156,6 +168,10 @@ export function buildGraphConnectivity(def: GraphDef): (node: NodeId) => Connect
     if (item.binds.kind === 'port') add(outputs, item.binds.node, producerKey('port', item.binds.port))
     else if (item.binds.kind === 'widgetTap') add(outputs, item.binds.node, producerKey('tap', item.binds.tap))
   }
+  return { inputs, boundInputs, outputs, inputPorts }
+}
+
+function connectivityOf({ inputs, boundInputs, outputs, inputPorts }: ConnectedPorts): (node: NodeId) => Connectivity {
   const cache = new Map<NodeId, Connectivity>()
   return (node) => {
     let c = cache.get(node)
@@ -556,6 +572,10 @@ export function lookedAnswerValue(widget: Pick<WidgetSpec, 'widgetType' | 'optio
   if (field === 'options' || field === 'completions') {
     return Array.isArray(answer) && answer.every(isAnswerOption) ? answer : undefined
   }
+  if (field === 'precision') {
+    return typeof answer === 'number' && Number.isInteger(answer) && answer >= 0 && answer <= 100 ? answer : undefined
+  }
+  if (field === 'unit') return typeof answer === 'string' ? answer : undefined
   if (answer === null) return field === 'step' ? undefined : null
   const integer = numericStepConstraints(widget).integer
   const fits = typeof answer === 'number' && Number.isFinite(answer) && (!integer || Number.isSafeInteger(answer))
@@ -644,7 +664,7 @@ export const lineKeyOf = (item: ElaboratedItem): string | undefined =>
   item.kind === 'input' ? item.spec.id
     : item.kind === 'note' || item.kind === 'button' ? `${item.kind}:${item.id}` : undefined
 
-export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor
+export type ElaboratedItem = ElaboratedInput | ElaboratedOutput | ElaboratedSection | ElaboratedBox | ElaboratedGrowth | ElaboratedNote | ElaboratedButton | ElaboratedEditor | { readonly kind: 'preview'; readonly id: string; readonly boxes?: readonly string[] }
 
 /** A value read by another occurrence, with the lookup calls needed to know it. */
 export interface ElaboratedFormulaValue {
@@ -1436,6 +1456,7 @@ export function elaborateInterface(
   options: ElaborateOptions = {},
 ): ElaboratedInterface {
   if (comparingInterface) return elaborateUnremembered(schema, node, connectivity, options)
+  noteWork('interfaceRequests')
   if (interfaceMemory !== undefined) return interfaceMemory.evaluate(schema, node, connectivity, options)
   if (taskMemory === undefined) {
     const memory = taskMemory = new ElaborationMemory()
@@ -1457,6 +1478,7 @@ function elaborateUnremembered(
   // choice declared later. Such a read takes the key the previous pass
   // settled, and the passes repeat until every key read is the key settled,
   // so declaration order does not change the result.
+  if (!comparingInterface) noteWork('interfacesFromNothing')
   const first = settle(schema, node, connectivity, options)
   // A problem elaboration itself finds on a hidden row shows that row: once
   // more with it among the problem rows. Hidden rows are elaborated either
@@ -2341,7 +2363,7 @@ function elaboratePass(
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
-        if (field !== 'options' && field !== 'completions') numericConstraintsPending = true
+        if (field !== 'options' && field !== 'completions' && field !== 'unit') numericConstraintsPending = true
         if (field === 'offset') fields[OFFSET_UNKNOWN] = true
         continue
       }
@@ -2446,20 +2468,28 @@ function elaboratePass(
     else if (patch) items[at] = { ...announce, ...patch }
   }
 
-  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => ({
-    ...widget,
-    ...(widget.placeholder === undefined ? {} : {
-      // Empty suppresses the multiline view's ordinary label-as-hint default.
-      options: { ...widget.options, placeholder: answer(widget.placeholder, scope, 'string') ?? '' },
-    }),
-    ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
-    ...(widget.representations === undefined ? {} : {
-      representations: {
-        ...widget.representations,
-        representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+  const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => {
+    const auto = widget.autoValue === undefined ? undefined : evaluate(widget.autoValue.formula, scope)
+    const autoValue = auto?.kind === 'value' ? jsonOf(auto.value) : undefined
+    return {
+      ...widget,
+      options: {
+        ...widget.options,
+        // Empty suppresses the multiline view's ordinary label-as-hint default.
+        ...(widget.placeholder === undefined ? {} : { placeholder: answer(widget.placeholder, scope, 'string') ?? '' }),
+        ...(typeof autoValue === 'number' && Number.isFinite(autoValue) && autoValue > 0 ? { autoValue } : {}),
       },
-    }),
-  })
+      ...(widget.chain === undefined ? {} : { chain: { ...widget.chain,
+        members: widget.chain.members.map(member => `${scope.prefix}${member}`) } }),
+      ...(widget.element === undefined ? {} : { element: hintedWidget(widget.element, scope) }),
+      ...(widget.representations === undefined ? {} : {
+        representations: {
+          ...widget.representations,
+          representations: widget.representations.representations.map((item) => ({ ...item, widget: hintedWidget(item.widget, scope) })),
+        },
+      }),
+    }
+  }
 
   const emitInput = (row: InputSpec, path: string, scope: Scope, label?: string, extra: Partial<ElaboratedInput> = {}): void => {
     if (scope.kept !== undefined &&
@@ -2792,6 +2822,9 @@ function elaboratePass(
     if (hides) hid = true
     const scope = hides && !heldUnder(row, framed.prefix) ? { ...framed, hidden: true } : framed
     switch (row.kind) {
+      case 'preview':
+        if (!scope.hidden && !scope.dormant) push({ kind: 'preview', id: row.id })
+        return
       case 'input':
         emitInput(row, scope.prefix + row.id, scope)
         return
@@ -3360,6 +3393,7 @@ function elaboratePass(
         },
         ...(scope.inMemberBox && scope.labelPrefix !== undefined ? { ownLabel: label } : {}),
         origin: { kind: 'selector', construct: path, ...(key !== undefined ? { selected: key } : {}) },
+        ...(answer(row.disabled, scope, 'boolean') === true ? { disabled: true as const } : {}),
         ...(key !== undefined ? { derivedValue: switched ? key === 'on' : key } : {}),
         ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
         ...(readingLookups?.size ? { lookupDependencies: [...readingLookups] } : {}),

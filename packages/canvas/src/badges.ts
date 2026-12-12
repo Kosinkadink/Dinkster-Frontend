@@ -8,7 +8,7 @@
  */
 
 import { asNodeId, subgraphDefIdOf, t, type NodeProgress, type NodeRunState, type WorkflowDocument } from '@dinkster/core'
-import { boundarySceneId, frameOccludedAt, type Scene, type SceneBoundaryNode, type SceneNode } from './scene.js'
+import { boundarySceneId, frameOccludedAt, scenePaintOrder, type Scene, type SceneBoundaryNode, type SceneNode } from './scene.js'
 import { CANVAS_DETAIL_MIN_SCALE, canvasPaintTokens, defaultTokens, type DesignTokens } from './tokens.js'
 import type { CanvasIconName } from './toolbox.js'
 
@@ -413,7 +413,7 @@ export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: num
   layout: (node: SceneNode, badges: readonly NodeBadge[]) => readonly BadgePlacement[],
   includePresentation = false,
 ): BadgeHit | undefined {
-  const nodes = [...scene.nodes, ...scene.boundaryNodes.map(boundaryBadgeNode)]
+  const nodes = [...scenePaintOrder(scene).nodes, ...scene.boundaryNodes.map(boundaryBadgeNode)]
   for (let i = nodes.length - 1; i >= 0; i--) {
     const node = nodes[i]!
     if (frameOccludedAt(scene, node, wx, wy)) continue
@@ -437,8 +437,7 @@ export function hitTestBadge(scene: Scene, badges: BadgeMap, wx: number, wy: num
         }
       }
     }
-    // Frames paint beneath ordinary nodes regardless of scene order.
-    if (node.frame === undefined && wx >= node.x && wx <= node.x + node.layout.width && wy >= node.y && wy <= node.y + node.layout.height) return undefined
+    if (wx >= node.x && wx <= node.x + node.layout.width && wy >= node.y && wy <= node.y + node.layout.height) return undefined
   }
   return undefined
 }

@@ -353,6 +353,17 @@ function checkNode(c: ShapeChecker, v: unknown, path: string): void {
       }
     }
   }
+  if (v['numberChains'] !== undefined && c.obj(v['numberChains'], `${path}.numberChains`)) {
+    for (const [key, state] of Object.entries(v['numberChains'])) {
+      const at = `${path}.numberChains.${key}`
+      if (!c.obj(state, at) || state['ratio'] === undefined) continue
+      const ratio = state['ratio']
+      if (!Array.isArray(ratio) || ratio.length !== 2 ||
+        !ratio.every(value => typeof value === 'number' && Number.isFinite(value) && value > 0)) {
+        c.fail(`${at}.ratio`, 'expected two finite positive numbers')
+      }
+    }
+  }
   if (v['mode'] !== undefined && (typeof v['mode'] !== 'string' || !NODE_MODES.has(v['mode']))) {
     c.fail(`${path}.mode`, `expected one of ${[...NODE_MODES].join('|')}`)
   }
@@ -662,6 +673,7 @@ function checkNodeView(c: ShapeChecker, v: unknown, path: string): void {
     for (const [k, count] of Object.entries(v['listCountAnswers'])) c.int(count, `${path}.listCountAnswers.${k}`, 0)
   }
   c.optBool(v['previewFolded'], `${path}.previewFolded`)
+  if (v['previewHeight'] !== undefined) c.num(v['previewHeight'], `${path}.previewHeight`)
   c.optBool(v['minimizedPreviewOpen'], `${path}.minimizedPreviewOpen`)
   if (v['histogramVisibility'] !== undefined && c.obj(v['histogramVisibility'], `${path}.histogramVisibility`)) {
     for (const [k, visible] of Object.entries(v['histogramVisibility'])) c.bool(visible, `${path}.histogramVisibility.${k}`)

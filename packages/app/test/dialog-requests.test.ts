@@ -226,14 +226,9 @@ describe('installAssetConsent ownership', () => {
       const readyModels = slot.value!
       await readyModels.retry!([asset.digest, second.asset.digest, media.digest])
       expect(retryWithAssets).not.toHaveBeenCalled()
-      expect(slot.value!.assets).toEqual([media])
-      expect(slot.value!.models).toBeUndefined()
-      const mediaConsent = slot.value!
+      expect(slot.value).toBeUndefined()
       await readyModels.retry!([media.digest])
-      expect(slot.value).toBe(mediaConsent)
       expect(retryWithAssets).not.toHaveBeenCalled()
-      await mediaConsent.retry!([asset.digest, second.asset.digest, media.digest])
-      expect(retryWithAssets).toHaveBeenCalledExactlyOnceWith([media.digest])
       expect(slot.value).toBeUndefined()
     } finally {
       slot.set(undefined)
@@ -664,158 +659,70 @@ describe('installAssetConsent ownership', () => {
     slot.set(undefined)
   })
 
-  it('enables only a returned folder and retries without consenting to downloads', async () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const { result, retries } = rejection([{ ...missing('blake3:a'), fetchable: false, disabledLocations: ['studio'] }])
-    let finish!: () => void
-    const enabled: string[] = []
-    const enableLocation = async (location: string) => { enabled.push(location); await new Promise<void>((resolve) => { finish = resolve }) }
-    const cb = consentCallbacks()
-    installAssetConsent({ result, slot, enableLocation, ...cb })
-    await slot.value!.enableLocation!('unrelated')
-    expect(enabled).toEqual([])
-    const action = slot.value!.enableLocation!('studio')
-    expect(slot.value?.busy).toBe(true)
-    expect(retries).toHaveLength(0)
-    finish(); await flush()
-    expect(enabled).toEqual(['studio'])
-    expect(retries[0]!.digests).toEqual([])
-    retries[0]!.resolve(submitOk)
-    await action
-    expect(slot.value).toBeUndefined()
-    expect(cb.onSubmitted).toHaveBeenCalledWith(submitOk)
-
-    installAssetConsent({ result, slot, enableLocation, ...cb })
-    const canceled = slot.value!.enableLocation!('studio')
-    slot.set(undefined)
-    finish(); await canceled
-    expect(retries).toHaveLength(1)
-  })
-
-  it('successful retry clears its own dialog and reports the run', async () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const { result, retries } = rejection([missing('blake3:a')])
-    const cb = consentCallbacks()
-    installAssetConsent({ result, slot, ...cb })
-    void slot.value!.retry!(['blake3:a'])
-    expect(slot.value?.busy).toBe(true)
-    retries[0]!.resolve(submitOk)
-    await flush()
-    expect(slot.value).toBeUndefined()
-    expect(cb.onSubmitted).toHaveBeenCalledWith(submitOk)
-  })
-
-  it('a busy request refuses a second retry (double-click)', () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const { result, retries } = rejection([missing('blake3:a')])
-    installAssetConsent({ result, slot, ...consentCallbacks() })
-    void slot.value!.retry!(['blake3:a'])
-    void slot.value!.retry!(['blake3:a'])
-    expect(retries).toHaveLength(1)
-  })
-
-  it('checks the app safety gate before every captured-body retry', async () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const { result, retries } = rejection([missing('blake3:a')])
-    const beforeRetry = vi.fn().mockReturnValue(false)
-    installAssetConsent({ result, slot, beforeRetry, ...consentCallbacks() })
-    await slot.value!.retry!(['blake3:a'])
-    expect(beforeRetry).toHaveBeenCalledOnce()
-    expect(retries).toHaveLength(0)
-    expect(slot.value).toBeUndefined()
-  })
-
-  it('a stale closure retry (slot replaced between render and click) is a no-op', () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const { result, retries } = rejection([missing('blake3:a')])
-    installAssetConsent({ result, slot, ...consentCallbacks() })
-    const stale = slot.value!
-    const b = rejection([missing('blake3:b')])
-    installAssetConsent({ result: b.result, slot, ...consentCallbacks() })
-    const current = slot.value
-    void stale.retry!(['blake3:a'])
-    expect(retries).toHaveLength(0)
-    expect(slot.value).toBe(current)
-    expect(slot.value?.busy).toBe(false)
-  })
-
-  it('still-missing while owned reopens with the fresh assets', async () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const { result, retries } = rejection([missing('blake3:a')])
-    const cb = consentCallbacks()
-    installAssetConsent({ result, slot, ...cb })
-    void slot.value!.retry!(['blake3:a'])
-    const followup = rejection([missing('blake3:a'), missing('blake3:b')])
-    retries[0]!.resolve(followup.result)
-    await flush()
-    expect(slot.value?.busy).toBe(false)
-    expect(slot.value?.assets.map((a) => a.digest)).toEqual(['blake3:a', 'blake3:b'])
-    expect(cb.onSuperseded).not.toHaveBeenCalled()
-    // ...and the reopened request's retry chain still works.
-    void slot.value!.retry!(['blake3:b'])
-    expect(followup.retries).toHaveLength(1)
-  })
-
-  it('a superseded still-missing outcome leaves the newer owner alone and reports instead', async () => {
+  it('reports raw missing assets without installing a dialog or retaining its submission', () => {
     const slot = slotOf<AssetConsentRequest>()
     const a = rejection([missing('blake3:a')])
     const cb = consentCallbacks()
-    installAssetConsent({ result: a.result, slot, ...cb })
-    void slot.value!.retry!(['blake3:a'])
-    // A newer submit claims the dialog while A's retry is in flight.
-    const b = rejection([missing('blake3:b')])
-    const cbB = consentCallbacks()
-    installAssetConsent({ result: b.result, slot, ...cbB })
-    const owner = slot.value
-    a.retries[0]!.resolve(rejection([missing('blake3:a')]).result)
-    await flush()
-    expect(slot.value).toBe(owner)
-    expect(cb.onSuperseded).toHaveBeenCalledWith([expect.objectContaining({ digest: 'blake3:a' })])
-    // B's own chain is untouched and fully operational.
-    void slot.value!.retry!(['blake3:b'])
-    expect(b.retries).toHaveLength(1)
-  })
-
-  it('external slot clearance during flight makes the chain surrender the slot', async () => {
-    // (The production dialog's Dismiss button clears the slot while busy -
-    // this is exactly the contract that makes that safe: the chain keeps
-    // completing, surrenders the slot, and surfaces outcomes via callbacks.)
-    const slot = slotOf<AssetConsentRequest>()
-    const a = rejection([missing('blake3:a')])
-    const cb = consentCallbacks()
-    installAssetConsent({ result: a.result, slot, ...cb })
-    void slot.value!.retry!(['blake3:a'])
-    slot.set(undefined) // slot cleared externally while the retry is in flight
-    a.retries[0]!.resolve(rejection([missing('blake3:a')]).result)
-    await flush()
-    expect(slot.value).toBeUndefined() // no zombie reopen
-    expect(cb.onSuperseded).toHaveBeenCalled()
-  })
-
-  it('terminal rejection clears its own dialog and reports diagnostics', async () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const a = rejection([missing('blake3:a')])
-    const cb = consentCallbacks()
-    installAssetConsent({ result: a.result, slot, ...cb })
-    void slot.value!.retry!(['blake3:a'])
-    const diag = { severity: 'error', origin: 'validation', code: 'x', message: 'no' } as const
-    a.retries[0]!.resolve({ ok: false, diagnostics: [diag] })
-    await flush()
+    const diagnostic = { severity: 'error', origin: 'validation', code: 'asset.missing', message: 'Image is missing' } as const
+    const onSettled = vi.fn()
+    installAssetConsent({ result: { ...a.result, diagnostics: [diagnostic] }, slot, onSettled, ...cb })
     expect(slot.value).toBeUndefined()
-    expect(cb.onRejected).toHaveBeenCalledWith([diag])
+    expect(a.retries).toHaveLength(0)
+    expect(cb.onRejected).toHaveBeenCalledWith([diagnostic])
+    expect(onSettled).toHaveBeenCalledOnce()
   })
 
-  it('an owned transport failure clears its own dialog and reports', async () => {
-    const slot = slotOf<AssetConsentRequest>()
-    const a = rejection([missing('blake3:a')])
-    const cb = consentCallbacks()
-    installAssetConsent({ result: a.result, slot, ...cb })
-    void slot.value!.retry!(['blake3:a'])
-    a.retries[0]!.reject(new Error('socket closed'))
-    await flush()
-    expect(cb.onTransportError).toHaveBeenCalledWith('The action could not be completed.')
-    expect(slot.value).toBeUndefined()
-  })
+  it.each(['success', 'missing model', 'rejection', 'transport', 'superseded', 'dismissed'] as const)(
+    'owns a model submission through %s without letting stale or busy actions submit twice', async (outcome) => {
+      const slot = slotOf<AssetConsentRequest>()
+      const requirement = { name: 'held.safetensors', kind: 'model/checkpoint' }
+      const connection = {
+        planModelDownload: async () => ({ ...requirement, status: 'local' as const }),
+        fetchModelDownloads: async () => ({ instance: 'test', jobs: [] }),
+        startModelDownload: vi.fn(), fetchModelDownload: vi.fn(), cancelModelDownload: vi.fn(),
+      }
+      const a = rejection([])
+      const cb = consentCallbacks()
+      const onSettled = vi.fn()
+      const open = (result: AssetsMissingResult, callbacks = cb) => installAssetConsent({
+        result: { ...result, assetsMissing: { ...result.assetsMissing, models: [requirement] } },
+        slot, modelDownloads: { connection, project: 'studio' }, onSettled, ...callbacks,
+      })
+      open(a.result)
+      await slot.value!.reviewModel!(0)
+      const ready = slot.value!
+      const action = ready.retry!([])
+      void slot.value!.retry!([])
+      expect(a.retries).toHaveLength(1)
+      let replacement: AssetConsentRequest | undefined
+      if (outcome === 'superseded') {
+        open(rejection([]).result, consentCallbacks())
+        replacement = slot.value
+      } else if (outcome === 'dismissed') slot.set(undefined)
+      const diagnostic = { severity: 'error', origin: 'validation', code: 'model.missing', message: 'Model is unavailable' } as const
+      if (outcome === 'transport') a.retries[0]!.reject(new Error('socket closed'))
+      else if (outcome === 'success') a.retries[0]!.resolve(submitOk)
+      else if (outcome === 'rejection') a.retries[0]!.resolve({ ok: false, diagnostics: [diagnostic] })
+      else {
+        const next = rejection([])
+        a.retries[0]!.resolve({ ...next.result, assetsMissing: { ...next.result.assetsMissing, models: [requirement] } })
+      }
+      await action
+      if (outcome === 'missing model') {
+        expect(slot.value?.models?.map((row) => row.requirement)).toEqual([requirement])
+        expect(slot.value?.busy).toBe(false)
+      } else if (outcome === 'superseded') expect(slot.value).toBe(replacement)
+      else expect(slot.value).toBeUndefined()
+      if (outcome === 'success') expect(cb.onSubmitted).toHaveBeenCalledWith(submitOk)
+      if (outcome === 'rejection') expect(cb.onRejected).toHaveBeenCalledWith([diagnostic])
+      if (outcome === 'transport') expect(cb.onTransportError).toHaveBeenCalledWith('The action could not be completed.')
+      if (outcome === 'superseded' || outcome === 'dismissed') expect(cb.onSuperseded).toHaveBeenCalledOnce()
+      await ready.retry!([])
+      expect(a.retries).toHaveLength(1)
+      slot.set(undefined)
+      expect(onSettled).toHaveBeenCalled()
+    },
+  )
 
 })
 

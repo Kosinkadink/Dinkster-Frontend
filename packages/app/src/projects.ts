@@ -21,6 +21,7 @@
  */
 
 import { RequestFailure, type DinksterConnection } from '@dinkster/client'
+import { clearRecoveryStorage } from './workflow-recovery-storage.js'
 
 export const DEFAULT_PROJECT_ID = 'default'
 export const PROJECTS_KEY = 'dinkster.projects'
@@ -111,7 +112,7 @@ export async function migrateBrowserProjects(
   if (remaining != null && remaining !== original) {
     throw new Error('Browser project list changed during registration. Reconnect to finish.')
   }
-  for (const projectId of retired) clearProjectBrowserState(projectId, storage)
+  for (const projectId of retired) await clearProjectBrowserState(projectId, storage)
   storage?.removeItem(PROJECTS_KEY)
   return retired
 }
@@ -172,15 +173,17 @@ export function scopedSharedName(baseName: string): string {
 }
 
 /** Call after closing the editor so its final persistence cannot recreate discarded work. */
-export function clearProjectBrowserState(projectId: string, storage?: Storage): void {
+export async function clearProjectBrowserState(projectId: string, storage?: Storage): Promise<void> {
   if (!validProjectId(projectId) || projectId === DEFAULT_PROJECT_ID) return
   const local = `dinkster.p.${projectId}.`
+  const matches = (key: string): boolean => key.startsWith(local) ||
+    /^dinkster\.person\..+\.p\.([a-z0-9-]+)\./u.exec(key)?.[1] === projectId
   try {
     const current = storage ?? globalThis.localStorage
     if (!current) return
     const keys = Array.from({ length: current.length }, (_, index) => current.key(index))
     for (const key of keys) {
-      if (key && (key.startsWith(local) || /^dinkster\.person\..+\.p\.([a-z0-9-]+)\./u.exec(key)?.[1] === projectId)) current.removeItem(key)
+      if (key && matches(key)) current.removeItem(key)
     }
     const original = current.getItem(PROJECTS_KEY)
     if (original) {
@@ -190,6 +193,7 @@ export function clearProjectBrowserState(projectId: string, storage?: Storage): 
         if (projects.length !== envelope.projects.length) current.setItem(PROJECTS_KEY, JSON.stringify({ ...envelope, projects }))
       }
     }
+    await clearRecoveryStorage(matches, current)
   } catch {
     // Storage-blocked browsers can discard the live editor without persistent state access.
   }

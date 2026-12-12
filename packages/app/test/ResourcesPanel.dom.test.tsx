@@ -86,6 +86,11 @@ it('publishes usage before details and limits, keeps it after their failure and 
     expect(root.querySelector('.dinkster-resource-card')).toBe(card)
     expect(root.textContent).toContain('9.3 of 11.2 GB')
     expect(root.textContent).not.toContain('Loading resources...')
+    vi.spyOn(connection, 'fetchMemoryStatus').mockImplementation(() => new Promise(() => {}))
+    ;(connection.status as ReturnType<typeof coreSignal<ConnectionStatus>>).set('disconnected')
+    await flush()
+    expect(root.textContent).toContain('9.3 of 11.2 GB')
+    expect(root.textContent).toContain('Flux model')
   } finally { unmount() }
 })
 
@@ -240,7 +245,8 @@ it('ends initial loading after a telemetry failure and retries before recovery',
   expect(root.querySelectorAll('[role="alert"]')).toHaveLength(1)
   expect(root.textContent).not.toContain('Loading resources...')
   root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
-  expect(root.textContent).not.toContain('Could not load resources')
+  expect(root.textContent).toContain('Could not load resources')
+  expect(root.querySelector('[role="alert"] button')?.getAttribute('aria-busy')).toBe('true')
   expect(root.textContent).not.toContain('Loading resources...')
   const card = payload.memoryGovernor!['vram:cuda:0']!
   const measured = { ...card.measured!, gpuName: 'Intel(R) Arc(TM) B570 Graphics' }

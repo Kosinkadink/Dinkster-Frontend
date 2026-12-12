@@ -7,7 +7,7 @@ interface DinksterBridgeSceneNode {
   id: string
   x: number
   y: number
-  node: { type: string; mode?: 'active' | 'muted' | 'bypassed' }
+  node: { type: string; values: Readonly<Record<string, import('@dinkster/core').Json>>; mode?: 'active' | 'muted' | 'bypassed' }
   source?: { graphId: string; nodeId: string; instancePath: readonly string[]; frameId: string }
   frame?: { graphId: string; offsetX: number; offsetY: number }
   color?: string
@@ -23,6 +23,7 @@ interface DinksterBridgeSceneNode {
     headerHeight: number
     minimized?: true
     preview?: { x: number; y: number; width: number; height: number; compact?: true }
+    textOutput?: { x: number; y: number; width: number; height: number; folded?: true }
     advancedGroup?: { y: number; height: number }
     boxes?: ReadonlyArray<{ id: string; y: number; height: number; closed?: true }>
     rows: ReadonlyArray<{
@@ -34,7 +35,10 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      readOnly?: boolean
+      shapeChain?: { peer: string; closed: boolean }
       repeatPin?: { side: 'in' | 'out'; port: string }
+      derivedValue?: unknown
       /** Field rows: the input port (and members) the row edits. */
       address?: { port: string; members?: readonly string[] }
       /** Field rows shown on the subgraph node without a wire. */
@@ -78,6 +82,7 @@ interface DinksterBridgeSceneNode {
       matchVariable?: string
       /** Display type was inferred through a generic match. */
       inferred?: true
+      repeatChoice?: { value: string }
     }>
   }
 }
@@ -174,6 +179,7 @@ interface DinksterBridgeTab {
               values: Record<string, unknown>
               region?: import('@dinkster/core').RegionContract
               controllers?: Record<string, string>
+              numberChains?: Readonly<Record<string, { readonly ratio?: readonly [number, number] }>>
               dynamic?: Record<string, {
                 selected?: string
                 members?: readonly string[]
@@ -630,6 +636,7 @@ interface DinksterTestBridge {
       count?: number
       index?: number
       state?: 'cached' | 'estimate'
+      dimmed?: boolean
     }>>
     /** Install decoded previews directly (perf workloads bypass the loader). */
     setNodePreviews(
@@ -693,6 +700,7 @@ interface DinksterTestBridge {
         x: number
         y: number
         typeName?: string
+        source?: { frameId: string }
       }>
       netStubs: ReadonlyArray<{
         id: string
@@ -719,6 +727,7 @@ interface DinksterTestBridge {
         width: number
         height: number
         color?: string
+        source?: { frameId: string }
       }>
       boundaryNodes: ReadonlyArray<{
         side: 'inputs' | 'outputs'

@@ -45,6 +45,45 @@ const doLayout = (items: NodeSchema['body'], displayName?: string) =>
   layoutNode(schemaOf(items, displayName), nodeData, defaultTokens, measure, widgetMeasure)
 
 describe('pairing', () => {
+  it('shows a picture chain with one wired side, but hides fully wired and typed chains', () => {
+    for (const behavior of ['follow_picture', 'keep_ratio', 'share_number'] as const) {
+      const fields = ['wide', 'tall'].map(id => widget(id, { widget: { widgetType: 'INT', default: 512,
+        options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior } } }))
+      for (const wired of [['wide'], ['tall'], ['wide', 'tall']]) {
+        for (const value of [0, 333]) {
+          const unwired = wired[0] === 'wide' ? 'tall' : 'wide'
+          const layout = layoutNode(schemaOf(fields), { ...nodeData, values: { wide: 0, tall: 0, [unwired]: value } },
+            defaultTokens, measure, widgetMeasure, { connectedPorts: new Set(wired.map(id => `in:${id}`)) })
+          const chain = layout.rows.find(row => row.kind === 'widget' && row.shapeChain !== undefined)
+          if (behavior === 'follow_picture' && wired.length === 1) {
+            expect(chain?.kind === 'widget' && chain.shapeChain).toEqual({ peer: 'tall', unwired, closed: value === 0 })
+          } else expect(chain).toBeUndefined()
+        }
+      }
+    }
+  })
+
+  it('reserves chain space only on the last field of wholly tied rows', () => {
+    const ids = ['left', 'top', 'right', 'bottom']
+    const fields = ids.map(id => widget(id, { widget: { widgetType: 'INT', options: {},
+      chain: { members: ids, behavior: 'share_number' } } }))
+    const paired = (fields: InputSpec[]): NodeSchema['body'] => [
+      { kind: 'row', rows: fields.slice(0, 2) }, { kind: 'row', rows: fields.slice(2) },
+    ]
+    const plain = doLayout(paired(ids.map(id => widget(id))))
+    const tied = doLayout(paired(fields))
+    expect([tied.minWidth, tied.minHeight, tied.width, tied.height]).toEqual([plain.minWidth, plain.minHeight, plain.width, plain.height])
+    const before = plain.rows.filter(row => row.kind === 'widget')
+    const after = tied.rows.filter(row => row.kind === 'widget')
+    expect(after.map(row => [row.y, row.inset])).toEqual(before.map(row => [row.y, row.inset]))
+    for (const [index, row] of after.entries()) {
+      expect(row.width).toBe(before[index]!.width! - (index % 2 ? canvasPaintTokens.widget.opener.trailingReserve : 0))
+    }
+    expect(after.filter(row => row.shapeChain !== undefined)).toHaveLength(1)
+    const incomplete = doLayout([{ kind: 'row', rows: [fields[0]!, widget('untied')] }, ...fields.slice(1)])
+    expect(incomplete.rows.some(row => row.kind === 'widget' && row.shapeChain !== undefined)).toBe(false)
+  })
+
   it('keeps live resized boxes, editors and shared fields identical to the released layout', () => {
     const curve = widget('curve', { widget: { widgetType: 'CURVE', options: {} } })
     const fields = [widget('short'), widget('longer')]
@@ -861,7 +900,6 @@ describe('sizing', () => {
     expect(layout).toMatchObject({
       minimized: true,
       width: 400,
-      minWidth: defaultTokens.nodeMinWidth,
       height: defaultTokens.headerHeight + defaultTokens.padBottom,
       rows: [],
     })
@@ -1123,6 +1161,7 @@ describe('in-node preview region', () => {
     })
     const compact = withCompactPreviewRegion(base, defaultTokens)
     const active = withPreviewRegion(compact, defaultTokens)
+    expect(compact.height).toBe(natural.height + defaultTokens.previewGap + defaultTokens.previewCaptionHeight)
     expect(compact.rows[0]!.height).toBe(natural.rows[0]!.height)
     expect(active.rows).toEqual(compact.rows)
     expect(active.preview?.height).toBe(defaultTokens.previewDefaultHeight + defaultTokens.previewCaptionHeight + 90)

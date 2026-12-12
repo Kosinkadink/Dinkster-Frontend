@@ -26,6 +26,18 @@ export function SelectGallery() {
   const [submitted, setSubmitted] = createSignal('')
   const [version, setVersion] = createSignal('main')
   const [appValue, setAppValue] = createSignal('0')
+  const [colors, setColors] = createSignal(['red', 'blue'])
+  const [refreshState, setRefreshState] = createSignal<
+    'ready' | 'pending' | 'error'
+  >('ready')
+  const refresh = () => ({
+    label: 'Refresh',
+    pendingLabel: 'Refreshing...',
+    errorLabel: 'Could not refresh',
+    pending: refreshState() === 'pending',
+    error: refreshState() === 'error',
+    onRefresh: () => setRefreshState('pending'),
+  })
   const [highlight, setHighlight] = createSignal(0)
   const [canvasOpen, setCanvasOpen] = createSignal(false)
   const longOptions = Array.from({ length: 80 }, (_, index) => ({
@@ -107,6 +119,72 @@ export function SelectGallery() {
         <ProductLink href="#field-alignment">
           Compare field alignment
         </ProductLink>
+      </ProductSection>
+      <ProductSection title="Several choices">
+        <ProductField
+          label="Colors"
+          description="Each click saves one change. Escape or clicking away closes the list."
+        >
+          {(attributes) => (
+            <ProductSelect
+              {...attributes}
+              options={['red', 'green', 'blue'].map((value) => ({
+                value,
+                label: value,
+              }))}
+              selectedValues={colors()}
+              placeholder="No selections"
+              onSelect={(value) =>
+                setColors((current) =>
+                  current.includes(value)
+                    ? current.filter((item) => item !== value)
+                    : [...current, value],
+                )
+              }
+            />
+          )}
+        </ProductField>
+      </ProductSection>
+      <ProductSection title="Refreshable choices">
+        <ProductField label="Server runtime">
+          {(attributes) => (
+            <ProductSelect
+              {...attributes}
+              options={options}
+              value={value()}
+              onChange={setValue}
+              refresh={refresh()}
+            />
+          )}
+        </ProductField>
+        <ProductField label="Server colors">
+          {(attributes) => (
+            <ProductSelect
+              {...attributes}
+              options={['red', 'green', 'blue'].map((value) => ({
+                value,
+                label: value,
+              }))}
+              selectedValues={colors()}
+              refresh={refresh()}
+              onSelect={(value) =>
+                setColors((current) =>
+                  current.includes(value)
+                    ? current.filter((item) => item !== value)
+                    : [...current, value],
+                )
+              }
+            />
+          )}
+        </ProductField>
+        <div class="dinkster-actions">
+          <ProductButton onClick={() => setRefreshState('ready')}>
+            Complete refresh
+          </ProductButton>
+          <ProductButton onClick={() => setRefreshState('error')}>
+            Fail refresh
+          </ProductButton>
+        </div>
       </ProductSection>
       <ProductSection title="Scrollable candidates">
         <ProductField label="App environment">

@@ -27,6 +27,7 @@ import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity, elabInputsOf, elaborateInterface, inGoneMember, valueKeyOf } from '../schema/elaborate.js'
 import type { Json, JsonObject } from '../format/document.js'
 import { groupAllocationFloor } from '../group-alloc.js'
+import { belongsToGroup } from '../group-membership.js'
 import { asNodeId, asPortId, isPortEndpoint, isRerouteRef, isWidgetTapRef, occurrenceKey, sameEndpoint, samePortRef, type LinkEndpoint, type PortRef } from '../ids.js'
 import { graphAtInstancePath, subgraphDefIdOf } from '../invariants.js'
 import { allocateOne, graphAllocator } from './alloc.js'
@@ -887,7 +888,7 @@ const nodeMove: CommandDefinition = {
 
 const selectionMove: CommandDefinition = {
   id: 'selection.move',
-  run(doc, params, tx) {
+  run(doc, params, tx, context) {
     if (!isObj(params)) return [err('params.invalid', 'selection.move: params must be an object')]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `selection.move: unknown graph '${String(params.graphId)}'`)]
@@ -920,6 +921,22 @@ const selectionMove: CommandDefinition = {
         if (!groupOf(doc, graphId, id)) return [err('group.missing', `selection.move: unknown group '${id}'`)]
         if (!isVec2(pos)) return [err('params.invalid', `selection.move: position for group '${id}' must be {x,y}`)]
       }
+      const membership = doc.view.graphs[graphId]?.groupMembership
+      if (membership !== undefined) {
+        const groups = Object.keys(params.groups)
+        for (const id of groups) {
+          if (groups.some((parent) => parent !== id && belongsToGroup(membership, 'groups', id, parent))) continue
+          // Use the same current-membership move as a lone region drag. The
+          // explicit positions below still own independently selected items.
+          const diagnostics = executeCommand(viewMoveGroup, doc, {
+            graphId, groupId: id, bounds: params.groups[id]!, positions: params.nodes ?? {},
+            ...(params.reroutes === undefined ? {} : { reroutes: params.reroutes }),
+            groups: params.groups,
+            ...(params.boundary === undefined ? {} : { boundary: params.boundary }),
+          }, tx, context)
+          if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) return diagnostics
+        }
+      }
     }
     const netViews: NetViewPosition[] = []
     if (params.netViews !== undefined) {
@@ -931,7 +948,7 @@ const selectionMove: CommandDefinition = {
       // an offset; the tag keeps absolute geometry until one exists.
       const geometryFor = (ownerId: string, position: { x: number; y: number }): NetViewGeometry => {
         const movedTo = isObj(params.nodes) ? params.nodes[ownerId] : undefined
-        const ownerPos = isVec2(movedTo) ? movedTo : doc.view.graphs[graphId]?.nodes[ownerId]?.position
+        const ownerPos = isVec2(movedTo) ? movedTo : tx.current.view.graphs[graphId]?.nodes[ownerId]?.position
         if (ownerPos === undefined) return { kind: 'absolute', x: position.x, y: position.y }
         const snap = (v: number): number => Math.round(v * 100) / 100
         return { kind: 'offset', x: snap(position.x - ownerPos.x), y: snap(position.y - ownerPos.y) }
@@ -1296,6 +1313,37 @@ const textSplice: CommandDefinition = {
 
 const CONTROLLER_MODES = new Set<ControllerMode>(['fixed', 'increment', 'decrement', 'randomize'])
 
+/** Chain state affects subsequent edits, not execution or the stored input values. */
+const nodeSetNumberChain: CommandDefinition = {
+  id: 'node.setNumberChain',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.nodeId !== 'string' ||
+      typeof params.inputId !== 'string' || params.inputId.length === 0 ||
+      (params.state !== null && !isObj(params.state))) {
+      return [err('params.invalid', 'node.setNumberChain: expected {graphId, nodeId, inputId, state: object|null}')]
+    }
+    const graph = graphOf(doc, params.graphId)
+    if (!graph) return [err('graph.missing', 'node.setNumberChain: unknown graph')]
+    const node = graph.nodes[params.nodeId]
+    if (!node) return [err('node.missing', 'node.setNumberChain: unknown node')]
+    const ratio = params.state?.ratio
+    if (ratio !== undefined && (!Array.isArray(ratio) || ratio.length !== 2 ||
+      !ratio.every(value => typeof value === 'number' && Number.isFinite(value) && value > 0))) {
+      return [err('params.invalid', 'node.setNumberChain: ratio requires two finite positive numbers')]
+    }
+    const path = ['graphs', graph.id, 'nodes', params.nodeId, 'numberChains']
+    if (params.state === null) {
+      if (node.numberChains?.[params.inputId] === undefined) return []
+      if (Object.keys(node.numberChains).length === 1) tx.remove(path)
+      else tx.remove([...path, params.inputId])
+    } else {
+      if (node.numberChains === undefined) tx.set(path, {})
+      tx.set([...path, params.inputId], ratio === undefined ? {} : { ratio })
+    }
+    return []
+  },
+}
+
 /** Schema-aware node controller command over the active elaborated interface. */
 function nodeSetControllerOf(resolve?: (type: string) => NodeSchema | undefined): CommandDefinition {
   return {
@@ -1562,7 +1610,7 @@ const linkConnect: CommandDefinition = {
     tx.set(['graphs', graphId, 'links', id], link as unknown as Json)
     const resolve = schemaResolverForCommand(tx.current, context)
     const correction = isObj(params.correct) ? params.correct
-      : resolve === undefined ? undefined : primitiveCorrectionOf(tx.current, graphId, from, resolve)
+      : params.correct === null || resolve === undefined ? undefined : primitiveCorrectionOf(tx.current, graphId, from, resolve)
     if (correction !== undefined && typeof correction.node === 'string' && typeof correction.valueKey === 'string' &&
       typeof correction.value === 'number' && def.nodes[correction.node] !== undefined) {
       tx.set(['graphs', graphId, 'nodes', correction.node, 'values', correction.valueKey], correction.value)
@@ -1580,7 +1628,8 @@ const linkConnect: CommandDefinition = {
     const links = Object.fromEntries(Object.entries(def.links).filter(([, link]) => !sameEndpoint(link.to, to)))
     const prospective = { ...doc, graphs: { ...doc.graphs, [graphId]: { ...def, links: { ...links, prospective: { id: 'prospective', from, to } } } } } as WorkflowDocument
     const correct = primitiveCorrectionOf(prospective, graphId, from, resolve)
-    return correct === undefined ? undefined : { ok: true, params: { ...params, correct } }
+    // No correction is also a captured decision; replay must not solve it again.
+    return { ok: true, params: { ...params, correct: correct ?? null } }
   },
 }
 
@@ -1951,14 +2000,12 @@ const viewSetNetCollapsed: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setNetDisplay {graphId, netId, mode: 'noodle'|'tags'|'guide'}
+// view.setNetDisplay {graphId, netId, mode: 'noodle'|'tags'}
 //
-// One mutually exclusive display mode per net: noodle (full delivery
-// noodles), tags (endpoint tags only), or guide (tags plus a dashed
-// Set-to-Get guide curve). View-only; compile and the graph are unaffected.
+// Show or hide a net's wires. View-only; compile and the graph are unaffected.
 // ---------------------------------------------------------------------------
 
-const NET_DISPLAY_MODES = ['noodle', 'tags', 'guide'] as const
+const NET_DISPLAY_MODES = ['noodle', 'tags'] as const
 type NetDisplayMode = (typeof NET_DISPLAY_MODES)[number]
 
 function isNetDisplayMode(value: unknown): value is NetDisplayMode {
@@ -1969,7 +2016,7 @@ const viewSetNetDisplay: CommandDefinition = {
   id: 'view.setNetDisplay',
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.netId !== 'string' || !isNetDisplayMode(params.mode))
-      return [err('params.invalid', "view.setNetDisplay: params must be {graphId, netId, mode: 'noodle'|'tags'|'guide'}")]
+      return [err('params.invalid', "view.setNetDisplay: params must be {graphId, netId, mode: 'noodle'|'tags'}")]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.setNetDisplay: unknown graph '${String(params.graphId)}'`)]
     if (!def.nets[params.netId])
@@ -1980,7 +2027,7 @@ const viewSetNetDisplay: CommandDefinition = {
     const currentCollapsed = view?.collapsedNets ?? []
     const currentGuides = view?.guideNets ?? []
     const wantCollapsed = params.mode !== 'noodle'
-    const wantGuide = params.mode === 'guide'
+    const wantGuide = false
     const isCollapsed = currentCollapsed.includes(netId)
     const isGuide = currentGuides.includes(netId)
     if (isCollapsed === wantCollapsed && isGuide === wantGuide) return [] // no-op
@@ -2002,7 +2049,7 @@ const viewSetNetDisplay: CommandDefinition = {
 }
 
 // ---------------------------------------------------------------------------
-// view.setAllNetsDisplay {graphId, mode: 'noodle'|'tags'|'guide'}
+// view.setAllNetsDisplay {graphId, mode: 'noodle'|'tags'}
 //
 // Sets every net in the graph to one display mode in a single undoable
 // step. Replaces both lists wholesale, which also drops dangling entries.
@@ -2012,7 +2059,7 @@ const viewSetAllNetsDisplay: CommandDefinition = {
   id: 'view.setAllNetsDisplay',
   run(doc, params, tx) {
     if (!isObj(params) || !isNetDisplayMode(params.mode))
-      return [err('params.invalid', "view.setAllNetsDisplay: params must be {graphId, mode: 'noodle'|'tags'|'guide'}")]
+      return [err('params.invalid', "view.setAllNetsDisplay: params must be {graphId, mode: 'noodle'|'tags'}")]
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.setAllNetsDisplay: unknown graph '${String(params.graphId)}'`)]
     const graphId = params.graphId as string
@@ -2021,7 +2068,7 @@ const viewSetAllNetsDisplay: CommandDefinition = {
     const currentCollapsed = view?.collapsedNets ?? []
     const currentGuides = view?.guideNets ?? []
     const nextCollapsed = params.mode === 'noodle' ? [] : netIds
-    const nextGuides = params.mode === 'guide' ? netIds : []
+    const nextGuides: string[] = []
     const sameSet = (a: readonly string[], b: readonly string[]): boolean => {
       if (a.length !== b.length) return false
       const set = new Set(a)
@@ -2174,10 +2221,15 @@ const viewSetNodeSize: CommandDefinition = {
       }
       if (viewNode && 'size' in viewNode)
         tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'])
+      if (viewNode?.previewHeight !== undefined)
+        tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'previewHeight'])
       return []
     }
     if (!isObj(params.size) || typeof params.size.width !== 'number' || typeof params.size.height !== 'number')
       return [err('params.invalid', 'view.setNodeSize: size must be {width,height} or null')]
+    if (params.previewHeight !== undefined && (typeof params.previewHeight !== 'number' ||
+        !Number.isFinite(params.previewHeight) || params.previewHeight <= 0))
+      return [err('params.invalid', 'view.setNodeSize: previewHeight must be positive and finite')]
     if (params.position !== undefined && !isVec2(params.position))
       return [err('params.invalid', 'view.setNodeSize: position must be {x,y}')]
     if (params.origin !== undefined && !isVec2(params.origin))
@@ -2199,6 +2251,7 @@ const viewSetNodeSize: CommandDefinition = {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], {
         position: params.position,
         size: { width: params.size.width, height: params.size.height },
+        ...(params.previewHeight === undefined ? {} : { previewHeight: params.previewHeight }),
       })
       return []
     }
@@ -2216,12 +2269,26 @@ const viewSetNodeSize: CommandDefinition = {
         width: params.size.width,
         height: params.size.height,
       })
+      if (params.previewHeight !== undefined)
+        tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'previewHeight'], params.previewHeight)
     }
     if (params.position !== undefined) {
       keepMovedNeighbour(tx, graphId, params.nodeId, params.position)
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'position'], params.position)
     }
     return []
+  },
+}
+
+const viewInitializePreviewSize: CommandDefinition = {
+  id: 'view.initializePreviewSize',
+  history: 'omit',
+  run(doc, params, tx, context) {
+    if (isObj(params) && typeof params.graphId === 'string' && typeof params.nodeId === 'string') {
+      const view = doc.view.graphs[params.graphId]?.nodes[params.nodeId]
+      if (params.previewHeight === undefined ? view?.size !== undefined : view?.previewHeight !== undefined) return []
+    }
+    return viewSetNodeSize.run(doc, params, tx, context)
   },
 }
 
@@ -2447,16 +2514,16 @@ const viewSetPreviewFolded: CommandDefinition = {
     const viewNode = doc.view.graphs[graphId]?.nodes[params.nodeId]
     const key = viewNode?.collapsed === true ? 'minimizedPreviewOpen' : 'previewFolded'
     const stored = key === 'minimizedPreviewOpen' ? !params.folded : params.folded
-    if ((viewNode?.[key] === true) === stored) return []
-    if (!stored) {
+    if (viewNode?.[key] === stored) return []
+    if (!stored && key === 'minimizedPreviewOpen') {
       tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, key])
       return []
     }
     ensureViewGraph(tx, graphId)
     if (!viewNode) {
-      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { [key]: true })
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { [key]: stored })
     } else {
-      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, key], true)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, key], stored)
     }
     return []
   },
@@ -2756,16 +2823,52 @@ const viewMoveGroup: CommandDefinition = {
   run(doc, params, tx) {
     if (!isObj(params) || typeof params.groupId !== 'string' || !isVec2(params.bounds) || !isObj(params.positions))
       return [err('params.invalid', 'view.moveGroup: params must be {graphId, groupId, bounds: {x,y}, positions}')]
+    const groupId = params.groupId
+    const bounds = params.bounds
+    let nodePositions = params.positions
     const def = graphOf(doc, params.graphId)
     if (!def) return [err('graph.missing', `view.moveGroup: unknown graph '${String(params.graphId)}'`)]
     const graphId = params.graphId as string
     const group = groupOf(doc, graphId, params.groupId)
     if (!group) return [err('group.missing', `view.moveGroup: unknown group '${params.groupId}'`)]
 
-    tx.set(['view', 'graphs', graphId, 'groups', params.groupId, 'bounds'], {
+    const membership = doc.view.graphs[graphId]?.groupMembership
+    if (membership !== undefined) {
+      const dx = params.bounds.x - group.bounds.x
+      const dy = params.bounds.y - group.bounds.y
+      const view = doc.view.graphs[graphId]!
+      const supplied = { nodes: params.positions, reroutes: params.reroutes, groups: params.groups, boundary: params.boundary }
+      const carried: Record<string, JsonObject> = {}
+      for (const kind of ['nodes', 'reroutes', 'groups', 'boundary'] as const) {
+        const positions = supplied[kind]
+        if (positions !== undefined && (!isObj(positions) || Object.values(positions).some((position) => !isVec2(position))))
+          return [err('params.invalid', `view.moveGroup: ${kind} must be a positions map`)]
+        const next: Record<string, Json> = {}
+        for (const id of Object.keys(membership[kind])) {
+          if (!belongsToGroup(membership, kind, id, groupId)) continue
+          const position = kind === 'groups' ? view.groups?.[id]?.bounds
+            : kind === 'boundary' ? view.boundary?.[id as 'inputs' | 'outputs']?.position
+              : view[kind]?.[id]?.position
+          // Persisted membership owns the move. Captured positions supply only
+          // layout defaults that have not yet been written to the document.
+          const fallback = isObj(positions) ? positions[id] : undefined
+          if (position === undefined && !isVec2(fallback))
+            return [err('params.invalid', `view.moveGroup: missing position for ${kind} '${id}'`)]
+          next[id] = position === undefined ? fallback! : {
+            x: Math.round((position.x + dx) * 100) / 100,
+            y: Math.round((position.y + dy) * 100) / 100,
+          }
+        }
+        carried[kind] = next
+      }
+      nodePositions = carried.nodes!
+      params = { ...params, positions: carried.nodes!, reroutes: carried.reroutes!, groups: carried.groups!, boundary: carried.boundary! }
+    }
+
+    tx.set(['view', 'graphs', graphId, 'groups', groupId, 'bounds'], {
       ...group.bounds,
-      x: params.bounds.x,
-      y: params.bounds.y,
+      x: bounds.x,
+      y: bounds.y,
     })
     if (params.groups !== undefined) {
       if (!isObj(params.groups)) return [err('params.invalid', 'view.moveGroup: groups must be a positions map')]
@@ -2775,7 +2878,7 @@ const viewMoveGroup: CommandDefinition = {
         tx.set(['view', 'graphs', graphId, 'groups', id, 'bounds'], { ...child.bounds, x: pos.x, y: pos.y })
       }
     }
-    for (const [nodeId, pos] of Object.entries(params.positions)) {
+    for (const [nodeId, pos] of Object.entries(nodePositions)) {
       if (!def.nodes[nodeId]) return [err('node.missing', `view.moveGroup: unknown node '${nodeId}'`)]
       if (!isVec2(pos)) return [err('params.invalid', `view.moveGroup: position for '${nodeId}' must be {x,y}`)]
       keepMovedNeighbour(tx, graphId, nodeId, pos)
@@ -3250,6 +3353,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   ...registeredExtensionCommands(),
   textSplice,
   nodeSetControllerOf(),
+  nodeSetNumberChain,
   nodeSetValuesOf(),
   nodeSetMode,
   nodeSetPreviews,
@@ -3277,6 +3381,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   viewSetSubgraphFrame,
   viewSetNodeCollapsed,
   viewSetNodeSize,
+  viewInitializePreviewSize,
   viewSetNodeColor,
   viewSetNodeVideo,
   viewSetWidgetRepresentation,

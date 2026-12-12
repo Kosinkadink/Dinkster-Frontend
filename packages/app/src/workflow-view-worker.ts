@@ -20,6 +20,8 @@ interface Slot<Input, Result> {
   desired: Request<Input>
   running: Request<Input> | undefined
   completed: Request<Input> | undefined
+  /** The worker evaluation that produced `result`, which follow-up questions name. */
+  completedId?: number
   failed?: Request<Input>
   retried?: boolean
   result: Result | undefined
@@ -40,6 +42,7 @@ const same = <Input extends ViewInput>(a: Request<Input> | undefined, b: Request
 /** One running evaluation per view; obsolete evaluations are interrupted. */
 export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private worker: Worker | undefined
+  private workerReady = false
   private sender = new WorkflowWorkerSender()
   private nextId = 0
   private readonly slots = new Map<string, Slot<Input, Result>>()
@@ -49,6 +52,8 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   private readonly executionOnly: boolean
   private readonly immediate: boolean
   private received: Result | undefined
+  private nextAsk = 0
+  private readonly asks = new Map<number, (answer: unknown) => void>()
 
   constructor(private readonly spawn: () => Worker, private readonly evaluate: (input: Input, read?: (query: ViewRead) => unknown) => Result,
     private readonly changed: () => void, private readonly options?: { readonly executionOnly?: boolean; readonly immediate?: boolean;
@@ -76,7 +81,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       slot.retried = false
     }
     slot.desired = desired
-    if (slot.running !== undefined && !same(slot.running, desired, this.executionOnly)) this.stopWorker()
+    if (this.workerReady && slot.running !== undefined && !same(slot.running, desired, this.executionOnly)) this.stopWorker()
     if (previousLineage !== undefined && previousLineage !== input.document?.lineage) this.releaseUnusedLineage(previousLineage)
     const pending = !same(slot.completed, desired, this.executionOnly) && !same(slot.failed, desired, this.executionOnly)
     if (pending && slot.settle === undefined) {
@@ -106,8 +111,20 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
         const worker = this.spawn()
         this.worker = worker
         worker.onmessage = ({ data }: MessageEvent<{ id: number; result?: Result; error?: string; reads?: readonly ViewRead[];
-          dependencies?: readonly ViewRead[]; reset?: boolean }>) => {
+          dependencies?: readonly ViewRead[]; reset?: boolean; ready?: boolean; ask?: number; answer?: unknown }>) => {
           if (this.worker !== worker) return
+          if (data.ask !== undefined) {
+            this.asks.get(data.ask)?.(data.answer)
+            this.asks.delete(data.ask)
+            return
+          }
+          if (data.ready) {
+            this.workerReady = true
+            for (const [id, slot] of this.pending) {
+              if (!this.frames.has(id) && !this.timers.has(id)) this.sendInput(id, slot)
+            }
+            return
+          }
           if (data.reset) this.received = undefined
           const result = data.result === undefined ? undefined : this.options?.receiveResult === undefined ? data.result
             : (this.received = this.options.receiveResult(this.received, data.result))
@@ -129,6 +146,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           if (result !== undefined) {
             slot.result = result
             slot.completed = finished
+            slot.completedId = data.id
             slot.reads = data.dependencies
             this.changed()
           } else console.error('Workflow view evaluation failed', data.error)
@@ -140,7 +158,9 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           worker.onerror = null
           worker.terminate()
           this.worker = undefined
+          this.workerReady = false
           this.received = undefined
+          this.dropAsks()
           this.sender = new WorkflowWorkerSender()
           for (const frame of this.frames.values()) cancelAnimationFrame(frame)
           for (const timer of this.timers.values()) clearTimeout(timer)
@@ -163,16 +183,40 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
           this.changed()
         }
       }
-      slot.running = slot.desired
-      const answers = slot.reads === undefined ? undefined
-        : new Map(slot.reads.map((query) => [query.key, slot.running!.read?.(query)]))
-      this.sender.send(this.worker!, id, slot.running.input, answers)
+      this.sendInput(id, slot)
     }
     if (this.immediate || typeof requestAnimationFrame === 'undefined') send()
     else this.frames.set(id, requestAnimationFrame(() => {
       this.frames.delete(id)
       this.timers.set(id, setTimeout(send, 0))
     }))
+  }
+
+  private sendInput(id: number, slot: Slot<Input, Result>): void {
+    // Input changes during script loading replace the queued input, not the worker.
+    if (!this.workerReady) return
+    slot.running = slot.desired
+    const answers = slot.reads === undefined ? undefined
+      : new Map(slot.reads.map((query) => [query.key, slot.running!.read?.(query)]))
+    this.sender.send(this.worker!, id, slot.running.input, answers)
+  }
+
+  /**
+   * Ask the worker about the result this view currently holds. The worker kept what it
+   * built, so the question costs no rebuild. No answer when the view is out of date.
+   */
+  ask(key: string, question: unknown): Promise<unknown> {
+    const slot = this.slots.get(key)
+    if (this.worker === undefined || slot?.completedId === undefined || slot.running !== undefined ||
+        !same(slot.completed, slot.desired, this.executionOnly)) return Promise.resolve(undefined)
+    const ask = ++this.nextAsk
+    this.worker.postMessage({ id: slot.completedId, ask, question })
+    return new Promise((resolve) => { this.asks.set(ask, resolve) })
+  }
+
+  private dropAsks(): void {
+    for (const resolve of this.asks.values()) resolve(undefined)
+    this.asks.clear()
   }
 
   release(key: string): void {
@@ -189,7 +233,7 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
   }
 
   private releaseUnusedLineage(lineage: string): void {
-    if (this.worker !== undefined && ![...this.slots.values()].some((slot) => slot.desired.input.document?.lineage === lineage)) {
+    if (this.workerReady && this.worker !== undefined && ![...this.slots.values()].some((slot) => slot.desired.input.document?.lineage === lineage)) {
       this.sender.release(this.worker, lineage)
     }
   }
@@ -202,7 +246,10 @@ export class WorkflowViewWorker<Input extends ViewInput, Result> {
       this.worker.terminate()
     }
     this.worker = undefined
+    this.workerReady = false
     this.received = undefined
+    this.dropAsks()
+    for (const slot of this.slots.values()) delete slot.completedId
     this.sender = new WorkflowWorkerSender()
     for (const frame of this.frames.values()) cancelAnimationFrame(frame)
     for (const timer of this.timers.values()) clearTimeout(timer)

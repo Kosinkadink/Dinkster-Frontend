@@ -160,8 +160,8 @@ export const canvasPaintTokens = {
     textOutputMaxRows: 6,
     /** Rows an open text result shows at least. */
     textOutputMinRows: 2,
-    /** Waveform, two transport rows and padding, without the caption. */
-    audioPreview: { minWidth: 240, minHeight: 126 },
+    /** The existing player bar and padding, without the caption. */
+    audioPreview: { minWidth: 240, minHeight: 32 },
     /** Matches an open frame editor's width, including its option box and node padding. */
     videoPreview: { minWidth: 296 },
     /**
@@ -572,17 +572,15 @@ export const canvasPaintTokens = {
     selectedMinScreenStroke: 2,
     mismatchStroke: 3,
     mismatchMinScreenStroke: 1.5,
-    guideCasingStroke: 4.5,
-    guideCasingMinScreenStroke: 3,
-    guideStroke: 2.5,
-    guideMinScreenStroke: 1.5,
     cullMinPadding: 5,
     cullScreenPadding: 1,
     midpointRadius: 3.5,
     hoveredMidpointRadius: 5,
     midpointStroke: 1,
     hoveredMidpointStroke: 1.5,
-    nameOffset: 3,
+    namePaddingX: 4,
+    namePaddingY: 2,
+    nameRadius: 4,
   },
   widget: {
     /**
@@ -593,6 +591,7 @@ export const canvasPaintTokens = {
      * mode icon gap) after the kind icon: iconInset + iconSize + 8 - labelInset.
      */
     opener: { iconSize: 12, iconInset: 6, trailingInset: 8, iconReserve: 20, stroke: 1, strokeInset: 0.5, trailingReserve: 24 },
+    shapeChain: { iconSize: 15, bracketWidth: 7, bracketHeight: 32, cornerRadius: 5, gap: 20, stroke: 1.5 },
     /** The subgraph icon before the name of a field shown on the subgraph node without a wire; `size` is drawn. */
     subgraphMark: { size: 14, gap: canvasSemanticTokens.space[4] },
     readOnlyMark: { size: 14, gap: canvasSemanticTokens.space[4] },
@@ -1250,6 +1249,20 @@ export const typeIdDisplayLabel = (typeId: string, names?: TypeDisplayNames): st
   const streamInner = parseStreamTypeId(typeId)
   if (streamInner !== undefined) return `stream<${typeIdDisplayLabel(streamInner, names)}>`
   return typeAtomDisplayLabel(typeId, names)
+}
+
+const PREVIEW_KIND_WORDS: Readonly<Record<string, string>> = {
+  IMAGE: 'image', MASK: 'mask', VIDEO: 'video', AUDIO: 'audio',
+  INT: 'number', FLOAT: 'number', STRING: 'text', COMBO: 'text', BOOLEAN: 'yes/no',
+}
+
+/** Plain kind words shared by preview headings and value rows. */
+export const previewKindLabel = (typeId: string, names?: TypeDisplayNames): string => {
+  const inner = parseListTypeId(typeId)
+  if (inner !== undefined) return `list<${previewKindLabel(inner, names)}>`
+  if (Object.hasOwn(PREVIEW_KIND_WORDS, typeId)) return PREVIEW_KIND_WORDS[typeId]!
+  const label = typeIdDisplayLabel(typeId, names)
+  return label === typeId ? typeId.replaceAll('_', ' ').toLowerCase() : label
 }
 
 /** Stable fallback color for unlisted data types. */

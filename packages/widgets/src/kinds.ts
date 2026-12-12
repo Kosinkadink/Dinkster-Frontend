@@ -23,7 +23,7 @@ import type {
   SaveTarget,
   ProjectDefaultTarget,
 } from '@dinkster/core'
-import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
+import { isSaveTarget, isProjectDefaultTarget, comboOptionLabel, diag, EMPTY_COMPOSITOR_RECIPE, formatReadOnlyValue, formatWidgetDisplayValue, formatWidgetValue, isCanonicalUnsafeInteger, isComboValue, isCompositorRecipe, isIntegerWidgetValue, isPrimitiveListWidgetValue, normalizedComboOptions, numericStepConstraints, numericStepPrecision, specialValueLabel, t } from '@dinkster/core'
 
 // ---------------------------------------------------------------------------
 // Kind helpers
@@ -658,7 +658,7 @@ const fmt = (v: unknown): string =>
 
 /** FLOAT compact text shows the stored value, with one decimal for whole values. */
 export function formatCompactFloat(value: number, spec: WidgetSpec): string {
-  return formatWidgetValue(value, spec)
+  return formatWidgetDisplayValue(value, spec)
 }
 
 export { numericStepPrecision }
@@ -716,7 +716,7 @@ function drawCompactNumber(
 export const numberView: WidgetView<IntegerWidgetValue> = {
   ...makeCompactView<IntegerWidgetValue>('core.number', 'INT'),
   drawCompact(ctx, value, spec, state) {
-    drawCompactNumber(ctx, value, spec, state, formatWidgetValue(value, spec))
+    drawCompactNumber(ctx, value, spec, state, formatWidgetDisplayValue(value, spec))
   },
 }
 export const floatNumberView: WidgetView<number> = {

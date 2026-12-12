@@ -1,7 +1,7 @@
 import { createEffect, createSignal, For, Match, onCleanup, Show, Switch, untrack, type JSX } from 'solid-js'
 import type { ConnectionStatus } from '@dinkster/client'
 import type { CollectionEntry, CollectionSource, MessageParams } from '@dinkster/core'
-import { copyText, declaredButtonIcon, ProductSegmented, ProductScrollbar } from '@dinkster/ui'
+import { copyText, declaredButtonIcon, ProductCopyButton, ProductSegmented, ProductScrollbar } from '@dinkster/ui'
 import { CollectionPanel, type CollectionPanelState } from './CollectionPanel.js'
 import { CollectionImage } from './CollectionImage.js'
 import { initialsOf } from './collections.js'
@@ -88,7 +88,7 @@ function LibraryDetailRail(props: {
   readonly entry: CollectionEntry | undefined
   readonly sourceId: string
   readonly message: LibraryMessage
-  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
+  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => unknown
 }) {
   const [armedDelete, setArmedDelete] = createSignal(false)
   let rail: HTMLElement | undefined
@@ -103,7 +103,7 @@ function LibraryDetailRail(props: {
       if (`${props.sourceId}:${props.entry?.id ?? ''}` === selection && rail !== undefined) rail.scrollTop = 0
     })
   })
-  const runAction = (entry: CollectionEntry, actionId: string): void => {
+  const runAction = (entry: CollectionEntry, actionId: string): unknown => {
     if (actionId === 'delete' && !armedDelete()) {
       setArmedDelete(true)
       if (armTimer !== undefined) clearTimeout(armTimer)
@@ -113,7 +113,7 @@ function LibraryDetailRail(props: {
     if (armTimer !== undefined) clearTimeout(armTimer)
     armTimer = undefined
     setArmedDelete(false)
-    props.onAction?.(props.sourceId, entry, actionId)
+    return props.onAction?.(props.sourceId, entry, actionId)
   }
   return (
     <><aside
@@ -144,7 +144,7 @@ function LibraryDetailRail(props: {
               </span>
               <Show when={entry.diagnostics}>{(diagnostics) => <ProductMenu
                 icon={Ellipsis} iconOnly fill="quiet" label={props.message('library.detail.actions')}
-                items={[{ label: props.message('library.detail.copy'), onSelect: () => { void copyText(diagnostics()) } }]}
+                items={[{ label: props.message('library.detail.copy'), copy: true, onSelect: () => copyText(diagnostics()) }]}
               />}</Show>
             </header>
             <Show when={entry.description}>{(description) => <p>{description()}</p>}</Show>
@@ -163,7 +163,10 @@ function LibraryDetailRail(props: {
             <Show when={(entry.actions ?? []).length > 0}>
               <div class="library-detail-actions">
                 <For each={entry.actions}>
-                  {(action) => props.sourceId === 'blueprints'
+                  {(action) => action.id === 'copy-link'
+                    ? <ProductCopyButton fill="outline" label={action.label} data-testid="library-detail-action" data-action={action.id}
+                        copy={async () => { await runAction(entry, action.id) }} />
+                    : props.sourceId === 'blueprints'
                     ? <ProductButton
                         icon={declaredButtonIcon(action.icon)}
                         data-testid="library-detail-action"
@@ -288,7 +291,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
       setRemovalPending(false)
     }
   }
-  const entryAction = (actionSourceId: string, entry: CollectionEntry, actionId: string): void => {
+  const entryAction = (actionSourceId: string, entry: CollectionEntry, actionId: string): unknown => {
     if (actionSourceId === 'blueprints' && actionId === 'rename') return void setRenamingId(entry.id)
     if (actionSourceId === 'blueprints' && actionId === 'remove') {
       if (removalPending()) return
@@ -296,7 +299,7 @@ export function LibraryPanel(props: LibraryPanelProps) {
       setRemoving(entry)
       return
     }
-    props.onAction?.(actionSourceId, entry, actionId)
+    return props.onAction?.(actionSourceId, entry, actionId)
   }
   const titleEditor = (entry: CollectionEntry) => {
     if (sourceId() !== 'blueprints' || renamingId() !== entry.id) return undefined

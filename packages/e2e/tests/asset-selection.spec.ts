@@ -1,6 +1,122 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import type { DinksterConnection } from '@dinkster/client'
 
+test('asset chooser gaps resize within bounds and remember widths across windows and reloads', async ({ page }, testInfo) => {
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
+  await page.route(/\/api\/assets\/blake3[^/]+(?:\/thumbnail)?(?:\?.*)?$/, (route) => route.fulfill({
+    contentType: 'image/png', path: new URL('../fixtures/media-overlay/with_metadata.png', import.meta.url).pathname,
+  }))
+  await page.route('/api/mounts', (route) => route.fulfill({ json: { mounts: [
+    { id: 'pictures', mode: 'read', state: 'ready', kind: 'media/image' },
+  ] } }))
+  await page.route(/\/api\/mounts\/(?:pictures\/)?entries/, (route) => route.fulfill({ json: { entries: [
+    { virtualPath: 'mounts/pictures/landscape.png', name: 'landscape.png', digest: `blake3:${'a'.repeat(64)}`,
+      size: 42, mediaType: 'image/png', kind: 'media/image' },
+  ] } }))
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'asset-widths', schemaWire: 2 },
+    nodes: Object.fromEntries(['ImageFile', 'AudioFile', 'ModelFile'].map((type) => [type, { schemaVersion: 2, displayName: type, body: [
+      { kind: 'input', id: 'file', type: { kind: 'concrete', types: ['ASSET'] },
+        widget: { type: 'ASSET', kind: type === 'ModelFile' ? 'model/checkpoint' : type === 'ImageFile' ? 'media/image' : 'media/audio',
+          accept: [type === 'ModelFile' ? 'application/x-safetensors' : type === 'ImageFile' ? 'image/png' : 'audio/wav'], allowUpload: type !== 'ModelFile' },
+        ...(type === 'ModelFile' ? {} : { sourceFilename: { kind: type === 'ImageFile' ? 'media/image' : 'media/audio', category: 'input' } }) },
+    ] }])),
+  } }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page, 3)
+  const open = async (type = 'ImageFile') => {
+    await page.evaluate(async (type) => {
+      const app = window.__dinksterTest!.app
+      await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'asset-widths', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'root', nodes: { file: { id: 'file', type, values: { file: null } } },
+          links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
+        view: { graphs: { g0: { nodes: { file: { position: { x: 100, y: 100 } } } } } },
+      }, 'Asset widths')
+      app.dock.setOpen('right', false)
+      window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+    }, type)
+    const point = await page.waitForFunction(() => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'file')
+      const row = node?.layout.rows.find((item) => item.kind === 'widget')
+      if (!node || !row) return undefined
+      const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: canvas.left + node.x + node.layout.width / 2, y: canvas.top + node.y + row.y + row.height / 2 }
+    })
+    const { x, y } = (await point.jsonValue())!
+    await page.mouse.click(x, y)
+    const browse = page.getByRole('button', { name: 'Browse', exact: true })
+    if (await browse.isVisible()) await browse.click()
+    await expect(page.getByTestId('asset-folders-resize')).toBeVisible()
+    if (type === 'ImageFile') await page.getByRole('option', { name: /landscape\.png/ }).click()
+  }
+  await open()
+  const columns = page.locator('.asset-chooser-columns')
+  const panels = columns.locator(':scope > .dinkster-panel')
+  const folders = page.getByTestId('asset-folders-resize')
+  const details = page.getByTestId('asset-details-resize')
+  const widths = () => panels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width))
+  const capture = async (name: string) => {
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: testInfo.outputPath(`${name}.png`) })
+  }
+  await capture('at-rest')
+  await folders.hover()
+  await expect(folders).toHaveCSS('cursor', 'col-resize')
+  await page.screenshot({ path: testInfo.outputPath('gap-hover.png') })
+  const drag = async (side: 'folders' | 'details', delta: number) => {
+    const handle = side === 'folders' ? folders : details
+    const box = (await handle.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + box.width / 2 + delta, box.y + box.height / 2)
+    await page.mouse.up()
+  }
+  await drag('folders', -1000)
+  expect((await widths())[0]).toBe(128)
+  await capture('folders-minimum')
+  await drag('folders', 1000)
+  expect((await widths())[1]).toBeCloseTo(384, 0)
+  const search = (await columns.getByTestId('collection-search').boundingBox())!
+  const view = (await columns.locator('.asset-view-switch').boundingBox())!
+  expect(search.x + search.width).toBeLessThanOrEqual(view.x)
+  await capture('folders-wide')
+  await folders.press('Home')
+  await drag('details', 1000)
+  expect((await widths())[2]).toBe(192)
+  await capture('details-minimum')
+  await drag('details', -1000)
+  expect((await widths())[1]).toBeCloseTo(384, 0)
+  await capture('details-wide')
+  await details.press('Home')
+  await folders.press('ArrowRight')
+  await details.press('ArrowLeft')
+  expect(await widths()).toEqual([144, expect.any(Number), 208])
+  const remembered = await widths()
+  await page.getByTestId('asset-cancel').click()
+  await open('AudioFile')
+  expect(await widths()).toEqual(remembered)
+  await capture('reopened-audio')
+  await page.getByTestId('asset-cancel').click()
+  await open('ModelFile')
+  expect(await widths()).toEqual(remembered)
+  await page.reload()
+  await waitForWorkspaceReady(page, 3)
+  await open()
+  expect(await widths()).toEqual(remembered)
+  await capture('reloaded-image')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(folders).toHaveCount(0)
+  await expect(details).toHaveCount(0)
+  const stacked = await panels.all()
+  for (const panel of stacked) expect((await panel.boundingBox())!.width).toBeGreaterThan(300)
+  await capture('stacked')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(folders).toBeVisible()
+  expect(await widths()).toEqual(remembered)
+})
+
 test('node-opened asset lists keep screen size at every canvas zoom', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))

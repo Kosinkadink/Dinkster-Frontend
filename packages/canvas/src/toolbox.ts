@@ -15,6 +15,7 @@ export type CanvasIconName =
   | 'volume-x' | 'ban' | 'play' | 'play-to' | 'play-from' | 'play-between'
   | 'trash-2' | 'circle' | 'ring' | 'minus' | 'x' | 'ellipsis-vertical' | 'folder-open' | 'group' | 'ungroup' | 'subgraph'
   | 'sliders-horizontal' | 'panel-top-close' | 'panel-top-open'
+  | 'link' | 'unlink'
   | 'check' | 'clock' | 'database' | 'triangle-alert' | 'info'
   | 'image' | 'audio-lines' | 'file' | 'palette' | 'chevron-right' | 'chevron-down' | 'list' | 'list-checks' | 'spline'
   | 'circle-x' | 'list-tree' | 'scroll-text' | 'forward' | 'arrow-right' | 'archive' | 'unplug' | 'repeat' | 'lock' | 'key-round'

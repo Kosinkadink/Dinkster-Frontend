@@ -1,5 +1,5 @@
 export type ModelLicenseCategory = 'commercial' | 'non-commercial' | 'unknown'
-export type ModelLicenseAction = 'allow' | 'warn' | 'refuse'
+export type ModelLicenseAction = 'allow' | 'refuse'
 
 export interface ModelLicenseDecision {
   readonly name?: string
@@ -10,7 +10,6 @@ export interface ModelLicenseDecision {
     provider: string; repo: string; revision: string; file: string; reportedLicense: string
   }> | null
   readonly token: string
-  readonly acknowledged: boolean
   readonly permitted: boolean
 }
 
@@ -26,7 +25,7 @@ function record(raw: unknown): Record<string, unknown> {
 }
 
 function action(raw: unknown): ModelLicenseAction {
-  if (raw !== 'allow' && raw !== 'warn' && raw !== 'refuse') throw new Error('Malformed model license action')
+  if (raw !== 'allow' && raw !== 'refuse') throw new Error('Malformed model license action')
   return raw
 }
 
@@ -35,14 +34,14 @@ export function decodeModelLicenseDecision(raw: unknown): ModelLicenseDecision {
   const category = row['category']
   if (category !== 'commercial' && category !== 'non-commercial' && category !== 'unknown') throw new Error('Malformed model license category')
   if (typeof row['evidence'] !== 'string' || typeof row['token'] !== 'string' || !/^[a-f0-9]{64}$/.test(row['token']) ||
-    typeof row['acknowledged'] !== 'boolean' || typeof row['permitted'] !== 'boolean' ||
+    typeof row['permitted'] !== 'boolean' ||
     (row['name'] !== undefined && typeof row['name'] !== 'string')) throw new Error('Malformed model license decision')
   const source = row['source'] === null ? null : record(row['source'])
   if (source !== null && ['provider', 'repo', 'revision', 'file', 'reportedLicense'].some((key) => typeof source[key] !== 'string'))
     throw new Error('Malformed model license source')
   return {
     category, action: action(row['action']), evidence: row['evidence'], token: row['token'],
-    acknowledged: row['acknowledged'], permitted: row['permitted'],
+    permitted: row['permitted'],
     source: source as ModelLicenseDecision['source'],
     ...(row['name'] === undefined ? {} : { name: row['name'] }),
   }

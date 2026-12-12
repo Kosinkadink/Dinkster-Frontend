@@ -4,6 +4,7 @@ import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProductSelect, type ProductSelectOption } from '../src/ProductSelect.js'
+import { ProductSelect as SharedProductSelect } from '@dinkster/ui'
 
 const key = (target: Element, value: string): KeyboardEvent => {
   const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true })
@@ -17,6 +18,82 @@ afterEach(() => {
 })
 
 describe('ProductSelect', () => {
+  it('keeps choices through refresh failure and exposes Refresh to keyboard users', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const [state, setState] = createSignal('ready')
+    const [value, setValue] = createSignal('red')
+    const dispose = render(() => <SharedProductSelect value={value()} onSelect={setValue}
+      options={['red', 'green'].map((value) => ({ value, label: value }))}
+      refresh={{ label: 'Refresh', pendingLabel: 'Refreshing...', errorLabel: 'Could not refresh',
+        pending: state() === 'pending', error: state() === 'error', onRefresh: () => setState('pending') }} />, root)
+    try {
+      const trigger = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
+      trigger.click()
+      const refresh = document.querySelector<HTMLButtonElement>('.dinkster-select-refresh button')!
+      key(trigger, 'Tab')
+      expect(document.activeElement).toBe(refresh)
+      refresh.click()
+      expect(document.activeElement).toBe(trigger)
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('Refreshing...')
+      const green = document.querySelector<HTMLElement>('[data-option-id="green"]')!
+      green.click()
+      expect(value()).toBe('red')
+      setState('error')
+      expect(document.querySelector('[role="status"]')?.textContent).toBe('Could not refresh')
+      expect(green.getAttribute('aria-disabled')).toBe('false')
+      green.click()
+      expect(value()).toBe('green')
+      trigger.click()
+      key(trigger, 'Tab')
+      key(document.activeElement!, 'Escape')
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(document.activeElement).toBe(trigger)
+    } finally { dispose() }
+  })
+
+  it('toggles multiple saved choices in order without closing and retains refused choices', async () => {
+    const root = document.createElement('form')
+    document.body.append(root)
+    const [selected, setSelected] = createSignal(['red', 'blue'])
+    let settle!: (accepted: boolean) => void
+    const dispose = render(() => <SharedProductSelect name="colors"
+      options={['red', 'green', 'blue'].map((value) => ({ value, label: value }))}
+      selectedValues={selected()}
+      onSelectAsync={async (value, current) => {
+        const accepted = await new Promise<boolean>((resolve) => { settle = resolve })
+        if (!accepted || !current()) return false
+        setSelected((values) => values.includes(value) ? values.filter((item) => item !== value) : [...values, value])
+        return true
+      }}
+    />, root)
+    try {
+      const trigger = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
+      trigger.click()
+      const option = (value: string) => document.querySelector<HTMLElement>(`[data-option-id="${value}"]`)!
+      option('red').click()
+      expect(option('red').getAttribute('aria-selected')).toBe('true')
+      settle(true)
+      await vi.waitFor(() => expect(trigger.textContent).toBe('blue'))
+      expect(trigger.getAttribute('aria-expanded')).toBe('true')
+      expect(option('red').getAttribute('aria-selected')).toBe('false')
+      option('green').click()
+      settle(false)
+      await vi.waitFor(() => expect(trigger.getAttribute('aria-busy')).toBe('false'))
+      expect(trigger.textContent).toBe('blue')
+      option('red').click()
+      settle(true)
+      await vi.waitFor(() => expect(trigger.textContent).toBe('blue, red'))
+      expect(new FormData(root).getAll('colors')).toEqual(['blue', 'red'])
+      option('green').click()
+      key(trigger, 'Escape')
+      settle(true)
+      await Promise.resolve()
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(trigger.textContent).toBe('blue, red')
+    } finally { dispose() }
+  })
+
   it('waits for async acceptance, retains refused selection and isolates dismissed completions', async () => {
     const root = document.createElement('div')
     document.body.append(root)
@@ -118,35 +195,6 @@ describe('ProductSelect', () => {
     expect(document.getElementById(trigger.getAttribute('aria-activedescendant')!)?.getAttribute('data-option-id')).toBe('output')
     key(trigger, ' ')
     expect(commits).toHaveBeenCalledWith('output')
-  })
-
-  it('scrolls each keyboard-active option into the visible list tail', async () => {
-    const revealed: Element[] = []
-    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
-      revealed.push(this)
-    })
-    const root = document.createElement('div')
-    document.body.append(root)
-    render(() => <ProductSelect
-      ariaLabel="Long inventory"
-      options={Array.from({ length: 12 }, (_, index) => ({
-        id: String(index),
-        label: `Option ${index}`,
-        value: index,
-      }))}
-      selectedId="0"
-      onSelect={() => undefined}
-    />, root)
-
-    const trigger = root.querySelector<HTMLButtonElement>('[role="combobox"]')!
-    trigger.click()
-    await Promise.resolve()
-    revealed.length = 0
-    key(trigger, 'End')
-    await Promise.resolve()
-
-    expect(revealed.at(-1)?.getAttribute('data-option-id')).toBe('11')
-    scroll.mockRestore()
   })
 
   it('keeps trigger identity and reflects controlled option updates', () => {

@@ -49,7 +49,7 @@ export function parseNumericCommit(raw: string, widgetType: 'INT' | 'FLOAT', pre
   if (!Number.isFinite(parsed)) return { ok: false, error: t('settingsDialog.validation.finiteNumber') }
   const places = typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100
     ? precision : 6
-  let value = Number(parsed.toFixed(places))
+  let value = places === 0 ? Math.round(parsed) : Number(parsed.toFixed(places))
   if (typeof multiple === 'number' && Number.isFinite(multiple) && multiple > 0) {
     const snapped = Math.round(value / multiple) * multiple
     if (Number.isFinite(snapped)) value = Number(snapped.toFixed(numericStepPrecision(multiple)))

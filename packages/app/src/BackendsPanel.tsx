@@ -15,7 +15,7 @@ import { failureMessage } from './request-failure.js'
 import { EngineRestartConfirmation, engineHasRunningOrQueuedWork } from './EngineRestartConfirmation.js'
 import KeyRound from 'lucide-solid/icons/key-round'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 
 function ConnectionFailureMessage(props: { readonly diagnostic?: Diagnostic | undefined; readonly name?: string | undefined; readonly duplicateName?: string | undefined }) {
   const message = useAppMessage()
@@ -170,7 +170,7 @@ function BackendRow(props: {
     <Show when={props.removing} fallback={<>
           <Show when={connectionStatus() === 'connected' && schemaFailure()}><ProductPanelMessage tone="error" message={message(`backendsPanel.failure.${schemaFailure()?.reason ?? 'unreadable'}`, { name: props.name })} action={
             <><Show when={schemaFailure()?.reason === 'access' && validProfileUrl(props.url) && props.connections.custody()}><ProductButton density="panel" icon={KeyRound} disabled={props.connections.busy()} onClick={() => setEditingToken(true)}>{message('backendsPanel.action.changeToken')}</ProductButton></Show>
-              <ProductButton density="panel" icon={RotateCcw} disabled={busy()} onClick={() => { void perform(() => props.app.refreshBackendSchemas(props.backend!)) }} data-testid="backend-schema-retry">{message('common.tryAgain')}</ProductButton></>
+              <ProductRetryButton pending={busy()} onClick={() => perform(() => props.app.refreshBackendSchemas(props.backend!))} data-testid="backend-schema-retry" /></>
           } /></Show>
           <ProductFacts label={props.name} items={[
             { label: message('backendsPanel.fact.address'), value: props.url ? <BackendAddress value={props.url} /> : message('backendsPanel.sameOrigin') },
@@ -181,7 +181,7 @@ function BackendRow(props: {
               <ProductPanelMessage tone={connectFailed() ? 'error' : 'warning'} message={connectFailed()
                 ? <ConnectionFailureMessage diagnostic={connectionFailure()} name={props.name} />
                 : message('panel.engineNotConnected')} action={
-                <ProductButton density="panel" icon={RotateCcw} data-testid="profile-connect" disabled={busy() || props.connections.busy()} onClick={() => { void perform(connect) }}>{message('common.tryAgain')}</ProductButton>
+                <ProductRetryButton data-testid="profile-connect" pending={busy()} disabled={props.connections.busy()} onClick={() => perform(connect)} />
               } />
             </Show>
             <Show when={props.backend} keyed>{(backend) => <>

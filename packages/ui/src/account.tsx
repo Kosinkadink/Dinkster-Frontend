@@ -1,10 +1,58 @@
-import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
+import { For, Show, createSignal, onCleanup, splitProps, type ComponentProps, type JSX } from 'solid-js'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Copy from 'lucide-solid/icons/copy'
-import { ProductActionLabel, ProductButton, ProductIcon, ProductIconButton } from './controls.js'
-import { ProductErrorBanner } from './messages.js'
+import Check from 'lucide-solid/icons/check'
+import { ProductActionLabel, ProductIcon, ProductIconButton } from './controls.js'
 import { useProductStrings } from './strings.js'
 import { copyText } from './clipboard.js'
+import { ProductTooltip } from './tooltip.js'
+
+export function ProductCopyButton(props: Omit<ComponentProps<typeof ProductIconButton>, 'label' | 'labelContent' | 'icon' | 'pending' | 'onClick'> & {
+  label?: string
+  copiedLabel?: string
+  iconOnly?: boolean
+  checkOnSuccess?: boolean
+  copy: () => Promise<void>
+}) {
+  const strings = useProductStrings()
+  const [local, button] = splitProps(props, ['label', 'copiedLabel', 'iconOnly', 'checkOnSuccess', 'copy', 'ref'])
+  const [pending, setPending] = createSignal(false)
+  const [result, setResult] = createSignal<'copied' | 'failed'>()
+  let anchor!: HTMLButtonElement
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+  onCleanup(() => { disposed = true; clearTimeout(timer) })
+  const label = () => result() === 'failed' ? strings.copyFailed
+    : result() === 'copied' ? local.copiedLabel ?? local.label ?? strings.copy : local.label ?? strings.copy
+  return <>
+    <ProductIconButton {...button} ref={(element) => {
+      anchor = element
+      if (typeof local.ref === 'function') local.ref(element)
+    }} icon={result() === 'copied' && local.checkOnSuccess ? Check : Copy} label={label()}
+      data-tooltip-label={result() === 'failed' || !local.iconOnly ? '' : label()}
+      labelContent={local.iconOnly ? undefined : <ProductActionLabel labels={[local.label ?? strings.copy, local.copiedLabel ?? local.label ?? strings.copy, strings.copyFailed]}><span role="status">{label()}</span></ProductActionLabel>}
+      pending={pending()} onClick={async () => {
+        if (pending()) return
+        clearTimeout(timer)
+        setResult(undefined)
+        setPending(true)
+        try {
+          await local.copy()
+          if (!disposed) setResult('copied')
+        } catch {
+          if (!disposed) setResult('failed')
+        } finally {
+          if (!disposed) {
+            setPending(false)
+            timer = setTimeout(() => setResult(undefined), 2000)
+          }
+        }
+      }} />
+    <Show when={local.iconOnly && result() === 'failed'}>
+      <ProductTooltip label={strings.copyFailed} tip={{ element: anchor, x: 0, y: 0, detailed: false, lines: [strings.copyFailed] }} />
+    </Show>
+  </>
+}
 
 export function ProductCommandBlock(props: {
   value: string
@@ -12,40 +60,15 @@ export function ProductCommandBlock(props: {
   copy?: (value: string) => Promise<void>
 }) {
   const strings = useProductStrings()
-  const [pending, setPending] = createSignal(false)
-  const [copied, setCopied] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let disposed = false
-  onCleanup(() => { disposed = true; clearTimeout(timer) })
   return <div class="dinkster-stack">
-    <Show when={failed()}><ProductErrorBanner onDismiss={() => setFailed(false)}>{strings.copyFailed}</ProductErrorBanner></Show>
     <div class="dinkster-command">
       <pre><code><For each={props.value.split(/(\s+)/)}>{(word) => /\s/.test(word) ? word :
         <span class="dinkster-command-word"><For each={word.split(/(-{2,})/)}>{(part) => /^-{2,}$/.test(part)
           ? <span class="dinkster-command-option-prefix">{part}</span> : part
         }</For></span>
       }</For></code></pre>
-      <ProductIconButton icon={Copy} label={copied() ? strings.copied : strings.copy}
-        labelContent={<ProductActionLabel labels={[strings.copy, strings.copied]}><span role="status">{copied() ? strings.copied : strings.copy}</span></ProductActionLabel>}
-        disabled={props.disabled} pending={pending()} onClick={async () => {
-          if (pending()) return
-          clearTimeout(timer)
-          setCopied(false)
-          setFailed(false)
-          setPending(true)
-          try {
-            await (props.copy ? props.copy(props.value) : copyText(props.value))
-            if (!disposed) {
-              setCopied(true)
-              timer = setTimeout(() => setCopied(false), 2000)
-            }
-          } catch {
-            if (!disposed) setFailed(true)
-          } finally {
-            if (!disposed) setPending(false)
-          }
-        }} />
+      <ProductCopyButton copiedLabel={strings.copied} disabled={props.disabled}
+        copy={() => props.copy ? props.copy(props.value) : copyText(props.value)} />
     </div>
   </div>
 }
@@ -92,38 +115,16 @@ export function ProductCopyValue(props: {
   onCopied: () => void
 }) {
   const strings = useProductStrings()
-  const [pending, setPending] = createSignal(false)
-  const [failed, setFailed] = createSignal(false)
   return (
     <div class="dinkster-stack">
-      <Show when={failed()}>
-        <ProductErrorBanner onDismiss={() => setFailed(false)}>
-          {strings.copyFailed}
-        </ProductErrorBanner>
-      </Show>
       <ProductCodeBlock
         label={props.label}
         value={props.value}
         action={
-          <ProductButton
-            icon={Copy}
-            pending={pending()}
-            onClick={async () => {
-              if (pending()) return
-              setPending(true)
-              try {
-                await copyText(props.value)
-                setFailed(false)
-                props.onCopied()
-              } catch {
-                setFailed(true)
-              } finally {
-                setPending(false)
-              }
-            }}
-          >
-            {strings.copy}
-          </ProductButton>
+          <ProductCopyButton fill="outline" label={strings.copy} copy={async () => {
+            await copyText(props.value)
+            props.onCopied()
+          }} />
         }
       />
     </div>

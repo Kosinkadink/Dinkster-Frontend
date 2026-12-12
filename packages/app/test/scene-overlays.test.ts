@@ -341,6 +341,15 @@ describe('represented output previews', () => {
     expect(model.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
     expect(model.previewSources['loader']?.outputId).toBe('image')
     expect(model.selectedInputPreviews['loader']).toBeUndefined()
+    const pending = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), pending: true }),
+    })
+    expect(pending.previewSources['loader']).toBeUndefined()
+    expect(pending.selectedInputPreviews['loader']).toBeUndefined()
+    const ready = deriveSceneOverlays({ ...representedBase(),
+      companionSources: () => ({ sources: new Map(), pending: false }),
+    })
+    expect(ready.previews['loader']).toEqual({ ...decoded, count: 1, state: 'estimate' })
   })
 
   it('falls back to the unattributed selected-input preview when mirrors are disabled', () => {
@@ -439,6 +448,42 @@ describe('selected image asset overlay', () => {
     })
     expect(ready.previews.video).toEqual({ ...decoded, count: 1 })
     expect(ready.selectedInputPreviews).toEqual({})
+  })
+})
+
+describe('Preview before an input can arrive', () => {
+  it('keeps missing picture, video and audio inputs idle while a real source loads and settles', () => {
+    const preview: NodeSchema = {
+      type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'value', type: { kind: 'variable', templateId: 'T' }, preview: true },
+      ],
+    }
+    for (const kind of ['IMAGE', 'VIDEO', 'AUDIO']) {
+      const source: NodeSchema = {
+        type: 'source', displayName: 'Missing file', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: kind } }],
+      }
+      const resolve = (type: string) => type === 'preview' ? preview : source
+      const doc = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'missing-input', root: 'root',
+        graphs: { root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, nextOrdinal: 3,
+          nodes: { source: { id: 'source', type: 'source', values: {} }, preview: { id: 'preview', type: 'preview', values: {} } },
+          links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'preview', port: 'value' } } },
+        } },
+        view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } }, preview: { position: { x: 400, y: 0 } } } } } },
+      }).document!
+      const viewed = buildScene({ document: doc, graphId: 'root', resolve,
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const derive = (loader: PreviewLoader, execution?: ExecutionState) => deriveSceneOverlays({ ...base, scene: viewed, doc,
+        graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, loader, exec: execution, exactProducer: () => true })
+      expect(derive(noLoader).previews.preview).toEqual({ statusMessage: 'nothing yet' })
+      const pending: PreviewSource = { key: `pending-${kind}`, typeId: kind, load: async () => ({}) }
+      const running = exec({ status: 'running', nodes: { preview: { state: 'running' } } })
+      expect(derive({ ...noLoader, sourceFor: () => pending }, running).previews.preview).toMatchObject({ status: 'loading' })
+      expect(derive({ ...noLoader, sourceFor: () => pending, unavailable: () => true }, running).previews.preview).toMatchObject({ status: 'unavailable' })
+    }
   })
 })
 
@@ -2588,6 +2633,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       { immediate: true, receiveResult: receiveWorkflowScenes })
     try {
       worker.snapshot('shown', input, '1')
+      port.onmessage?.({ data: { ready: true } } as MessageEvent)
       port.reply(posted.at(-1)!.id, original)
       const before = worker.snapshot('shown', input, '1').result!
       expect(before).toEqual(structuredClone(original))
@@ -2629,6 +2675,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       worker.snapshot('shown', input, '9')
       obsoletePort.reply(superseded, moved)
       expect(worker.snapshot('shown', input, '9').result).toBe(swapped)
+      port!.onmessage?.({ data: { ready: true } } as MessageEvent)
       port!.reply(posted.at(-1)!.id, reordered)
       expect(worker.snapshot('shown', input, '9').result).toEqual(structuredClone(reordered))
     } finally {
@@ -2691,6 +2738,7 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       requests: { id: number; document: { value: WorkflowDocument }; schemas: ReadonlyMap<string, NodeSchema> }[] = []
       postMessage(message: ViewWorker['requests'][number]): void { this.requests.push(message) }
       terminate(): void { this.stopped = true }
+      ready(): void { this.onmessage?.({ data: { ready: true } } as MessageEvent) }
       finish(): void {
         for (const request of this.requests) this.onmessage?.({ data: {
           id: request.id, result: request.document.value.lineage,
@@ -2714,14 +2762,16 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
       const other = view.snapshot('other', { ...input, document: otherDocument }, '1')
       const latest = { ...input, document: { ...document, lineage: asLineageId('latest') } }
       const replacement = view.snapshot('shown', latest, '2')
-      expect(workers[0]!.stopped).toBe(true)
+      expect(workers).toHaveLength(1)
+      expect(workers[0]!.stopped).toBe(false)
+      workers[0]!.ready()
       workers[0]!.finish()
-      workers[1]!.finish()
       await Promise.all([first.completion, other.completion, replacement.completion])
       expect(view.snapshot('shown', latest, '2')).toMatchObject({ pending: false, result: 'latest' })
       expect(view.snapshot('other', { ...input, document: otherDocument }, '1').result).toBe('other')
       const superseded = view.snapshot('shown', input, '3')
       const reused = view.snapshot('shown', latest, '2')
+      expect(workers[0]!.stopped).toBe(true)
       expect(reused).toMatchObject({ pending: false, result: 'latest' })
       await Promise.all([superseded.completion, reused.completion])
     } finally {
@@ -2748,13 +2798,15 @@ describe('WorkflowWorkerSender and WorkflowWorkerReceiver', () => {
     try {
       const input = { document: boundarySample(1), schemas: new Map<string, NodeSchema>() }
       const deferred = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'bg', () => {})
-      const immediate = new WorkflowViewWorker(() => new FakeWorker() as unknown as Worker, () => 'fg', () => {}, { immediate: true })
+      const port = new FakeWorker()
+      const immediate = new WorkflowViewWorker(() => port as unknown as Worker, () => 'fg', () => {}, { immediate: true })
 
       deferred.snapshot('bg', input, '1')
       expect(posted).toHaveLength(0)
       expect(frames).toHaveLength(1)
 
       immediate.snapshot('fg', input, '1')
+      port.onmessage?.({ data: { ready: true } } as MessageEvent)
       expect(posted).toHaveLength(1)
       expect(frames).toHaveLength(1)
 

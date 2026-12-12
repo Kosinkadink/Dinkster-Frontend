@@ -788,7 +788,7 @@ panel between placements goes through the `panel-location.ts` move boundary
 set - never a JSX edit.
 
 Registered panels: `library`, `assets`, `backends`, `memory` (dock), `logs` (bottom),
-`projects` (modal), and `queue`, `outputs`, `extensions`, `boundary`,
+and `queue`, `outputs`, `extensions`, `boundary`,
 `surfaces`, `problems` (rail; some are conditional via a `when()` guard).
 Panel ids are stable open strings; the registry, not a closed union, is the
 source of truth for what exists.
@@ -831,7 +831,7 @@ but `CanvasHost` gates canvas shortcuts on `[aria-modal="true"]`. A body
 that must swallow keys calls `preventDefault` on the keydown, which
 suppresses the dialog's native Escape close request.
 
-Projects uses the modal host. Settings is instead a singleton page in the
+Projects opens its existing shell page. Settings is a singleton page in the
 editor tab host, opened by the Settings button, `settings.open` (Ctrl+,),
 backend settings links or a search result. Reopening selects its existing tab;
 closing uses the ordinary tab close action and returns to the workflow.

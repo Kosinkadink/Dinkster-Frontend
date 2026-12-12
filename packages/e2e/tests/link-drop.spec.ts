@@ -150,9 +150,7 @@ nativeTest('record type refusals use display words and preserve the existing wir
       await expect(refusal).not.toContainText('pack.bundle')
       await expect(page.locator('.dinkster-toast-message')).toHaveCount(0)
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.problems.get()
-        .filter((problem) => problem.code === 'wire.typeRefused').map((problem) => problem.message))).toEqual([
-        `Use seed seed needs a whole number, but Settings sends a ${displayName === undefined ? '' : `${displayName} `}record.`,
-      ])
+        .filter((problem) => problem.code === 'wire.typeRefused'))).toEqual([])
       expect(await activeDoc(page)).toEqual(before)
       await refusal.getByRole('button').click()
       await expect(refusal).toBeHidden()

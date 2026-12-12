@@ -4,7 +4,6 @@ import { formatByteSize } from '@dinkster/core'
 import type { LibraryProject, ProjectDeletion, ProjectRemoval } from '@dinkster/client'
 import { createPageLoad, ProductConfirmationDialog, ProductNotice, ProductPageLoad, ProductSwitch } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
-import { failureMessage } from '../request-failure.js'
 import { placeLabel } from '../storage-places.js'
 
 export function DeleteProjectDialog(props: {
@@ -42,8 +41,8 @@ export function DeleteProjectDialog(props: {
         folderRevision: preview.folderRevision, projectFoldersRevision: preview.projectFoldersRevision,
       } : undefined)
       await props.onDeleted(preview.project, result)
-    } catch (cause) {
-      setError(failureMessage(cause))
+    } catch {
+      setError(message('projects.delete.failed'))
     } finally {
       setPending(false)
     }

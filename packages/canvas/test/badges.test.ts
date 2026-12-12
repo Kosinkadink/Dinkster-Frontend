@@ -294,7 +294,7 @@ describe('hitTestBadge', () => {
     expect(hitTestBadge(scene, belowBadges, info.x + 1, info.y + 1, layout)?.badge.id).toBe('core.log.info')
   })
 
-  it('hits badges over background frames but not foreground ordinary bodies', () => {
+  it('hits badges only above overlapping frame and ordinary bodies', () => {
     const lower = scene.nodes[0]!
     const badge = { id: 'test.arm', glyph: 'N', placement: 'above' as const, color: '#286a55' }
     const rect = rectOf(lower, [badge], badge.id)
@@ -305,6 +305,8 @@ describe('hitTestBadge', () => {
     const framed: Scene = { ...stacked, nodes: [lower, { ...blocker, frame: {
       graphId: 'inner', instancePath: ['frame'], depth: 0, offsetX: 0, offsetY: 0, stripHeight: 30,
     } }] }
-    expect(hitTestBadge(framed, { [lower.id]: [badge] }, rect.x + 1, rect.y + 1, layout)?.node.id).toBe(lower.id)
+    expect(hitTestBadge(framed, { [lower.id]: [badge] }, rect.x + 1, rect.y + 1, layout)).toBeUndefined()
+    const behind = { ...framed, nodes: [...framed.nodes].reverse() }
+    expect(hitTestBadge(behind, { [lower.id]: [badge] }, rect.x + 1, rect.y + 1, layout)?.node.id).toBe(lower.id)
   })
 })

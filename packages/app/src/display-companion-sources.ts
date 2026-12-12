@@ -1,12 +1,14 @@
 import {
   buildGraphConnectivity, companionSourcesOf, deriveMirrorEstimates, documentPrimitiveResolver,
-  effectiveWidgetDefault, elabInputsOf, elaborateInterface, primitiveOf,
+  effectiveWidgetDefault, elabInputsOf, elabOutputsOf, elaborateInterface, hasPreviewSurface, primitiveOf,
   valueKeyOf, withPrimitiveValue,
   type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
 import { videoInputFacts } from './video-frames.js'
+import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
+import { anyKindPreviewInput } from './value-preview.js'
 
 export interface DisplayCompanionInput {
   readonly document: WorkflowDocument | undefined
@@ -22,11 +24,10 @@ export interface DisplayCompanionInput {
 export interface DisplayCompanionResult {
   readonly sources: CompanionSourceMap
   readonly estimates?: MirrorEstimateMap
+  readonly media?: ReadonlyMap<string, { readonly outputs: ReadonlyMap<string, MediaBeforeRun>; readonly input?: MediaBeforeRun }>
 }
 
-export interface DisplayCompanionSnapshot {
-  readonly sources: CompanionSourceMap
-  readonly estimates?: MirrorEstimateMap
+export interface DisplayCompanionSnapshot extends DisplayCompanionResult {
   readonly pending: boolean
 }
 
@@ -86,5 +87,19 @@ export function displayCompanionSources(input: DisplayCompanionInput, read?: (qu
         ...(occurrence === undefined ? {} : { occurrence }),
       })
     : undefined
-  return { sources, ...(estimates === undefined ? {} : { estimates }) }
+  const media = new Map<string, { outputs: Map<string, MediaBeforeRun>; input?: MediaBeforeRun }>()
+  if (input.mirrorPreviews === true) for (const node of Object.values(def.nodes)) {
+    const schema = resolveSchema(node.type)
+    if (schema === undefined || !hasPreviewSurface(schema)) continue
+    const outputs = new Map<string, MediaBeforeRun>()
+    for (const output of elabOutputsOf(elaborateInterface(schema, node))) {
+      if (output.spec.preview !== true) continue
+      const value = mediaBeforeRun(def, resolveSchema, { nodeId: node.id, outputId: output.address.port })
+      if (value !== undefined) outputs.set(output.address.port, value)
+    }
+    const inputId = anyKindPreviewInput(schema)
+    const value = inputId === undefined ? undefined : mediaBeforeRun(def, resolveSchema, { nodeId: node.id, inputId })
+    media.set(node.id, { outputs, ...(value === undefined ? {} : { input: value }) })
+  }
+  return { sources, ...(estimates === undefined ? {} : { estimates }), media }
 }

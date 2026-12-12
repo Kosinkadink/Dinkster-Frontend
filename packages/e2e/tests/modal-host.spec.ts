@@ -3,28 +3,27 @@
  * ONE host - a native <dialog> opened via showModal() - owning backdrop,
  * dialog chrome, title, close button, Escape, and the modal focus contract
  * (initial focus inside, inert background, restoration to the opener).
- * Projects is the proving resident: its body is placement-agnostic and the
+ * Workspace state is the proving resident: its body is placement-agnostic and the
  * host provides everything around it. These specs pin the host's contract;
  * settings CONTENT behavior stays pinned by settings-keybindings.spec.ts.
  */
 import type { Page } from '@playwright/test'
 import { expect, test } from './fixtures.js'
 
-async function openProjects(page: Page): Promise<void> {
-  await page.locator('.dinkster-project-name').click()
-  await page.getByRole('menuitem', { name: 'All projects', exact: true }).click()
+async function openWorkspaceState(page: Page): Promise<void> {
+  await page.getByTestId('collab-button').click()
 }
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/')
-  await expect(page.locator('.dinkster-project-name')).toBeVisible()
+  await expect(page.getByTestId('collab-button')).toBeEnabled()
 })
 
-test('projects renders through the modal host and closes via button, backdrop, and Escape', async ({ page }) => {
-  await openProjects(page)
+test('workspace state renders through the modal host and closes via button, backdrop, and Escape', async ({ page }) => {
+  await openWorkspaceState(page)
   const surface = page.getByTestId('modal-surface')
-  await expect(surface).toHaveAttribute('data-modal', 'projects')
-  await expect(page.getByRole('dialog', { name: 'Projects' })).toBeVisible()
+  await expect(surface).toHaveAttribute('data-modal', 'collab')
+  await expect(page.getByRole('dialog', { name: 'Workspace state' })).toBeVisible()
 
   // Host chrome close button (accessible name derives from the panel title).
   await page.getByTestId('modal-close').click()
@@ -32,14 +31,14 @@ test('projects renders through the modal host and closes via button, backdrop, a
 
   // A press on ::backdrop closes (the native dialog receives it with
   // coordinates outside its box); a press INSIDE the dialog does not.
-  await openProjects(page)
+  await openWorkspaceState(page)
   await surface.click({ position: { x: 20, y: 60 } })
   await expect(surface).toBeVisible()
   await page.mouse.click(5, 5)
   await expect(surface).not.toBeVisible()
 
   // Escape closes: the native dialog handles it wherever focus sits.
-  await openProjects(page)
+  await openWorkspaceState(page)
   await expect(surface).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(surface).not.toBeVisible()
@@ -65,7 +64,7 @@ test('a native modal owns Escape while a Canvas view menu remains open behind it
 })
 
 test('a modal owns focus: initial focus moves inside, the background is inert, closing restores the opener', async ({ page }) => {
-  await openProjects(page)
+  await openWorkspaceState(page)
   const surface = page.getByTestId('modal-surface')
   await expect(surface).toBeVisible()
 
@@ -93,5 +92,5 @@ test('a modal owns focus: initial focus moves inside, the background is inert, c
   // Closing restores focus to the opener button.
   await page.keyboard.press('Escape')
   await expect(surface).not.toBeVisible()
-  await expect(page.getByRole('button').filter({ has: page.locator('.dinkster-project-name') })).toBeFocused()
+  await expect(page.getByTestId('collab-button')).toBeFocused()
 })

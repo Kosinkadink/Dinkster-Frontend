@@ -1423,11 +1423,6 @@ export type DinksterSubmitResult = SubmitResult | {
   readonly assetsMissing: AssetsMissingRejection
   /** Retry the exact rejected job body with per-digest acquisition consent. */
   readonly retryWithAssets: (digests: readonly string[]) => Promise<DinksterSubmitResult>
-} | {
-  readonly ok: false
-  readonly diagnostics: readonly Diagnostic[]
-  readonly licensesRequired: readonly ModelLicenseDecision[]
-  readonly retryWithLicenses: (beforeRetry?: () => boolean) => Promise<DinksterSubmitResult>
 }
 
 /** Strictly decode the machine-readable job preflight rejection. */
@@ -2279,9 +2274,8 @@ export class DinksterConnection {
   private readonly resumedListeners = new Set<() => void>()
   private readonly problemListeners = new Set<(problem: Diagnostic) => void>()
   private readonly liveTerminalListeners = new Set<(execution: ExecutionRef) => void>()
-  private readonly runtimeLicenseReviews = new Map<string, (event: DinksterRawJson) => void>()
   private readonly memoryListeners = new Set<(status: MemoryStatus) => void>()
-  private readonly mountListeners = new Set<() => void>()
+  private readonly mountListeners = new Set<(progressOnly?: boolean) => void>()
   private readonly modelDownloadListeners = new Set<() => void>()
   private readonly libraryListeners = new Set<(kinds: readonly string[] | undefined) => void>()
   private readonly lookupListeners = new Set<(functions: readonly string[]) => void>()
@@ -2329,8 +2323,10 @@ export class DinksterConnection {
   private principalRevision: string | undefined
   private principalRequests = new AbortController()
   private accountRequestGeneration = 0
+  private readonly memoryReads = new Map<boolean, { principal: AbortSignal; promise: Promise<MemoryStatus> }>()
   private readonly mountErrors = createSignal<string | undefined>(undefined)
   readonly mountError: ReadonlySignal<string | undefined> = this.mountErrors
+  private readonly folderReads = new Map<string, { readonly controller: AbortController; readonly promise: Promise<unknown> }>()
   private mountRequestGeneration = 0
   private newestMountFetch: { generation: number; promise: Promise<MountSettings> } | undefined
   private mountSettingsInFlight: {
@@ -2404,7 +2400,10 @@ export class DinksterConnection {
       onResumed: () => { for (const listener of [...this.resumedListeners]) listener() },
     })
     this.status = this.socket.status
-    this.status.subscribe(() => { this.valuesClient = undefined })
+    this.status.subscribe(() => {
+      this.valuesClient = undefined
+      this.invalidateMountSettings()
+    })
   }
 
   /** Subscribe to normalized events. Returns unsubscribe. */
@@ -2452,8 +2451,8 @@ export class DinksterConnection {
     return () => this.memoryListeners.delete(listener)
   }
 
-  /** Mount or library-authority changes invalidate storage snapshots without carrying host paths. */
-  onMountsChanged(listener: () => void): () => void {
+  /** Progress refreshes storage displays without retiring reads or changing authority. */
+  onMountsChanged(listener: (progressOnly?: boolean) => void): () => void {
     this.mountListeners.add(listener)
     return () => this.mountListeners.delete(listener)
   }
@@ -2469,6 +2468,23 @@ export class DinksterConnection {
     this.mountSettingsCache = undefined
     this.mountSettingsInFlight = undefined
     this.mountLocationsRead = undefined
+    for (const read of this.folderReads.values()) read.controller.abort()
+    this.folderReads.clear()
+  }
+
+  private readFolderMetadata<T>(key: string, read: (signal: AbortSignal) => Promise<T>, fresh = false): Promise<T> {
+    const previous = this.folderReads.get(key)
+    if (previous && !fresh) return previous.promise as Promise<T>
+    previous?.controller.abort()
+    const controller = new AbortController()
+    const promise = requestWithDeadline(read, undefined, AbortSignal.any([this.principalRequests.signal, controller.signal]))
+    const current = { controller, promise }
+    this.folderReads.set(key, current)
+    const settle = (): void => {
+      if (this.folderReads.get(key) === current) this.folderReads.delete(key)
+    }
+    void promise.then(settle, settle)
+    return promise
   }
 
   /** Change kinds carry no record identities; missing kinds require a full refresh. */
@@ -2490,15 +2506,17 @@ export class DinksterConnection {
   private emitRaw(raw: DinksterRawMessage, live: boolean): void {
     if (live && !(raw instanceof ArrayBuffer) && (raw.type === 'mounts_changed' || raw.type === 'library_changed')) {
       if (raw.type === 'mounts_changed') {
-        this.invalidateMountSettings()
-        for (const listener of [...this.mountListeners]) listener()
+        const progressOnly = raw['progressOnly'] === true
+        if (progressOnly) this.mountSettingsCache = undefined
+        else this.invalidateMountSettings()
+        for (const listener of [...this.mountListeners]) listener(progressOnly)
       } else {
         const kinds = raw['kinds']
         const checked = Array.isArray(kinds) && kinds.length > 0 && kinds.every((kind): kind is string => typeof kind === 'string')
           ? kinds : undefined
         if (classifyLibraryChange(checked) === 'authority') {
           this.invalidateMountSettings()
-          for (const listener of [...this.mountListeners]) listener()
+          for (const listener of [...this.mountListeners]) listener(false)
         }
         for (const listener of [...this.libraryListeners]) listener(checked)
       }
@@ -2516,11 +2534,6 @@ export class DinksterConnection {
     if (live && !(raw instanceof ArrayBuffer)) this.noteLiveJobEvent(raw)
     const events = this.normalizer.normalize(raw)
     this.emit(events)
-    if (!(raw instanceof ArrayBuffer) && raw.type === 'job_state' &&
-      (raw['state'] === 'completed' || raw['state'] === 'failed' || raw['state'] === 'cancelled') &&
-      typeof raw['jobId'] === 'string') {
-      this.runtimeLicenseReviews.get(raw['jobId'])?.(raw)
-    }
     if (!live || raw instanceof ArrayBuffer || raw.type !== 'job_state' ||
       (raw['state'] !== 'completed' && raw['state'] !== 'failed' && raw['state'] !== 'cancelled')) return
     const jobId = raw['jobId']
@@ -2587,9 +2600,13 @@ export class DinksterConnection {
         signal.throwIfAborted()
         this.localUploadCapability = { value: lease.capability, expires: Date.now() + lease.expiresIn * 1000 }
         clearTimeout(this.localUploadTimer)
+        // Renewal keeps the limits already shown, so only a failed renewal is a policy change.
         this.localUploadTimer = setTimeout(() => {
-          this.localUploadCapability = undefined
-          this.uploadPolicyChanges.update((value) => value + 1)
+          void this.proveLocalUpload().then(() => {
+            if (this.localUploadCapability === undefined && !lifetime.aborted) {
+              this.uploadPolicyChanges.update((value) => value + 1)
+            }
+          })
         }, Math.max(1, lease.expiresIn - 30) * 1000)
       } catch {
         // Browser network restrictions, an absent listener or stale proof keep ordinary caps.
@@ -2677,6 +2694,9 @@ export class DinksterConnection {
     if (typeof payload.nodes !== 'object' || payload.nodes === null || Array.isArray(payload.nodes)) {
       throw new Error('GET /api/nodes: malformed or unsupported schema payload')
     }
+    // A partial catalog cannot establish that a node is missing. The composition
+    // event retries this read; all consumers keep the last complete table meanwhile.
+    if (payload.composing === true) throw new EngineNotReadyError('starting')
     let extensionSnapshotPair: { readonly digest: string; readonly snapshot: EffectiveExtensionSnapshot } | undefined
     if (payload.extensionSnapshotDigest !== undefined) {
       try {
@@ -2725,13 +2745,11 @@ export class DinksterConnection {
       this.schemaBody = body
       this.decodedSchemas = registry
       if (extensionSnapshotPair) this.extensionSnapshots.set(extensionSnapshotPair.digest, extensionSnapshotPair.snapshot)
-      if (payload.composing !== true) {
-        const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
-        this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
-          ? { ...payload, dinkster: { ...persistentHeader,
-              uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
-          : payload)
-      }
+      const persistentHeader = payload.dinkster as Record<string, unknown> | undefined
+      this.keepSchemas?.(persistentHeader?.['uploadLimitsPartial'] === true
+        ? { ...payload, dinkster: { ...persistentHeader,
+            uploadLimits: persistentHeader['uploadLimitsDefault'], uploadLimitsPartial: false } }
+        : payload)
     }
     return registry
   }
@@ -2999,11 +3017,21 @@ export class DinksterConnection {
 
   /** Read memory telemetry. Item-level consumer details are opt-in. */
   async fetchMemoryStatus(details = false): Promise<MemoryStatus> {
-    const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`)
-    if (!res.ok) throw await requestFailure(res)
-    const status = decodeMemoryStatus(await res.json())
-    if (status === undefined) throw new Error('GET /memory/status: malformed response')
-    return status
+    const principal = this.principalRequests.signal
+    const pending = this.memoryReads.get(details)
+    if (pending?.principal === principal) return pending.promise
+    const promise = requestWithDeadline(async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/memory/status${details ? '?details=1' : ''}`, { signal })
+      if (!res.ok) throw await requestFailure(res)
+      const status = decodeMemoryStatus(await res.json())
+      if (status === undefined) throw new Error('GET /memory/status: malformed response')
+      return status
+    }, undefined, principal)
+    this.memoryReads.set(details, { principal, promise })
+    try { return await promise }
+    finally {
+      if (this.memoryReads.get(details)?.promise === promise) this.memoryReads.delete(details)
+    }
   }
 
   async resetMemoryPeak(device: string): Promise<void> {
@@ -3125,8 +3153,6 @@ export class DinksterConnection {
       }
       /** Transient top-level node placement by configured worker name. */
       readonly placement?: Readonly<Record<string, string>>
-      /** Review a model selected only during execution; retry retains this submission body. */
-      readonly onModelLicenseRequired?: (result: Extract<DinksterSubmitResult, { licensesRequired: unknown }>) => void
     },
   ): Promise<DinksterSubmitResult> {
     if (artifact.connection !== this.id) {
@@ -3222,50 +3248,15 @@ export class DinksterConnection {
     const principal = this.principalRequests.signal
     const post = async (acquireAssets?: readonly string[], jobId = body.jobId): Promise<DinksterSubmitResult> => {
       principal.throwIfAborted()
-      const licenseReview = (decisions: readonly ModelLicenseDecision[], diagnostics: readonly Diagnostic[], runtime = false): Extract<DinksterSubmitResult, { licensesRequired: unknown }> => ({
-        ok: false, diagnostics, licensesRequired: decisions,
-        retryWithLicenses: async (beforeRetry) => {
-          principal.throwIfAborted()
-          if (decisions.some((decision) => decision.action === 'refuse')) return { ok: false, diagnostics }
-          if (beforeRetry && !beforeRetry()) return { ok: false, diagnostics: [] }
-          await this.acknowledgeModelLicenses(decisions.filter((decision) => decision.action === 'warn').map((decision) => decision.token))
-          principal.throwIfAborted()
-          if (beforeRetry && !beforeRetry()) return { ok: false, diagnostics: [] }
-          return post(acquireAssets, runtime ? this.jobIdFactory() : jobId)
-        },
-      })
-      let accept: (jobRef: string | undefined) => void = () => {}
-      if (options?.onModelLicenseRequired) {
-        const accepted = new Promise<string | undefined>((resolve) => { accept = resolve })
-        const review = (event: DinksterRawJson): void => { void accepted.then((jobRef) => {
-          if (this.runtimeLicenseReviews.get(jobId) !== review ||
-            (event['clientId'] !== undefined && event['clientId'] !== this.clientId) ||
-            (jobRef !== undefined && event['runId'] !== jobRef && event['jobRef'] !== jobRef)) return
-          this.runtimeLicenseReviews.delete(jobId)
-          const error = event['error']
-          if (!record(error) || error['kind'] !== 'model-license' || !Array.isArray(error['models'])) return
-          let models: readonly ModelLicenseDecision[]
-          try { models = error['models'].map(decodeModelLicenseDecision) }
-          catch { this.reportProtocolError('invalid runtime model license decisions'); return }
-          if (models.length > 0) options.onModelLicenseRequired!(licenseReview(models, [diag('error', 'validation',
-            'submit.modelLicenseRequired', 'Review the model license rules before running')], true))
-        }) }
-        this.runtimeLicenseReviews.set(jobId, review)
-      }
       const res = await this.fetchFn(`${this.baseUrl}/api/jobs`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...body, jobId, ...(acquireAssets !== undefined ? { acquireAssets } : {}) }),
-      }).catch((error: unknown) => { this.runtimeLicenseReviews.delete(jobId); accept(undefined); throw error })
+      })
       if (!res.ok) {
-        this.runtimeLicenseReviews.delete(jobId)
-        accept(undefined)
         const rejection = await rejectionDetails(res, artifact)
         if (res.status === 401 || res.status === 403) {
           for (const problem of rejection.diagnostics) this.emitProblem(problem)
-        }
-        if (rejection.licensesRequired !== undefined) {
-          return licenseReview(rejection.licensesRequired, rejection.diagnostics)
         }
         if (rejection.assetsMissing !== undefined) {
           return {
@@ -3285,7 +3276,6 @@ export class DinksterConnection {
         | Record<string, unknown>
         | undefined
       const jobRef = typeof accepted?.['jobRef'] === 'string' ? accepted['jobRef'] : undefined
-      accept(jobRef)
       const submittedBy = decodeExecutionSubmitter(accepted?.['submittedBy'])
       return {
         ok: true,
@@ -3855,6 +3845,7 @@ export class DinksterConnection {
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
     if ((payload as Record<string, unknown>)['digest'] !== asset.digest) throw new Error('POST /api/assets: malformed response')
+    this.invalidateMountSettings()
     return asset
   }
 
@@ -3958,7 +3949,9 @@ export class DinksterConnection {
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
     const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)
-    return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    const asset = uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    this.invalidateMountSettings()
+    return asset
   }
 
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
@@ -3977,6 +3970,18 @@ export class DinksterConnection {
       { 'Content-Type': 'application/x-comfy-latent' }, options)
     if (!res.ok) throw await requestFailure(res)
     return uploadedAssetRef(await res.json(), 'data/latent', 'POST /api/assets/latent')
+  }
+
+  async resolveAssetPath(path: string, scope: string): Promise<MediaAssetRef | undefined> {
+    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/resolve-path`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, scope, project: this.project ?? 'default' }),
+    })
+    if (!res.ok) throw await requestFailure(res)
+    const payload = await responsePayload(res)
+    if (payload?.['status'] === 'refused' && payload['reason'] === 'not-resolvable') return undefined
+    if (payload?.['status'] !== 'resolved') throw new Error('POST /api/mounts/resolve-path: malformed response')
+    return uploadedAssetRef(payload, undefined, 'POST /api/mounts/resolve-path')
   }
 
   /** Resolve legacy asset names without acquiring bytes or changing a document. */
@@ -4338,10 +4343,6 @@ export class DinksterConnection {
     }))
   }
 
-  async acknowledgeModelLicenses(tokens: readonly string[]): Promise<void> {
-    await this.modelLicenseRequest('/acknowledge', 'POST', { tokens })
-  }
-
   async reviewModelLicenses(models: readonly ModelRequirement[]): Promise<readonly ModelLicenseDecision[]> {
     const raw = await this.modelLicenseRequest('/review', 'POST', { models, project: this.project ?? 'default', scope: 'local' })
     if (!record(raw) || !Array.isArray(raw['models'])) throw new Error('Malformed model license review')
@@ -4360,7 +4361,7 @@ export class DinksterConnection {
   }
 
   async fetchModelSettings(): Promise<ModelSettingsState> {
-    return requestWithDeadline(async (signal) => {
+    return this.readFolderMetadata('model-settings', async (signal) => {
       const query = new URLSearchParams({ project: this.project ?? 'default' })
       const res = await this.fetchFn(`${this.baseUrl}/api/models/settings?${query}`, { signal, cache: 'no-store' })
       if (!res.ok) throw await requestFailure(res)
@@ -4448,7 +4449,7 @@ export class DinksterConnection {
       }
     }
     const generation = ++this.mountRequestGeneration
-    const rawPromise = requestWithDeadline((signal) => this.readMountSettings(signal))
+    const rawPromise = this.readFolderMetadata('mount-settings', (signal) => this.readMountSettings(signal), true)
     this.newestMountFetch = { generation, promise: rawPromise }
     // Every consumer must see the newest snapshot, including callers whose
     // earlier response arrives after another consumer has refreshed mounts.
@@ -4471,7 +4472,9 @@ export class DinksterConnection {
         } catch (error) {
           principal.throwIfAborted()
           if (newest().generation === current.generation) {
-            this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+            if (!(error instanceof DOMException && error.name === 'AbortError')) {
+              this.mountErrors.set(requestFailureReason(error) ?? 'Folders could not be loaded.')
+            }
             throw error
           }
         } finally {
@@ -4609,11 +4612,13 @@ export class DinksterConnection {
   }
 
   async folderRemovals(id?: string): Promise<{ readonly folders: readonly FolderRemovalPreview[]; readonly revision: number }> {
-    const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store' })
-    if (!res.ok) throw await requestFailure(res)
-    const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
-    if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
-    return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
+    return this.readFolderMetadata(`folder-removals:${id ?? ''}`, async (signal) => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/mounts/${id === undefined ? '' : `${encodeURIComponent(id)}/`}removal`, { cache: 'no-store', signal })
+      if (!res.ok) throw await requestFailure(res)
+      const raw = await res.json() as { folders?: unknown; revision?: unknown } | null
+      if (!raw || !Array.isArray(raw.folders) || !Number.isSafeInteger(raw.revision) || Number(raw.revision) < 0) throw new Error('Malformed folder removal preview')
+      return { folders: raw.folders.map(decodeRemovalFolder), revision: raw.revision as number }
+    })
   }
 
   async deleteFolder(id: string, revision: number, confirmation?: string): Promise<FolderDeletion> {
@@ -4644,7 +4649,7 @@ export class DinksterConnection {
     if (previous?.key === key && (previous.settledAt === undefined || Date.now() - previous.settledAt < 5_000)) return previous.promise
     const read = {
       key, settledAt: undefined as number | undefined,
-      promise: requestWithDeadline((signal) => this.readMountLocations(signal), undefined, this.principalRequests.signal),
+      promise: this.readFolderMetadata('mount-locations', (signal) => this.readMountLocations(signal), true),
     }
     this.mountLocationsRead = read
     void read.promise.then(() => { read.settledAt = Date.now() }, () => {
@@ -5173,7 +5178,6 @@ export class DinksterConnection {
       this.docsPages.clear()
       this.packLocaleCatalogs.clear()
       this.seenLiveJobs.clear()
-      this.runtimeLicenseReviews.clear()
       this.runLogBackfills.clear()
       this.runLogCursors.clear()
       this.normalizer.reset()
@@ -5517,7 +5521,6 @@ export class DinksterConnection {
 
   disconnect(): void {
     this.valuesClient = undefined
-    this.runtimeLicenseReviews.clear()
     this.cancelLocalUpload()
     this.socket.disconnect()
   }
@@ -5602,7 +5605,7 @@ function regionSourceKeys(
 async function rejectionDetails(
   res: Response,
   artifact: CompileArtifact,
-): Promise<{ diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection; licensesRequired?: readonly ModelLicenseDecision[] }> {
+): Promise<{ diagnostics: readonly Diagnostic[]; assetsMissing?: AssetsMissingRejection }> {
   let payload: Record<string, unknown> | undefined
   try {
     payload = (await res.json()) as Record<string, unknown>
@@ -5610,9 +5613,12 @@ async function rejectionDetails(
     payload = undefined
   }
   if (res.status === 409 && payload?.['error'] === 'model-license-required' && Array.isArray(payload['models'])) {
-    const licensesRequired = payload['models'].map(decodeModelLicenseDecision)
-    return { licensesRequired, diagnostics: [diag('error', 'validation', 'submit.modelLicenseRequired',
-      'Review model license rules before continuing.', { data: { models: payload['models'] } })] }
+    return { diagnostics: payload['models'].map((raw) => {
+      const decision = decodeModelLicenseDecision(raw)
+      const category = { commercial: 'Commercial use allowed', 'non-commercial': 'Non-commercial only', unknown: 'Unknown' }[decision.category]
+      return diag('error', 'validation', 'submit.modelLicenseRequired',
+        `${decision.name ?? 'This model'} cannot be used. Its license is ${category}, which is set to Refuse in Model license rules.`)
+    }) }
   }
   const assetsMissing = res.status === 409 ? parseAssetsMissingRejection(payload) : undefined
   if (assetsMissing !== undefined && assetsMissing.assets.length > 0) {

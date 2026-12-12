@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
-import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductNotice } from '@dinkster/ui'
+import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Pause from 'lucide-solid/icons/pause'
@@ -422,10 +422,12 @@ export function VideoPreview(props: {
       }}>
       <Show when={!unavailable()} fallback={<ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>}>
       <div class="video-preview-picture">
-          <video ref={video} src={src()} poster={props.poster} data-testid={props.appView ? 'app-preview-video' : undefined}
-            aria-label={props.ariaLabel ?? message('videoPreview.preview')} playsinline preload="metadata" loop={preferences().loop}
-            muted={muted()}
-            onLoadedMetadata={(event) => {
+          <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
+            testId={props.appView ? 'app-preview-video' : undefined}
+            video={{ ref: (element) => { video = element; element.volume = level() }, poster: props.poster,
+              preload: 'metadata',
+              loop: preferences().loop, muted: muted(),
+              onLoadedMetadata: (event) => {
               if (event.currentTarget.videoWidth === 0 && useFallback()) return
               if (fallbackTime !== undefined) {
                 event.currentTarget.currentTime = fallbackTime
@@ -437,7 +439,7 @@ export function VideoPreview(props: {
               setRendered({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               if (autoplay()) void play()
-            }} onTimeUpdate={sync} onPlay={sync} onPause={sync}
+            }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={() => {
               if (useFallback()) return
               video?.pause()
@@ -448,8 +450,8 @@ export function VideoPreview(props: {
               setDecodeFailed(true)
               props.onActiveChange?.(focused)
             }} />
-        <Show when={frame()}>{(url) => <img class="video-preview-frame" src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} />}</Show>
-        <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><img src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
+        <Show when={frame()}>{(url) => <span class="video-preview-frame"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.frameImage', { frame: indexedFrame() ?? 0 })} onError={() => { releaseFrame(); setError('frame') }} /></span>}</Show>
+        <Show when={hovering() && thumbs()}>{(url) => <div class="video-preview-thumbs"><ProductImage place="viewer" loading="eager" draggable src={url()} alt={message('videoPreview.thumbnails', { count: inspection()?.thumbnailCount ?? 0 })} onError={releaseThumbs} /><Show when={thumbColor()}>{(label) => <span>{message('videoPreview.thumbnailColor', { transform: label() })}</span>}</Show></div>}</Show>
       </div>
       <div class="video-preview-controls">
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput

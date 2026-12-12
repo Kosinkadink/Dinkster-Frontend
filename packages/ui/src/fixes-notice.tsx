@@ -137,6 +137,8 @@ export function ProductFixesNotice(props: {
   changes: readonly FixesNoticeChange[]
   state: FixesNoticeState
   strings: FixesNoticeStrings
+  /** Eligibility is being checked against the current document. */
+  pending?: boolean
   presentation?: 'toast'
   /** Opens with Review open, as when the status bar count brings it back. */
   reviewOpen?: boolean
@@ -315,7 +317,7 @@ export function ProductFixesNotice(props: {
           <Show
             when={props.state !== 'undone'}
             fallback={
-              <ProductButton icon={Redo2} fill="outline" onClick={() => props.onRedo()}>
+              <ProductButton icon={Redo2} fill="outline" disabled={props.pending} onClick={() => props.onRedo()}>
                 {props.strings.redo}
               </ProductButton>
             }
@@ -329,7 +331,7 @@ export function ProductFixesNotice(props: {
             </ProductButton>
             <ProductButton
               icon={Undo2}
-              disabled={props.state === 'refused'}
+              disabled={props.pending || props.state === 'refused'}
               onClick={() => props.onUndo()}
             >
               {props.strings.undo}

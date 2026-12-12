@@ -31,23 +31,61 @@ async function choosePage(page: Page, id: string) {
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
 
-test('Field names use the unused room before their drawn values', async ({ page }) => {
+test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
   const bundle = await build({
     configFile: false,
     logLevel: 'error',
     plugins: [solid()],
     build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/row-labels.tsx', import.meta.url)),
-      name: 'rowLabelsFixture', formats: ['iife'],
+      entry: fileURLToPath(new URL('./fixtures/media-picture.tsx', import.meta.url)),
+      name: 'mediaPictureFixture', formats: ['iife'],
     } },
   })
   const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!output || !('output' in output)) throw new Error('Missing row-label fixture bundle')
+  if (!output || !('output' in output)) throw new Error('Missing media fixture bundle')
   const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing row-label fixture script')
+  if (!script) throw new Error('Missing media fixture script')
+  await page.route('**/original.mkv', (route) => route.fulfill({ contentType: 'video/x-matroska', body: 'unplayable video' }))
+  await page.route('**/browser-video', (route) => route.fulfill({
+    contentType: 'video/mp4', path: fileURLToPath(new URL('./fixtures/media-picture.mp4', import.meta.url)),
+  }))
+  await openPage(page, 'row-states')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    const browser = window as typeof window & {
+      mediaPictureFixture: typeof import('./fixtures/media-picture.js')
+      mediaPictureState?: ReturnType<typeof import('./fixtures/media-picture.js').mount>
+    }
+    browser.mediaPictureState = browser.mediaPictureFixture.mount('/original.mkv', '/browser-video')
+  })
+  const pixel = () => page.locator('.dinkster-media-picture canvas').evaluate((element) => {
+    const canvas = element as HTMLCanvasElement
+    return Array.from(canvas.getContext('2d')!.getImageData(20, 20, 1, 1).data).slice(0, 3)
+  })
+  await expect.poll(async () => {
+    const [red, green, blue] = await pixel()
+    return red! > 240 && green! < 10 && blue! < 10
+  }).toBe(true)
+  await expect(page.locator('output')).toHaveText('10 thumbnails')
+  await page.evaluate(() => (window as typeof window & {
+    mediaPictureState: ReturnType<typeof import('./fixtures/media-picture.js').mount>
+  }).mediaPictureState.setSeek(144))
+  await expect.poll(async () => {
+    const [red, green, blue] = await pixel()
+    return red! < 10 && green! < 10 && blue! > 240
+  }).toBe(true)
+})
+
+test('Field names use the unused room before their drawn values', async ({ page }) => {
   await openPage(page, 'row-states')
   await page.evaluate(() => document.fonts.ready)
-  await page.addScriptTag({ content: script.code })
+  await page.evaluate(async () => {
+    const fixtureUrl = '/row-labels.js'
+    const browser = window as typeof window & {
+      rowLabelsFixture: typeof import('./fixtures/row-labels.js')
+    }
+    browser.rowLabelsFixture = await import(fixtureUrl)
+  })
   const { samples, policies, places, idle, edits } = await page.evaluate(() => (window as typeof window & {
     rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
   }).rowLabelsFixture.mount())
@@ -1546,21 +1584,22 @@ for (const theme of ['dark'] as const) {
     await page.setViewportSize({ width: 1440, height: 1000 })
     await openPage(page, 'tabs', theme)
     await cardsReady(page, 'tabs', theme)
-    // The narrow example's first strip and its +5: measured text leaves room for four strips.
+    // The rightmost strip groups the details that do not fit the measured node.
     const canvas = page.getByTestId('canvas-tabs-14')
+    const overflow = { x: (await canvas.boundingBox())!.width - 18, y: 159 }
     await page.clock.install()
-    await canvas.hover({ position: { x: 16, y: 152 } })
+    await canvas.hover({ position: { x: 16, y: 159 } })
     await page.clock.fastForward(1000)
     await expect(canvas).not.toHaveAttribute('title')
     await expect(page.getByRole('tooltip')).toHaveCount(0)
     await page.mouse.move(0, 0)
     await expect(canvas).not.toHaveAttribute('title', /.+/)
-    await canvas.click({ position: { x: 101, y: 152 } })
+    await canvas.click({ position: overflow })
     const dialog = page.getByRole('dialog', { name: 'Node details' })
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByText('Detail 5', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('Detail 7', { exact: true })).toBeVisible()
     await expect(dialog.getByText('Detail 9', { exact: true })).toBeVisible()
-    await expect(dialog.getByText('Detail 4', { exact: true })).toHaveCount(0)
+    await expect(dialog.getByText('Detail 6', { exact: true })).toHaveCount(0)
     await page.mouse.click(0, 0)
     await expect(dialog).toBeVisible()
     await dialog
@@ -1568,7 +1607,7 @@ for (const theme of ['dark'] as const) {
       .last()
       .click()
     await expect(dialog).toHaveCount(0)
-    await canvas.click({ position: { x: 101, y: 152 } })
+    await canvas.click({ position: overflow })
     await expect(dialog).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)

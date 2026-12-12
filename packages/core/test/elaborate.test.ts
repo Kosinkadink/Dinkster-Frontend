@@ -1076,6 +1076,24 @@ describe('groups of outputs', () => {
 // ---------------------------------------------------------------------------
 
 describe('formulas', () => {
+  it('works out number presentation from another field without changing stored numbers', () => {
+    const decoded = parseDinksterSchema('Precision', { body: [
+      { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['STRING'] }, default: 'pixels' },
+      { kind: 'input', id: 'size', type: { kind: 'concrete', types: ['FLOAT'] }, widget: {
+        type: 'NUMBER', precision: { formula: "0 if unit == 'pixels' else 1" },
+        step: { formula: "1 if unit == 'pixels' else 0.1" },
+        unit: { formula: "'%' if unit == 'percent' else ''" },
+      } },
+    ] } as never)
+    expect(decoded.diagnostics).toEqual([])
+    for (const [unit, precision, step] of [['pixels', 0, 1], ['percent', 1, 0.1]] as const) {
+      const values = { unit, size: 640 }
+      const row = elabInputsOf(elaborateInterface(decoded.schema!, { values })).find((input) => input.spec.id === 'size')!
+      expect(row.spec.widget!.options).toEqual({ precision, step, unit: unit === 'percent' ? '%' : '' })
+      expect(values.size).toBe(640)
+    }
+  })
+
   const int = { kind: 'concrete', types: ['INT'] }
   const outputsUnder = (body: unknown[], values: Record<string, unknown> = {}, dynamic: Record<string, unknown> = {}) => {
     const { schema, diagnostics } = parseDinksterSchema('Formulas', { body } as never)
@@ -1351,6 +1369,40 @@ describe('automatic values', () => {
     expect(elaborate({ video: picked }, answered, wired)).toEqual({
       automatic: { value: 24, state: 'default', reason: 'argument-unknown' }, warned: true, asked: [],
     })
+  })
+
+  it('resolves a declared shape pair and its zero readout from the existing input facts', () => {
+    const schema = schemaOf([
+      socketInput('picture', 'IMAGE'),
+      { kind: 'choice', id: 'size', required: true, shared: [], options: [{ key: 'pixels', rows: [
+        intInput('wide', { widget: { widgetType: 'INT', default: 512, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          autoValue: { formula: 'round(width(picture) * tall / height(picture))' } } }),
+        intInput('tall', { widget: { widgetType: 'INT', default: 0, options: { special: [{ value: 0, label: 'auto' }] }, chain: { members: ['wide', 'tall'], behavior: 'follow_picture' },
+          autoValue: { formula: 'round(height(picture) * wide / width(picture))' } } }),
+      ] }] },
+    ])
+    const node = { values: {} }
+    const rows = (facts?: { width: number; height: number }) => elabInputsOf(elaborateInterface(schema, node, connectedInputs('picture'), {
+      inputFacts: (path) => path === 'picture' ? facts : undefined,
+    })).filter((row) => row.spec.widget?.chain !== undefined)
+    expect(rows({ width: 1920, height: 1080 }).map((row) => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([[['size.wide', 'size.tall'], undefined], [['size.wide', 'size.tall'], 288]])
+    expect(rows({ width: 800, height: 1200 })[1]!.spec.widget!.options['autoValue']).toBe(768)
+    expect(rows()[1]!.spec.widget!.options['autoValue']).toBeUndefined()
+    expect(node.values).toEqual({})
+    const grouped = schemaOf([{ kind: 'group', id: 'copies', member: schema.body,
+      keys: { kind: 'numbered', prefix: '', start: 1, pad: 0 }, grows: 'button', minMembers: 2 }])
+    const members = elabInputsOf(elaborateInterface(grouped, node, EMPTY_CONNECTIVITY, {
+      inputFacts: path => path === 'copies.1.picture' ? { width: 1920, height: 1080 }
+        : path === 'copies.2.picture' ? { width: 800, height: 1200 } : undefined,
+    })).filter(row => row.spec.widget?.chain !== undefined)
+    expect(members.map(row => [row.spec.widget!.chain!.members, row.spec.widget!.options['autoValue']]))
+      .toEqual([
+        [['copies.1.size.wide', 'copies.1.size.tall'], undefined],
+        [['copies.1.size.wide', 'copies.1.size.tall'], 288],
+        [['copies.2.size.wide', 'copies.2.size.tall'], undefined],
+        [['copies.2.size.wide', 'copies.2.size.tall'], 768],
+      ])
   })
 
   it('shares held file facts across formulas and lookup arguments without reading a wired or unchosen file', () => {

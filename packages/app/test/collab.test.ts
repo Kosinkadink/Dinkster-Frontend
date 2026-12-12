@@ -948,6 +948,28 @@ describe('stableActorId', () => {
 })
 
 describe('background edit authority', () => {
+  it.each([false, true])('settles an accepted batch that removes a node without reporting failure, shared=%s', async (shared) => {
+    const app = makeApp(new FakeCollabServer())
+    expect((await addNode(app, activeTab(app), 'PreviewImage')).ok).toBe(true)
+    if (shared) expect(await app.shareActiveTab()).toBeUndefined()
+    const tab = activeTab(app)
+    const before = structuredClone(tab.store.doc)
+    const graphId = before.root
+    const nodeId = Object.keys(before.graphs[graphId]!.nodes)[0]!
+    expect((await app.dispatchEditInBackground(tab, { command: 'batch', params: { invocations: [
+      { command: 'node.setTitle', params: { graphId, nodeId, title: 'Moved' } },
+      { command: 'graph.deleteItems', params: { graphId, nodeIds: [nodeId], rerouteIds: [] } },
+    ] } })).ok).toBe(true)
+    await app.settleWorkflow(tab)
+    expect(tab.store.doc.graphs[graphId]!.nodes[nodeId]).toBeUndefined()
+    expect(app.editFailure.get()).toBeUndefined()
+    const after = structuredClone(tab.store.doc)
+    expect(tab.store.undo()).toBe(true)
+    expect(tab.store.doc).toEqual(before)
+    expect(tab.store.redo()).toBe(true)
+    expect(tab.store.doc).toEqual(after)
+  })
+
   it('publishes a checked edit once and refuses candidates after schemas or navigation change', async () => {
     const app = makeApp(new FakeCollabServer())
     const tab = activeTab(app)
@@ -985,7 +1007,6 @@ describe('background edit authority', () => {
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc).toEqual(before)
-    expect(app.pendingEdits.get().has(tab.store)).toBe(false)
 
     const refused = await app.dispatchEditInBackground(tab, { command: 'unknown', params: {} })
     expect(refused.ok).toBe(false)
@@ -1139,10 +1160,12 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
       })
       const first = appA.dispatchEditInBackground(sharedTab, edit('cap', 24))
       const second = appA.dispatchEditInBackground(sharedTab, edit('cap', 20))
+      let secondAccepted = false
+      void second.then(() => { secondAccepted = true })
       await started
       expect((await first).ok).toBe(true)
       expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 16, cap: 24 })
-      expect(appA.pendingEdits.get().get(sharedTab.store)).toHaveLength(1)
+      expect(secondAccepted).toBe(false)
       release()
       expect((await second).ok).toBe(true)
       await sharedSession(appA, tabA.id).settle()
@@ -1155,6 +1178,7 @@ describe('the notice of the editor\'s own fixes in a shared workflow', () => {
       hold.mockRestore()
       const outcome = await appA.dispatchEditInBackground(sharedTab, edit('cap', 13))
       expect(outcome.ok, outcome.ok ? undefined : JSON.stringify(outcome.diagnostics)).toBe(true)
+      await appA.settleWorkflow(sharedTab)
       await sharedSession(appA, tabA.id).settle()
       expect(sharedTab.store.doc.graphs.g0!.nodes.n1!.values).toEqual({ amount: 12, cap: 13 })
     } else expect((await appA.dispatchEditTo(tabA, edit('cap', 13))).ok).toBe(true)
@@ -1817,15 +1841,21 @@ describe('lifecycle races', () => {
         ...graph, nodes: { ...graph.nodes, n0: { ...graph.nodes.n0!, title: 'Established in another window' } },
       } } }
       const peer = change === 'authority-different'
-        ? await connectSharedWorkerSession(original.id, different, coreCommandRegistry(), { actorId: 'other' }, documents)
+        ? await connectSharedWorkerSession(original.id, snapshot, coreCommandRegistry(), { actorId: 'other' }, documents)
         : undefined
+      if (peer) {
+        expect(peer.dispatch({ command: 'node.setTitle', params: {
+          graphId: 'g0', nodeId: 'n0', title: 'Established in another window',
+        } }).ok).toBe(true)
+        await peer.settle()
+      }
       await app.enableWorkspaceAuthority(documents, factory(new SharedWorkerTabAuthority()))
-      const promoted = activeTab(app)
+      const promoted = app.tabs.get().find((tab) => tab.id === original.id)!
       expect(promoted.store).not.toBe(original.store)
       expect((promoted.store as SharedDocumentSession).status.get()).toBe('live')
       if (change === 'authority-different') {
         expect(promoted.store.doc).toEqual(different)
-        expect(promoted.store.revision).toBe(original.store.revision)
+        expect(promoted.store.revision).toBe(1)
       } else if (change !== 'before-promotion') {
         expect(promoted.store.doc).toEqual(snapshot)
         expect(promoted.store.revision).toBe(original.store.revision)

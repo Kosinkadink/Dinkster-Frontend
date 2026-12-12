@@ -2200,8 +2200,8 @@ describe('registered interactive widget expanded-editor integration', () => {
     }))
 
     const combo = mountWidget(widgetState('COMBO', { options: ['one', 'two'] }, 'one'))
-    expect([...combo.root.querySelectorAll('.combo-option')].map((row) => row.textContent)).toEqual(['one', 'two'])
-    const search = combo.root.querySelector<HTMLInputElement>('[data-testid="combo-search"]')!
+    expect([...combo.root.querySelectorAll('[role="option"]')].map((row) => row.textContent)).toEqual(['one', 'two'])
+    const search = combo.root.querySelector<HTMLInputElement>('[role="combobox"]')!
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     expect(combo.dispatchTo).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({

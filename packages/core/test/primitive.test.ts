@@ -11,6 +11,7 @@ import { primitiveForField } from '../src/primitive.js'
 import type { NodeData, WorkflowDocument } from '../src/format/document.js'
 import { inputsOf, type InputSpec, type NodeSchema, type TypeExpr, type WidgetSpec } from '../src/schema/model.js'
 import { loadDocument } from '../src/format/migrate.js'
+import { countWork } from '../src/work-counts.js'
 
 const INT: TypeExpr = { kind: 'concrete', name: 'INT' }
 const COMBO: TypeExpr = { kind: 'concrete', name: 'COMBO' }
@@ -92,6 +93,19 @@ describe('a primitive works out its value widget', () => {
     expect(inputsOf(drawn).find((row) => row.id === 'default')!.widget).toMatchObject({ default: 4, automatic: true })
     // The value itself is never corrected by working out the range.
     expect(doc.graphs['g0']!.nodes['prim']!.values['value']).toBe(2)
+  })
+
+  it('reads the wires of a graph once however many primitives it holds', () => {
+    const tablesFor = (count: number): number => {
+      const ids = Array.from({ length: count }, (_, index) => `prim${index}`)
+      const doc = docOf({ ...Object.fromEntries(ids.map((id) => [id, { type: 'Int' }])), ...Object.fromEntries(ids.map((id) => [`fed-${id}`, { type: 'Steps' }])) },
+        ids.map((id) => [id, 'INT', `fed-${id}`, 'steps']))
+      const resolvePrimitive = documentPrimitiveResolver(doc, resolve)
+      return countWork(() => {
+        for (const id of ids) expect(resolvePrimitive('g0', doc.graphs['g0']!.nodes[id] as NodeData, [])!.spec?.options).toMatchObject({ min: 0, max: 8 })
+      }).counts.wiringIndexes
+    }
+    expect(tablesFor(12)).toBe(tablesFor(1))
   })
 
   it('lets its own limits win over the fed ones and draws them on the node', () => {
@@ -597,6 +611,25 @@ describe('plugging a primitive into a field', () => {
       [['prim', 'INT', 'a', 'steps']]))
     expect(connect(store, 'b', 'far').ok).toBe(true)
     expect(store.doc.graphs['g0']!.nodes['prim']!.values['value']).toBe(2)
+  })
+
+  it('retains the prepared value decision when the receiving catalog changes', () => {
+    const command = coreCommandRegistry().get('link.connect')!
+    const params = { graphId: 'g0', from: { node: 'prim', port: 'INT' }, to: { node: 'b', port: 'count' } }
+    const changed = (type: string) => type === 'Count'
+      ? schemaOf('Count', [input('count', INT, intWidget({ min: 7, max: 12 }))]) : resolve(type)
+    for (const [value, expected] of [[2, 4], [6, 6], [10, 8]]) {
+      const before = docOf({ prim: { type: 'Int', values: { value } }, a: { type: 'Steps' }, b: { type: 'Count' } },
+        [['prim', 'INT', 'a', 'steps']])
+      const prepared = command.prepareForSharedReplay!(before, params, { kind: 'initial', schemaResolverFor: () => resolve }, undefined)
+      if (prepared !== undefined && !prepared.ok) throw new Error('Connection preparation failed')
+      const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+        () => ({ kind: 'initial', schemaResolverFor: () => changed }))
+      expect(store.dispatch({ command: 'link.connect', params: prepared?.params ?? params }).ok).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.prim!.values.value).toBe(expected)
+      expect(store.undo()).toBe(true)
+      expect(store.doc.graphs.g0!.nodes.prim!.values.value).toBe(value)
+    }
   })
 })
 

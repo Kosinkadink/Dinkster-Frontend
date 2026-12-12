@@ -153,6 +153,13 @@ test('Advanced proxies restore endpoints and scalar-list sockets stay distinct',
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
 
+  await expect.poll(() => page.evaluate(() => {
+    const scene = window.__dinksterTest!.renderer!.getScene()
+    const advanced = scene.nodes.find((node) => node.id === 'advanced')
+    return advanced?.layout.rows.some((row) => row.kind === 'section' && row.sectionId === 'advanced') === true &&
+      scene.nodes.some((node) => node.id === 'list')
+  })).toBe(true)
+
   const presentation = () => page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     const advanced = scene.nodes.find((node) => node.id === 'advanced')!

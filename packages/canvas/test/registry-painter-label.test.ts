@@ -2,7 +2,7 @@
 import { registerCatalog, setLocale, type WidgetKind, type WidgetRegistry, type WidgetView } from '@dinkster/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRegistryPainter, subgraphMarkRect } from '../src/registry-painter.js'
-import { fitItems, fitSummary } from '../src/renderer.js'
+import { defaultWidgetPainter, fitItems, fitSummary } from '../src/renderer.js'
 import type { WidgetPaintArgs } from '../src/renderer.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { widgetChromeRect, type LayoutRow } from '../src/layout.js'
@@ -390,18 +390,22 @@ describe('registry painter label/value split', () => {
     expect(painted.transforms[at + 1]).toEqual({ method: 'scale', x: 14 / 24, y: 14 / 24 })
   })
 
-  it('keeps the lock and promoted mark separate before a read-only field name', () => {
-    const painted = fakeCtx()
-    const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
-    createRegistryPainter(registry)({
-      ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
-    })
-    const icons = painted.transforms.filter((call) => call.method === 'translate')
-    const name = painted.textCalls.find((call) => call.text === 'Radius')!
-    expect(icons).toHaveLength(2)
-    expect(icons[1]!.x - icons[0]!.x).toBe(18)
-    expect(name.x - icons[1]!.x).toBe(18)
-    expect(painted.texts).toContain('5')
+  it('aligns read-only number locks at the left edge before the promoted mark and name', () => {
+    for (const painter of [createRegistryPainter(registry), defaultWidgetPainter]) for (const wired of [false, true]) {
+      const painted = fakeCtx()
+      const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
+      painter({
+        ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
+        ...(wired ? { companion: { state: 'expected' as const, value: 5 } } : {}),
+      })
+      const icons = painted.transforms.filter((call) => call.method === 'translate')
+      const name = painted.textCalls.find((call) => call.text === 'Radius')!
+      expect(icons).toHaveLength(2)
+      expect(icons[0]!.x).toBe(16)
+      expect(icons[1]!.x - icons[0]!.x).toBe(18)
+      expect(name.x - icons[1]!.x).toBe(18)
+      expect(painted.texts).toContain('5')
+    }
   })
 
   it('keeps a wired file icon, lock and promoted mark separate before its name', () => {
@@ -671,9 +675,9 @@ describe('registry painter label/value split', () => {
       })
       return { images: painted.images, value: painted.textCalls.find((call) => call.align === 'right')?.text ?? '' }
     }
-    const picture = {} as CanvasImageSource
+    const picture = { naturalWidth: 320, naturalHeight: 80, width: 32, height: 32 } as HTMLImageElement
     const { iconInset, iconSize } = canvasPaintTokens.widget.opener
-    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2, width: iconSize, height: iconSize }], value: name })
+    expect(paintWith(picture, 400)).toEqual({ images: [{ image: picture, x: iconInset, y: (24 - iconSize) / 2 + iconSize * 3 / 8, width: iconSize, height: iconSize / 4 }], value: name })
     // A picture still loading keeps the type icon and reserves nothing beside the name.
     expect(paintWith(null, 400)).toEqual({ images: [], value: name })
     // Too narrow for both ends of the name, its beginning stays.
@@ -721,12 +725,12 @@ describe('registry painter label/value split', () => {
     expect(named.fill).toBe(defaultTokens.colors.value)
     expect(named.font).not.toContain('italic')
     expect(paintSummary(undefined).texts.some((text) => text.startsWith('3D'))).toBe(true)
-    // A thumbnail is drawn just before the text, at its token size.
-    const thumbnail = {} as CanvasImageSource
+    // A tall thumbnail keeps its aspect ratio inside the square beside the text.
+    const thumbnail = { width: 80, height: 320 } as ImageBitmap
     const withPicture = paintSummary({ text: 'No model', thumbnail })
     const call = withPicture.textCalls.find((text) => text.text.startsWith('No'))!
     const { size, gap } = canvasPaintTokens.widget.valueThumbnail
-    expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size), y: (24 - size) / 2, width: size, height: size }])
+    expect(withPicture.images).toEqual([{ image: thumbnail, x: Math.round(call.x - call.text.length * 6 - gap - size) + size * 3 / 8, y: (24 - size) / 2, width: size / 4, height: size }])
     expect(paintSummary({ text: 'No model', placeholder: true }).images).toEqual([])
   })
 
@@ -1002,6 +1006,20 @@ describe('an automatic value', () => {
     expect(value.text).toBe('25')
     expect(value.fill).toBe(defaultTokens.colors.value)
     expect(arcs).toEqual([])
+  })
+
+  it('keeps the name and auto marking while showing the number whole or not at all', () => {
+    for (const state of ['default', 'worked-out'] as const) {
+      for (const width of [140, 280]) {
+        const { ctx, texts, arcs } = fakeCtx()
+        createRegistryPainter(registry)({
+          ctx, row: { ...rowWith(24), label: 'fps', automatic: { value: 1234567890123, state } },
+          value: undefined, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        })
+        expect(new Set(texts.filter(Boolean))).toEqual(new Set(width === 140 ? ['auto', 'fps'] : ['1234567890123', 'auto', 'fps']))
+        expect(arcs).toHaveLength(state === 'default' ? 1 : 0)
+      }
+    }
   })
 })
 

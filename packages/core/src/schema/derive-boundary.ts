@@ -43,8 +43,9 @@ import { applyUse, choiceScopeRows, framesNamesOf, isRowId, keyPosition, memberK
 import { Formula, FormulaRefused, type FormulaScope } from '../mirror/formula.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isNumberWidget, scopeRowsOf, typeExprFromTypeId } from './model.js'
 import { solveGraphTypes } from './solve.js'
+import { uncounted } from '../work-counts.js'
 import { normalizedComboOptions } from './combo-options.js'
-import { t } from '../i18n/index.js'
+import { activeLocale, t } from '../i18n/index.js'
 import type {
   BodyRow,
   ChoiceSpec,
@@ -690,13 +691,160 @@ function arrangedBody(entries: readonly BoundaryEntry[], derived: readonly BodyR
   return arrange(entries)
 }
 
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+
+const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+
+type InnerNodeResolver = (node: NodeData) => NodeSchema | undefined
+
+/**
+ * One question a derivation asked its resolvers, with the answer it got.
+ * Plain data, so a kept result holds no resolver and through it no document.
+ */
+type DerivationRead =
+  | { readonly kind: 'type' | 'role'; readonly name: string; readonly answer: NodeSchema | undefined }
+  | { readonly kind: 'inner'; readonly node: NodeData; readonly answer: NodeSchema | undefined }
+  | { readonly kind: 'displayNames' | 'acceptance' | 'hasRoles' | 'hasAcceptance'; readonly answer: unknown }
+
+function sameAnswer(read: DerivationRead, resolve: SchemaResolver, resolveInnerNode: InnerNodeResolver | undefined): boolean {
+  switch (read.kind) {
+    case 'type': return resolve(read.name) === read.answer
+    case 'role': return resolve.forEditorRole?.(read.name) === read.answer
+    case 'inner': return resolveInnerNode?.(read.node) === read.answer
+    case 'displayNames': return resolve.typeDisplayNames === read.answer
+    case 'acceptance': return resolve.typeAcceptance?.() === read.answer
+    case 'hasRoles': return (resolve.forEditorRole !== undefined) === read.answer
+    case 'hasAcceptance': return (resolve.typeAcceptance !== undefined) === read.answer
+  }
+}
+
+interface KeptDerivation {
+  readonly nodes: GraphDef['nodes']
+  readonly links: GraphDef['links']
+  readonly nets: GraphDef['nets']
+  readonly reroutes: GraphDef['reroutes']
+  readonly boundary: GraphDef['boundary'] | undefined
+  /** Each node that uses a definition as a region holds its own copy of the contract. */
+  readonly region: string | undefined
+  readonly untilConnected: boolean
+  readonly regionInputMayBeAbsent: boolean
+  readonly innerNodes: boolean
+  readonly locale: string
+  readonly reads: readonly DerivationRead[]
+  readonly result: DeriveResult
+}
+
+const keptDerivations = new WeakMap<GraphDef, KeptDerivation[]>()
+// One definition is read as a plain subgraph and as each kind of region that uses it.
+const KEPT_DERIVATIONS_PER_GRAPH = 8
+// A test build's comparison of one definition reuses the definitions inside it without comparing each again.
+let comparingDerivation = false
+
+function sameDerived(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((value, index) => sameDerived(value, b[index]))
+  }
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) &&
+    sameDerived((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+}
+
+/**
+ * The interface a definition shows to the graphs that use it. It is worked
+ * out once for a graph object and reused while every question it asked its
+ * resolvers still gets the same answer, so an edit elsewhere in the workflow
+ * does not solve the definition again. A changed definition is a new graph
+ * object; a changed definition inside it or a changed node type answers one
+ * of the questions differently. Test builds work every reused result out
+ * again and fail on a difference.
+ */
 export function deriveBoundarySchema(
   graph: GraphDef,
   resolve: SchemaResolver,
   region?: RegionContract,
-  resolveInnerNode: (node: NodeData) => NodeSchema | undefined = (node) => resolve(node.type),
+  resolveInnerNode?: InnerNodeResolver,
   untilConnected = false,
   regionInputMayBeAbsent = false,
+): DeriveResult {
+  const locale = activeLocale.get().tag
+  const regionKey = region === undefined ? undefined : JSON.stringify(region)
+  const kept = (keptDerivations.get(graph) ?? []).filter((entry) => entry.nodes === graph.nodes && entry.links === graph.links &&
+    entry.nets === graph.nets && entry.reroutes === graph.reroutes && entry.boundary === graph.boundary)
+  const found = kept.find((entry) => entry.region === regionKey && entry.untilConnected === untilConnected &&
+    entry.regionInputMayBeAbsent === regionInputMayBeAbsent && entry.innerNodes === (resolveInnerNode !== undefined) &&
+    entry.locale === locale && entry.reads.every((read) => sameAnswer(read, resolve, resolveInnerNode)))
+  if (found !== undefined) {
+    if (comparing && !comparingDerivation) {
+      comparingDerivation = true
+      try {
+        const fresh = uncounted(() => deriveBoundarySchemaFromNothing(graph, resolve, region,
+          resolveInnerNode ?? ((node) => resolve(node.type)), untilConnected, regionInputMayBeAbsent))
+        if (!sameDerived(fresh, found.result)) throw new Error(`The kept interface of definition '${graph.id}' differs from a fresh one`)
+      } finally {
+        comparingDerivation = false
+      }
+    }
+    return found.result
+  }
+  const reads: DerivationRead[] = []
+  const types = new Map<string, NodeSchema | undefined>()
+  const roles = new Map<string, NodeSchema | undefined>()
+  const forEditorRole = resolve.forEditorRole
+  const typeAcceptance = resolve.typeAcceptance
+  let acceptance: { readonly answer: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>> } | undefined
+  reads.push({ kind: 'hasRoles', answer: forEditorRole !== undefined }, { kind: 'hasAcceptance', answer: typeAcceptance !== undefined },
+    { kind: 'displayNames', answer: resolve.typeDisplayNames })
+  const recording: SchemaResolver = Object.assign(
+    (nodeType: string) => {
+      if (!types.has(nodeType)) {
+        const answer = resolve(nodeType)
+        types.set(nodeType, answer)
+        reads.push({ kind: 'type', name: nodeType, answer })
+      }
+      return types.get(nodeType)
+    },
+    {
+      ...(forEditorRole === undefined ? {} : { forEditorRole: (role: string) => {
+        if (!roles.has(role)) {
+          const answer = forEditorRole(role)
+          roles.set(role, answer)
+          reads.push({ kind: 'role', name: role, answer })
+        }
+        return roles.get(role)
+      } }),
+      typeDisplayNames: resolve.typeDisplayNames,
+      ...(typeAcceptance === undefined ? {} : { typeAcceptance: () => {
+        if (acceptance === undefined) {
+          acceptance = { answer: typeAcceptance() }
+          reads.push({ kind: 'acceptance', answer: acceptance.answer })
+        }
+        return acceptance.answer
+      } }),
+    },
+  )
+  // The derivation asks for each inner node once.
+  const result = deriveBoundarySchemaFromNothing(graph, recording, region,
+    resolveInnerNode === undefined ? (node) => recording(node.type) : (node) => {
+      const answer = resolveInnerNode(node)
+      reads.push({ kind: 'inner', node, answer })
+      return answer
+    }, untilConnected, regionInputMayBeAbsent)
+  keptDerivations.set(graph, [{
+    nodes: graph.nodes, links: graph.links, nets: graph.nets, reroutes: graph.reroutes, boundary: graph.boundary, region: regionKey,
+    untilConnected, regionInputMayBeAbsent, innerNodes: resolveInnerNode !== undefined, locale, reads, result,
+  }, ...kept.slice(0, KEPT_DERIVATIONS_PER_GRAPH - 1)])
+  return result
+}
+
+function deriveBoundarySchemaFromNothing(
+  graph: GraphDef,
+  resolve: SchemaResolver,
+  region: RegionContract | undefined,
+  resolveInnerNode: (node: NodeData) => NodeSchema | undefined,
+  untilConnected: boolean,
+  regionInputMayBeAbsent: boolean,
 ): DeriveResult {
   const schemas = new WeakMap<NodeData, NodeSchema | undefined>()
   const resolveNode = (node: NodeData): NodeSchema | undefined => {

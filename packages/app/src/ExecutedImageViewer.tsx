@@ -2,11 +2,9 @@ import { batch, createEffect, createMemo, createSignal as createSolidSignal, For
 import type { ConnectionStatus, ExecutionState, SchemaRegistry } from '@dinkster/client'
 import { documentIdentityOf, documentResolver } from '@dinkster/core'
 import AudioLines from 'lucide-solid/icons/audio-lines'
-import Check from 'lucide-solid/icons/check'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Columns2 from 'lucide-solid/icons/columns-2'
-import Copy from 'lucide-solid/icons/copy'
 import Download from 'lucide-solid/icons/download'
 import Film from 'lucide-solid/icons/film'
 import FolderOpen from 'lucide-solid/icons/folder-open'
@@ -29,7 +27,7 @@ import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { assetPlaceLabel } from './asset-browser/control-bar.js'
-import { ProductButton as SharedProductButton, ProductIcon, ProductIconButton, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
+import { ProductButton as SharedProductButton, ProductCopyButton, ProductIcon, ProductIconButton, ProductImage, ProductImageUnavailable, ProductMenu, ProductScrollbar } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { activeProjectId, scopedStorageKey } from './projects.js'
 import { failureMessage } from './request-failure.js'
@@ -91,7 +89,7 @@ export function ViewerImage(props: {
   /** Draws the transparency checker behind the picture. */
   readonly checker?: boolean
   /** The picture's size and position, where the viewer places it. */
-  readonly placement?: JSX.CSSProperties | undefined
+  readonly placement?: { readonly width: string; readonly height: string; readonly left: string; readonly top: string } | undefined
   readonly onLoad?: (element: HTMLImageElement) => void
   readonly onError: (message?: string) => void
 }) {
@@ -139,7 +137,8 @@ export function ViewerImage(props: {
   return <>
     <Show when={!ready()}><span class="output-image-pending" aria-hidden="true" /></Show>
     <Show when={url()}>
-      <img src={url()} alt={props.alt} classList={{ fit: props.fit === true, 'dinkster-transparency-checker': props.checker === true }} style={props.placement}
+      <ProductImage place="viewer" src={url()} alt={props.alt} fit={props.fit} checker={props.checker} placement={props.placement}
+        loading="eager" draggable fallback={<></>}
         onLoad={(event) => { setReady(true); props.onLoad?.(event.currentTarget) }} onError={() => props.onError()} />
     </Show>
     <Show when={color()}>{(label) => <span class="output-preview-color">Preview color: {label()} (display only)</span>}</Show>
@@ -462,12 +461,13 @@ function PicturePane(props: {
     const scale = props.zoom !== 'fit' ? props.zoom : fitScale(box(), natural)
     return { width: natural.width * scale, height: natural.height * scale }
   }
-  const placement = (image: ExecutedImage): JSX.CSSProperties | undefined => {
+  const placement = (image: ExecutedImage) => {
     const size = drawnSize(image)
     return size && {
       width: `${size.width}px`,
       height: `${size.height}px`,
-      transform: `translate(-50%, -50%) translate(${props.pan.x}px, ${props.pan.y}px)`,
+      left: `calc(50% + ${props.pan.x}px)`,
+      top: `calc(50% + ${props.pan.y}px)`,
     }
   }
   /**
@@ -721,16 +721,8 @@ export function ViewerBody(props: ViewerResults & {
     }
   }
 
-  const [copied, setCopied] = createSolidSignal<'copied' | 'failed'>()
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => clearTimeout(copiedTimer))
-  const copy = (image: ExecutedImage) => {
-    clearTimeout(copiedTimer)
-    setCopied(undefined)
-    void navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })]).then(
-      () => setCopied('copied'), () => setCopied('failed'),
-    ).finally(() => { copiedTimer = setTimeout(() => setCopied(undefined), 2000) })
-  }
+  const copy = (image: ExecutedImage) =>
+    navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })])
   const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
     const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
@@ -851,9 +843,9 @@ export function ViewerBody(props: ViewerResults & {
             ]} />
           </Show>
           <Show when={current() !== undefined && kind() === 'picture' && canCopyPictures() ? current() : undefined}>{(image) => (
-            <ProductIconButton fill="outline" icon={copied() === 'copied' ? Check : Copy}
-              label={message(copied() === 'copied' ? 'viewer.copied' : copied() === 'failed' ? 'viewer.copyFailed' : 'viewer.copy')}
-              onClick={() => copy(image())} />
+            <ProductCopyButton fill="outline" iconOnly checkOnSuccess
+              label={message('viewer.copy')} copiedLabel={message('viewer.copied')}
+              copy={() => copy(image())} />
           )}</Show>
           <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (
             <PreviewDownload class="viewer-download" download={file} label={message('viewer.download')} icon={Download} />

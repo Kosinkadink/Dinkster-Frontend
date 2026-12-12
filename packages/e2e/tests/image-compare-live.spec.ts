@@ -178,7 +178,8 @@ test('compares real completed image batches in the node with independent keyboar
     await testInfo.attach(name, { path, contentType: 'image/png' })
   }
   await openDocument()
-  editor = await unfoldNodeEditor(page, 'compare', 'comparison')
+  editor = page.locator('.node-editor-space-overlay[data-node-id="compare"][data-value-key="comparison"]')
+  await expect(editor).toBeVisible()
   await expect(picture()).toHaveAttribute('data-images', '0')
   await expect(editor).toContainText('Not known yet')
   await expect(editor.locator('.dinkster-canvas-editor-line')).toHaveCount(0)

@@ -13,7 +13,7 @@ import {
   type WorkflowDocument,
 } from '@dinkster/core'
 import { commandForScene, frameInsertionGrowthCommands, nodeDropDestination } from './interaction.js'
-import { type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
+import { frameBoundaryGrowthCommands, scopedSceneId, type Scene, type SceneLink, type SceneLinkEnd } from './scene.js'
 
 /** Plan on private documents; commit the entire drop as one shared edit. */
 export function planNodeDrop(
@@ -21,7 +21,7 @@ export function planNodeDrop(
   document: WorkflowDocument,
   positions: Readonly<Record<string, { readonly x: number; readonly y: number }>>,
   point: { readonly x: number; readonly y: number },
-  stage: (invocation: CommandInvocation) => { readonly document: WorkflowDocument; readonly scene: Scene } | undefined,
+  stage: (invocation: CommandInvocation, document: WorkflowDocument) => { readonly document: WorkflowDocument; readonly scene: Scene } | undefined,
   actor?: string,
   selection: {
     readonly reroutes?: Readonly<Record<string, { readonly x: number; readonly y: number }>>
@@ -69,7 +69,7 @@ export function planNodeDrop(
   const append = (invocation: CommandInvocation): boolean => {
     if (invocation.command === 'batch') commands.push(...(invocation.params as unknown as { invocations: CommandInvocation[] }).invocations)
     else commands.push(invocation)
-    const next = stage(batch())
+    const next = stage({ ...invocation, ...(actor === undefined ? {} : { actor }) }, current.document)
     if (next === undefined) return false
     current = next
     return true
@@ -139,6 +139,7 @@ export function planNodeDrop(
     byGraph.set(item.graphId, entries)
   }
   const replacements = new Map<string, string>()
+  const localReplacements = new Map<string, string>()
   const emptiedPins: JsonObject[] = []
   if (selection.boundary !== undefined && !append({ command: 'selection.move', params: {
     graphId: scene.graphId, nodes: {}, boundary: selection.boundary,
@@ -216,13 +217,19 @@ export function planNodeDrop(
       const pastedIds = kind === 'nodes' ? paste.nodeIds : kind === 'reroutes' ? paste.rerouteIds : paste.groupIds
       for (let index = 0; index < selected.length; index++) {
         const localId = pastedIds[index]!
-        const appearance = current.scene[kind].find((item) =>
-          (item.source?.graphId ?? current.scene.graphId) === destination.graphId &&
-          (item.source === undefined ? item.id : 'nodeId' in item.source ? item.source.nodeId : item.source.id) === localId &&
-          item.source?.frameId === destination.frameId)
-        if (appearance === undefined) return
+        let appearance = localId
+        let frame = scene.nodes.find((node) => node.id === destination.frameId)
+        while (frame !== undefined) {
+          appearance = scopedSceneId(frame.source?.nodeId ?? frame.id,
+            kind === 'nodes' ? 'node' : kind === 'reroutes' ? 'reroute' : 'group', appearance)
+          const parent = frame.source?.frameId
+          frame = scene.nodes.find((node) => node.id === parent)
+        }
         for (const original of movingItems.filter((item) => item.graphId === graphId && item.kind === kind &&
-          item.localId === selected[index]!.localId)) replacements.set(original.id, appearance.id)
+          item.localId === selected[index]!.localId)) {
+          replacements.set(original.id, appearance)
+          localReplacements.set(original.id, localId)
+        }
       }
     }
     for (const side of ['inputs', 'outputs'] as const) {
@@ -310,6 +317,27 @@ export function planNodeDrop(
   const endpoint = (end: SceneLinkEnd): JsonObject => end.kind === 'port' ? { node: replacements.get(end.node) ?? end.node, port: end.port }
     : end.kind === 'widgetTap' ? { node: replacements.get(end.node) ?? end.node, tap: end.input }
       : end.kind === 'reroute' ? { reroute: replacements.get(end.reroute) ?? end.reroute } : { boundary: end.side, item: end.item }
+  const localEnd = (end: SceneLinkEnd) => {
+    if (end.kind === 'boundary') return undefined
+    const id = end.kind === 'reroute' ? end.reroute : end.node
+    const node = end.kind === 'reroute' ? undefined : scene.nodes.find((node) => node.id === id)
+    const reroute = end.kind === 'reroute' ? scene.reroutes.find((item) => item.id === id) : undefined
+    const source = node?.source ?? reroute?.source
+    const replacement = localReplacements.get(id)
+    const localId = replacement ?? node?.source?.nodeId ?? reroute?.source?.id ?? id
+    return {
+      graphId: replacement === undefined ? source?.graphId ?? scene.graphId : destination.graphId,
+      frameId: replacement === undefined ? source?.frameId : destination.frameId,
+      endpoint: end.kind === 'reroute' ? { reroute: localId } : end.kind === 'widgetTap'
+        ? { node: localId, tap: end.input } : { node: localId, port: end.port },
+    }
+  }
+  const changedFrames = new Set<string>()
+  // Each wire needs current types, but frame geometry belongs to the complete drop.
+  const deferGrowth: typeof frameBoundaryGrowthCommands = (_scene, _document, frames) => {
+    for (const id of frames) changedFrames.add(id)
+    return []
+  }
   for (const connection of connections.values()) {
     const from = endpoint(connection.from)
     const to = endpoint(connection.to)
@@ -318,9 +346,20 @@ export function planNodeDrop(
       (end.kind === 'reroute' ? end.reroute : 'node' in end ? end.node : undefined))
     const originalFrom = movedItem(connection.from), originalTo = movedItem(connection.to)
     if (connection.copied && originalFrom !== undefined && originalTo !== undefined && originalFrom.graphId === originalTo.graphId) continue
+    const localFrom = localEnd(connection.from), localTo = localEnd(connection.to)
+    // A retained wire within one occurrence needs no wall routing or layout.
+    // Repeat inputs still choose their role from the current source type.
+    if (localFrom !== undefined && localTo !== undefined && localFrom.graphId === localTo.graphId &&
+        localFrom.frameId === localTo.frameId && (localTo.endpoint.node === undefined ||
+          current.document.graphs[localTo.graphId]?.nodes[localTo.endpoint.node]?.region === undefined)) {
+      if (!append({ command: 'link.connect', params: {
+        graphId: localFrom.graphId, from: localFrom.endpoint, to: localTo.endpoint,
+      } })) return
+      continue
+    }
     const connect = commandForScene(current.scene, { command: 'link.connect', params: {
       graphId: current.scene.graphId, from, to, reuseEmptyPins: true, emptiedPins,
-    } }, current.document)
+    } }, current.document, undefined, deferGrowth)
     if (!append(connect)) return
   }
   const retained = items.filter((item) => item.graphId === destination.graphId)
@@ -329,6 +368,8 @@ export function planNodeDrop(
       Object.fromEntries(retained.filter((item) => item.kind === kind).map((item) => [item.localId, localPosition(item)])),
     ])),
   } })) return
+  const growth = frameBoundaryGrowthCommands(scene, current.document, changedFrames, current.scene)
+  if (growth.length > 0 && !append({ command: 'batch', params: { invocations: growth as unknown as Json[] } })) return
   commands.push(...frameInsertionGrowthCommands(scene, current.scene))
   return { invocation: batch(), nodeIds: nodes.map((node) => replacements.get(node.id) ?? node.id),
     rerouteIds: items.filter((item) => item.kind === 'reroutes').map((item) => replacements.get(item.id) ?? item.id),

@@ -20,7 +20,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -81,6 +81,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const names = useAppNames()
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
+  const diagnosticsLoading = useSignal(props.app.solveDiagnosticsLoading)
   const runRequest = useSignal(props.app.runProblems)
   const dependenciesChanged = useSignal(props.app.workflowDependenciesChanged)
   const comparisonChanged = useSignal(props.app.comparisonCompilesChanged)
@@ -255,8 +256,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const listedDiagnostics = createMemo(() => {
     return [...new Set([...props.diagnostics(), ...packDiagnostics(), ...(runDiagnostics() ?? [])])]
       .filter((entry) => entry.code !== 'project.needsCheck' &&
+        !entry.code.startsWith('workspace.recovery.') &&
         !(entry.code === 'project.needs' && projectNeeds()?.changes.length && projectBackend()))
   })
+  const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
+  const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
+    key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
+      key: entry.data?.['recoveredTabId'] === undefined ? entry.code : `${entry.code}:${entry.data['recoveredTabId']}`,
+      kind: 'warning', message: entry.message,
+      actions: entry.code === 'workspace.recovery.storageFailed' ? [{ id: 'save-recovery', label: message('command.workflow.save') }] : [],
+    })),
+  }]
   const projectChecks = () => props.diagnostics().filter((entry) => entry.code === 'project.needsCheck')
   const projectBlock = (): ProductProblemBlock[] => projectChecks().length === 0 ? [] : [{
     key: 'project-needs-check', group: 'dinkster', title: message('problems.scope.project'), lines: projectChecks().map((entry) => ({
@@ -309,8 +319,16 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     fieldTick()
     const tab = tabs().find((candidate) => candidate.id === activeTabId())
     if (tab === undefined) { fieldWorker.dispose(); return undefined }
-    const input = { document: tab.store.doc, schemas: props.app.registryForTab(tab)?.schemas ?? emptySchemas,
-      groups: groups().map((group) => ({ ...group, lines: group.lines.map(({ row }) => row === undefined ? {} : { row }) })) }
+    const registry = props.app.registryForTab(tab)
+    const input = { document: tab.store.doc, schemas: registry?.schemas ?? emptySchemas,
+      typeAcceptance: registry?.resolve.typeAcceptance?.(), groups: groups().map((group) => ({
+        ...group,
+        lines: group.lines.map((line) => {
+          // Ownership belongs to the page; Symbol owners cannot cross a worker boundary.
+          const { owner: _owner, ...diagnostic } = line.diagnostic as Diagnostic & { owner?: unknown }
+          return { ...line, diagnostic }
+        }),
+      })) }
     const snapshot = fieldWorker.snapshot(tab.id, input, JSON.stringify(input.groups))
     // Names may remain visible while checking, but pending fields offer no new actions.
     return snapshot
@@ -338,7 +356,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         const prefix = group.nodeId === undefined || line.row === undefined ? undefined : `${group.nodeId}.${line.row}: `
         return prefix !== undefined && line.diagnostic.message.startsWith(prefix)
           ? line.diagnostic.message.slice(prefix.length) : line.diagnostic.message
-      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab), ...(group.nodeId === undefined ? {} : {
+      }, { document: doc, resolve, readOnly: isReadOnlyTab(tab) || evaluated?.pending !== false,
+        listRepairs: field?.listRepairs ?? new Map(), ...(group.nodeId === undefined ? {} : {
         occurrence: { instancePath: (group.instancePath ?? []).map(asNodeId), node: asNodeId(group.nodeId) },
       }) }).map((line) => {
         const key = line.problem.diagnostic.data?.['problemFixKey']
@@ -407,33 +426,38 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
+  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()])
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
+      <Show when={!diagnosticsLoading() || allBlocks().length > 0} fallback={<ProductLoading label={message('problems.loading')} />}>
       <ProductProblems label={message('shell.panel.problems.title')}
         emptyLabel={message('problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
         groups={[
+          ...(recoveryProblems().length > 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'stops', title: message('problems.group.stops'), kind: 'error' },
-          { key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' },
+          ...(recoveryProblems().length === 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'files', title: message('problems.group.files') },
           { key: 'models', title: message('problems.group.models') },
           { key: 'packs', title: message('problems.group.packs') },
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
-        blocks={[...blocks(), ...packBlocks(), ...projectBlock()]} fixAll={fixAll()}
+        blocks={allBlocks()} fixAll={fixAll()}
         details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}><div class="dinkster-problem-details">
           <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
             <p role="status">{install()?.phase === 'applying' ? message('problems.importedPacks.applying') : <PackPreparationStatus progress={progress()} />}</p>
           </Show>
           <Show when={install()?.prepared}>{(prepared) => <>
-            <p>{prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
-              : message('projectNeeds.environmentShared', { names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}</p>
-            <div class="dinkster-actions">
+            <ProductNotice tone="status" action={<>
               <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
               <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
-            </div>
+            </>}>
+              {prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
+                : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
+                  names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}
+            </ProductNotice>
             <p>{message('projectNeeds.environmentSeparate')}</p>
           </>}</Show>
         </div></Show>}
@@ -445,9 +469,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }}
         onCopyDetails={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
-          if (group !== undefined) void copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
+          if (group !== undefined) return copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
+          if (action === 'save-recovery') {
+            const ids = recoveryProblems().find((entry) => entry.code === line.key)?.data?.['tabIds']
+            if (Array.isArray(ids)) for (const id of ids) if (typeof id === 'string') void props.app.saveWorkflow(id)
+            return
+          }
           if (action === 'plan-pack') { void planInstall(line.key); return }
           if (action === 'check-project-needs') { void props.app.retryProjectNeeds(line.key); return }
           const group = groups().find((candidate) => candidate.key === block.key)
@@ -489,13 +518,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
                 <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
                   if (!review?.current()) throw new Error(message('projectNeeds.changed'))
-                  try {
-                    await copyText(text)
-                    if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
-                  } catch (error) {
-                    if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
-                    throw error
-                  }
+                  await copyText(text)
+                  if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
                 }} />}</For>
               </div>}</Show>
             </div>
@@ -524,6 +548,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             </Show>
           </ProductActionFooter>
         </section>
+      </Show>
       </Show>
     </section>
   )

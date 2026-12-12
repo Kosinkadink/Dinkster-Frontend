@@ -703,6 +703,22 @@ describe('boundary item lifecycle commands', () => {
     expect(boundaryItems(initial.doc.graphs.body!.boundary, 'inputs')).toEqual(boundaryItems(carried.graphs.body!.boundary, 'inputs'))
     expect(initial.undo()).toBe(true)
     expect(initial.doc).toEqual(automatic)
+
+    for (const retain of [true, false]) {
+      const source = subDoc([{ id: 'field', binds: binding('a'), promoted: true, wireHidden: true }], [])
+      const promoted = { ...source, graphs: { ...source.graphs, sub: { ...source.graphs.sub!, keepUnusedPins: retain } } }
+      const params = { graphId: 'sub', side: 'inputs', itemId: 'field', node: 'n1', port: 'a',
+        ...(retain ? { keepItem: true, retainType: scalar } : {}) }
+      const store = makeStore(promoted)
+      const result = store.dispatch({ command: 'boundary.unbind', params })
+      expect(result.ok, JSON.stringify(result.diagnostics)).toBe(true)
+      expect(boundaryItems(store.doc.graphs.sub!.boundary, 'inputs')).toEqual(retain
+        ? [{ kind: 'input', id: 'field', binds: { kind: 'unbound', type: scalar } }] : [])
+      expect(checkDocument(store.doc).filter((diagnostic) => diagnostic.severity === 'error')).toEqual([])
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(promoted)
+      expect(store.redo()).toBe(true)
+    }
   })
 })
 

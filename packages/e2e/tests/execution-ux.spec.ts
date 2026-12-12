@@ -5,7 +5,7 @@
  * backend; the only synthetic piece is an injected runtime-error event,
  * pushed through the SAME ExecutionStore.apply path the connection uses.
  */
-import { executionDetails, expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
 
@@ -154,6 +154,8 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
   // Frozen views never queue and never edit.
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await identityViewport(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))).toBe(true)
   await page.mouse.click(...xy(await pointOn(page, 'n0', { kind: 'widget', inputId: 'width' })))
   await expect(page.getByTestId('widget-editor')).not.toBeVisible()
 
@@ -296,6 +298,8 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
   await expect(page.getByTestId('execution-log-panel')).toContainText('images')
 
   // The same diagnostic is listed in Problems (execution-level view).
+  await openRailPanel(page, 'Problems')
+  await page.getByTestId('problems-panel').locator('summary').filter({ hasText: 'From the last run' }).click()
   await expect(page.getByTestId('problems-panel')).toContainText('preview exploded')
 })
 
@@ -394,17 +398,57 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
 })
 
 test('queue-selection menu action submits a real partial prompt', async ({ page }) => {
+  await page.addInitScript(() => {
+    const pending: (() => void)[] = []
+    const gate = window as typeof window & { releaseSelectionScopes: () => void; selectionScopesWaiting: () => number }
+    let held = true
+    gate.selectionScopesWaiting = () => pending.length
+    gate.releaseSelectionScopes = () => { held = false; pending.splice(0).forEach(deliver => deliver()) }
+    const NativeWorker = window.Worker
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options)
+        if (!String(url).includes('selection-scopes-worker-entry')) return
+        let delivering = false
+        this.addEventListener('message', event => {
+          if (!held || delivering || event.data?.result === undefined) return
+          event.stopImmediatePropagation()
+          pending.push(() => {
+            delivering = true
+            this.dispatchEvent(new MessageEvent('message', { data: event.data }))
+            delivering = false
+          })
+        })
+      }
+    }
+  })
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await expect.poll(() => page.evaluate(() => {
+    const tab = window.__dinksterTest!.app.activeTab()!
+    return tab.store.doc.graphs[tab.store.doc.root]!.nodes['n1']?.type
+  })).toBe('dinkster.utilities.preview')
   // Target the OUTPUT node (the server only counts OUTPUT_NODE classes as
   // partial targets); the submitted prompt is its upstream closure.
   await page.waitForFunction(() => {
     const app = window.__dinksterTest!.app
-    return app.backendForTab(app.activeTab()!).workerCatalog.get().status !== 'loading'
+    return app.backendForTab(app.activeTab()!).workerCatalog.get().status !== 'loading' &&
+      window.__dinksterTest!.renderer!.getScene().nodes.some(node => node.id === 'n1')
   })
   await identityViewport(page)
   await page.mouse.click(...xy(await pointOn(page, 'n1', { kind: 'header' })), { button: 'right' })
   const item = page
     .getByTestId('context-menu')
     .locator('[data-item-id="core.node.queueSelection"]')
+  await expect.poll(() => page.evaluate(() => (window as typeof window & { selectionScopesWaiting: () => number }).selectionScopesWaiting())).toBeGreaterThan(0)
+  await expect(item).not.toBeVisible()
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return (await app.dispatchTo(app.activeTab()!, { command: 'view.setNodeSize', params: {
+      graphId: 'g0', nodeId: 'n0', size: { width: 200, height: 220 },
+    } })).ok
+  })).toBe(true)
+  await page.evaluate(() => (window as typeof window & { releaseSelectionScopes: () => void }).releaseSelectionScopes())
   await expect(item).toBeVisible()
   await item.click()
 
@@ -436,6 +480,11 @@ test('Results lens toggles via the lens menu and D hotkey; panels are presentati
   await expect(page.getByTestId('lens-toggle')).toHaveCount(0)
   await expect(page.getByTestId('lens-switcher')).toHaveAttribute('aria-label', 'Lens: Standard')
   expect(await panels()).toBeNull()
+  // Completed previews persist their initial sizes independently of lens changes.
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return ['n0', 'n1'].every((id) => doc.view.graphs[doc.root]?.nodes[id]?.size !== undefined)
+  })).toBe(true)
   const revisionBefore = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
   // Menu on: every non-subgraph scene node gets a panel.

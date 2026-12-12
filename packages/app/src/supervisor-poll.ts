@@ -6,18 +6,16 @@
  * - probe /supervisor/status;
  * - 'absent' (server answered, no supervisor - standalone dinkster-serve):
  *   clear and stop for good; the WS connection status is the whole truth.
- * - 'unreachable': nothing answered. While the WS is also down keep a slow
- *   probe going (a supervisor may be about to bind, and it answers from the
- *   first millisecond); once the WS is connected the server is evidently
- *   reachable without one, so stop rather than poll standalone servers
- *   forever.
+ * - 'unreachable': nothing answered. Keep probing a known supervisor even
+ *   while the WS stays connected; one failed HTTP read does not remove it.
+ *   Without a known supervisor, stop once the WS connects rather than poll
+ *   standalone servers forever.
  * - 'status': render it. Starting and composition poll quickly; stable ready,
  *   failed, and stopped states remain under low-cadence observation so an
  *   engine death after startup is surfaced without relying on its WebSocket.
  *
- * onReady fires on every transition INTO ready (including the first probe
- * already being ready after an earlier engine-not-ready failure) so the app
- * can retry a schema fetch the 503 gate rejected.
+ * onReady fires when a complete ready state arrives, including completion of
+ * pack composition, so the app can retry a deferred schema fetch.
  */
 import type { SupervisorProbe, SupervisorStatus } from '@dinkster/client'
 
@@ -29,6 +27,8 @@ export interface SupervisorPollOptions {
   readonly set: (status: SupervisorStatus | undefined) => void
   /** Engine just became ready: reload anything the 503 gate blocked. */
   readonly onReady: () => void
+  /** An unanswered read needs another healthy observation before retrying. */
+  readonly retryReady?: () => boolean
   readonly schedule?: (fn: () => void, ms: number) => unknown
   readonly cancel?: (handle: unknown) => void
 }
@@ -61,7 +61,7 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
       // Probes return 'unreachable' for network failures, so rejection is an
       // unexpected error that must not wedge the loop or escape unhandled.
       if (cancelled) return
-      if (opts.connected()) {
+      if (opts.connected() && opts.get() === undefined) {
         opts.set(undefined)
         return
       }
@@ -74,7 +74,7 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
         opts.set(undefined)
         return
       case 'unreachable':
-        if (opts.connected()) {
+        if (opts.connected() && opts.get() === undefined) {
           opts.set(undefined)
           return
         }
@@ -87,7 +87,8 @@ export function pollSupervisor(opts: SupervisorPollOptions): () => void {
         if (probe.status.state === 'ready') {
           if (
             probe.status.libraryPause === undefined
-            && (previous?.state !== 'ready' || previous.libraryPause !== undefined)
+            && probe.status.progress === undefined
+            && (previous?.state !== 'ready' || previous.libraryPause !== undefined || previous.progress !== undefined || opts.retryReady?.())
           ) {
             opts.onReady()
           }

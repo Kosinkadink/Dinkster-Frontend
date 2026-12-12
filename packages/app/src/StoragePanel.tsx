@@ -26,7 +26,8 @@ import { DeleteFolderDialog } from './DeleteFolderDialog.js'
 import Ban from 'lucide-solid/icons/ban'
 import Boxes from 'lucide-solid/icons/boxes'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+import { ProductRetryButton } from '@dinkster/ui'
 
 type NativeBackend = Extract<Backend, { protocol: 'dinkster' }>
 type MenuEntry = ProductMenuItem | 'separator'
@@ -69,17 +70,13 @@ export function StoragePanel(props: {
       {(native) => {
         const status = useSignal(native.connection.status)
         const supervisor = useSignal(native.supervisor)
-        const [restartActive, setRestartActive] = createSignal(false)
-        return <Show when={status() === 'connected' || restartActive()} fallback={<ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => void props.app.startBackend(native)}>{message('common.tryAgain')}</ProductButton>} />}>
-        <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark" visible={props.visible !== false}
+        return <StorageFolders connection={native.connection} backendUrl={native.baseUrl} theme="dark" visible={props.visible !== false}
         onRestart={supervisor() && supervisor()?.state !== 'starting' ? () => props.app.restartEngine(native) : undefined}
-        connected={status() === 'connected'} onRestartActivity={setRestartActive}
+        connected={status() === 'connected'}
         restartFailed={supervisor()?.state === 'failed'}
         onFailure={(detail) => props.app.recordHostLog('error', 'Storage', detail)}
         focus={props.focusBackend?.id === native.id ? props.focusBackend : undefined} onOpenAssets={(id) => props.onOpenAssets(native, id)}
         onOpenModels={props.onOpenModels ? (id) => props.onOpenModels?.(native, id) : undefined} />
-        </Show>
       }}
     </Show>
   </section>
@@ -94,7 +91,6 @@ export function StorageFolders(props: {
   readonly onRestart?: (() => Promise<boolean>) | undefined
   readonly restartFailed?: boolean | undefined
   readonly connected?: boolean | undefined
-  readonly onRestartActivity?: ((active: boolean) => void) | undefined
   readonly onFailure?: ((detail: string) => void) | undefined
   readonly focus?: { readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
@@ -104,9 +100,14 @@ export function StorageFolders(props: {
   const locationsPage = createPageLoad<MountLocations | undefined>()
   const modelsPage = createPageLoad<ModelSettingsState | undefined>()
   const removalsPage = createPageLoad<Awaited<ReturnType<DinksterConnection['folderRemovals']>> | undefined>()
-  const settings = () => settingsPage.value()
-  const locations = () => locationsPage.error() ? undefined : locationsPage.value()
-  const models = () => modelsPage.error() ? undefined : modelsPage.value()
+  const [retryView, setRetryView] = createSignal<{
+    readonly settings: MountSettings | undefined
+    readonly locations: MountLocations | undefined
+    readonly models: ModelSettingsState | undefined
+  }>()
+  const settings = () => retryView()?.settings ?? settingsPage.value()
+  const locations = () => isAccessRefusal(locationsPage.error()) ? undefined : retryView()?.locations ?? locationsPage.value()
+  const models = () => isAccessRefusal(modelsPage.error()) ? undefined : retryView()?.models ?? modelsPage.value()
   const isAccessRefusal = (failure: Error | undefined) => failure instanceof RequestFailure && (failure.status === 401 || failure.status === 403)
   const operatorNotice = () => isAccessRefusal(locationsPage.error()) || isAccessRefusal(modelsPage.error())
   const kindLabel = useModelKindLabel()
@@ -211,17 +212,15 @@ export function StorageFolders(props: {
     })()
     return settingsTask
   }
-  createEffect(() => {
-    props.onRestartActivity?.(restartPending() || restartError())
-  })
-  createEffect(() => {
-    if (props.connected && untrack(restartPending)) void load()
-  })
+  createEffect(on(() => props.connected, (connected) => {
+    if (connected) void load()
+  }, { defer: true }))
   createEffect(() => {
     const connection = props.connection
     useSignal(connection.principalGeneration)()
     generation++
     clearDrawnOrder()
+    setRetryView(undefined)
     setError('')
     setNotification(undefined)
     setOpenedModels([])
@@ -234,7 +233,7 @@ export function StorageFolders(props: {
     setFromModels(false)
     setLeaving(undefined)
     setDeleting(undefined)
-    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection); void load() }))
+    onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); void load() }))
     onCleanup(() => { generation++; cancelReads(); clearDrawnOrder() })
     untrack(() => { void load() })
   })
@@ -296,7 +295,6 @@ export function StorageFolders(props: {
     if (busy() || restartPending() || !models() || !props.onRestart) return
     const owner = generation
     setRestartPending(true)
-    setRestartError(false)
     try {
       if (!confirmed && !props.restartFailed) {
         const hasWork = await engineHasRunningOrQueuedWork(props.connection)
@@ -454,10 +452,17 @@ export function StorageFolders(props: {
       })
     }
   }
+  const retryMounts = async (ids: readonly string[]) => {
+    if (busy()) return
+    const owner = generation
+    setRetryView({ settings: settings(), locations: locations(), models: models() })
+    try { await perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false) }
+    finally { if (owner === generation) setRetryView(undefined) }
+  }
   const readFailure = (folders: readonly string[], reason: string, ids: readonly string[]) => <ProductPanelMessage tone="warning"
     message={<>{reason}<Show when={folders.length}><br /><code class="dinkster-mono" dir="ltr">{folders.join(', ')}</code></Show></>}
-    action={<ProductButton density="panel" icon={RotateCcw} disabled={disabled()}
-      onClick={() => { void perform(() => Promise.all(ids.map((id) => props.connection.retryMount(id))), false) }}>{message('common.tryAgain')}</ProductButton>} />
+    action={<ProductRetryButton pending={busy()} disabled={settings()?.mountChangesAllowed !== true}
+      onClick={() => retryMounts(ids)} />} />
   const mountFailure = (mount: MountDescriptor) => <Show when={mount.state === 'failed'}>
     {readFailure([], folderFailureMessage(mount.error), [mount.id])}
   </Show>
@@ -625,8 +630,8 @@ export function StorageFolders(props: {
     </span>
   }
   const mountStatus = (mount: MountDescriptor) => <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning" action={
-    <ProductButton density="panel" icon={RotateCcw} disabled={disabled() || mount.state === 'scanning'}
-      onClick={() => { void perform(() => props.connection.retryMount(mount.id)) }}>{message('common.tryAgain')}</ProductButton>
+    <ProductRetryButton pending={busy() || mount.state === 'scanning'} disabled={settings()?.mountChangesAllowed !== true}
+      onClick={() => retryMounts([mount.id])} />
   }>{folderWriteFailureMessage(reason())}</ProductNotice>}</Show></>
   const mountItems = (mount: MountDescriptor, location?: ModelLocation): MenuEntry[] => [
     ...(mount.mode === 'readwrite' && !mount.saveError && mount.state !== 'failed' && mount.id !== settings()?.outputMount ? [{ label: message('storagePanel.saveHere'), disabled: disabled(), onSelect: () => setOutput(mount) }] : []),
@@ -637,7 +642,7 @@ export function StorageFolders(props: {
       else if (mount.id === settings()?.outputMount) { setReplacement(''); setLeaving({ id: mount.id, model: false, saving: true }) }
       else changeAccess(mount.id, 'read')
     } },
-    { label: message('storagePanel.readAgain'), disabled: disabled() || mount.state === 'restart-required', onSelect: () => { void perform(() => props.connection.retryMount(mount.id)) } },
+    ...(!mount.saveError && mount.state !== 'failed' ? [{ label: message('common.refresh'), icon: RotateCw, disabled: disabled() || mount.state === 'restart-required', onSelect: () => { void perform(() => props.connection.retryMount(mount.id)) } }] : []),
     'separator',
     { label: message('projectFolders.remove'), intent: 'remove', disabled: disabled(), onSelect: () => {
       setReplacement('')
@@ -753,7 +758,7 @@ export function StorageFolders(props: {
           <Show when={location.readError === undefined && failures().length === 0 && (childrenError() || children()?.children.status === 'unavailable')}>
             <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>
               <ProductPanelMessage tone="warning" message={message('storagePanel.childrenUnavailable')}
-                action={<ProductButton density="panel" icon={RotateCcw} onClick={() => { void load(); setDiscoveryRead((value) => value + 1) }}>{message('common.tryAgain')}</ProductButton>} />
+                action={<ProductRetryButton pending={childPage.pending()} onClick={() => { setDiscoveryRead((value) => value + 1); return load() }} />} />
             </section>
           </Show>
           <Show when={otherChildren().length > 0 && !childrenError() && location.readError === undefined}>
@@ -850,7 +855,7 @@ export function StorageFolders(props: {
     const locationsFailed = locationsPage.error() !== undefined && !isAccessRefusal(locationsPage.error()) && locations() === undefined
     if (settingsFailed || modelsFailed) {
       return <ProductInlineProblem message={message('storagePanel.mountsFailed')}
-        retryDisabled={settingsPage.pending() || modelsPage.pending() || locationsPage.pending()}
+        retryPending={settingsPage.pending() || modelsPage.pending() || locationsPage.pending()}
         onRetry={() => {
           if (settingsFailed) void settingsPage.load(settingsRead())
           if (modelsFailed) void modelsPage.load(modelsRead())
@@ -858,7 +863,7 @@ export function StorageFolders(props: {
         }} />
     }
     if (locationsFailed) {
-      return <ProductInlineProblem message={message('storagePanel.pathsFailed')} retryDisabled={locationsPage.pending()}
+      return <ProductInlineProblem message={message('storagePanel.pathsFailed')} retryPending={locationsPage.pending()}
         onRetry={() => { void locationsPage.load(locationsRead()) }} />
     }
     if ((settingsPage.pending() && settings() === undefined) || (modelsPage.pending() && models() === undefined)) {
@@ -870,11 +875,11 @@ export function StorageFolders(props: {
   return <div class="storage-folders" data-testid="storage-folders">
     <Show when={error() && !leaving()}><ProductPanelMessage tone="error" message={error()} /></Show>
     <Show when={hasKnown()} fallback={
-      <Show when={settingsPage.error() && !modelsPage.pending()} fallback={
+      <Show when={settingsPage.error()} fallback={
         <div class="dinkster-page-load-loading"><ProductLoading label={message('projectFolders.loading')} /></div>
       }>
         <ProductPanelMessage tone="error" message={message('panel.storageLoadFailed')}
-          action={<ProductButton density="panel" icon={RotateCcw} onClick={() => { void load() }}>{message('common.tryAgain')}</ProductButton>} />
+          action={<ProductRetryButton pending={settingsPage.pending() || modelsPage.pending()} onClick={load} />} />
       </Show>
     }>
       <Show when={operatorNotice()}><ProductNotice>{message('storagePanel.operatorOnly')}</ProductNotice></Show>
@@ -882,7 +887,7 @@ export function StorageFolders(props: {
       <Show when={editing()} fallback={<>
         <Show when={models() && (settings()?.restartRequired || models()?.restartRequired)}><ProductPanelMessage tone={restartError() ? 'error' : 'info'} testId="storage-restart-required"
           message={message(restartError() ? 'storagePanel.restartFailed' : 'storagePanel.restart')}
-          action={<Show when={props.onRestart && !restartPending()}><ProductButton density="panel" icon={RefreshCw} disabled={busy()} onClick={() => { void restart() }}>{message(restartError() ? 'common.tryAgain' : 'shell.engine.restart')}</ProductButton></Show>} /></Show>
+          action={<Show when={props.onRestart}><ProductButton density="panel" icon={RefreshCw} disabled={busy()} pending={restartPending()} onClick={() => { void restart() }}>{message('shell.engine.restart')}</ProductButton></Show>} /></Show>
         <Show when={confirmRestart()}><EngineRestartConfirmation
           onCancel={() => setConfirmRestart(false)} onConfirm={() => { void restart(true) }} /></Show>
         <div class="storage-places-heading">

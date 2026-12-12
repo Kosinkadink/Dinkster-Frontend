@@ -357,8 +357,8 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   await openSubmenu(page, 'core.node.color')
   await expect(menuItem(page, 'core.node.color.default')).toHaveClass(/checked/)
   await menuItem(page, 'core.node.color.blue').click()
-  expect(await revision(page)).toBe(before + 1)
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+  await expect.poll(() => revision(page)).toBe(before + 1)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
     .map((node) => node.color))).toEqual(['#355c7d', '#355c7d'])
 
@@ -366,12 +366,12 @@ test('node color menu tints the selected nodes and Default clears in one undo st
   await openSubmenu(page, 'core.node.color')
   await expect(menuItem(page, 'core.node.color.blue')).toHaveClass(/checked/)
   await menuItem(page, 'core.node.color.default').click()
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
     .map((node) => node.color))).toEqual([undefined, undefined])
 
   await page.keyboard.press('Control+z')
-  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .filter((node) => node.id === 'n0' || node.id === 'n1')
     .map((node) => node.color))).toEqual(['#355c7d', '#355c7d'])
 })
@@ -663,6 +663,7 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
   expect(open.viewSections).toBeUndefined()
 
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
   const closed = await sectionState(page, 's0')
   expect(closed.viewSections).toEqual({ adv: { collapsed: true } })
   expect(closed.rowKinds).toEqual(['ports', 'section'])
@@ -673,13 +674,13 @@ documentTest('clicking the section strip collapses; height shrinks; undo re-expa
 
   // Clicking the strip again expands (an override flip, still one command).
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
-  expect((await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section', 'widget', 'ports'])
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section', 'widget', 'ports'])
 
   // Both toggles undo cleanly.
   await page.keyboard.press('Control+z')
-  expect((await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
+  await expect.poll(async () => (await sectionState(page, 's0')).rowKinds).toEqual(['ports', 'section'])
   await page.keyboard.press('Control+z')
-  expect((await sectionState(page, 's0')).viewSections).toBeUndefined()
+  await expect.poll(async () => (await sectionState(page, 's0')).viewSections).toBeUndefined()
 })
 
 documentTest('noodle into a collapsed section stays anchored on the header row', async ({ page }) => {
@@ -769,16 +770,16 @@ documentTest('collapsed section carries hiddenModified; section reset clears it 
   await openSectionedWorkflow(page)
   // Collapse: the off-default w (3 vs 20) is now hidden -> indicator count 1.
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')))
-  expect(await sectionRow(page, 's0', 'adv')).toMatchObject({ collapsed: true, hiddenModified: 1 })
+  await expect.poll(() => sectionRow(page, 's0', 'adv')).toMatchObject({ collapsed: true, hiddenModified: 1 })
 
   await page.mouse.click(...xy(await sectionPoint(page, 's0', 'adv')), { button: 'right' })
   await menuItem(page, 'core.section.reset').click()
-  expect(await sectionRow(page, 's0', 'adv')).not.toHaveProperty('hiddenModified')
+  await expect.poll(() => sectionRow(page, 's0', 'adv')).not.toHaveProperty('hiddenModified')
   const doc = await activeDoc(page)
   expect(doc.graphs['g0']!.nodes['s0']!.values['w']).toBe(20)
 
   await page.keyboard.press('Control+z')
-  expect(await sectionRow(page, 's0', 'adv')).toMatchObject({ hiddenModified: 1 })
+  await expect.poll(() => sectionRow(page, 's0', 'adv')).toMatchObject({ hiddenModified: 1 })
 })
 
 documentTest('node reset covers all widgets; hidden on nodes without resettable widgets', async ({ page }) => {

@@ -20,7 +20,7 @@ import { AppState, type DiagnosticFocusRequest, type Tab } from '../src/app-stat
 import { ProblemsPanel } from '../src/ProblemsPanel.js'
 import { NodeProblemBox } from '../src/NodeProblemBox.js'
 import { problemBoxLines } from '../src/problem-box.js'
-import { AssetConsentDialog } from '../src/AssetConsentDialog.js'
+import { ModelReviewDialogs } from '../src/ModelReviewDialogs.js'
 import { shortcutSuppressed } from '../src/settings.js'
 import { useSignal } from '../src/solid-adapter.js'
 import { prepareWorkflowApp } from './fixtures/workflow-app.js'
@@ -85,6 +85,7 @@ function mountPanel(
     diagnosticFocus,
     problemReveal: createSignal<Diagnostic | undefined>(undefined),
     runProblems: createSignal(undefined),
+    solveDiagnosticsLoading: createSignal(false),
     workflowDependenciesChanged: createSignal(0),
     comparisonCompilesChanged: createSignal(0),
     modelDownloadTasks: createSignal(new Map()),
@@ -275,7 +276,7 @@ describe('ProblemsPanel browser interactions', () => {
     document.body.append(root)
     const unmount = render(() => {
       const entries = useSignal(app.problems)
-      return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><AssetConsentDialog app={app} /></>
+      return <><ProblemsPanel app={app} diagnostics={entries} compatSkips={() => []} /><ModelReviewDialogs app={app} /></>
     }, root)
     try {
       const grouped = root.querySelector<HTMLDetailsElement>('[data-group="models"] details')!
@@ -311,16 +312,30 @@ describe('ProblemsPanel browser interactions', () => {
     } finally { unmount(); app.dispose() }
   })
 
-  it('updates the panel label and empty wording when the locale changes', () => {
+  it('shows loading for the first answer but retains existing rows during a refresh', () => {
     registerCatalog('de-DE', {
       'shell.panel.problems.title': '[Probleme]',
       'problems.emptyWorkflow': '[Keine Probleme.]',
     })
-    const { root, unmount } = mountPanel(() => [])
+    const [current, setCurrent] = createSolidSignal<readonly Diagnostic[]>([])
+    const { app, root, unmount } = mountPanel(current)
+    app.solveDiagnosticsLoading.set(true)
+    expect(root.textContent).toContain('Loading problems...')
+    expect(root.textContent).not.toContain('No problems in this workflow')
+    app.solveDiagnosticsLoading.set(false)
     expect(root.textContent).toContain('No problems in this workflow')
     setLocale('de-DE')
     expect(root.querySelector('[data-testid="problems-panel"]')!.getAttribute('aria-label')).toBe('[Probleme]')
     expect(root.textContent).toContain('[Keine Probleme.]')
+    setCurrent(diagnostics)
+    const row = root.querySelector('.dinkster-problem-block')
+    expect(row?.textContent).toContain('a very long runtime message that remains selectable')
+    app.solveDiagnosticsLoading.set(true)
+    expect(root.querySelector('.dinkster-problem-block')).toBe(row)
+    expect(row?.textContent).toContain('a very long runtime message that remains selectable')
+    expect(root.textContent).not.toContain('Loading problems...')
+    app.solveDiagnosticsLoading.set(false)
+    expect(root.querySelector('.dinkster-problem-block')).toBe(row)
     unmount()
   })
 

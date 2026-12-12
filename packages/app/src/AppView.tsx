@@ -1254,6 +1254,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   onCleanup(() => { live = false })
 
   const ComboControl = (controlProps: { readonly row: Extract<ParamRow, { kind: 'live' }>; readonly problemId?: string | undefined }) => {
+    let sessionCurrent = () => false
     // Lookup elaboration clones unchanged specs; keep their request and error state.
     const choiceSpec = createMemo(() => controlProps.row.spec!, undefined, {
       equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
@@ -1262,6 +1263,23 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
       spec: choiceSpec(), initial: undefined,
       tick: props.app.backendsTick, client: () => props.app.backendForTab(activeTab()!).scopedClient,
       commitPending: () => false, loadOnMount: false,
+      prepareLoad: (refresh) => {
+        const row = controlProps.row
+        const tab = activeTab()!
+        const store = tab.store
+        const backend = props.app.backendForTab(tab)
+        const authority = backend.scopedClient.remoteChoiceAuthority()
+        const owner = commitOwner
+        const session = sessionCurrent
+        const current = () => live && session() && controlProps.row === row && activeTab() === tab &&
+          tab.store === store && owner === commitOwner && props.app.backendForTab(tab) === backend &&
+          backend.scopedClient.remoteChoiceAuthority() === authority
+        const control = refresh ? choiceSpec().remote?.controlAfterRefresh : undefined
+        return { client: backend.scopedClient, complete: (result) => {
+          if (control !== undefined && result.length > 0 && current())
+            return commit(row, control === 'first' ? result[0]! : result[result.length - 1]!, current)
+        } }
+      },
     }))
     const options = () => choices().availableOptions()
     const selected = () => options().findIndex((option) => option.value === controlProps.row.value)
@@ -1273,7 +1291,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     ], { key: 'id' })))
     const failure = () => {
       const state = choices().remote()
-      return state?.state === 'stale' || state?.state === 'unavailable' ? state.message : undefined
+      return choiceSpec().remote?.refreshButton !== true && (state?.state === 'stale' || state?.state === 'unavailable') ? state.message : undefined
     }
     return <><ProductSelect
       class="app-view-control"
@@ -1287,8 +1305,13 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         'data-param-select': rowKey(controlProps.row.entry),
         'data-tone': controlProps.problemId === undefined ? undefined : 'warning',
       }}
-      onFocus={() => choices().load()}
-      onPointerDown={() => choices().load()}
+      onOpen={(current) => { sessionCurrent = current; choices().load() }}
+      refresh={choiceSpec().remote?.refreshButton === true ? {
+        label: message('choiceList.refresh'), pendingLabel: message('choiceList.refreshRowPending'), errorLabel: message('choiceList.refreshRowError'),
+        pending: choices().pending(),
+        error: choices().remote()?.state === 'stale' || choices().remote()?.state === 'unavailable',
+        onRefresh: () => choices().load(true),
+      } : undefined}
       onSelectAsync={async (option, stillWanted) => {
         // Committing rebuilds the row list, remounting this trigger; restore
         // focus onto the replacement element once the rebuild has flushed.

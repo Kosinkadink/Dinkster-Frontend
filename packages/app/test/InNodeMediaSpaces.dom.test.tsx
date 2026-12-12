@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
@@ -66,4 +67,31 @@ it('writes a trim duration, not its end time, and zero when the end reaches the 
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
   expect(written).toEqual({ start_time: 0.5, duration: 0 })
+})
+
+it('keeps the released trim range until acceptance, including a cancelled following drag, then follows Undo', async () => {
+  const [values, setValues] = createSignal<Record<string, number>>({ start_time: 0, duration: 0 })
+  let accept!: () => void
+  const element = root()
+  const video = { ...source, duration: 9, count: 36, sourceFps: 4, media: { ...source.media, fps: 4 } }
+  dispose = render(() => <TrimSpace source={video} field={(part) => values()[part]}
+    choice={() => 'time'} fixed={() => false} commit={(written) => new Promise<void>((resolve) => {
+      accept = () => { setValues({ ...written }); resolve() }
+    })} />, element)
+  const start = () => Number(element.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow'))
+  drag(element, '[data-handle="start"]', [0, 10], [225, 10], () => {
+    expect(start()).toBe(2)
+    expect(element.textContent).toContain('28 frames')
+  })
+  expect(values().start_time).toBe(0)
+  expect(start()).toBe(2)
+  expect(element.textContent).toContain('28 frames')
+  drag(element, '[data-handle="start"]', [225, 10], [335, 10], () => expect(start()).toBe(3), true)
+  expect(start()).toBe(2)
+  accept()
+  await Promise.resolve()
+  expect(start()).toBe(2)
+  setValues({ start_time: 0, duration: 0 })
+  expect(start()).toBe(0)
+  expect(element.textContent).toContain('36 frames')
 })

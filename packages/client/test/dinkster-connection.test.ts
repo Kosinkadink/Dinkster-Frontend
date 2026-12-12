@@ -1134,13 +1134,16 @@ describe('mount listing decode', () => {
 
   it.each([200, 503])('answers an older mount read with the newer snapshot after a late HTTP %s response', async (status) => {
     let finish!: (response: Response) => void
+    let obsoleteSignal: AbortSignal | null | undefined
     const current = { mounts: [{ id: 'current', mode: 'readwrite', state: 'ready' }], mountChangesAllowed: true, outputMount: 'current', importMount: 'incoming' }
     const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; obsoleteSignal = init?.signal }))
       .mockResolvedValue(jsonResponse(200, current))
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test', webSocketFactory: () => ({}) as WebSocketLike, fetchFn })
     const older = connection.fetchMountSettings()
     await expect(connection.fetchMountSettings({ fresh: true })).resolves.toEqual(current)
+    expect(obsoleteSignal?.aborted).toBe(true)
+    await expect(older).resolves.toEqual(current)
     finish(jsonResponse(status, { mounts: [{ id: 'removed', mode: 'read', state: 'ready' }], outputMount: 'removed' }))
     await expect(older).resolves.toEqual(current)
     expect(connection.mountError.get()).toBeUndefined()
@@ -1161,11 +1164,12 @@ describe('mount listing decode', () => {
 
   it('shares in-flight and recent mount listings across callers and invalidates on mounts_changed', async () => {
     let finish!: (response: Response) => void
+    let heldSignal: AbortSignal | null | undefined
     let socket!: WebSocketLike
     const firstPayload = { mounts: [{ id: 'alpha', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
     const secondPayload = { mounts: [{ id: 'beta', mode: 'read', state: 'ready' }], mountChangesAllowed: true }
     const fetchFn = vi.fn<FetchLike>()
-      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+      .mockImplementationOnce((_url, init) => new Promise((resolve) => { finish = resolve; heldSignal = init?.signal }))
       .mockResolvedValueOnce(jsonResponse(200, secondPayload))
     const connection = new DinksterConnection({
       id: C0, baseUrl: '', clientId: 'test',
@@ -1178,7 +1182,9 @@ describe('mount listing decode', () => {
     connection.connect()
     socket.onopen?.({})
     const a = connection.fetchMountSettings()
+    socket.onmessage?.({ data: JSON.stringify({ type: 'mounts_changed', progressOnly: true }) })
     const b = connection.fetchMountSettings()
+    expect(heldSignal?.aborted).toBe(false)
     expect(fetchFn).toHaveBeenCalledTimes(1)
     finish(jsonResponse(200, firstPayload))
     await expect(Promise.all([a, b])).resolves.toEqual([firstPayload, firstPayload])
@@ -2268,19 +2274,27 @@ describe('fetchSchemas wire contract', () => {
 
 describe('fetchSchemas payload validation (CL5)', () => {
   it('reuses an unchanged catalog after reconnect but replaces changed capabilities', async () => {
-    let payload = { ...regionNodesPayload, epoch: 7 }
+    let payload: DinksterNodesPayload = { ...regionNodesPayload, nodes: {}, composing: true, epoch: 7 }
     const conn = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'cid',
       fetchFn: async () => jsonResponse(200, payload),
     })
+    await expect(conn.fetchSchemas()).rejects.toMatchObject({ name: 'EngineNotReadyError', state: 'starting' })
+    expect(conn.currentRegistry).toBeUndefined()
+    payload = { ...regionNodesPayload, epoch: 7 }
     const first = await conn.fetchSchemas()
     conn.invalidateExtensionSnapshotPair()
     expect(await conn.fetchSchemas()).toBe(first)
+    payload = { ...regionNodesPayload, nodes: {}, composing: true, epoch: 8 }
+    await expect(conn.fetchSchemas()).rejects.toMatchObject({ name: 'EngineNotReadyError', state: 'starting' })
+    expect(conn.currentRegistry).toBe(first)
     payload = { ...placementNodesPayload, epoch: 7 }
     const changed = await conn.fetchSchemas()
     expect(changed).not.toBe(first)
     expect(changed.graphFeatures).toEqual(['placement'])
     expect(changed.epoch).toBe(7)
+    payload = { ...placementNodesPayload, nodes: {}, epoch: 8 }
+    expect((await conn.fetchSchemas()).schemas.size).toBe(0)
   })
 
   it('installs the serializer fixture with streaming policies intact', async () => {
@@ -2725,89 +2739,23 @@ describe('submit', () => {
     ])
   })
 
-  it.each([
-    { action: 'warn', runtime: false }, { action: 'refuse', runtime: false },
-    { action: 'warn', runtime: true }, { action: 'refuse', runtime: true },
-  ] as const)('retries reviewed licenses with a fresh identity only after runtime failure: $action, runtime=$runtime', async ({ action, runtime }) => {
-    let jobs = 0
-    let identities = 0
-    let acknowledged = false
-    const decision = { category: 'unknown', action, source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
-    const failure = { type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
-      error: { kind: 'model-license', message: 'Review model license', models: [decision] } }
-    const { conn, requests } = submitHarness((url, init) => {
-      if (nodesRoute(url)) return nodesRoute(url)
-      if (url.includes('/api/models/licenses/acknowledge') && init?.method === 'POST') {
-        acknowledged = true
-        return jsonResponse(200, { acknowledged: true })
-      }
-      if (!url.endsWith('/api/jobs') || init?.method !== 'POST') return undefined
-      jobs++
-      if (jobs === 1 && !runtime) return jsonResponse(409, { error: 'model-license-required', models: [decision] })
-      if (jobs === 1 && runtime && action === 'warn') conn.ingest(failure)
-      return jsonResponse(202, { clientId: 'cid', jobId: JSON.parse(init.body as string).jobId, jobRef: `run-${jobs}`, state: 'queued' })
-    }, undefined, () => ++identities === 1 ? 'job-fixed' : 'job-retried')
-    await conn.fetchSchemas()
-    const completed: string[] = []
-    conn.onEvent((event) => { if (event.kind === 'completed') completed.push(event.execution.prompt) })
-    const reviews: Extract<Awaited<ReturnType<DinksterConnection['submit']>>, { licensesRequired: unknown }>[] = []
-    let result = await conn.submit(chainArtifact(), { onModelLicenseRequired: (review) => reviews.push(review) })
-    expect(result.ok).toBe(runtime)
-    expect(acknowledged).toBe(false)
-    if (runtime) {
-      conn.ingest({ ...failure, jobId: 'another-job' })
-      conn.ingest({ ...failure, runId: 'previous-run' })
-      await Promise.resolve()
-      expect(reviews).toHaveLength(action === 'warn' ? 1 : 0)
-      conn.ingest(failure)
-      conn.ingest(failure)
-      await Promise.resolve()
-      expect(reviews).toHaveLength(1)
-      result = reviews[0]!
-    }
-    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected model license review')
-    const retry = await result.retryWithLicenses()
-    expect(retry.ok).toBe(action === 'warn')
-    expect(acknowledged).toBe(action === 'warn')
-    const bodies = requests.filter((request) => request.url.endsWith('/api/jobs')).map((request) => JSON.parse(request.init!.body as string))
-    expect(bodies).toHaveLength(action === 'warn' ? 2 : 1)
-    if (action === 'warn') {
-      const expectedId = runtime ? 'job-retried' : 'job-fixed'
-      expect(bodies[1]).toEqual({ ...bodies[0], jobId: expectedId })
-      if (!retry.ok) throw new Error('expected accepted retry')
-      expect(retry.execution.prompt).toBe(expectedId)
-      conn.ingest({ type: 'job_state', jobId: expectedId, runId: 'run-2', state: 'completed' })
-      expect(completed).toEqual([expectedId])
-    }
-    if (runtime) {
-      conn.ingest({ type: 'job_state', jobId: 'job-fixed', runId: 'run-1', state: 'failed',
-        error: { kind: 'model-license', message: 'Old failure', models: [decision] } })
-      await Promise.resolve()
-      expect(reviews).toHaveLength(1)
-    }
-  })
-
-  it('does not submit a captured graph when ownership changes during license acknowledgement', async () => {
-    let owned = true
-    let finishAcknowledgement!: (response: Response) => void
-    const acknowledgement = new Promise<Response>((resolve) => { finishAcknowledgement = resolve })
-    const decision = { category: 'unknown', action: 'warn', source: null, evidence: '', token: 'a'.repeat(64), acknowledged: false, permitted: false }
-    const { conn, requests } = submitHarness((url, init) => {
-      if (nodesRoute(url)) return nodesRoute(url)
-      if (url.includes('/api/models/licenses/acknowledge')) return acknowledgement
-      if (url.endsWith('/api/jobs') && init?.method === 'POST')
-        return jsonResponse(409, { error: 'model-license-required', models: [decision] })
-      return undefined
-    })
+  it('reports a license refusal without review data or a retry', async () => {
+    const { conn } = submitHarness((url, init) => nodesRoute(url) ??
+      (url.endsWith('/api/jobs') && init?.method === 'POST'
+        ? jsonResponse(409, { error: 'model-license-required', models: [
+          { name: 'Example model', action: 'refuse', category: 'non-commercial', source: null,
+            permitted: false, token: 'a'.repeat(64), evidence: 'https://huggingface.co/private/model' },
+          { name: 'Other model', action: 'refuse', category: 'unknown', source: null,
+            permitted: false, token: 'b'.repeat(64), evidence: '' },
+        ] }) : undefined))
     await conn.fetchSchemas()
     const result = await conn.submit(chainArtifact())
-    if (result.ok || !('retryWithLicenses' in result)) throw new Error('expected license warning')
-    const retry = result.retryWithLicenses(() => owned)
-    await vi.waitFor(() => expect(requests.some((request) => request.url.includes('/acknowledge'))).toBe(true))
-    owned = false
-    finishAcknowledgement(jsonResponse(200, { acknowledged: true }))
-    expect((await retry).ok).toBe(false)
-    expect(requests.filter((request) => request.url.endsWith('/api/jobs'))).toHaveLength(1)
+    expect(result).toEqual({ ok: false, diagnostics: [
+      { severity: 'error', origin: 'validation', code: 'submit.modelLicenseRequired',
+        message: 'Example model cannot be used. Its license is Non-commercial only, which is set to Refuse in Model license rules.' },
+      { severity: 'error', origin: 'validation', code: 'submit.modelLicenseRequired',
+        message: 'Other model cannot be used. Its license is Unknown, which is set to Refuse in Model license rules.' },
+    ] })
   })
 
   it('POSTs the converted graph with explicit targets and client-owned job id', async () => {
@@ -4160,6 +4108,51 @@ describe('workflow library wire', () => {
       vi.unstubAllGlobals()
     }
   })
+  it('renews an expiring upload proof without announcing a policy change unless renewal fails', async () => {
+    vi.useFakeTimers()
+    const browser = { location: { origin: 'https://editor.example' } }
+    Object.assign(browser, { top: browser, self: browser })
+    vi.stubGlobal('window', browser)
+    vi.stubGlobal('fetch', async () => jsonResponse(200, { proof: 'private-proof' }))
+    let leases = 0
+    let catalogReads = 0
+    let renewable = true
+    let received: RequestInit | undefined
+    const conn = new DinksterConnection({ id: asConnectionId('proof'), baseUrl: 'https://engine.example', clientId: 'proof',
+      fetchFn: async (url, init) => {
+        if (url.endsWith('/local-upload-challenge')) return renewable
+          ? jsonResponse(200, { challenge: 'challenge', port: 54321 }) : jsonResponse(403, {})
+        if (url.endsWith('/local-upload-redeem')) return jsonResponse(200, { capability: `capability-${++leases}`, expiresIn: 300 })
+        if (url.endsWith('/api/nodes')) {
+          catalogReads += 1
+          return jsonResponse(200, currentNodesPayload({ version: 'test', localUploadProof: true,
+            uploadLimits: {}, uploadLimitsPartial: true, uploadLimitsDefault: {} }))
+        }
+        received = init
+        return jsonResponse(201, { digest: DIGEST })
+      },
+    })
+    try {
+      await conn.fetchSchemas()
+      const generation = conn.uploadPolicyGeneration.get()
+      const reads = catalogReads
+      await vi.advanceTimersByTimeAsync(270000)
+      expect(leases).toBe(2)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation)
+      expect(catalogReads).toBe(reads)
+      await conn.uploadAsset('bytes')
+      expect(new Headers(received?.headers).get('X-Dinkster-Local-Upload')).toBe('capability-2')
+      renewable = false
+      await vi.advanceTimersByTimeAsync(270000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation + 1)
+      await vi.advanceTimersByTimeAsync(600000)
+      expect(conn.uploadPolicyGeneration.get()).toBe(generation + 1)
+    } finally {
+      conn.disconnect()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
   it.each([true, false, 400, 403])('keeps File streaming and persistent policy safe with local proof=%s', async (local) => {
     const browser = { location: { origin: 'https://editor.example' } }
     Object.assign(browser, { top: browser, self: browser })
@@ -4325,16 +4318,26 @@ describe('workflow library wire', () => {
   it.each(['named', 'media'] as const)('%s upload preserves the project destination and collision-safe server reference', async (route) => {
     const body = new File(['different bytes'], 'proof.png', { type: 'image/png' })
     const asset = { ...MEDIA_ASSET, name: 'proof (2).png', size: 19, virtualPath: 'mounts/imports/plates/scene A/proof (2).png' }
-    const { conn, requests } = submitHarness(() => jsonResponse(201, {
-      digest: DIGEST, asset: { ...asset, hostPath: '/private/not-an-asset-field' }, kind: 'media/image',
-    }), 'project-b')
+    let uploaded = false
+    const { conn, requests } = submitHarness((url) => {
+      if (new URL(url).pathname === '/api/mounts') return jsonResponse(200, {
+        mounts: [{ id: 'imports', mode: 'readwrite', state: 'ready', entryCount: uploaded ? 1 : 0,
+          kinds: uploaded ? ['media/image'] : [] }],
+      })
+      uploaded = true
+      return jsonResponse(201, {
+        digest: DIGEST, asset: { ...asset, hostPath: '/private/not-an-asset-field' }, kind: 'media/image',
+      })
+    }, 'project-b')
+    expect((await conn.listMounts())[0]?.kinds).toEqual([])
     const controller = new AbortController()
     const options = { scope: 'team', name: body.name, mount: 'imports', folder: 'plates/scene A', signal: controller.signal }
     const result = route === 'named'
       ? await conn.uploadNamedAsset(body, options)
       : await conn.uploadMediaAsset(body, { ...options, kind: 'media/image' })
     expect(result).toEqual(asset)
-    const request = requests[0]!
+    expect((await conn.listMounts())[0]?.kinds).toEqual(['media/image'])
+    const request = requests.find((request) => request.init?.method === 'POST')!
     const url = new URL(request.url)
     expect(url.pathname).toBe(route === 'named' ? '/api/assets' : '/api/assets/media')
     expect(Object.fromEntries(url.searchParams)).toEqual({
@@ -4996,15 +4999,33 @@ describe('memory telemetry transport', () => {
 
   it('uses the detail query only on request and emits pushed memory_status outside normalized execution events', async () => {
     const urls: string[] = []
+    let held = false
+    let heldSignal: AbortSignal | null | undefined
     let socket!: WebSocketLike
     const connection = new DinksterConnection({
       id: C0, baseUrl: 'http://test', clientId: 'client',
-      fetchFn: async (url) => { urls.push(String(url)); return jsonResponse(200, { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null }) },
+      fetchFn: async (url, init) => {
+        urls.push(String(url))
+        if (held) { heldSignal = init?.signal; return new Promise<Response>(() => {}) }
+        return jsonResponse(200, { devices: {}, queue: { queued: 0, running: [], maxRunningJobs: 1, paused: false }, memoryGovernor: null, leases: null })
+      },
       webSocketFactory: () => (socket = { binaryType: '', onopen: null, onmessage: null, onclose: null, onerror: null, send: () => {}, close: () => {} }),
     })
     await connection.fetchMemoryStatus()
     await connection.fetchMemoryStatus(true)
     expect(urls).toEqual(['http://test/memory/status', 'http://test/memory/status?details=1'])
+    vi.useFakeTimers()
+    try {
+      held = true
+      const pending = Array.from({ length: 20 }, () => connection.fetchMemoryStatus().catch((error: unknown) => error))
+      expect(urls).toHaveLength(3)
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(heldSignal?.aborted).toBe(true)
+      for (const result of await Promise.all(pending)) expect(result).toMatchObject({ name: 'TimeoutError' })
+      held = false
+      await expect(connection.fetchMemoryStatus()).resolves.toMatchObject({ queue: { queued: 0 } })
+      expect(urls).toHaveLength(4)
+    } finally { vi.useRealTimers() }
     const memory = vi.fn(); const events = vi.fn()
     connection.onMemoryStatus(memory); connection.onEvent(events)
     connection.connect(); socket.onopen?.({})

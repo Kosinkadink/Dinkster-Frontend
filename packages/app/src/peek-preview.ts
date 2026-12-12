@@ -27,7 +27,7 @@
 
 import { defaultRenditionOf } from '@dinkster/client'
 import type { RenditionInfo, RenditionResult, ValuePeekResult, ValueQuery, ValueDescriptor, ValuePeekOptions, RenditionOptions } from '@dinkster/client'
-import { parseAssetTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
+import { parseAssetTypeId, parseListTypeId, elaborateInterface, elabOutputsOf } from '@dinkster/core'
 import type { CompanionSourceMap, ElaboratedInterface, NodeProgress, NodeSchema, TypeExpr } from '@dinkster/core'
 import { isModel3dMime } from './model3d-mime.js'
 import { isFile3dType } from './file3d-preview.js'
@@ -41,14 +41,14 @@ export interface PeekCandidate {
   readonly model3d?: { readonly cameraOutput?: string; readonly modelsOutput?: string }
 }
 
-const mediaKindOfType = (type: TypeExpr): 'image' | 'video' | 'audio' | 'model3d' | undefined => {
+export const mediaKindOfType = (type: TypeExpr): 'image' | 'video' | 'audio' | 'model3d' | undefined => {
   if (type.kind === 'list' || type.kind === 'asset') return mediaKindOfType(type.element)
   if (type.kind !== 'concrete') return undefined
   if (type.name === 'VIDEO') return 'video'
   if (type.name === 'AUDIO') return 'audio'
   if (isFile3dType(type.name)) return 'model3d'
   const name = type.name.toLowerCase()
-  return name === 'image' || name.endsWith('.image')
+  return name === 'image' || name.endsWith('.image') || name === 'mask' || name.endsWith('.mask')
     ? 'image'
     // SPLAT renders through the model3d pipeline via its PLY rendition.
     : name === 'model3d' || name === 'splat' || name.endsWith('.model3d') || name.endsWith('.splat') ? 'model3d' : undefined
@@ -157,10 +157,23 @@ export class ImageBatchUnsupportedError extends Error {
   constructor() { super('IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.') }
 }
 
-/**
- * Image batches ([B,H,W,C]), mask batches ([B,H,W]) and Points frames are
- * pageable; list length is a separate axis.
- */
+/** A known empty media value has no picture rendition to request. */
+export function emptyMediaKind(descriptor: {
+  readonly typeId: string
+  readonly length?: number | undefined
+  readonly meta?: Readonly<Record<string, unknown>> | undefined
+}): 'image' | 'mask' | 'video' | undefined {
+  let typeId = descriptor.typeId
+  for (let inner = parseListTypeId(typeId); inner !== undefined; inner = parseListTypeId(typeId)) typeId = inner
+  const kind = /(?:^|\.)(image|mask|video)$/i.exec(parseAssetTypeId(typeId) ?? typeId)?.[1]?.toLowerCase() as 'image' | 'mask' | 'video' | undefined
+  if (kind === undefined) return undefined
+  const shape = descriptor.meta?.['shape']
+  const effective = descriptor.meta?.['effective'] as Readonly<Record<string, unknown>> | undefined
+  return descriptor.length === 0 || (kind === 'video' ? effective?.['frame_count'] === 0 : Array.isArray(shape) && shape[0] === 0)
+    ? kind : undefined
+}
+
+/** Image batches ([B,H,W,C]), mask batches ([B,H,W]) and Points frames are pageable. */
 export function imageBatchCount(descriptor: ValueDescriptor): number | undefined {
   if (descriptor.typeId === 'POINTS') {
     const count = descriptor.meta?.['frameCount']
@@ -189,7 +202,7 @@ export async function fetchPeekRendition(
   jobId: string,
   candidates: readonly PeekCandidate[],
   validate?: (result: { readonly bytes: ArrayBuffer; readonly mime: string }, deadline?: number) => Promise<boolean>,
-  options?: { readonly batchIndex?: number; readonly elementIndex?: number; readonly signal?: AbortSignal },
+  options?: { readonly batchIndex?: number; readonly elementIndex?: number; readonly signal?: AbortSignal; readonly onType?: (typeId: string) => void },
 ): Promise<{
   readonly bytes: ArrayBuffer
   readonly mime: string
@@ -200,6 +213,7 @@ export async function fetchPeekRendition(
   readonly colorTransform?: string
   readonly previewOnly?: true
   readonly imageBatch?: PeekImageBatch
+  readonly empty?: ValueDescriptor
   readonly file3d?: { readonly manifest: unknown; readonly typeId: string; readonly camera?: unknown; readonly models?: unknown }
   readonly video?: { readonly query: ValueQuery; readonly descriptor: ValueDescriptor; readonly renditions: readonly RenditionInfo[]; readonly notice?: string }
   readonly audio?: { readonly descriptor: ValueDescriptor; readonly query: ValueQuery; readonly renditions: readonly RenditionInfo[] }
@@ -242,13 +256,17 @@ export async function fetchPeekRendition(
     }
     const rootQuery = query
     const rootPeek = peeked
+    options?.onType?.(rootPeek.descriptor.typeId)
+    if (emptyMediaKind(peeked.descriptor) !== undefined) return {
+      bytes: new ArrayBuffer(0), mime: '', node: c.node, output: c.output, empty: peeked.descriptor,
+    }
     let count = peeked.descriptor.length
     // The first item of a list, searching every inner list in order, so an
     // empty inner list does not hide the items after it.
     let visited = 0
     const firstItem = async (element: readonly number[], peek: ValuePeekResult): Promise<{ element: readonly number[]; peek: ValuePeekResult } | undefined> => {
       if (!peek.available || peek.descriptor.length === undefined) return { element, peek }
-      if (element.length >= 32) return undefined
+      if (element.length >= 32) throw Object.assign(new Error('List preview has too many levels'), { negativeCache: true })
       for (let index = 0; index < peek.descriptor.length; index++) {
         if (++visited > 4096) throw Object.assign(new Error('List preview has too many items'), { negativeCache: true })
         const child = [...element, index]
@@ -259,6 +277,10 @@ export async function fetchPeekRendition(
     }
     const first = await firstItem([], rootPeek)
     if (first === undefined) {
+      const empty = { ...rootPeek.descriptor, length: 0 }
+      if (emptyMediaKind(empty) !== undefined) return {
+        bytes: new ArrayBuffer(0), mime: '', node: c.node, output: c.output, empty,
+      }
       negativeCache = false
       continue
     }

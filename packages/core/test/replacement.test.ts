@@ -1,6 +1,6 @@
 /**
  * Deprecation + replacement engine tests. The contract under test:
- * - rules are validated DATA; the last case must be unconditional
+ * - rules are validated DATA; unmatched guards keep the source unchanged
  * - registry layers rules schema > pack > core, appending within a layer
  * - guards read document state only (values, links, net sinks)
  * - planning is pure; errors mean NO plan, warnings mean review-required
@@ -458,6 +458,45 @@ describe('isReplacementRule', () => {
 // ---------------------------------------------------------------------------
 
 describe('planReplacement guards', () => {
+  it('leaves a controlled selector unconverted without blocking controllers on copied inputs', () => {
+    const rule: ReplacementRule = {
+      from: 'OldNode',
+      cases: [{
+        when: { kind: 'all', of: [
+          { kind: 'valueEquals', input: 'mode', value: 'old' },
+          { kind: 'not', of: { kind: 'inputControlled', input: 'mode' } },
+        ] },
+        to: 'SeededNode',
+        inputs: { seed: { kind: 'copy', input: 'seed' } },
+      }],
+    }
+    const registry = createReplacementRegistry()
+    expect(registry.register('pack', rule)).toEqual([])
+    for (const controlled of [false, true]) {
+      const d = doc({ g0: graph({
+        id: 'g0',
+        nodes: { old: node('old', 'OldNode', { mode: 'old', seed: 7 }, {
+          controllers: { seed: 'increment', ...(controlled ? { mode: 'fixed' } : {}) },
+        }) },
+      }) })
+      const original = structuredClone(d)
+      const out = planReplacement(d, 'g0', 'old', rule, resolve)
+      expect(d).toEqual(original)
+      if (controlled) {
+        expect(out.plan).toBeUndefined()
+      } else {
+        const store = new DocumentStore(d, coreCommandRegistry())
+        const items = scanReplacements(d, registry, resolve)
+        expect(store.dispatch(replacementInvocation(items, d, resolve)!).ok).toBe(true)
+        expect(store.doc.graphs.g0!.nodes.old!.type).toBe('SeededNode')
+        expect(store.doc.graphs.g0!.nodes.old!.values.seed).toBe(7)
+        expect(store.doc.graphs.g0!.nodes.old!.controllers).toEqual({ seed: 'increment' })
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(original)
+      }
+    }
+  })
+
   it.each(['none', 'other-output', 'other-node', 'link', 'net', 'empty-net', 'boundary'] as const)(
     'shows an output-loss warning only for a live named output: %s',
     (connection) => {
@@ -2020,6 +2059,43 @@ describe('scanReplacements', () => {
     for (const r of rules) expect(reg.register('core', r)).toEqual([])
     return reg
   }
+
+  it.each(['unmatched', 'matched', 'fallback', 'later-rule'] as const)(
+    'keeps unmatched source nodes available to Problems while retaining conversion: %s', (mode) => {
+      const target = schemaOf('Current', [widgetInput('amount')])
+      const resolver = (type: string) => type === target.type ? target : undefined
+      const fallback = { to: 'Current', inputs: { amount: { kind: 'value' as const, input: 'amount' } } }
+      const guarded = { ...fallback, when: { kind: 'valueEquals' as const, input: 'amount', value: 7 } }
+      const rule: ReplacementRule = { from: 'Retired', migration: { historicalInputs: ['amount'] },
+        cases: mode === 'fallback' ? [guarded, fallback] : [guarded] }
+      const source = { nodes: [{ id: 1, type: 'Retired', widgets_values: [mode === 'matched' ? 7 : 19] }], links: [] }
+      const imported = importLitegraph(source, resolver, undefined, [{ schema: target, rule }])
+      expect(imported.document).toBeDefined()
+      let loaded = imported.document!
+      if (mode === 'later-rule') {
+        const registry = registryWith(rule, { ...rule, cases: [fallback] })
+        const items = scanReplacements(loaded, registry, resolver)
+        const store = new DocumentStore(loaded, coreCommandRegistry())
+        expect(store.dispatch(replacementInvocation(items, loaded, resolver)!).ok).toBe(true)
+        loaded = store.doc
+      }
+      const sourceNode = loaded.graphs.g0!.nodes.n1!
+      if (mode === 'unmatched') {
+        expect(sourceNode.type).toBe('Retired')
+        expect(sourceNode.values).toEqual({ amount: 19 })
+        expect(scanReplacements(loaded, registryWith(rule), resolver)).toEqual([])
+      } else {
+        expect(sourceNode.type).toBe('Current')
+        expect(sourceNode.values).toEqual({ amount: mode === 'matched' ? 7 : 19 })
+      }
+      const result = compile({ document: loaded, revision: 1, resolve: resolver, scope: { kind: 'full' },
+        connection: 'guarded' as never, schemaHash: 'guarded' })
+      expect(result.ok).toBe(mode !== 'unmatched')
+      if (!result.ok) expect(result.diagnostics).toEqual(expect.arrayContaining([
+        expect.objectContaining({ code: 'compile.schema.unknown', data: { nodeType: 'Retired' } }),
+      ]))
+    },
+  )
 
   it('upgrades every saved Make of the signed interface once, preserving wires and undo', () => {
     const make: NodeSchema = { ...schemaOf('settings.make', [

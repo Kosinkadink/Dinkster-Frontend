@@ -1,6 +1,306 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('typed drop refusals leave real workflow Problems unchanged', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'refusal-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  for (const surface of ['bare', 'ordinary', 'repeat']) {
+    expect(await page.evaluate((surface) => {
+      const app = window.__dinksterTest!.app
+      app.registerSchemas([
+        ...['IMAGE', 'LATENT'].map((name) => ({ type: name, displayName: name, category: 'test', source: 'v3' as const,
+          isOutputNode: false, body: [{ kind: 'output' as const, id: 'value', type: { kind: 'concrete' as const, name } }] })),
+        { type: 'UseImage', displayName: 'Use image', category: 'test', source: 'v3', isOutputNode: false,
+          body: [{ kind: 'input', id: 'value', type: { kind: 'concrete', name: 'IMAGE' }, optional: false }] },
+      ])
+      const receiver = { id: 'receiver', type: 'UseImage', values: {} }
+      return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: `refusal-${surface}`, root: 'root', graphs: {
+        root: { id: 'root', name: 'Root', nextOrdinal: 10, nets: {}, reroutes: {}, nodes: {
+          good: { id: 'good', type: 'IMAGE', values: {} }, bad: { id: 'bad', type: 'LATENT', values: {} },
+          unrelated: { id: 'unrelated', type: 'UseImage', values: {} },
+          ...(surface === 'bare' ? { receiver } : { frame: { id: 'frame', type: '#body', values: {},
+            ...(surface === 'repeat' ? { region: { kind: 'repeat' as const, countPort: '$times' } } : {}) } }),
+        }, links: {
+          existing: { id: 'existing', from: { node: 'good', port: 'value' }, to: { node: surface === 'bare' ? 'receiver' : 'frame', port: 'value' } },
+          problem: { id: 'problem', from: { node: 'bad', port: 'value' }, to: { node: 'unrelated', port: 'value' } },
+        } },
+        ...(surface === 'bare' ? {} : { body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { receiver }, links: {}, nets: {}, reroutes: {},
+          boundary: { body: [{ kind: 'input' as const, id: 'value', binds: { kind: 'port' as const, node: 'receiver', port: 'value' } }] } } }),
+      }, view: { graphs: {
+        root: { nodes: {
+          good: { position: { x: 50, y: 100 } }, bad: { position: { x: 50, y: 450 } }, unrelated: { position: { x: 400, y: 550 } },
+          ...(surface === 'bare' ? { receiver: { position: { x: 450, y: 100 } } }
+            : { frame: { position: { x: 400, y: 100 }, frame: { open: true } } }),
+        } },
+        ...(surface === 'bare' ? {} : { body: { nodes: { receiver: { position: { x: 60, y: 100 } } } } }),
+      } } }, 'Refusal with a real problem')
+    }, surface)).toEqual([])
+    await openRailPanel(page, 'Problems')
+    const panel = page.getByTestId('problems-panel')
+    await expect.poll(() => panel.locator('.problem-box-line').count()).toBeGreaterThan(0)
+    await page.getByTestId('canvas-fit-view').click()
+    const problems = () => panel.innerText()
+    const real = await problems()
+    const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
+    const points = await page.evaluate(() => {
+      const r = window.__dinksterTest!.renderer!, scene = r.getScene(), v = r.getViewport()
+      const source = scene.nodes.find((node) => node.id === 'bad')!
+      const receiver = scene.nodes.find((node) => (node.source?.nodeId ?? node.id) === 'receiver')!
+      const output = source.layout.pins.find((pin) => pin.direction === 'out')!
+      const input = receiver.layout.pins.find((pin) => pin.direction === 'in')!
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { from: { x: rect.left + v.x + (source.x + source.layout.width) * v.scale, y: rect.top + v.y + (source.y + output.y) * v.scale },
+        to: { x: rect.left + v.x + receiver.x * v.scale, y: rect.top + v.y + (receiver.y + input.y) * v.scale } }
+    })
+    const drop = async () => {
+      await page.mouse.move(points.from.x, points.from.y)
+      await page.mouse.down()
+      await page.mouse.move(points.to.x, points.to.y, { steps: 8 })
+      await page.mouse.up()
+      await expect(page.getByTestId('gesture-refusal-toast')).toContainText('needs an image')
+      expect(await problems()).toEqual(real)
+    }
+    await drop()
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)).toEqual(before)
+    await page.getByRole('button', { name: 'Dismiss refusal message' }).click()
+    await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+    expect(await problems()).toEqual(real)
+    await drop()
+    await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app, tab = app.activeTab()!
+      await app.dispatchTo(tab, { command: 'node.setTitle', params: { graphId: 'root', nodeId: 'good', title: 'Renamed good source' } })
+    })
+    await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+    expect(await problems()).toEqual(real)
+    await drop()
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app, tab = app.activeTab()!
+      const saved = JSON.parse(JSON.stringify(app.exportDocument(tab.id)))
+      return app.openDocument(saved, 'Reopened refusal')
+    })
+    await expect(page.getByTestId('gesture-refusal-toast')).toBeHidden()
+    await expect.poll(problems).toEqual(real)
+  }
+})
+
+nativeTest('a converted Repeat keeps its times field and right-wall until socket usable', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'repeat-frame-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'Condition', displayName: 'Condition', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }])
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'converted-repeat', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      } },
+      body: { id: 'body', name: 'Converted frame', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        condition: { id: 'condition', type: 'Condition', values: {} },
+      } },
+    }, view: { graphs: {
+      root: { nodes: { loop: { position: { x: 100, y: 100 }, frame: { open: true, width: 450, height: 300,
+        origin: { x: 50, y: 80 }, header: { x: 0, width: 200, stripWidth: 0 } } } } },
+      body: { nodes: { condition: { position: { x: 0, y: 40 } } } },
+    } } }, 'Converted Repeat')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'condition'))).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  const points = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!, scene = renderer.getScene(), viewport = renderer.getViewport()
+    const frame = scene.nodes.find((node) => node.id === 'loop')!
+    const condition = scene.nodes.find((node) => node.source?.nodeId === 'condition')!
+    const output = condition.layout.pins.find((pin) => pin.direction === 'out')!
+    const controlPins = frame.layout.pins as readonly { repeatControl?: string; x?: number; y: number }[]
+    const until = controlPins.find((pin) => pin.repeatControl === 'until')!
+    const counter = controlPins.find((pin) => pin.repeatControl === 'round')!
+    const times = frame.layout.rows.find((row) => row.kind === 'widget' && row.inputId === '$times')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const screen = (x: number, y: number) => ({ x: canvas.left + viewport.x + x * viewport.scale,
+      y: canvas.top + viewport.y + y * viewport.scale })
+    return {
+      output: screen(condition.x + condition.layout.width, condition.y + output.y),
+      until: screen(frame.x + frame.layout.width - counter.x!, frame.y + until.y),
+      times: screen(frame.x + (times.inset ?? 0) + (times.width ?? 0) - 8, frame.y + times.y + times.height / 2),
+    }
+  })
+  await page.mouse.click(points.times.x, points.times.y)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.loop!.values.$times)).toBe(3)
+  await page.mouse.move(points.output.x, points.output.y)
+  await page.mouse.down()
+  await page.mouse.move(points.until.x, points.until.y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))
+      .map((link) => ({ from: link.from, to: link.to }))
+  })).toEqual([{ from: { kind: 'body', endpoint: { node: 'condition', port: 'done' } },
+    to: { kind: 'body', endpoint: { node: '$region', port: 'until' } } }])
+})
+
+nativeTest('entered Repeat input choices edit only the enclosing use and undo in one step', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'entering-choice-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const type = { kind: 'concrete', name: 'INT' } as const
+    app.registerSchemas([
+      { type: 'Sources', displayName: 'Sources', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'items', type: { kind: 'list', element: type } }, { kind: 'output', id: 'single', type }] },
+      { type: 'GroupReceiver', displayName: 'Group receiver', category: 'test', source: 'v3', isOutputNode: true,
+        body: [{ kind: 'group', id: 'mode', grows: 'button', minMembers: 0, maxMembers: 4, reorderable: true,
+          keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, member: [
+            { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
+          ] }] },
+      { type: 'Receiver', displayName: 'Receiver', category: 'test', source: 'v3', isOutputNode: true,
+        body: [{ kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true }] },
+    ])
+    const diagnostics = await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'entering-choices', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        shell: { id: 'shell', type: '#shellBody', values: {} },
+      } },
+      shellBody: { id: 'shellBody', name: 'Outer', boundary: { body: [] }, nextOrdinal: 4, nets: {}, reroutes: {}, nodes: {
+        sources: { id: 'sources', type: 'Sources', values: {} },
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, dynamic: { grouped: { members: ['item0'] } },
+          region: { kind: 'repeat', elementPorts: ['items', 'grouped.item0.value'] } },
+        other: { id: 'other', type: '#body', values: {}, dynamic: { grouped: { members: ['item0'] } },
+          region: { kind: 'repeat', elementPorts: ['items', 'grouped.item0.value'] } },
+      }, links: {
+        items: { id: 'items', from: { node: 'sources', port: 'items' }, to: { node: 'loop', port: 'items' } },
+        grouped: { id: 'grouped', from: { node: 'sources', port: 'items' }, to: { node: 'loop', port: 'grouped.item0.value' } },
+        peerGroup: { id: 'peerGroup', from: { node: 'sources', port: 'items' }, to: { node: 'other', port: 'grouped.item0.value' } },
+        whole: { id: 'whole', from: { node: 'sources', port: 'items' }, to: { node: 'loop', port: 'whole' } },
+        single: { id: 'single', from: { node: 'sources', port: 'single' }, to: { node: 'loop', port: 'single' } },
+        peer: { id: 'peer', from: { node: 'sources', port: 'items' }, to: { node: 'other', port: 'items' } },
+      } },
+      body: { id: 'body', name: 'Repeated inputs', nextOrdinal: 2, links: {}, nets: {}, reroutes: {}, nodes: {
+        list: { id: 'list', type: 'Receiver', values: {} }, whole: { id: 'whole', type: 'Receiver', values: {} },
+        group: { id: 'group', type: 'GroupReceiver', values: {}, dynamic: { mode: { members: [] } } },
+        single: { id: 'single', type: 'Receiver', values: {} },
+      }, boundary: { body: [
+        { kind: 'input', id: 'items', displayName: 'Values', binds: { kind: 'port', node: 'list', port: 'value' } },
+        { kind: 'input', id: 'grouped', displayName: 'Grouped values', binds: { kind: 'construct', node: 'group', port: 'mode' } },
+        { kind: 'input', id: 'whole', displayName: 'Whole list', binds: { kind: 'port', node: 'whole', port: 'value' } },
+        { kind: 'input', id: 'single', displayName: 'Constant', binds: { kind: 'port', node: 'single', port: 'value' } },
+      ] } },
+    }, view: { graphs: { shellBody: { nodes: {
+      sources: { position: { x: 50, y: 80 } }, loop: { position: { x: 400, y: 80 } },
+      other: { position: { x: 50, y: 350 } },
+    } }, body: { nodes: {
+      list: { position: { x: 280, y: 80 } }, whole: { position: { x: 280, y: 220 } },
+      single: { position: { x: 280, y: 360 } }, group: { position: { x: 580, y: 80 } },
+    } } } } }, 'Entering choices')
+    const tab = app.activeTab()!
+    tab.instancePath.set(['shell', 'loop'])
+    tab.graphStack.set(['root', 'shellBody', 'body'])
+    return diagnostics
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().graphId)).toBe('body')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
+    .find((node) => node.side === 'inputs')?.layout.pins.some((pin) => pin.portId === 'items'))).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  await page.screenshot({ path: testInfo.outputPath('entered-inputs.png') })
+  const mark = async (port = 'items', value = 'element') => {
+    const point = await page.waitForFunction(({ port, value }) => {
+      const renderer = window.__dinksterTest!.renderer!
+      const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')
+      const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === port)
+      if (node === undefined || row?.kind !== 'widget' || row.derivedValue !== value) return undefined
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: Math.ceil(rect.left + viewport.x + (node.x + row.inset! + (port.startsWith('grouped.') ? 1 : row.width! / 2)) * viewport.scale),
+        y: Math.ceil(rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale) }
+    }, { port, value })
+    return (await point.jsonValue())!
+  }
+  const elements = () => page.evaluate(() => {
+    const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.shellBody!
+    return [graph.nodes.loop!.region!.elementPorts ?? [], graph.nodes.other!.region!.elementPorts ?? []]
+  })
+  const grouped = await mark('grouped.item0.value')
+  await page.mouse.click(grouped.x, grouped.y)
+  const picker = page.getByRole('listbox')
+  await expect(picker).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('entered-group-picker.png') })
+  await picker.getByText('same every time', { exact: true }).click()
+  const groupedModes = () => page.evaluate(() => {
+    const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.shellBody!
+    return [graph.nodes.loop!.region!.elementPorts, graph.nodes.other!.region!.elementPorts]
+  })
+  await expect.poll(groupedModes).toEqual([['items'], ['items', 'grouped.item0.value']])
+  await page.keyboard.press('Control+z')
+  await expect.poll(groupedModes).toEqual([['items', 'grouped.item0.value'], ['items', 'grouped.item0.value']])
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(groupedModes).toEqual([['items'], ['items', 'grouped.item0.value']])
+  const groupedAgain = await mark('grouped.item0.value', 'broadcast')
+  await page.mouse.click(groupedAgain.x, groupedAgain.y, { button: 'right' })
+  await page.locator('[data-item-id="core.repeat.element"]').click()
+  await expect.poll(groupedModes).toEqual([['items', 'grouped.item0.value'], ['items', 'grouped.item0.value']])
+  const groupedRestored = await mark('grouped.item0.value')
+  await page.mouse.click(groupedRestored.x, groupedRestored.y)
+  await picker.getByText('same every time', { exact: true }).click()
+  await expect.poll(groupedModes).toEqual([['items'], ['items', 'grouped.item0.value']])
+  await page.screenshot({ path: testInfo.outputPath('entered-group-same-every-time.png') })
+  const point = await mark()
+  await page.mouse.click(point.x, point.y)
+  await expect(picker).toBeVisible()
+  await expect(picker.getByText('each item', { exact: true })).toBeVisible()
+  await expect(picker.getByText('same every time', { exact: true })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('entered-input-picker.png') })
+  await picker.getByText('same every time', { exact: true }).click()
+  await expect.poll(elements).toEqual([[], ['items', 'grouped.item0.value']])
+  await page.keyboard.press('Control+z')
+  await expect.poll(elements).toEqual([['items'], ['items', 'grouped.item0.value']])
+  await page.keyboard.press('Control+Shift+z')
+  await expect.poll(elements).toEqual([[], ['items', 'grouped.item0.value']])
+  const updated = await mark('items', 'broadcast')
+  await page.screenshot({ path: testInfo.outputPath('entered-input-same-every-time.png') })
+  await page.mouse.click(updated.x, updated.y, { button: 'right' })
+  await page.locator('[data-item-id="core.repeat.element"]').click()
+  await expect.poll(elements).toEqual([['items'], ['items', 'grouped.item0.value']])
+  expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().boundaryNodes
+    .find((node) => node.side === 'inputs')!.layout.rows.some((row) => row.kind === 'widget' && row.repeatPin?.port === 'single'))).toBe(false)
+  const restored = await mark()
+  await page.mouse.click(restored.x, restored.y)
+  await picker.getByText('same every time', { exact: true }).click()
+  await expect.poll(elements).toEqual([[], ['items', 'grouped.item0.value']])
+  await page.getByTestId('graph-breadcrumb').getByRole('button', { name: 'Outer', exact: true }).click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'loop')?.layout.pins.find((pin) => pin.portId === 'items' && pin.direction === 'in')?.repeatChoice?.value)).toBe('broadcast')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'loop')?.layout.pins.find((pin) => pin.address.port === 'grouped.item0.value' && pin.direction === 'in')?.repeatChoice?.value)).toBe('broadcast')
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return app.dispatchEditTo(app.activeTab()!, { command: 'view.setSubgraphFrame', params: { graphId: 'shellBody', nodeId: 'loop', open: true } })
+  })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'loop')?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'items')?.derivedValue)).toBe('broadcast')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'loop')?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === 'grouped.item0.value')?.derivedValue)).toBe('broadcast')
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'loop')!
+    renderer.setViewport({ x: 60 - node.x, y: 100 - node.y, scale: 1 })
+  })
+  await page.screenshot({ path: testInfo.outputPath('frame-input-after-entered-choice.png') })
+})
+
 nativeTest('entered panel wire drops search, bind and undo the inserted node together', async ({ page }, testInfo) => {
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
@@ -274,7 +574,7 @@ nativeTest('frame Repeat ignores leaving lists and entered choices edit only tha
   }, port)
   const scalar = await point('scalar')
   await page.mouse.click(scalar.x, scalar.y)
-  const picker = page.getByTestId('combo-dropdown')
+  const picker = page.getByRole('listbox')
   await expect(picker).toBeVisible()
   await expect(picker).not.toContainText("join the rounds' lists")
   await picker.getByText('last value', { exact: true }).click()
@@ -378,8 +678,15 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
     await page.mouse.move(wall.x, wall.y)
     await page.mouse.down()
     await page.mouse.move(wall.x + 20, wall.y, { steps: 3 })
-    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
-    await page.mouse.move(canvas.x + 950, canvas.y + 650, { steps: 8 })
+    const interior = await page.evaluate(() => {
+      const renderer = window.__dinksterTest!.renderer!
+      const frame = renderer.getScene().nodes.find((node) => node.id === 'box')!
+      const viewport = renderer.getViewport()
+      const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+      return { x: rect.left + viewport.x + (frame.x + frame.layout.width - 40) * viewport.scale,
+        y: rect.top + viewport.y + (frame.y + frame.layout.height - 40) * viewport.scale }
+    })
+    await page.mouse.move(interior.x, interior.y, { steps: 8 })
     await page.mouse.up()
     await page.keyboard.up('Shift')
     await expect.poll(binding).toBeUndefined()
@@ -438,7 +745,8 @@ for (const keep of [false, true]) nativeTest(`Shift-disconnecting subgraph fan-o
       return { x: rect.left + viewport.x + x * viewport.scale,
         y: rect.top + viewport.y + (node.y + pin.y) * viewport.scale,
         inward: wall && source.endsWith('open') ? (input ? 20 : -20) : 0,
-        emptyX: rect.left + 950, emptyY: rect.top + 650 }
+        emptyX: wall && source.endsWith('open') ? rect.left + viewport.x + (node.x + node.layout.width - 40) * viewport.scale : rect.left + 950,
+        emptyY: wall && source.endsWith('open') ? rect.top + viewport.y + (node.y + node.layout.height - 40) * viewport.scale : rect.top + 650 }
     }, source)
     await page.keyboard.down('Shift')
     await page.mouse.move(point.x, point.y)
@@ -1142,7 +1450,7 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
   })
   expect(extracted.bodyNodes).toHaveLength(1)
   expect(extracted.outputs).toEqual([{
-    kind: 'output', id: 'value', binds: { kind: 'widgetTap', node: extracted.bodyNodes[0], tap: 'value' },
+    kind: 'output', id: 'value', displayName: 'Value', binds: { kind: 'widgetTap', node: extracted.bodyNodes[0], tap: 'value' },
   }])
   expect(extracted.links).toEqual({
     firstTap: { id: 'firstTap', from: { node: extracted.occurrence, port: 'value' }, to: { node: 'first', port: 'a' } },
@@ -1178,6 +1486,8 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
 
 test('extracts a mixed node and selected group snapshot, then supports undo and redo', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id)))
+    .toEqual(['n0', 'n1'])
   const first = await selectNode(page)
   await page.evaluate((nodeId) => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -1185,6 +1495,11 @@ test('extracts a mixed node and selected group snapshot, then supports undo and 
     const position = view.position ?? { x: 0, y: 0 }
     tab.store.dispatch({ command: 'view.createGroup', params: { graphId: tab.store.doc.root, title: 'Current contents', bounds: { x: position.x - 30, y: position.y - 30, width: 260, height: 180 } } })
   }, first)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.map((group) => group.title)))
+    .toEqual(['Current contents'])
+  // Clear the node toolbox before clicking the group header beneath it.
+  await page.getByTestId('graph-canvas').click({ position: { x: 850, y: 650 } })
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '0')
   const groupHeader = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const group = renderer.getScene().groups[0]!
@@ -1193,7 +1508,9 @@ test('extracts a mixed node and selected group snapshot, then supports undo and 
     return { x: canvas.left + (group.x + group.width / 2) * viewport.scale + viewport.x, y: canvas.top + (group.y + 13) * viewport.scale + viewport.y }
   })
   await page.mouse.click(groupHeader.x, groupHeader.y)
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-group-selection', '1')
   await selectNode(page, 1, ['Control'])
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '2')
   const before = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await extractSelected(page)
   const after = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))

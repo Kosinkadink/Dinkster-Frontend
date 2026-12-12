@@ -109,17 +109,39 @@ async function installPaletteFixture(page: Page): Promise<void> {
   await waitForWorkspaceReady(page)
 }
 
-async function openPalette(page: Page, edge = false): Promise<void> {
+async function openPalette(page: Page): Promise<void> {
   const canvas = page.getByTestId('graph-canvas')
   const box = (await canvas.boundingBox())!
   // Locator actionability waits for closing panels to stop covering the canvas.
-  await canvas.dblclick(edge
-    ? { position: { x: Math.max(1, box.width - 12), y: Math.max(1, box.height - 12) } }
-    : {})
+  await canvas.dblclick({ position: { x: Math.max(1, box.width - 12), y: Math.max(1, box.height - 12) } })
   await expect(page.getByTestId('node-palette')).toBeVisible()
 }
 
 test.beforeEach(async ({ page }) => installPaletteFixture(page))
+
+test('places a node in a fresh workflow before its first scene is ready', async ({ page }) => {
+  let release!: () => void
+  const sceneReady = new Promise<void>((resolve) => { release = resolve })
+  await page.route('**/workflow-scenes-worker-entry.ts*', async (route) => {
+    await sceneReady
+    await route.continue()
+  })
+  try {
+    await installPaletteFixture(page)
+    await openPalette(page)
+    const search = page.getByTestId('palette-search')
+    await search.fill('Palette image producer')
+    await search.press('Enter')
+    await page.getByTestId('graph-canvas').click({ position: { x: 450, y: 300 } })
+    await expect.poll(() => page.evaluate(() => {
+      const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+      return Object.values(doc.graphs[doc.root]!.nodes).map((node) => node.type)
+    })).toEqual(['PaletteImageProducer'])
+  } finally {
+    release()
+  }
+  await expect(page.getByText('1 nodes, 1 selected', { exact: true })).toBeVisible()
+})
 
 test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
   let empty = false
@@ -132,6 +154,7 @@ test('new file nodes choose the first compatible file in the placement undo step
     { ...chosen, name: 'unsupported.tiff', mediaType: 'image/tiff' }, chosen,
     { ...chosen, name: 'a-older.png', virtualPath: 'mounts/input/a-older.png', digest: `blake3:${'c'.repeat(64)}` },
   ] } }))
+  await installPaletteFixture(page)
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
     type: 'PaletteFile', displayName: 'Palette file', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
@@ -259,16 +282,23 @@ test('paste, palette placement and double click use the innermost frame body', a
           await page.mouse.dblclick(box.x + target.point.x * 0.8, box.y + target.point.y * 0.8)
           await expect(page.getByTestId('node-palette')).toBeVisible()
           const palette = page.getByTestId('node-palette')
+          await page.getByTestId('palette-search').fill('Body')
           await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(0)
+          await page.getByTestId('palette-search').fill('Other ancestor')
           await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(0)
+          await page.getByTestId('palette-search').fill('Leaf')
           await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(target.nested ? 0 : 1)
+          await page.getByTestId('palette-search').fill('Unrelated')
           await expect(palette.getByRole('option', { name: 'Unrelated subgraph', exact: true })).toHaveCount(1)
           await page.screenshot({ path: testInfo.outputPath(`${action}-${surface}-search.png`), animations: 'disabled' })
         } else {
-          await openPalette(page, true)
+          await openPalette(page)
           const palette = page.getByTestId('node-palette')
+          await page.getByTestId('palette-search').fill('Body')
           await expect(palette.getByRole('option', { name: 'Body subgraph', exact: true })).toHaveCount(1)
+          await page.getByTestId('palette-search').fill('Other ancestor')
           await expect(palette.getByRole('option', { name: 'Other ancestor subgraph', exact: true })).toHaveCount(1)
+          await page.getByTestId('palette-search').fill('Leaf')
           await expect(palette.getByRole('option', { name: 'Leaf subgraph', exact: true })).toHaveCount(1)
         }
         await page.getByTestId('palette-search').fill('Amount')
@@ -399,7 +429,7 @@ test('palette insertion awaits acceptance without stealing newer selection or na
     selection: [...window.__dinksterTest!.controller!.getSelection()],
   }))
   const insert = async () => {
-    await openPalette(page, true)
+    await openPalette(page)
     await page.getByTestId('palette-search').fill('Palette image producer')
     await expect(page.locator('canvas.palette-node-preview')).toHaveAttribute('data-preview-ready', 'PaletteImageProducer')
     await capture(page, 'app-node-search-typed')
@@ -471,7 +501,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   }]))
   const canvas = page.getByTestId('graph-canvas')
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
-  await openPalette(page, true)
+  await openPalette(page)
 
   const palette = page.getByRole('dialog', { name: 'Add a node', exact: true })
   const input = page.getByTestId('palette-search')
@@ -480,7 +510,7 @@ test('semantic result ownership, filters, focus, and placement stay mutation fre
   const openingTop = (await palette.boundingBox())!.y
   const openingFieldTop = (await input.boundingBox())!.y
   await input.fill('Palette in:IMAGE')
-  await expect(listbox.getByRole('option')).toHaveCount(31)
+  await expect(listbox.getByRole('group', { name: 'Nodes 31', exact: true })).toBeVisible()
   const fullBounds = (await palette.boundingBox())!
   expect(fullBounds.y).toBe(openingTop)
   expect((await input.boundingBox())!.y).toBe(openingFieldTop)
@@ -621,7 +651,7 @@ test('result hierarchy, preview, scrolling, and popovers remain contained at des
     if (viewport.width === 360) {
       await setShellRegion(page, 'right', false)
     }
-    await openPalette(page, true)
+    await openPalette(page)
     const palette = page.getByTestId('node-palette')
     const input = page.getByTestId('palette-search')
     await input.fill('Palette transform')
@@ -954,7 +984,7 @@ test('type menus reveal keyboard choices without scrolling their host and keep a
   await setShellRegion(page, 'right', false)
   for (const width of [240, 360, 600]) {
     await page.setViewportSize({ width, height: 640 })
-    await openPalette(page, true)
+    await openPalette(page)
     const palette = page.getByTestId('node-palette')
     const search = page.getByTestId('palette-search')
     await search.fill('Palette transform')

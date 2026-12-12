@@ -275,6 +275,8 @@ export interface NodeData {
   readonly values: Readonly<Record<string, Json>>
   /** Controller modes keyed by input id (only inputs whose spec has a controller slot). */
   readonly controllers?: Readonly<Record<string, ControllerMode>>
+  /** Closed typed-number chains by first member; anchors survive rounding and workflow reload. */
+  readonly numberChains?: Readonly<Record<string, { readonly ratio?: readonly [number, number] }>>
   readonly mode?: NodeMode // default 'active'
   readonly dynamic?: Readonly<Record<string, DynamicPortState>>
   /** Extra input membership only; the node schema supplies every input's type. */
@@ -807,6 +809,8 @@ export interface NodeViewState {
   readonly listCountAnswers?: Readonly<Record<string, number>>
   /** The open node's preview is folded to its caption row. */
   readonly previewFolded?: boolean
+  /** Preview height in canvas units, independent of the node's other rows. */
+  readonly previewHeight?: number
   /**
    * A minimized node's preview was opened by its caption. Minimized nodes
    * start folded; minimizing or restoring clears this.
@@ -897,13 +901,9 @@ export interface GraphViewState {
    * never be reminted onto an unrelated group. Monotonic across undo.
    */
   readonly groupSeq?: number
-  /** Nets rendered collapsed (endpoint labels instead of full noodles). */
+  /** Named wires hidden while their endpoint names remain visible. */
   readonly collapsedNets?: readonly string[]
-  /**
-   * Collapsed nets that also draw a dashed Set-to-Get guide curve. Always a
-   * subset of collapsedNets: a net's display mode is exactly one of noodle
-   * (not collapsed), tags (collapsed), or tags + guide (collapsed + here).
-   */
+  /** Legacy guide display; loading moves these nets into collapsedNets and clears this list. */
   readonly guideNets?: readonly string[]
   /** Boundary pseudo-node positions (subgraph definitions only). */
   readonly boundary?: Readonly<Partial<Record<BoundarySide, BoundaryNodeViewState>>>

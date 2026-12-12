@@ -37,6 +37,7 @@ function BoardCardInput(props: {
   readonly onMode: (row: LiveRow, mode: ControllerMode) => boolean
 }) {
   const labelId = `board-input-${createUniqueId()}`
+  const message = useAppMessage()
   const [error, setError] = createSignal<string>()
   const [modeOpen, setModeOpen] = createSignal(false)
   const mode = () => props.row.node.controllers?.[props.row.valueKey] ?? props.row.spec?.controllerInitial ?? 'randomize'
@@ -89,9 +90,26 @@ function BoardCardInput(props: {
   })
   let live = true
   onCleanup(() => { live = false })
-  const choices = createMemo(() => props.row.spec && createComboChoices({
-    spec: props.row.spec, initial: undefined, tick: props.app.backendsTick,
+  let sessionCurrent = () => false
+  const choiceSpec = createMemo(() => props.row.spec, undefined, {
+    equals: (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
+  })
+  const choices = createMemo(() => choiceSpec() && createComboChoices({
+    spec: choiceSpec()!, initial: undefined, tick: props.app.backendsTick,
     client: () => props.backend.scopedClient, commitPending: () => false, loadOnMount: false,
+    prepareLoad: (refresh) => {
+      const row = props.row
+      const backend = props.backend
+      const authority = backend.scopedClient.remoteChoiceAuthority()
+      const session = sessionCurrent
+      const current = () => live && session() && props.row === row && props.backend === backend &&
+        props.app.backends.get().includes(backend) && backend.scopedClient.remoteChoiceAuthority() === authority
+      const control = refresh ? choiceSpec()?.remote?.controlAfterRefresh : undefined
+      return { client: backend.scopedClient, complete: (result) => {
+        if (control !== undefined && result.length > 0 && current())
+          return commit(control === 'first' ? result[0]! : result[result.length - 1]!, current)
+      } }
+    },
   }))
   const commit = async (value: Json, stillWanted: () => boolean = () => true): Promise<boolean> => {
     if (!live || !stillWanted()) return false
@@ -110,7 +128,7 @@ function BoardCardInput(props: {
   ], { key: 'id' })))
   const readError = () => {
     const state = choices()?.remote()
-    return state?.state === 'stale' || state?.state === 'unavailable' ? state.message : undefined
+    return choiceSpec()?.remote?.refreshButton !== true && (state?.state === 'stale' || state?.state === 'unavailable') ? state.message : undefined
   }
   const input = () => <ExposedParameterInput row={props.row} labelId={labelId} draftScopeId={labelId} onCommit={commit}
     onError={setError} onDraftActive={() => undefined}
@@ -128,7 +146,13 @@ function BoardCardInput(props: {
         return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
       }} onCommit={commit} />}
     combo={<ProductSelect class="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : optionId(props.row.value!)}
-      options={selectOptions} onFocus={() => choices()?.load()} onPointerDown={() => choices()?.load()}
+      options={selectOptions} onOpen={(current) => { sessionCurrent = current; choices()?.load() }}
+      refresh={choiceSpec()?.remote?.refreshButton === true ? {
+        label: message('choiceList.refresh'), pendingLabel: message('choiceList.refreshRowPending'), errorLabel: message('choiceList.refreshRowError'),
+        pending: choices()?.pending() === true,
+        error: choices()?.remote()?.state === 'stale' || choices()?.remote()?.state === 'unavailable',
+        onRefresh: () => choices()?.load(true),
+      } : undefined}
       onSelectAsync={(option, current) => commit(option.value, current)} />} />
   return <ExposedParameterRow head={<>
       <Show when={isBooleanParameter(props.row)}>{input()}</Show>

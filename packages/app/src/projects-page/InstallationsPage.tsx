@@ -8,6 +8,7 @@ import {
   invalidatePageReads,
   PageLoadError,
   ProductButton,
+  ProductRetryButton,
   ProductErrorBanner,
   ProductInlineProblem,
   ProductList,
@@ -89,7 +90,7 @@ function SelectedInstallationHeader(props: { readonly root: string; readonly nam
   }
   return <ProductProjectHeader title={props.name} subtitle={props.status} detail={detail()}
     actions={props.actions} problem={<Show when={usage.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
-      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryDisabled={usage.pending()} />}</Show>} />
+      onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? refresh : undefined} retryPending={usage.pending()} />}</Show>} />
 }
 
 interface InstallationHistory {
@@ -212,7 +213,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   const FactProblem = () => <Show when={page.error()}>
     {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
       onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
-      retryDisabled={page.pending()} />}
+      retryPending={page.pending()} />}
   </Show>
   const FactValue = (props: { primary?: boolean; children: (value: InstallationFacts) => JSX.Element }) => <ProductPageAnswer page={page} arrival="none" fallback={
     <Show when={page.error()} fallback={<span class="dinkster-project-fact-detail" role="status">{strings.loading}</span>}>
@@ -221,7 +222,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   }>{(value) => <>{props.children(value)}<Show when={page.error() && props.primary}>{' '}<FactProblem /></Show></>}</ProductPageAnswer>
   const SpaceProblem = () => <Show when={space.error()}>{(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
     onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
-    retryDisabled={space.pending()} />}</Show>
+    retryPending={space.pending()} />}</Show>
   const primaryFacts = createMemo(() => [
         { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
@@ -278,7 +279,7 @@ export function InstallationsView(props: {
   const platform = windowBarPlatform(() => document.documentElement)
   const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
-  const [restoring, setRestoring] = createSignal<{ root: string; entry: number; time: string }>()
+  const [restoring, setRestoring] = createSignal<{ root: string; name: string; entry: number; time: string }>()
   const [moving, setMoving] = createSignal<{ root: string; name: string }>()
   const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
   const [removing, setRemoving] = createSignal<{ root: string; name: string; running: boolean }>()
@@ -377,7 +378,7 @@ export function InstallationsView(props: {
 
   const JobsReadFailure = () => <Show when={jobs.page.error()}>{(error) => <ProductPanelMessage tone="error" message={error().message}
     action={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
-      ? <ProductButton density="panel" icon={RotateCcw} disabled={jobs.page.pending()} onClick={() => { void jobs.refresh() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
+      ? <ProductRetryButton pending={jobs.page.pending()} onClick={() => jobs.refresh()} /> : undefined} />}</Show>
 
   return <>
     <ProductProjectsView
@@ -458,14 +459,14 @@ export function InstallationsView(props: {
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
                 <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
-                  onRestore={(entry, time) => setRestoring({ root, entry, time })} />
+                  onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })} />
               </>}</Show>
             </div>}
           </Show>}>{(target) => <InstallationDevelopment root={target.root} name={target.name} jobs={jobs}
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
-      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} entry={target.entry} time={target.time} jobs={jobs}
+      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
       <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
         onDismiss={() => setMoving(undefined)} />}</Show>

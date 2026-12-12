@@ -8,10 +8,12 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  onMount,
   untrack,
   type JSX,
 } from 'solid-js'
 import type { LucideIcon } from 'lucide-solid'
+import { render } from 'solid-js/web'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ExternalLink from 'lucide-solid/icons/external-link'
@@ -21,7 +23,10 @@ import LogOut from 'lucide-solid/icons/log-out'
 import Plus from 'lucide-solid/icons/plus'
 import User from 'lucide-solid/icons/user'
 import { ProductIcon, ProductTextInput, type ProductRole } from './controls.js'
-import { useProductStrings } from './strings.js'
+import { ProductStringsProvider, useProductStrings } from './strings.js'
+import { ProductTooltip } from './tooltip.js'
+import { ProductToast } from './messages.js'
+import { visibleAnchor } from './anchor-visibility.js'
 import { ProductShortcut } from './shortcut.js'
 import { createProductMenuPresence } from './motion.js'
 import { ProductScrollbar } from './scroll.js'
@@ -56,7 +61,9 @@ export interface ProductMenuItem {
   keys?: readonly string[] | undefined
   /** A second action at the row's end, shown on hover and keyboard focus. */
   rowAction?: { label: string; icon: LucideIcon; onSelect: () => void }
-  onSelect: () => void
+  /** Clipboard actions close immediately and report refusal at the surviving trigger. */
+  copy?: boolean
+  onSelect: () => unknown
 }
 
 /** A separator, or one muted line such as a list that could not be read. */
@@ -151,6 +158,31 @@ function Menu(props: {
   let contextHost: Element | undefined
   let returnFocus: HTMLElement | undefined
   let filterInput: HTMLInputElement | undefined
+  let dismissCopyFailure: (() => void) | undefined
+  const select = (item: ProductMenuItem) => {
+    close(true)
+    if (!item.copy) { item.onSelect(); return }
+    const anchor = props.contextMenu ? undefined : trigger
+    const failed = () => {
+      dismissCopyFailure?.()
+      // The menu owner may have unmounted while the clipboard was pending.
+      const host = document.createElement('div')
+      host.className = 'dinkster-root'
+      document.body.append(host)
+      let dispose!: () => void
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const dismiss = () => { clearTimeout(timer); dispose(); host.remove() }
+      dismissCopyFailure = dismiss
+      const atTrigger = anchor !== undefined && visibleAnchor(anchor) !== undefined
+      dispose = render(() => <ProductStringsProvider strings={strings}>
+        {atTrigger
+          ? <ProductTooltip label={strings.copyFailed} tip={{ element: anchor, x: 0, y: 0, detailed: false, lines: [strings.copyFailed] }} />
+          : <ProductToast notification={{ message: strings.copyFailed, tone: 'error' }} onDismiss={dismiss} />}
+      </ProductStringsProvider>, host)
+      if (atTrigger) timer = setTimeout(dismiss, 2000)
+    }
+    try { Promise.resolve(item.onSelect()).catch(failed) } catch { failed() }
+  }
   const close = (restoreFocus = false) => {
     if (!open()) return
     setOpen(false)
@@ -520,10 +552,7 @@ function Menu(props: {
                         data-description-mono={item().descriptionMono ? '' : undefined}
                         data-role={item().intent ?? 'neutral'}
                         disabled={item().disabled || !!item().disabledReason}
-                        onClick={() => {
-                          close(true)
-                          item().onSelect()
-                        }}
+                        onClick={() => select(item())}
                       >
                         <Show
                           when={item().checked !== undefined}
@@ -810,6 +839,25 @@ export function ProductProjectMenu(props: {
   onNewProject: () => void
 }) {
   const strings = useProductStrings()
+  let nameElement!: HTMLSpanElement
+  const [readableName, setReadableName] = createSignal(true)
+  const measureName = () => {
+    const name = props.name
+    const width = nameElement.clientWidth
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) return
+    context.font = getComputedStyle(nameElement).font
+    setReadableName(context.measureText(name).width <= width ||
+      context.measureText(Array.from(name).slice(0, 3).join('') + '...').width <= width)
+  }
+  createEffect(() => { props.name; queueMicrotask(measureName) })
+  onMount(() => {
+    let live = true
+    const observer = new ResizeObserver(measureName)
+    observer.observe(nameElement)
+    void document.fonts?.ready.then(() => { if (live) measureName() })
+    onCleanup(() => { live = false; observer.disconnect() })
+  })
   const others = (): MenuEntry[] =>
     props.failed
       ? [{ note: strings.projectsUnavailable }, 'separator']
@@ -855,7 +903,7 @@ export function ProductProjectMenu(props: {
       ]}
     >
       <ProductIcon icon={FolderOpen} />
-      <span class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
+      <span ref={nameElement} class="dinkster-menu-label dinkster-project-name" data-readable={readableName()} data-tooltip-visible-label>
         {props.name}
       </span>
     </Menu>

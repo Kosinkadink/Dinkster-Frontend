@@ -338,9 +338,7 @@ test('drilled group-member MatchType resolves each occurrence independently and 
     }, 'Boundary Match Type')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   })
-  const type = (nodeId: string, portId: string) => page.evaluate(({ nodeId, portId }) =>
-    window.__dinksterTest!.renderer!.getScene().nodes.find((n) => n.id === nodeId)!
-      .layout.pins.find((p) => p.portId === portId)!.type, { nodeId, portId })
+  const type = async (nodeId: string, portId: string) => (await pinPresentation(page, nodeId, portId)).type
 
   const listOf = (name: string) => ({ kind: 'list', element: { kind: 'concrete', name } })
   for (const id of ['i1', 'i2']) expect(await type(id, 'out')).toEqual({

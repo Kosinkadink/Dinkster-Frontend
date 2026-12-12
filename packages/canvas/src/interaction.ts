@@ -113,6 +113,7 @@ import {
   boundarySceneId,
   boundaryNodesInGroup,
   frameOccludedAt,
+  scenePaintOrder,
   nodesInGroup,
   groupsInGroup,
   groupItemGeometry,
@@ -123,6 +124,7 @@ import {
   sceneEndId,
   previewFoldedOf,
   replacementInputType,
+  scopedSceneId,
   type Scene,
   type SceneBoundaryNode,
   type SceneLink,
@@ -170,6 +172,7 @@ export function commandForScene(
   invocation: CommandInvocation,
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+  growFrames: typeof frameBoundaryGrowthCommands = frameBoundaryGrowthCommands,
 ): CommandInvocation {
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   if (object(invocation.params) && invocation.params.graphId === scene.graphId) {
@@ -190,7 +193,7 @@ export function commandForScene(
       ])) } }
     }
   }
-  const routed = routeCommandForScene(scene, invocation, document, addedSources)
+  const routed = routeCommandForScene(scene, invocation, document, addedSources, growFrames)
   if (document === undefined) return routed
   const params = invocation.params
   if (!object(params) || params.graphId !== scene.graphId) return routed
@@ -263,6 +266,7 @@ function routeCommandForScene(
   invocation: CommandInvocation,
   document?: WorkflowDocument,
   addedSources: ReadonlyMap<string, NonNullable<SceneNode['source']>> = new Map(),
+  growFrames: typeof frameBoundaryGrowthCommands = frameBoundaryGrowthCommands,
 ): CommandInvocation {
   const object = (value: Json | undefined): value is JsonObject => value !== null && typeof value === 'object' && !Array.isArray(value)
   const { command, params } = invocation
@@ -270,7 +274,7 @@ function routeCommandForScene(
   if (command === 'node.drop' && object(params.positions) && object(params.point) &&
       typeof params.point.x === 'number' && typeof params.point.y === 'number') {
     const destination = nodeDropDestination(scene, { x: params.point.x, y: params.point.y }, Object.keys(params.positions))
-    if (destination === undefined) return { command: 'batch', params: { invocations: [] } }
+    if (destination === undefined) return invocation
     const ids = Object.keys(params.positions)
     const changesOwner = ids.some((id) => {
       const node = scene.nodes.find((node) => node.id === id)
@@ -284,7 +288,7 @@ function routeCommandForScene(
     if (!changesOwner && params.reroutes === undefined && params.groups === undefined &&
         params.boundary === undefined && params.netViews === undefined) return commandForScene(scene, { command: 'node.move', params: {
       graphId: scene.graphId, positions: params.positions,
-    } }, document, addedSources)
+    } }, document, addedSources, growFrames)
     return invocation
   }
   if (command === 'batch' && Array.isArray(params.invocations)) {
@@ -321,7 +325,7 @@ function routeCommandForScene(
           item = { ...item, params: { ...item.params, frames } }
         }
       }
-      const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources)
+      const routed = commandForScene(scene, item as unknown as CommandInvocation, document, addedSources, growFrames)
       return routed.command === 'batch' && object(routed.params) && Array.isArray(routed.params.invocations)
         ? routed.params.invocations : [routed as unknown as Json]
     })
@@ -374,7 +378,7 @@ function routeCommandForScene(
       const remaining = Array.isArray(entries) ? entries.filter((id) => !local.some((dot) => dot.id === id))
         : Object.fromEntries(Object.entries(entries as JsonObject).filter(([id]) => !local.some((dot) => dot.id === id)))
       if (command === 'selection.move' || command === 'graph.deleteItems' || Object.keys(remaining).length > 0)
-        invocations.push(commandForScene(scene, { command, params: { ...params, [key]: remaining } }, document, addedSources))
+        invocations.push(commandForScene(scene, { command, params: { ...params, [key]: remaining } }, document, addedSources, growFrames))
       return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
   }
@@ -425,12 +429,13 @@ function routeCommandForScene(
       const next = { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph,
         boundary: withBoundaryItems(graph.boundary, 'inputs', [...boundaryItems(graph.boundary, 'inputs'), item]),
       } } }
-      const connect = commandForScene(scene, { command, params: { ...params, to: { ...params.to, port: id } } }, next, addedSources)
+      const connect = commandForScene(scene, { command, params: { ...params, to: { ...params.to, port: id } } }, next, addedSources, growFrames)
       return { command: 'batch', params: { invocations: [
         { command: 'boundary.addItem', params: { graphId: graph.id, side: 'inputs', kind: 'unbound',
           itemId: id, displayName, type: type as unknown as Json } },
-        connect as unknown as Json,
-        ...frameBoundaryGrowthCommands(scene, next, new Set(scene.nodes.filter((node) =>
+        ...connect.command === 'batch' && object(connect.params) && Array.isArray(connect.params.invocations)
+          ? connect.params.invocations : [connect as unknown as Json],
+        ...growFrames(scene, next, new Set(scene.nodes.filter((node) =>
           node.frame?.graphId === graph.id).map((node) => node.id))) as unknown as Json[],
       ] } }
     }
@@ -738,7 +743,8 @@ function routeCommandForScene(
             .find(({ binding }) =>
               (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
               binding.kind === 'construct' && binding.node === end.node && typeof end.port === 'string' && end.port.startsWith(`${binding.port}.`) ||
-              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) && binding.viaReroute === end.viaReroute)
+              binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) &&
+              (end.viaReroute === undefined || binding.viaReroute === end.viaReroute))
           let item = exposed?.item
           const inputKey = JSON.stringify([frameId, sourceKey])
           if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
@@ -871,7 +877,7 @@ function routeCommandForScene(
         }
         const changed = new Set(scene.nodes.filter((node) => node.frame !== undefined &&
           (pending.has(`${node.frame.graphId}:inputs`) || pending.has(`${node.frame.graphId}:outputs`))).map((node) => node.id))
-        invocations.push(...frameBoundaryGrowthCommands(scene, { ...document, graphs }, changed))
+        invocations.push(...growFrames(scene, { ...document, graphs }, changed))
       }
       return invocations.length === 1 ? invocations[0]! : { command: 'batch', params: { invocations: invocations as unknown as Json[] } }
     }
@@ -1035,7 +1041,8 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
     const after = next.nodes.find((node) => node.id === id)
     return before !== undefined && (box.x !== before.x || box.y !== before.y ||
       box.width !== before.layout.width || box.height !== before.layout.height ||
-      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height))
+      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height ||
+        after.frame!.offsetX !== before.frame!.offsetX || after.frame!.offsetY !== before.frame!.offsetY))
   }))
   return commandsForFrameBounds(scene, changed)
 }
@@ -1453,9 +1460,40 @@ export interface WireDropPin {
   readonly receiverInstancePath?: readonly string[]
 }
 
+export interface ReplacementSocket {
+  readonly node: string
+  readonly port: string
+  /** The answer also drops the binding the socket inherits from its enclosing graph. */
+  readonly replaceBinding: boolean
+}
+
+/** Sockets one legal-target scan could not decide without asking the host, and how to scan again. */
+interface UncheckedTargets {
+  readonly sockets: Map<string, Map<string, ReplacementSocket>>
+  /** Nodes that are never under the wire, so their sockets are asked when the wire first moves. */
+  readonly distant: Set<string>
+  readonly asking: Map<string, Promise<void>>
+  readonly scan: () => Set<string>
+  /** Nodes asked about ahead of the wire, shared by every scan of one drag. */
+  readonly ahead: { asked: number; waiting: boolean }
+}
+
+/**
+ * The most nodes one wire drag asks about before the wire reaches them. Each
+ * question can solve the graph's types again in the background, so the count
+ * is fixed and does not grow with the workflow.
+ */
+const ASK_AHEAD_LIMIT = 24
+
 export interface InteractionHost {
-  /** Submit a document command; the host owns its final result and diagnostics. */
+  /** Resolve after the accepted picture is installed, or the command is refused. */
   dispatch(invocation: CommandInvocation, pin?: WireDropPin): { readonly ok: boolean } | Promise<{ readonly ok: boolean }>
+  /**
+   * Types these occupied sockets would take with their drivers removed, in the order asked;
+   * no answer when the picture asked about is no longer the one shown. Each can solve the
+   * graph again, so a wire drag asks only for the node under the wire.
+   */
+  replacementInputTypes?(scene: Scene, sockets: readonly ReplacementSocket[]): Promise<readonly (TypeExpr | undefined)[] | undefined>
   /** A lookup note's Try again: ask for its call again. Nothing is stored. */
   retryLookup?(node: SceneNode, call: LookupCallSpec): void
   /** Current wheel policy; omitted hosts retain cursor-anchored zoom. */
@@ -1471,6 +1509,10 @@ export interface InteractionHost {
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
   /** Read an accepted value while the displayed occurrence is rebuilding. */
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
+  /** Which linked number the person edited last in this session. */
+  lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
+  /** Last positive number typed before this field was set to auto. */
+  lastTypedNumberValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): number | undefined
   /** Accepted section overrides can be newer than the displayed geometry. */
   sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   onSelectionChange?(
@@ -1749,7 +1791,7 @@ type Gesture =
         readonly item: string
         readonly prev: PortEndpointJson
       }
-      readonly dropTargets: ReadonlySet<string>
+      dropTargets: ReadonlySet<string>
       /** Per-layout auto-slot cache. Recomputed when the hovered SceneNode or field row changes. */
       bodyCandidateNode?: SceneNode | undefined
       bodyCandidateRow?: WidgetRow | undefined
@@ -1815,16 +1857,12 @@ type Gesture =
       readonly minH: number
       /** Difference between visible height and the document size request. */
       readonly heightOffset: number
+      readonly previewHeight?: number
       moved: boolean
     }
   | {
       readonly kind: 'group'
       readonly groupId: string
-      /** Persisted descendants captured at drag start. */
-      readonly memberIds: readonly string[]
-      readonly rerouteIds: readonly string[]
-      readonly groupIds: readonly string[]
-      readonly boundarySides: readonly ('inputs' | 'outputs')[]
       readonly startWX: number
       readonly startWY: number
       moved: boolean
@@ -1863,6 +1901,12 @@ export class InteractionController {
   private netViewSelection = new Set<string>()
   private selectionOwner: string | undefined
   private gesture: Gesture = { kind: 'idle' }
+  private readonly replacementAnswers = new WeakMap<Scene, Map<string, TypeExpr | undefined>>()
+  private readonly uncheckedTargets = new WeakMap<ReadonlySet<string>, UncheckedTargets>()
+  private readonly drivenInputs = new WeakMap<Scene, Set<string>>()
+  private unchecked: Pick<UncheckedTargets, 'sockets' | 'distant'> | undefined
+  private lastLinkMove: PointerEvent | undefined
+  private lastLinkPoint: { x: number; y: number } | undefined
   /** The pointer that owns the active gesture; all other pointers are ignored
    * until it completes or cancels. Set whenever pointer capture is taken. */
   private activePointerId: number | undefined
@@ -2303,7 +2347,8 @@ export class InteractionController {
         g.anchor.x = choicePanel.x + choicePanel.layout.width
         g.anchor.y = choicePanel.y + choiceRow.y + choiceRow.height / 2
       }
-      if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance) {
+      if (staleNode || staleReroute || staleLinkMidpoint || staleAffordance || g.kind === 'group' ||
+          (g.kind === 'node' && g.groupIds.length > 0)) {
         // A surviving gesture keeps its transient visuals: pushOverlay
         // replaces the WHOLE overlay, so carry the live marquee, drag
         // ghosts, and resize previews through (ids stayed same-graph valid;
@@ -3176,6 +3221,7 @@ export class InteractionController {
           minW: l.minWidth,
           minH: l.minHeight,
           heightOffset: l.resizeHeightOffset ?? 0,
+          ...(l.preview === undefined ? {} : { previewHeight: l.preview.height - (l.resizeHeightOffset ?? 0) }),
           moved: false,
         }
         return
@@ -3204,10 +3250,6 @@ export class InteractionController {
         this.gesture = {
           kind: 'group',
           groupId: hit.group.id,
-          memberIds: nodesInGroup(scene, hit.group),
-          rerouteIds: reroutesInGroup(scene, hit.group),
-          groupIds: groupsInGroup(scene, hit.group),
-          boundarySides: boundaryNodesInGroup(scene, hit.group),
           startWX: w.x,
           startWY: w.y,
           moved: false,
@@ -3535,11 +3577,9 @@ export class InteractionController {
       )
       if (endpointDragMode('out', bindings.length > 0, shift) === 'move-source') {
         const sinks: PortEndpointJson[] = bindings
-          .filter((l): l is SceneLink & { to: Extract<SceneLink['to'], { kind: 'port' }> } => l.to.kind === 'port')
-          .map((l) => ({
-            node: l.to.node,
-            port: l.to.port,
-          }))
+          .flatMap((link) => link.to.kind === 'port' ? [{ node: link.to.node, port: link.to.port }]
+            : link.boundaryBinding?.kind === 'port'
+              ? [{ node: link.boundaryBinding.node, port: link.boundaryBinding.port }] : [])
         // Exclude sink nodes from the targets: dropping there would self-loop.
         const sinkNodes = new Set(sinks.map((s) => s.node))
         const targets = this.innerPinTargets(scene, hit.type, 'out')
@@ -3646,6 +3686,10 @@ export class InteractionController {
    * real inputs; output boundaries may also land on widget-output taps.
    */
   private innerPinTargets(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes = false, freshConnect = false): Set<string> {
+    return this.scanTargets(() => this.innerPinTargetsNow(scene, type, direction, includeReroutes, freshConnect))
+  }
+
+  private innerPinTargetsNow(scene: Scene, type: TypeExpr, direction: 'in' | 'out', includeReroutes: boolean, freshConnect: boolean): Set<string> {
     const keys = new Set<string>()
     for (const node of scene.nodes) {
       for (const pin of node.layout.pins) {
@@ -3655,7 +3699,7 @@ export class InteractionController {
             : pin.dynamicSlot.variants.some((variant) => linkTypesCompatible(scene, type, variant.type))
           : linkTypesCompatible(scene, pin.type, type)
         if (!ok && freshConnect && direction === 'in' && pin.matchVariable !== undefined) {
-          const replacement = replacementInputType(node, pin.portId,
+          const replacement = this.replacementType(scene, node, pin.portId,
             this.enteredInputBinding(scene, node.id, pin.portId) !== undefined)
           ok = replacement !== undefined && linkTypesCompatible(scene, type, replacement, pin.acceptsList)
         }
@@ -4013,6 +4057,121 @@ export class InteractionController {
   }
 
   /**
+   * A scan leaves out sockets whose answer the host has not given yet; it
+   * records them so the wire can ask when it reaches their node.
+   */
+  private scanTargets(scan: () => Set<string>): Set<string> {
+    const outer = this.unchecked
+    const unchecked = { sockets: new Map<string, Map<string, ReplacementSocket>>(), distant: new Set<string>() }
+    this.unchecked = unchecked
+    try {
+      const keys = scan()
+      if (unchecked.sockets.size > 0) this.uncheckedTargets.set(keys, { ...unchecked, asking: new Map(), scan, ahead: { asked: 0, waiting: false } })
+      return keys
+    } finally {
+      this.unchecked = outer
+    }
+  }
+
+  private replacementType(scene: Scene, node: SceneNode, port: string, replaceBinding: boolean, distant = false): TypeExpr | undefined {
+    const local = replacementInputType(node, port, replaceBinding)
+    if (local !== undefined || this.host.replacementInputTypes === undefined) return local
+    const key = JSON.stringify([node.id, port, replaceBinding])
+    const answers = this.replacementAnswers.get(scene)
+    if (answers?.has(key)) return answers.get(key)
+    // An empty socket has no driver to remove, so its shown type is already the answer.
+    let driven = this.drivenInputs.get(scene)
+    if (driven === undefined) {
+      this.drivenInputs.set(scene, driven = new Set(scene.links.flatMap(({ to }) => to.kind === 'port' ? [JSON.stringify([to.node, to.port])] : [])))
+    }
+    if (this.unchecked !== undefined && (replaceBinding || driven.has(JSON.stringify([node.id, port])))) {
+      let sockets = this.unchecked.sockets.get(node.id)
+      if (sockets === undefined) this.unchecked.sockets.set(node.id, sockets = new Map())
+      sockets.set(key, { node: node.id, port, replaceBinding })
+      if (distant) this.unchecked.distant.add(node.id)
+    }
+    return undefined
+  }
+
+  /**
+   * Ask about the unchecked sockets of one node. Until the answer arrives
+   * they stay ordinary sockets; an answer that admits the wire adds them to
+   * the gesture's targets. Undefined when there is nothing left to ask.
+   */
+  private askReplacements(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, nodeId: string): Promise<void> | undefined {
+    const unchecked = this.uncheckedTargets.get(g.dropTargets)
+    const sockets = unchecked?.sockets.get(nodeId)
+    if (unchecked === undefined || sockets === undefined || this.host.replacementInputTypes === undefined) return undefined
+    const asking = unchecked.asking.get(nodeId)
+    if (asking !== undefined) return asking
+    const asked = [...sockets.values()]
+    const answer = this.host.replacementInputTypes(scene, asked).then((types) => {
+      unchecked.asking.delete(nodeId)
+      if (types === undefined || this.renderer.getScene() !== scene) return
+      let answers = this.replacementAnswers.get(scene)
+      if (answers === undefined) this.replacementAnswers.set(scene, answers = new Map())
+      asked.forEach((socket, index) => answers.set(JSON.stringify([socket.node, socket.port, socket.replaceBinding]), types[index]))
+      // An earlier answer may have replaced the targets this question started from.
+      const targets = g.dropTargets
+      if (this.uncheckedTargets.get(targets)?.asking !== unchecked.asking) return
+      const scanned = this.scanTargets(unchecked.scan)
+      const next = new Set([...targets, ...scanned])
+      const remaining = this.uncheckedTargets.get(scanned)
+      if (remaining !== undefined) this.uncheckedTargets.set(next, { ...remaining, asking: unchecked.asking, ahead: unchecked.ahead })
+      for (const gesture of new Set([g, this.gesture])) {
+        if (gesture.kind !== 'link' || gesture.dropTargets !== targets) continue
+        gesture.dropTargets = next
+        gesture.bodyCandidateNode = undefined
+      }
+      if (this.gesture.kind === 'link' && this.gesture.dropTargets === next && this.lastLinkMove !== undefined) {
+        this.processPointerMove(this.lastLinkMove)
+      }
+    }, () => { unchecked.asking.delete(nodeId) })
+    unchecked.asking.set(nodeId, answer)
+    return answer
+  }
+
+  /**
+   * While a wire is dragged, ask about the unchecked nodes on screen, nearest
+   * the pointer first and one question at a time, so a question about the
+   * node under the wire never waits behind more than one of these.
+   */
+  private askAhead(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, w: { x: number; y: number }): void {
+    const unchecked = this.uncheckedTargets.get(g.dropTargets)
+    if (unchecked === undefined || unchecked.ahead.waiting || unchecked.ahead.asked >= ASK_AHEAD_LIMIT) return
+    const from = this.renderer.toWorld(0, 0)
+    const to = this.renderer.toWorld(this.canvas.clientWidth, this.canvas.clientHeight)
+    let nearest: { readonly id: string; readonly distance: number } | undefined
+    for (const node of scene.nodes) {
+      if (!unchecked.sockets.has(node.id) || unchecked.asking.has(node.id)) continue
+      if (!(node.x < to.x && node.x + node.layout.width > from.x && node.y < to.y && node.y + node.layout.height > from.y)) continue
+      const distance = Math.hypot(node.x + node.layout.width / 2 - w.x, node.y + node.layout.height / 2 - w.y)
+      if (nearest === undefined || distance < nearest.distance) nearest = { id: node.id, distance }
+    }
+    const asking = nearest === undefined ? undefined : this.askReplacements(g, scene, nearest.id)
+    if (asking === undefined) return
+    const { ahead } = unchecked
+    ahead.asked += 1
+    ahead.waiting = true
+    void asking.then(() => {
+      ahead.waiting = false
+      const current = this.gesture
+      if (current.kind === 'link' && this.uncheckedTargets.get(current.dropTargets)?.ahead === ahead && this.renderer.getScene() === scene) {
+        this.askAhead(current, scene, this.lastLinkPoint ?? w)
+      }
+    })
+  }
+
+  /** The node whose sockets a wire at this point could land on. */
+  private nodeUnderWire(g: Extract<Gesture, { kind: 'link' }>, scene: Scene, w: { x: number; y: number }): string | undefined {
+    const hit = hitTest(scene, w.x, w.y, this.hitOptions({
+      widgetTaps: this.widgetTapHits(scene, g.dropTargets),
+      pinRevealed: this.pinRevealed(scene, g.dropTargets),
+    }))
+    return (hit.kind === 'pin' || hit.kind === 'widgetTap' ? hit.node : this.nodeOfBodyHit(hit))?.id ?? hoveredNodeAt(scene, w.x, w.y)?.id
+  }
+
+  /**
    * All legal drop targets for a link drag: pins of `direction` (excluding
    * `excludeNode`) type-compatible with `type`, plus reroute junctions.
    * Seeking 'in', a reroute accepts a new driver when its current effective
@@ -4034,6 +4193,22 @@ export class InteractionController {
     allowCarry = false,
     originEndpoint?: BoundaryEndpointJson,
     freshConnect = false,
+  ): Set<string> {
+    return this.scanTargets(() => this.compatibleTargetsNow(scene, type, direction, excludeNode, excludeReroute, acceptsList,
+      insideFrame, allowCarry, originEndpoint, freshConnect))
+  }
+
+  private compatibleTargetsNow(
+    scene: Scene,
+    type: TypeExpr,
+    direction: 'in' | 'out',
+    excludeNode: string,
+    excludeReroute: string | undefined,
+    acceptsList: boolean | string | undefined,
+    insideFrame: string | undefined,
+    allowCarry: boolean,
+    originEndpoint: BoundaryEndpointJson | undefined,
+    freshConnect: boolean,
   ): Set<string> {
     const keys = new Set<string>()
     const origin = scene.nodes.find((node) => node.id === excludeNode)
@@ -4066,6 +4241,10 @@ export class InteractionController {
       if (target?.source !== undefined && origin?.source?.frameId !== target.source.frameId &&
           scene.nodes.some((frame) => frame.id === target.source!.frameId && frame.regionKind === 'repeat') &&
           target.elaborated !== undefined && crossed !== undefined) {
+        if (pin?.matchVariable !== undefined) {
+          const replacement = this.replacementType(scene, target, pin.portId, true)
+          return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, targetAcceptsList)
+        }
         const declared = elabInputsOf(target.elaborated).find((input) => input.address.port === to?.port)?.spec.type
         if (declared !== undefined) return linkTypesCompatible(scene, crossed, declared, targetAcceptsList)
       }
@@ -4076,7 +4255,7 @@ export class InteractionController {
       if (pin.matchVariable === undefined) return false
       const inherited = freshConnect && origin?.source === undefined && target.source === undefined &&
         this.enteredInputBinding(scene, target.id, pin.portId) !== undefined
-      const replacement = replacementInputType(target, pin.portId, inherited)
+      const replacement = this.replacementType(scene, target, pin.portId, inherited, target.id === excludeNode)
       return replacement !== undefined && linkTypesCompatible(scene, crossed, replacement, list)
     }
     for (const node of scene.nodes) {
@@ -4119,16 +4298,20 @@ export class InteractionController {
       // the wall and its inner socket must admit that replacement.
       for (const link of scene.links) {
         const { from, to } = link
-        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' || to.kind !== 'port' ||
+        if (!link.boundary || link.drivesValue === false || from.kind !== 'port' ||
             !keys.has(dropTargetKey(from.node, from.port, 'in'))) continue
         const frame = scene.nodes.find((node) => node.id === from.node)
         if (!frame?.frame || frame.node.region || frame.source?.frameId !== origin?.source?.frameId) continue
-        const inner = scene.nodes.find((node) => node.id === to.node && node.source?.frameId === frame.id)
-        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === to.port)
+        const binding = link.boundaryBinding
+        const target = to.kind === 'port' ? { node: to.node, port: to.port }
+          : binding?.kind === 'port' ? { node: scopedSceneId(frame.id, 'node', binding.node), port: binding.port } : undefined
+        if (target === undefined) continue
+        const inner = scene.nodes.find((node) => node.id === target.node && node.source?.frameId === frame.id)
+        const pin = inner?.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === target.port)
         if (!inner || pin?.matchVariable === undefined) continue
-        const replacement = replacementInputType(inner, to.port, true)
+        const replacement = this.replacementType(scene, inner, target.port, true)
         if (replacement && linkTypesCompatible(scene, type, replacement, pin.acceptsList))
-          keys.add(dropTargetKey(to.node, to.port, 'in'))
+          keys.add(dropTargetKey(target.node, target.port, 'in'))
       }
     }
     for (const r of scene.reroutes) {
@@ -4387,8 +4570,67 @@ export class InteractionController {
     return undefined
   }
 
+  toggleShapePair(nodeId: string, inputId: string): void {
+    const scene = this.renderer.getScene()
+    const node = scene.nodes.find((node) => node.id === nodeId)
+    const first = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === inputId)
+    if (node === undefined || first?.kind !== 'widget' || first.shapeChain === undefined) return
+    const chain = first.spec.chain!
+    const members = chain.members.map(id => node.layout.rows.find(row => row.kind === 'widget' && row.inputId === id))
+      .filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row?.kind === 'widget')
+    const editable = first.shapeChain.unwired === undefined ? members : members.filter(row => row.inputId === first.shapeChain!.unwired)
+    if (members.length !== chain.members.length || editable.some(row => row.readOnly || row.disabled || row.inert)) return
+    if (first.shapeChain.unwired !== undefined) {
+      const row = editable[0]!
+      const current = this.numberRowValue({ node, row })
+      const value = current === 0 ? row.spec.options['autoValue'] ?? this.host.lastTypedNumberValue?.(node, row)
+        ?? row.spec.default ?? this.host.resolveWidgetDefault?.(row.spec) : 0
+      if (typeof value !== 'number' || !Number.isFinite(value)) return
+      const p = rowValueCommand(row, scene.graphId, node.id, value).params as JsonObject
+      this.host.dispatch({ command: 'node.setValues', params: { graphId: p.graphId!, nodeId: p.nodeId!,
+        values: { [p.inputId as string]: p.value! } } })
+      return
+    }
+    const last = this.host.lastEditedNumberField?.(node, members)
+    if (chain.behavior !== 'follow_picture') {
+      const p = rowValueCommand(first, scene.graphId, node.id, 0).params as JsonObject
+      const target = { graphId: p.graphId!, nodeId: p.nodeId!, inputId: p.inputId! }
+      if (first.shapeChain.closed) {
+        this.host.dispatch({ command: 'node.setNumberChain', params: { ...target, state: null } })
+        return
+      }
+      const values = members.map(row => this.numberRowValue({ node, row }))
+      if (!values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) return
+      const state = chain.behavior === 'keep_ratio' && values.every(value => value > 0) ? { ratio: values } : {}
+      const close: CommandInvocation = { command: 'node.setNumberChain', params: { ...target, state } }
+      if (chain.behavior === 'keep_ratio') this.host.dispatch(close)
+      else {
+        const winner = members.findIndex(row => row.valueKey === last)
+        const index = winner < 0 ? 0 : winner
+        this.host.dispatch({ command: 'batch', params: { invocations: [close as unknown as Json,
+          rowValueCommand(members[index]!, scene.graphId, node.id, values[index]!) as unknown as Json] } })
+      }
+      return
+    }
+    const second = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === first.shapeChain!.peer)
+    if (second?.kind !== 'widget' || first.readOnly || second.readOnly || first.disabled || second.disabled || first.inert || second.inert) return
+    const a = this.numberRowValue({ node, row: first })
+    const b = this.numberRowValue({ node, row: second })
+    if (typeof a !== 'number' || typeof b !== 'number') return
+    const closed = (a === 0) !== (b === 0)
+    const known = (row: typeof first, fallback: number): number =>
+      typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : fallback
+    const values = closed ? [a === 0 ? known(first, b) : a, b === 0 ? known(second, a) : b]
+      : (a !== 0 || b !== 0) && last === second.valueKey ? [0, b || known(second, Number(second.spec.default))]
+        : [a || known(first, Number(first.spec.default)), 0]
+    const p = rowValueCommand(first, scene.graphId, node.id, values[0]!).params as JsonObject
+    const q = rowValueCommand(second, scene.graphId, node.id, values[1]!).params as JsonObject
+    this.host.dispatch({ command: 'node.setValues', params: { graphId: p.graphId!, nodeId: p.nodeId!,
+      values: { [p.inputId as string]: p.value!, [q.inputId as string]: q.value! } } })
+  }
+
   /** The value a number row's stepper or drag starts from: stored, else declared, else intrinsic default. */
-  private numberRowValue(hit: Extract<Hit, { kind: 'widget' }>): IntegerWidgetValue | undefined {
+  private numberRowValue(hit: Pick<Extract<Hit, { kind: 'widget' }>, 'node' | 'row'>): IntegerWidgetValue | undefined {
     const row = hit.row
     // An automatic field steps and drags from the value it has in use.
     const current = this.host.storedWidgetValue?.(hit.node, row)
@@ -4413,6 +4655,7 @@ export class InteractionController {
    * not on a row a wire drives or that shows a derived value.
    */
   private numberDragStart(hit: Extract<Hit, { kind: 'widget' }>, pointerType: string): Extract<Gesture, { kind: 'number-drag' }> | undefined {
+    if (hit.shapeChain) return undefined
     if (this.renderer.getDesignTokens().widgetEditing !== 'in-row' || pointerType === 'touch') return undefined
     const row = hit.row
     if (row.viewId !== 'core.number' && row.viewId !== 'core.slider') return undefined
@@ -4638,8 +4881,9 @@ export class InteractionController {
       w.x >= panel.x && w.x <= panel.x + panel.layout.width &&
       w.y >= panel.y && w.y <= panel.y + panel.layout.height)) {
       const tokens = this.renderer.getDesignTokens()
-      for (let i = scene.nodes.length - 1; i >= 0 && framePin === undefined; i--) {
-        const node = scene.nodes[i]!
+      const nodes = scenePaintOrder(scene).nodes
+      for (let i = nodes.length - 1; i >= 0 && framePin === undefined; i--) {
+        const node = nodes[i]!
         if (node.frame === undefined || frameOccludedAt(scene, node, w.x, w.y)) continue
         for (const pin of node.layout.pins) {
           if (pin.label === undefined) continue
@@ -4732,44 +4976,7 @@ export class InteractionController {
         this.scheduleDragMove(() => {
           if (this.gesture !== g) return
           const w = this.renderer.toWorld(sx, sy)
-          const dx = w.x - g.startWX
-          const dy = w.y - g.startWY
-          const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
-          const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
-          const scene = this.renderer.getScene()
-          for (const node of scene.nodes) {
-            let parent = node.source?.frameId
-            while (parent !== undefined) {
-              if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
-              parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
-            }
-          }
-          let receivingGroups: Set<string>
-          if (scene.groups.length === 0) {
-            receivingGroups = new Set()
-          } else {
-            let cached = this.cachedGroupDragGeometry
-            if (cached?.scene !== scene) {
-              const geometry = groupItemGeometry(scene)
-              const membership = scene.groupMembership ?? initialGroupMembership(geometry)
-              cached = { scene, geometry, membership }
-              this.cachedGroupDragGeometry = cached
-            }
-            const { geometry, membership } = cached
-            const snap = (v: number) => Math.round(v * 100) / 100
-            const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
-              ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
-            receivingGroups = new Set(preview.flatMap((item) => {
-              if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
-                g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
-              const parent = containingGroup(item, preview, membership)
-              return parent === undefined ? [] : [parent]
-            }))
-          }
-          const destination = nodeDropDestination(scene, w, g.nodeIds)
-          this.pushOverlay({ dragOffsets: offsets, receivingGroups,
-            ...(destination?.frameId === undefined ? {} : { receivingFrame: destination.frameId }),
-          })
+          this.pushOverlay(this.nodeDragOverlay(g, w))
         })
         return
       }
@@ -4805,8 +5012,12 @@ export class InteractionController {
         }
         const w = this.renderer.toWorld(sx, sy)
         const scene = this.renderer.getScene()
+        this.lastLinkMove = e
+        const unchecked = this.uncheckedTargets.get(g.dropTargets)
+        for (const node of unchecked?.distant ?? []) void this.askReplacements(g, scene, node)
         // Fresh and moved wires reveal the field sockets under the pointer.
-        this.setHover(undefined, hoveredNodeAt(scene, w.x, w.y)?.id, undefined)
+        const hovered = hoveredNodeAt(scene, w.x, w.y)?.id
+        this.setHover(undefined, hovered, undefined)
         const fanMove = g.moveSource ?? g.boundaryMoveSource
         if (fanMove !== undefined) {
           // The cursor drags the shared source end; every sink stays fixed.
@@ -4831,6 +5042,12 @@ export class InteractionController {
           widgetTaps: this.widgetTapHits(scene, g.dropTargets),
           pinRevealed: this.pinRevealed(scene, g.dropTargets),
         })), g)
+        if (unchecked !== undefined) {
+          const under = (hit.kind === 'pin' || hit.kind === 'widgetTap' ? hit.node : this.nodeOfBodyHit(hit))?.id ?? hovered
+          if (under !== undefined) void this.askReplacements(g, scene, under)
+          this.lastLinkPoint = w
+          this.askAhead(g, scene, w)
+        }
         const wire = g
         if (list !== undefined) this.hoveredLine = { nodeId: list.node.id, key: list.line.key, ...(list.row !== undefined ? { listRow: list.row } : {}) }
         else if (hit.kind === 'pin' || hit.kind === 'widgetTap') this.showFoldedLine(hit)
@@ -4983,15 +5200,7 @@ export class InteractionController {
           const w = this.renderer.toWorld(sx, sy)
           const dx = w.x - g.startWX
           const dy = w.y - g.startWY
-          this.pushOverlay({
-            dragOffsets: new Map([
-              ...g.memberIds.map((id) => [id, { dx, dy }] as const),
-              ...g.rerouteIds.map((id) => [id, { dx, dy }] as const),
-              ...g.groupIds.map((id) => [id, { dx, dy }] as const),
-              ...g.boundarySides.map((side) => [boundarySceneId(side), { dx, dy }] as const),
-            ]),
-            groupDragOffset: { groupId: g.groupId, dx, dy },
-          })
+          this.pushOverlay(this.groupDragOverlay(g.groupId, dx, dy))
         })
         return
       }
@@ -5049,7 +5258,7 @@ export class InteractionController {
     requireLegalLinkTarget = false,
     reason: PointerTraceReason = 'pointerup',
   ): void {
-    this.clearPendingDragMove()
+    this.flushPendingDragMove()
     const g = this.gesture
     const gestureGraphId = this.gestureGraphId
     this.gesture = { kind: 'idle' }
@@ -5128,6 +5337,10 @@ export class InteractionController {
         this.pushOverlay()
         if (!g.moved) {
           if (g.hit.row.inert) return
+          if (g.hit.shapeChain) {
+            this.toggleShapePair(g.hit.node.id, g.hit.row.inputId)
+            return
+          }
           // Boundary bindings on a DynamicCombo row forward the construct, not a
           // value: the row stays the occurrence-local editor (edits route to
           // the owning instance), so only real links make it inert.
@@ -5189,7 +5402,8 @@ export class InteractionController {
           && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
           const constraints = numericStepConstraints(row.spec)
           if (!constraints.integer && Number.isFinite(constraints.min) && Number.isFinite(constraints.max) && constraints.max > constraints.min) {
-            g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+            const rounded = precision === 0 ? Math.round(g.value) : Number(g.value.toFixed(precision))
+            g.value = Math.min(constraints.max, Math.max(constraints.min, rounded))
           }
         }
         if (String(g.value) === String(g.start)) return
@@ -5295,6 +5509,8 @@ export class InteractionController {
           this.pushOverlay()
           return
         }
+        if (g.groupIds.length > 0) Object.assign(g,
+          this.selectionMoveGesture(scene, g.startWX, g.startWY), { moved: g.moved })
         if (
           g.nodeIds.length > 0 || g.rerouteIds.length > 0 ||
           g.boundarySides.length > 0 || g.groupIds.length > 0 || g.netViewIds.length > 0
@@ -5426,21 +5642,32 @@ export class InteractionController {
         return
       }
       case 'link': {
-        const allowEmptyMoveSourceDisconnect =
-          reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback'
-        const strictRejected = this.completeLink(g, scene, w, requireLegalLinkTarget, allowEmptyMoveSourceDisconnect) === false
-        if (strictRejected) {
-          this.pointerTrace.recordGesture(
-            g.kind,
-            'cancel',
-            reason === 'pointercancel-strict-commit'
-              ? 'pointercancel-cancel'
-              : 'lostpointercapture-cancel',
-          )
-        } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
-        this.idlePointer = { clientX, clientY }
-        this.refreshHover()
-        this.pushOverlay()
+        this.lastLinkMove = undefined
+        const finish = (): void => {
+          const allowEmptyMoveSourceDisconnect =
+            reason === 'pointerup' || reason === 'synthetic-buttons0' || reason === 'mouseup-fallback'
+          const strictRejected = this.completeLink(g, scene, w, requireLegalLinkTarget, allowEmptyMoveSourceDisconnect) === false
+          if (strictRejected) {
+            this.pointerTrace.recordGesture(
+              g.kind,
+              'cancel',
+              reason === 'pointercancel-strict-commit'
+                ? 'pointercancel-cancel'
+                : 'lostpointercapture-cancel',
+            )
+          } else this.pointerTrace.recordGesture(g.kind, 'commit', reason)
+          this.idlePointer = { clientX, clientY }
+          this.refreshHover()
+          this.pushOverlay()
+        }
+        // A wire released on a socket that is still being asked about lands once the answer is in.
+        const under = this.uncheckedTargets.has(g.dropTargets) ? this.nodeUnderWire(g, scene, w) : undefined
+        const asking = under === undefined ? undefined : this.askReplacements(g, scene, under)
+        if (asking === undefined) finish()
+        else void asking.then(() => {
+          if (this.gesture.kind === 'idle' && this.renderer.getScene() === scene) finish()
+          else this.pointerTrace.recordGesture(g.kind, 'cancel', 'scene-replaced')
+        })
         return
       }
       case 'text-box-lines':
@@ -5475,7 +5702,8 @@ export class InteractionController {
           const y = g.handle.includes('n') ? g.anchorY - visibleHeight : g.anchorY
           this.host.dispatch({
             command: 'view.setNodeSize',
-            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y } },
+            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y },
+              ...(g.previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(g.previewHeight + visibleHeight - g.start.height)) }) },
           })
         }
         this.idlePointer = { clientX, clientY }
@@ -5494,19 +5722,19 @@ export class InteractionController {
             const reroutes: Record<string, { x: number; y: number }> = {}
             const boundary: Partial<Record<'inputs' | 'outputs', { x: number; y: number }>> = {}
             const groups: Record<string, { x: number; y: number }> = {}
-            for (const id of g.memberIds) {
+            for (const id of nodesInGroup(scene, group)) {
               const node = scene.nodes.find((n) => n.id === id)
               if (node) positions[id] = { x: snap(node.x + dx), y: snap(node.y + dy) }
             }
-            for (const id of g.rerouteIds) {
+            for (const id of reroutesInGroup(scene, group)) {
               const reroute = scene.reroutes.find((r) => r.id === id)
               if (reroute) reroutes[id] = { x: snap(reroute.x + dx), y: snap(reroute.y + dy) }
             }
-            for (const id of g.groupIds) {
+            for (const id of groupsInGroup(scene, group)) {
               const child = scene.groups.find((item) => item.id === id)
               if (child) groups[id] = { x: snap(child.x + dx), y: snap(child.y + dy) }
             }
-            for (const side of g.boundarySides) {
+            for (const side of boundaryNodesInGroup(scene, group)) {
               const node = scene.boundaryNodes.find((b) => b.side === side)
               if (node) boundary[side] = { x: snap(node.x + dx), y: snap(node.y + dy) }
             }
@@ -5606,7 +5834,9 @@ export class InteractionController {
       this.host.dispatchOccurrenceMutation?.({ kind: 'restore', owner: occurrence.owner, bodyGraph: occurrence.bodyGraph, link: identity }, pin)
       return true
     }
-    return scene.links.some((link) => link.boundary && link.hidden !== true && link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port &&
+    return scene.links.some((link) => link.boundary && link.hidden !== true &&
+      (link.to.kind === 'port' && link.to.node === end.node && link.to.port === end.port ||
+        link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === end.port) &&
       (frame === undefined ? link.from.kind === 'boundary' && (item === undefined || link.from.item === item)
         : link.from.kind === 'port' && link.from.node === frame.id && (item === undefined || link.from.port === item)))
   }
@@ -6029,7 +6259,8 @@ export class InteractionController {
           ),
         ]
         dispatch(composeBatch(graphId, [dropMaterialize], ops))
-      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty') {
+      } else if (allowEmptyMoveSourceDisconnect && g.moved &&
+        (hit.kind === 'empty' || hit.kind === 'body' && hit.node.id === g.framePinPress?.hit.node.id)) {
         dispatch(composeBatch(graphId, [], bms.sinks.map((sink) => ({
           command: 'boundary.unbind',
           params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
@@ -6584,7 +6815,7 @@ export class InteractionController {
   private enteredInputBinding(scene: Scene, node: string, port: string): string | undefined {
     const driver = scene.links.find((link) => link.from.kind === 'boundary' && link.from.side === 'inputs' &&
       link.boundaryBinding?.kind === 'port' && link.boundaryBinding.node === node && link.boundaryBinding.port === port &&
-      link.to.kind === 'port' && link.to.node === node && link.to.port === port && link.drivesValue !== false)
+      link.drivesValue !== false)
     return driver?.from.kind === 'boundary' ? driver.from.item : undefined
   }
 
@@ -6913,9 +7144,69 @@ export class InteractionController {
     return { sx: e.clientX - rect.left, sy: e.clientY - rect.top }
   }
 
-  private liveGestureOverlay() {
+  private nodeDragOverlay(g: Extract<Gesture, { kind: 'node' }>, w: { x: number; y: number }) {
+    const dx = w.x - g.startWX
+    const dy = w.y - g.startWY
+    const ids = [...g.nodeIds, ...g.rerouteIds, ...g.boundarySides.map(boundarySceneId), ...g.groupIds, ...g.netViewIds]
+    const offsets = new Map(ids.map((id) => [id, { dx, dy }]))
+    const scene = this.renderer.getScene()
+    for (const node of scene.nodes) {
+      let parent = node.source?.frameId
+      while (parent !== undefined) {
+        if (offsets.has(parent)) { offsets.set(node.id, { dx, dy }); break }
+        parent = scene.nodes.find((candidate) => candidate.id === parent)?.source?.frameId
+      }
+    }
+    let receivingGroups: Set<string>
+    if (scene.groups.length === 0) {
+      receivingGroups = new Set()
+    } else {
+      let cached = this.cachedGroupDragGeometry
+      if (cached?.scene !== scene) {
+        const geometry = groupItemGeometry(scene)
+        const membership = scene.groupMembership ?? initialGroupMembership(geometry)
+        cached = { scene, geometry, membership }
+        this.cachedGroupDragGeometry = cached
+      }
+      const { geometry, membership } = cached
+      const snap = (v: number) => Math.round(v * 100) / 100
+      const preview = geometry.map((item) => (item.kind === 'nodes' && g.nodeIds.includes(item.id)) || (item.kind === 'groups' && g.groupIds.includes(item.id))
+        ? { ...item, x: snap(item.x + dx), y: snap(item.y + dy) } : item)
+      receivingGroups = new Set(preview.flatMap((item) => {
+        if (item.kind !== 'nodes' || !g.nodeIds.includes(item.id) ||
+          g.groupIds.some((group) => belongsToGroup(membership, 'nodes', item.id, group))) return []
+        const parent = containingGroup(item, preview, membership)
+        return parent === undefined ? [] : [parent]
+      }))
+    }
+    const destination = nodeDropDestination(scene, w, g.nodeIds)
+    return { dragOffsets: offsets, receivingGroups,
+      ...(destination?.frameId === undefined ? {} : { receivingFrame: destination.frameId }) }
+  }
+
+  private groupDragOverlay(groupId: string, dx: number, dy: number) {
+    const scene = this.renderer.getScene()
+    const group = scene.groups.find((group) => group.id === groupId)
+    if (group === undefined) return {}
+    const ids = [
+      ...nodesInGroup(scene, group), ...reroutesInGroup(scene, group), ...groupsInGroup(scene, group),
+      ...boundaryNodesInGroup(scene, group).map(boundarySceneId),
+    ]
+    return {
+      dragOffsets: new Map(ids.map((id) => [id, { dx, dy }])),
+      groupDragOffset: { groupId, dx, dy },
+    }
+  }
+
+  private liveGestureOverlay(): Partial<OverlayState> {
     if (this.gesture.kind === 'idle') return {}
     const live = this.renderer.getOverlay()
+    const g = this.gesture
+    const delta = live.dragOffsets?.values().next().value
+    if (g.kind === 'node' && g.groupIds.length > 0 && delta !== undefined) {
+      Object.assign(g, this.selectionMoveGesture(this.renderer.getScene(), g.startWX, g.startWY), { moved: g.moved })
+      return this.nodeDragOverlay(g, { x: g.startWX + delta.dx, y: g.startWY + delta.dy })
+    }
     return {
       ...(live.marquee !== undefined ? { marquee: live.marquee } : {}),
       ...(live.dragOffsets !== undefined ? { dragOffsets: live.dragOffsets } : {}),
@@ -6931,6 +7222,8 @@ export class InteractionController {
       ...(live.dropTargets !== undefined ? { dropTargets: live.dropTargets } : {}),
       ...(live.memberDrag !== undefined ? { memberDrag: live.memberDrag } : {}),
       ...(live.pressedButton !== undefined ? { pressedButton: live.pressedButton } : {}),
+      ...(this.gesture.kind === 'group' && live.groupDragOffset !== undefined
+        ? this.groupDragOverlay(live.groupDragOffset.groupId, live.groupDragOffset.dx, live.groupDragOffset.dy) : {}),
     }
   }
 
@@ -7148,6 +7441,7 @@ export class InteractionController {
         graphId: scene.graphId,
         nodeId,
         size: { width: Math.round(l.width), height: Math.round(height - (l.resizeHeightOffset ?? 0)) },
+        ...(l.preview === undefined ? {} : { previewHeight: Math.round(l.preview.height + height - l.height) }),
       },
     })
   }

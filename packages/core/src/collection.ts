@@ -149,6 +149,8 @@ export interface CollectionSource {
   /** Session reads never cross a connection, project or principal boundary. */
   readonly readIdentity?: () => { readonly owner: object; readonly key: string }
   readonly readRevision?: ReadonlySignal<number> | undefined
+  /** Prerequisite discovery completes before a page request's deadline starts. */
+  readonly ready?: Promise<void>
   /** Tab label in collection UIs. */
   readonly label: string
   /** Explains a pending part below entries already published by onPage. */

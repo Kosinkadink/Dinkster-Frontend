@@ -359,8 +359,8 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
     throw new Error(`Unexpected request: ${url}`)
   }
   vi.spyOn(globalThis, 'fetch').mockImplementation((url, init) => fetchFn(String(url), init))
-  const status = createCoreSignal<'connected' | 'reconnecting'>('connected')
-  Object.assign(selected.connection, { status })
+  const status = selected.connection.status as ReturnType<typeof createCoreSignal<'connected' | 'reconnecting'>>
+  status.set('connected')
   const root = document.createElement('div'); document.body.append(root)
   const unmount = render(() => <StoragePanel app={app} focusBackend={{ id: selected.id }} activeBackend={() => active} onOpenAssets={() => {}} onOpenModels={() => {}} />, root)
   disposers.push(() => { unmount(); app.dispose(); localStorage.clear() })
@@ -370,6 +370,10 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   expect(action()).toBeNull()
   selected.supervisor.set({ protocol: 1, state: 'ready' })
   expect(action()?.textContent).toBe('Restart engine')
+  status.set('reconnecting')
+  expect(root.querySelector('[data-model-location="empty"]')?.textContent).toContain('0 files')
+  expect(root.textContent).not.toContain('Engine is not connected')
+  status.set('connected')
   const dialog = () => document.querySelector('dialog')
   const dialogButton = (label: string) => [...dialog()!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === label)!
   for (const work of ['queued', 'running']) {
@@ -388,24 +392,24 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   dialogButton('Restart engine').click()
   await vi.waitFor(() => expect(app.logs.get().some((row) => row.message.includes('Engine restart refused'))).toBe(true))
   expect(notice()?.textContent).toContain('Could not restart the engine')
-  expect(action()?.textContent).toBe('Try again')
+  expect(action()?.textContent).toBe('Restart engine')
   expect(requests).toEqual(['POST http://storage-restart.test'])
   queued = 0; running = []; queueUnavailable = true
   action()!.click()
-  await vi.waitFor(() => expect(action()?.textContent).toBe('Try again'))
+  await vi.waitFor(() => expect(action()?.getAttribute('aria-busy')).not.toBe('true'))
   expect(requests).toHaveLength(1)
   refused = false; queueUnavailable = false
   action()!.click()
-  expect(action()).toBeNull()
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   await vi.waitFor(() => expect(requests).toHaveLength(2))
   status.set('reconnecting')
-  expect(notice()?.textContent).toContain('Restart the engine to use these folder changes')
-  expect(action()).toBeNull()
+  expect(notice()?.textContent).toContain('Could not restart the engine')
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   status.set('connected')
   release()
   await vi.waitFor(() => expect(app.logs.get().filter((row) => row.message === 'requesting engine restart')).toHaveLength(2))
   expect(notice()).not.toBeNull()
-  expect(action()).toBeNull()
+  expect(action()?.getAttribute('aria-busy')).toBe('true')
   required = false
   status.set('reconnecting')
   status.set('connected')
@@ -613,7 +617,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   await vi.waitFor(() => expect(root.textContent).toContain('This is not a folder.'))
   expect(root.querySelector('[data-mount-id="restricted"]')?.textContent).toContain('Dinkster is not allowed to read this folder.')
   expect(root.querySelector('[data-model-location="models"]')?.textContent).toContain('This folder cannot be reached')
-  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')]
+  const warnings = (selector: string) => [...root.querySelector(selector)!.querySelectorAll('[data-kind="warning"]')].filter((warning) => !warning.closest('[aria-hidden="true"]'))
   expect(warnings('[data-model-location="models"]')).toHaveLength(1)
   expect(root.querySelector('[data-model-location="models"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/models')
   expect(warnings('[data-model-location="models"]')[0]?.querySelector('code')).toBeNull()

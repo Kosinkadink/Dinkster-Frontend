@@ -197,6 +197,24 @@ const fakeValues = (script: {
 const transientOf = (e: unknown): boolean | undefined => (e as { transient?: boolean }).transient
 
 describe('fetchPeekRendition', () => {
+  it('returns empty media without asking for a picture rendition', async () => {
+    for (const descriptor of [
+      { typeId: 'IMAGE', fingerprint: 'empty-image', meta: { shape: [0, 64, 96, 3] } },
+      { typeId: 'MASK', fingerprint: 'empty-mask', meta: { shape: [0, 64, 96] } },
+      { typeId: 'VIDEO', fingerprint: 'empty-video', meta: { effective: { frame_count: 0 } } },
+      { typeId: 'list<IMAGE>', fingerprint: 'empty-list', length: 0 },
+      { typeId: 'list<list<IMAGE>>', fingerprint: 'empty-nested-list', length: 2 },
+    ]) {
+      const result = await fetchPeekRendition({
+        peek: async (query) => ({ available: true,
+          descriptor: query.element === undefined ? descriptor : { typeId: 'list<IMAGE>', fingerprint: 'inner', length: 0 },
+          renditions: [png] }),
+        rendition: async () => { throw new Error('An empty value has no picture to render') },
+      }, 'job', [{ node: 'preview', output: 'out' }])
+      expect(result.empty).toEqual(descriptor.length === 2 ? { ...descriptor, length: 0 } : descriptor)
+    }
+  })
+
   it('keeps camera and model metadata on the same runtime occurrence and refuses changed identities', async () => {
     const schema = { type: 'test.model-preview', body: [
       { kind: 'output', id: 'model', type: { kind: 'concrete', name: 'FILE_3D_GLTF' }, preview: true },

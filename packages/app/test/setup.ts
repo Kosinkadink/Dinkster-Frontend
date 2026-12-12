@@ -21,6 +21,12 @@ if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopov
   HTMLElement.prototype.showPopover = () => {}
 }
 
+// happy-dom decodes no video; browser tests check presented frames and seeking.
+if (typeof HTMLVideoElement !== 'undefined' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') {
+  HTMLVideoElement.prototype.requestVideoFrameCallback = () => 0
+  HTMLVideoElement.prototype.cancelVideoFrameCallback = () => {}
+}
+
 // Unit tests have no real canvas; browser E2E measures the bundled fonts.
 vi.mock('../src/canvas-measures.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/canvas-measures.js')>()

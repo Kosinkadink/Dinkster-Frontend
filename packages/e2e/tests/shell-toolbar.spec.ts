@@ -221,10 +221,6 @@ nativeTest('editor bar holds the project menu and the left bar holds the account
   await menu.getByRole('menuitem', { name: 'Teapot product shots', exact: true }).hover()
   await menu.getByRole('menuitem', { name: 'Open in a new window: Teapot product shots' }).click()
   await expect.poll(() => opened.at(-1)).toContain('dinksterProject=p-teapot')
-  await trigger.click()
-  await menu.getByRole('menuitem', { name: 'New project', exact: true }).click()
-  await expect(page.getByRole('textbox', { name: 'New project name' })).toBeFocused()
-  await page.keyboard.press('Escape')
 
   // With the left bar hidden, the Dinkster menu carries the account.
   await page.getByRole('button', { name: 'Customize layout' }).click()
@@ -245,6 +241,11 @@ nativeTest('editor bar holds the project menu and the left bar holds the account
   const submenu = page.getByTestId('context-submenu')
   await expect(submenu.locator('[data-item-id="account.identity"]')).toHaveCount(0)
   await expect(submenu.locator('[data-item-id="account.signOut"]')).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await trigger.click()
+  await menu.getByRole('menuitem', { name: 'New project', exact: true }).click()
+  await expect(page).toHaveURL((url) => url.searchParams.has('newProject') && !url.searchParams.has('dinksterProject'))
 })
 
 nativeTest('a machine sign-in shows its code only on request and ends when the dialog closes', async ({ page, context }, testInfo) => {

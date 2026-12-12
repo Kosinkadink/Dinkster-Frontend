@@ -398,8 +398,26 @@ test('an open canvas menu closes when a menu contribution is gated off', async (
   await installDemoPack(page)
   await openNodeMenu(page)
   await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    return (await app.dispatchTo(app.activeTab()!, {
+      command: 'node.move', params: { graphId: 'g0', positions: { n0: { x: 220, y: 160 } } },
+    })).ok
+  })).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'n0')?.x)).toBe(220)
+  await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
   await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('demo.menu.hello', false))
   await expect(menu(page)).toHaveCount(0)
+  await captureEditorProof(page, 'extension-menu-gated-after')
+  await openNodeMenu(page)
+  await expect(menuItem(page, 'demo.menu.hello.item')).toHaveCount(0)
+  await captureEditorProof(page, 'extension-menu-reopened-disabled')
+  await page.evaluate(() => window.__dinksterTest!.app.extensions.setContributionEnabled('demo.menu.hello', true))
+  await expect(menu(page)).toHaveCount(0)
+  await openNodeMenu(page)
+  await expect(menuItem(page, 'demo.menu.hello.item')).toBeVisible()
+  await captureEditorProof(page, 'extension-menu-restored')
 })
 
 test('pack-level toggle disables every contribution at once', async ({ page }) => {

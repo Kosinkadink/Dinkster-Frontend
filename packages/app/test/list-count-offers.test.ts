@@ -58,6 +58,7 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('applies only e
           command: 'node.setValue', params: { graphId: 'g', nodeId, inputId: 'index', value: index },
         })) } })
         expect(outcome.ok, JSON.stringify({ policy, numeric, count, index, outcome })).toBe(true)
+        await app.settleWorkflow(tab)
         const expected = policy === 'apply' && count === 4 && index === 7 ? 3
           : policy === 'apply' && count === 4 && index === -5 ? 0 : index
         expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(expected)
@@ -76,12 +77,14 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('applies only e
           expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'g', nodeId: 'manual', inputId: 'index', value: 8,
           } })).ok).toBe(true)
+          await app.settleWorkflow(tab)
           expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(7)
           expect(tab.store.undo()).toBe(true)
           expect(tab.store.doc).toEqual(invalid)
           expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'g', nodeId: 'select', inputId: 'index', value: 8,
           } })).ok).toBe(true)
+          await app.settleWorkflow(tab)
           expect(tab.store.doc.graphs.g!.nodes.select!.values.index).toBe(3)
           expect(tab.store.undo()).toBe(true)
           expect(tab.store.doc).toEqual(invalid)
@@ -94,6 +97,7 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('applies only e
           expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'g', nodeId: 'source', inputId: 'count', value: 3,
           } })).ok).toBe(true)
+          await app.settleWorkflow(tab)
           const shrunk = tab.store.doc
           expect(shrunk.graphs.g!.nodes.select!.values.index).toBe(policy === 'apply' ? index === 7 ? 2 : 0 : index)
           expect(shrunk.graphs.g!.nodes.manual!.values.index).toBe(index)
@@ -322,6 +326,7 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('uses or answer
           expect((await app[dispatch](tab, { command: 'node.setValue', params: {
             graphId: 'root', nodeId: 'left', inputId: 'chosen', value: 7,
           } })).ok).toBe(true)
+          await app.settleWorkflow(tab)
           expect(read(tab.store.doc)).toHaveLength(1)
           expect(tab.store.undo()).toBe(true)
           expect(tab.store.undo()).toBe(true)
@@ -329,6 +334,7 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('uses or answer
         expect((await app[dispatch](tab, { command: nested ? 'occurrence.setListCount' : 'node.setValue', params: {
           graphId: 'body', nodeId: 'unpack', inputId: 'count', value: 2, ...(nested ? { instancePath: path } : {}),
         } })).ok).toBe(true)
+        await app.settleWorkflow(tab)
         const reloaded = loadDocument(JSON.parse(JSON.stringify(tab.store.doc))).document!
         expect(read(reloaded)).toEqual([])
         expect(read(reloaded, path, 86)[0]?.count).toBe(86)
@@ -344,6 +350,7 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('uses or answer
             { command: 'node.setValue', params: { graphId, nodeId, inputId, value: 2 } },
             { command: 'node.setValue', params: { graphId: 'body', nodeId: 'source', inputId: 'steps', value: 900 } },
           ] } })).ok).toBe(true)
+        await app.settleWorkflow(tab)
         expect(read(tab.store.doc)).toEqual([])
         if (policy === 'apply') expect(tab.store.doc.graphs.body!.nodes.source!.values['steps']).toBe(10)
         if (nested) expect(read(tab.store.doc, ['right'])).toHaveLength(1)
@@ -355,6 +362,7 @@ it.each(['dispatchEditTo', 'dispatchEditInBackground'] as const)('uses or answer
           } },
           { command: 'node.remove', params: { graphId: nested ? 'root' : 'body', nodeIds: [nested ? 'left' : 'unpack'] } },
         ] } })).ok).toBe(true)
+        await app.settleWorkflow(tab)
         expect(tab.store.doc.graphs[nested ? 'root' : 'body']!.nodes[nested ? 'left' : 'unpack']).toBeUndefined()
         expect(tab.store.undo()).toBe(true)
         expect(tab.store.doc).toEqual(initial)

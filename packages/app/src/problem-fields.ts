@@ -1,29 +1,30 @@
 import {
   buildGraphConnectivity, canonicalTypeIdOf, documentNodeResolver, documentPrimitiveResolver,
   documentResolver, elaborateInterface, fileRowPinType, occurrenceDynamicView, subgraphDefIdOf,
-  type NodeId, type NodeSchema, type WorkflowDocument,
+  type NodeId, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import { outputRowKey } from '@dinkster/canvas'
-import type { ProblemBoxRow } from './problem-box.js'
+import { problemBoxLineKey, type ProblemBoxRow } from './problem-box.js'
 import type { NodeProblemGroup } from './problem-display.js'
+import { listInputActions, type ListInputRepair } from './list-input-repairs.js'
 
 export interface ProblemFieldsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
-  readonly groups: readonly (Omit<NodeProblemGroup, 'lines'> & {
-    readonly lines: readonly { readonly row?: string }[]
-  })[]
+  readonly typeAcceptance?: ReturnType<NonNullable<SchemaResolver['typeAcceptance']>>
+  readonly groups: readonly NodeProblemGroup[]
 }
 
 export interface ProblemFields {
   readonly name: string | undefined
   readonly rows: readonly (ProblemBoxRow & { readonly record?: string })[]
   readonly parents: readonly (string | undefined)[]
+  readonly listRepairs: ReadonlyMap<string, readonly ListInputRepair[]>
 }
 
 /** Field names and actions use the same occurrence interface as the canvas. */
-export function problemFields({ document: doc, schemas, groups }: ProblemFieldsInput): ReadonlyMap<string, ProblemFields> {
-  const resolve = documentResolver(doc, (type) => schemas.get(type))
+export function problemFields({ document: doc, schemas, groups, typeAcceptance }: ProblemFieldsInput): ReadonlyMap<string, ProblemFields> {
+  const resolve = documentResolver(doc, Object.assign((type: string) => schemas.get(type), { typeAcceptance: () => typeAcceptance }))
   const resolveNode = documentNodeResolver(doc, resolve, documentPrimitiveResolver(doc, resolve))
   return new Map(groups.map((group) => {
     const graph = doc.graphs[group.graphId]
@@ -68,6 +69,10 @@ export function problemFields({ document: doc, schemas, groups }: ProblemFieldsI
       parents.push(child === undefined ? parent.title || parentSchema?.displayName : childGraph?.name || parentSchema?.displayName)
       parentGraph = childGraph
     }
-    return [group.key, { name: schema?.displayName, rows, parents }] as const
+    const listRepairs = new Map(group.lines.map((line) => [problemBoxLineKey(line), listInputActions(doc, resolve,
+      group.nodeId === undefined ? line.diagnostic : { ...line.diagnostic, anchor: { ...line.diagnostic.anchor,
+        occurrence: { instancePath: (group.instancePath ?? []) as readonly NodeId[], node: group.nodeId as NodeId },
+      } })]))
+    return [group.key, { name: schema?.displayName, rows, parents, listRepairs }] as const
   }))
 }

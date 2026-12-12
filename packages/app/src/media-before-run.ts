@@ -123,13 +123,17 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const producer = graph.nodes[source.node]
     const schema = producer === undefined ? undefined : resolve(producer.type)
     if (producer === undefined || schema === undefined) return undefined
+    const rows = allRowsOf(schema.body)
+    const passesMedia = rows.some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
+    // A generated picture has no chosen file to trace, regardless of its active rows.
+    if (!passesMedia && !rows.some(row => row.kind === 'output' && row.represents !== undefined)) return undefined
     const elaborated = elaborateInterface(schema, producer)
     const output = elabOutputsOf(elaborated).find((output) => output.address.port === source.output && output.kept === undefined && output.wireable !== false)?.spec
     if (output === undefined || output.type.kind === 'concrete' && !['IMAGE', 'MASK', 'VIDEO'].includes(output.type.name)) return undefined
     const choice = (id: string): string | undefined => producer.dynamic?.[id]?.selected
     // The editor in the options the node's choices are set to; its parts are
     // the flattened ids of the rows it names in its own scope.
-    const editor = allRowsOf(schema.body).some(row => row.kind === 'editor' && passThroughs.has(row.widget.widgetType))
+    const editor = passesMedia
       ? elaborated.items.find((item): item is ElaboratedEditor =>
         item.kind === 'editor' && item.inactiveOption !== true && passThroughs.has(item.widget.widgetType))
       : undefined

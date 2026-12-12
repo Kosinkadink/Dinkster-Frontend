@@ -98,7 +98,25 @@ test.beforeEach(async ({ page, request }, testInfo) => {
     window.__dinksterTest?.app.backends.get()[0]?.registry.get()?.schemas.size ?? 0,
   ), { timeout: 20_000 }).toBeGreaterThan(400)
   await waitForWorkspaceReady(page)
+  if (testInfo.title.startsWith('case 2:')) {
+    await page.evaluate(() => {
+      const host = window as unknown as { releaseFloatPromotion?: () => void }
+      const send = MessagePort.prototype.postMessage
+      MessagePort.prototype.postMessage = function (message: unknown, options?: StructuredSerializeOptions | Transferable[]) {
+        const request = message as { kind?: string; sessionId?: string } | null
+        const forward = () => { Reflect.apply(send, this, [message, options]) }
+        if (request?.kind === 'open' && request.sessionId === 'audit-live-proof') {
+          MessagePort.prototype.postMessage = send
+          host.releaseFloatPromotion = forward
+        } else forward()
+      }
+    })
+  }
   await openFixture(page)
+  if (testInfo.title.startsWith('case 2:')) {
+    await expect.poll(() => page.evaluate(() => typeof (window as unknown as { releaseFloatPromotion?: () => void }).releaseFloatPromotion)).toBe('function')
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort())).toEqual(['down', 'mid', 'up'])
+  }
 })
 
 test.afterEach(() => {
@@ -133,8 +151,14 @@ test('case 1+3+4: connected paste of Float alone keeps output socket, restores i
 })
 
 test('case 2: internal Float->downstream link survives when both are copied', async ({ page }) => {
+  expect(await page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(false)
   await select(page, ['mid', 'down'])
   await page.keyboard.press('Control+c')
+  await page.evaluate(() => {
+    const host = window as unknown as { releaseFloatPromotion: () => void }
+    host.releaseFloatPromotion()
+  })
+  await waitForWorkspaceReady(page)
   await page.mouse.move(420, 480)
   await page.keyboard.press('Control+Shift+v')
   await expect.poll(async () => (await graphState(page)).nodes.length).toBe(5)
