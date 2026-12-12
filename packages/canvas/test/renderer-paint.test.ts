@@ -3034,7 +3034,7 @@ describe('node chrome paint on the live renderer', () => {
         })),
       },
     }
-    const image = {} as CanvasImageSource
+    const image = { width: 320, height: 240 } as CanvasImageSource
     const { ctx, calls } = recordingCtx()
     const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
     renderer.setScene(emptyScene({ nodes: [minimized] }))
@@ -3296,7 +3296,7 @@ describe('node chrome paint on the live renderer', () => {
     // A checker reaching the picture's edges shows through their partly covered pixels as dashes.
     const scene = fixtureScene('withMismatch')
     const node = nodeOf(scene, 'img')
-    const image = {} as CanvasImageSource
+    const image = { width: 320, height: 240 } as CanvasImageSource
     Object.assign(globalThis, { devicePixelRatio: 1.5 })
     try {
       const calls = paintWith(scene, (renderer) => {

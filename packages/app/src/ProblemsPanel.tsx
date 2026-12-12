@@ -473,7 +473,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         }}
         onCopyDetails={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)
-          if (group !== undefined) void copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
+          if (group !== undefined) return copyText(JSON.stringify(group.lines.map((line) => line.diagnostic), null, 2))
         }}
         onAction={(block, line, action) => {
           if (action === 'save-recovery') {
@@ -522,13 +522,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
                 <For each={commands()}>{(command) => <ProductCommandBlock value={command} copy={async (text) => {
                   const review = install()
                   if (!review?.current()) throw new Error(message('projectNeeds.changed'))
-                  try {
-                    await copyText(text)
-                    if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
-                  } catch (error) {
-                    if (install() === review && review?.current()) setInstall({ ...review, error: message('problems.importedPacks.copyFailed') })
-                    throw error
-                  }
+                  await copyText(text)
+                  if (install() === review && review.current()) setInstall({ current: review.current, phase: 'review', plan: plan() })
                 }} />}</For>
               </div>}</Show>
             </div>

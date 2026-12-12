@@ -1703,7 +1703,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-checker-light { fill: var(--dinkster-checker-light); }
 .dinkster-canvas-color-checker-dark { fill: var(--dinkster-checker-dark); }
 /* The transparency checker behind a picture. It goes on the picture element itself, so its squares start at the picture's top-left corner and move and scale with it. */
-.dinkster-transparency-checker, :is(.collection-image, .dinkster-result-picture) > img[data-checker='true'], .dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-transparency-base); background-image: conic-gradient(var(--dinkster-transparency-square) 25%, transparent 0 50%, var(--dinkster-transparency-square) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
+.dinkster-transparency-checker, :is(.collection-image, .dinkster-result-picture) > :is(img, canvas)[data-checker='true'] { background-color: var(--dinkster-transparency-base); background-image: conic-gradient(var(--dinkster-transparency-square) 25%, transparent 0 50%, var(--dinkster-transparency-square) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
 .dinkster-canvas-color-code { display: inline-flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); white-space: nowrap; vertical-align: top; font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-side-facts:has(.dinkster-canvas-color-code) { display: flex; flex-direction: column; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
@@ -2169,7 +2169,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block .problem-box-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-top: calc((1lh - var(--dinkster-icon-size)) / 2); }
 .dinkster-problem-block .problem-box-icon .dinkster-spinner { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); }
 .dinkster-problem-block .problem-box-line:not([data-working='true']) > .problem-box-icon { display: none; }
-.dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-secondary); }
+.dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problem-block .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow-wrap: anywhere; white-space: normal; }
 .dinkster-problem-block[data-notice] .problem-box-line[data-actions-below='true'] > .problem-box-text,
 .dinkster-problem-block .problem-box-line[data-working='true'][data-actions-below='true'] > .problem-box-text { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-4)); }
@@ -2177,7 +2177,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block[data-notice] .problem-box-line { align-items: flex-start; padding-block: var(--dinkster-space-8); }
 .dinkster-problem-block[data-notice] .problem-box-line > .problem-box-icon { display: inline-flex; }
 .dinkster-problem-block[data-notice] .problem-box-text { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-.dinkster-problem-block[data-notice] .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problems-gallery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-16); width: 300px; max-width: 100%; }
 .dinkster-problems-gallery[data-width='wide'] { width: 520px; }
 .dinkster-problems-gallery[data-state='many'] { max-height: 480px; overflow: auto; }
@@ -2918,6 +2917,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-board-item .dinkster-result-picture > .dinkster-image-unavailable { background: var(--dinkster-surface-panel); border-radius: inherit; }
 .dinkster-result-picture > img { display: block; width: 100%; height: 100%; border-radius: inherit; }
 .collection-image { display: contents; }
+/* The canvas is exactly the picture, so its checker never covers a letterbox. */
+.app-preview-image { display: block; width: 100%; height: auto; }
 .collection-image > [data-pending="true"] { background: var(--dinkster-surface-raised); }
 .collection-thumb, .collection-initials { flex: none; width: 28px; height: 28px; border-radius: 5px; }
 .asset-preview { width: 100%; min-height: 64px; max-height: 140px; box-sizing: border-box; object-fit: contain; background: var(--dinkster-surface-canvas); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
@@ -2926,6 +2927,7 @@ button.dinkster-row-main { cursor: pointer; }
 
 /* File pictures keep their whole content inside each host's unchanged frame. */
 .dinkster-result-picture > img,
+.collection-image > :is(img, video),
 .dinkster-tile-picture > :is(img, canvas, video),
 .dinkster-template-picture > canvas,
 .run-thumbnail,
@@ -2971,7 +2973,7 @@ button.dinkster-row-main { cursor: pointer; }
 .media-player-time[data-whole-time][data-without-room] { width: 0; visibility: hidden; }
 .media-player-gap { flex: 1; }
 .media-volume { position: relative; flex: none; display: flex; }
-.media-volume-popup { position: absolute; right: 0; bottom: calc(100% + var(--dinkster-space-4)); z-index: 2; display: flex; align-items: center; gap: var(--dinkster-space-16); box-sizing: border-box; width: calc(var(--dinkster-space-32) * 5); min-height: var(--dinkster-space-32); padding: var(--dinkster-space-4) var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
+.media-volume-popup { position: absolute; right: 0; bottom: calc(100% + var(--dinkster-space-4)); z-index: 2; display: flex; align-items: center; gap: var(--dinkster-space-8); box-sizing: border-box; width: calc(var(--dinkster-space-32) * 5); min-height: var(--dinkster-space-32); padding: var(--dinkster-space-4) var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); box-shadow: var(--dinkster-elevation-high); }
 .media-volume-popup .product-slider { flex: 1; min-width: 0; }
 .audio-batch-stepper { display: flex; align-items: center; gap: var(--dinkster-space-4); flex: none; white-space: nowrap; font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }
 .dinkster-board-media-control { position: absolute; right: var(--dinkster-space-4); bottom: var(--dinkster-space-4); display: flex; align-items: center; gap: var(--dinkster-space-8); padding-right: var(--dinkster-space-8); border-radius: var(--dinkster-radius-small); background: var(--dinkster-surface-frame); color: var(--dinkster-text-primary); font-size: var(--dinkster-type-metadata-size); font-variant-numeric: tabular-nums; }

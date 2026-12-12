@@ -260,9 +260,9 @@ export function containRect(rect: PreviewRect, preview: Pick<NodePreview, 'width
   return { x: rect.x + (rect.width - w) / 2, y: rect.y + (rect.height - h) / 2, width: w, height: h }
 }
 
-/** Fit decoded file pixels, not an image element's CSS layout dimensions. */
-export function paintContainedImage(ctx: CanvasRenderingContext2D, image: CanvasImageSource, rect: PreviewRect): void {
-  const dimensions = 'naturalWidth' in image
+/** Decoded file dimensions, independent of an element's CSS layout. */
+export function imageDimensions(image: CanvasImageSource): { width: number; height: number } {
+  return 'naturalWidth' in image
     ? { width: image.naturalWidth, height: image.naturalHeight }
     : 'videoWidth' in image
       ? { width: image.videoWidth, height: image.videoHeight }
@@ -270,8 +270,13 @@ export function paintContainedImage(ctx: CanvasRenderingContext2D, image: Canvas
         ? { width: image.displayWidth, height: image.displayHeight }
         : { width: typeof image.width === 'number' ? image.width : image.width.baseVal.value,
             height: typeof image.height === 'number' ? image.height : image.height.baseVal.value }
-  const fit = containRect(rect, dimensions)
-  ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
+}
+
+/** Fit the whole picture, or the whole upstream kept region, inside its frame. */
+export function paintContainedImage(ctx: CanvasRenderingContext2D, image: CanvasImageSource, rect: PreviewRect, sourceBox?: PreviewRect): void {
+  const fit = containRect(rect, sourceBox ?? imageDimensions(image))
+  if (sourceBox === undefined) ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
+  else ctx.drawImage(image, sourceBox.x, sourceBox.y, sourceBox.width, sourceBox.height, fit.x, fit.y, fit.width, fit.height)
 }
 
 /** Fit the drawing without changing the search preview's surrounding text. */

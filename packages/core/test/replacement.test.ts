@@ -458,6 +458,45 @@ describe('isReplacementRule', () => {
 // ---------------------------------------------------------------------------
 
 describe('planReplacement guards', () => {
+  it('leaves a controlled selector unconverted without blocking controllers on copied inputs', () => {
+    const rule: ReplacementRule = {
+      from: 'OldNode',
+      cases: [{
+        when: { kind: 'all', of: [
+          { kind: 'valueEquals', input: 'mode', value: 'old' },
+          { kind: 'not', of: { kind: 'inputControlled', input: 'mode' } },
+        ] },
+        to: 'SeededNode',
+        inputs: { seed: { kind: 'copy', input: 'seed' } },
+      }],
+    }
+    const registry = createReplacementRegistry()
+    expect(registry.register('pack', rule)).toEqual([])
+    for (const controlled of [false, true]) {
+      const d = doc({ g0: graph({
+        id: 'g0',
+        nodes: { old: node('old', 'OldNode', { mode: 'old', seed: 7 }, {
+          controllers: { seed: 'increment', ...(controlled ? { mode: 'fixed' } : {}) },
+        }) },
+      }) })
+      const original = structuredClone(d)
+      const out = planReplacement(d, 'g0', 'old', rule, resolve)
+      expect(d).toEqual(original)
+      if (controlled) {
+        expect(out.plan).toBeUndefined()
+      } else {
+        const store = new DocumentStore(d, coreCommandRegistry())
+        const items = scanReplacements(d, registry, resolve)
+        expect(store.dispatch(replacementInvocation(items, d, resolve)!).ok).toBe(true)
+        expect(store.doc.graphs.g0!.nodes.old!.type).toBe('SeededNode')
+        expect(store.doc.graphs.g0!.nodes.old!.values.seed).toBe(7)
+        expect(store.doc.graphs.g0!.nodes.old!.controllers).toEqual({ seed: 'increment' })
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(original)
+      }
+    }
+  })
+
   it.each(['none', 'other-output', 'other-node', 'link', 'net', 'empty-net', 'boundary'] as const)(
     'shows an output-loss warning only for a live named output: %s',
     (connection) => {

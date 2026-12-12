@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from 'solid-js'
 import type { Delegation, DinksterConnection, PrincipalSummary } from '@dinkster/client'
 import { ProductCheckbox } from './ProductControls.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, ProductCopyButton, ProductPageLoad, ProductPageRefreshProblem, ProductSelect } from '@dinkster/ui'
 import { ProductField, ProductNotice } from './ProductForm.js'
 import { useAppMessage } from './locale.js'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
@@ -244,18 +244,14 @@ export function AgentPermissionsPanel(props: { readonly connection: PermissionsC
             </ProductField>
             <Show when={!busy() && scope() && name().trim()}><button type="button" disabled={authorityPending()} onClick={() => void connectAgent()}>{message('agentPermissions.mint')}</button></Show>
             <p>{message('agentPermissions.lifetime')}</p>
-            <Show when={token()}>
+            <Show when={token()} keyed>{(shownToken) => <>
               <ProductNotice tone="status">{message('agentPermissions.created')}</ProductNotice>
-              <button type="button" onClick={() => {
+              <ProductCopyButton fill="outline" label={message('agentPermissions.copy')} copy={async () => {
                 const current = generation
-                const copied = token()
-                void copyText(copied).then(() => {
-                  if (current === generation && copied === token()) setToken('')
-                }).catch(() => {
-                  if (current === generation && copied === token()) setNotice(message('agentPermissions.clipboardUnavailable'))
-                })
-              }}>{message('agentPermissions.copy')}</button>
-            </Show>
+                await copyText(shownToken)
+                if (current === generation && shownToken === token()) setToken('')
+              }} />
+            </>}</Show>
             <ProductPageLoad page={load().delegationsPage} read={load().readDelegations} reserve="list" presentation="inline" feedback={load().delegationsPage.value() === undefined} arrival="none" loadingLabel={message('agentPermissions.loading')}
               initialReservation={<For each={Array.from({ length: 5 }, () => ({}))}>{() => <DelegationRow sizing delegation={{ id: '', displayName: message('agentPermissions.defaultName'), scope: scope(), sessionId: null, kind: 'agent' }} />}</For>}>
             <For each={delegations()}>{(delegation) => <DelegationRow delegation={delegation} />}</For>
