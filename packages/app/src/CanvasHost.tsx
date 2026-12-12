@@ -5664,14 +5664,16 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           : hit.kind === 'boundary-pin' ? hit.bnode.layout.pins.find((pin) => pin.portId === hit.item)
           : hit.kind === 'widget' && hit.row.repeatPin !== undefined
             ? hit.node.layout.pins.find((pin) => pin.direction === (hit.bnode?.side === 'inputs' ? 'out'
-              : hit.bnode?.side === 'outputs' ? 'in' : hit.row.repeatPin!.side) && pin.portId === hit.row.repeatPin!.port)
+              : hit.bnode?.side === 'outputs' ? 'in' : hit.row.repeatPin!.side) &&
+              (hit.bnode?.side === 'inputs' ? pin.address.port : pin.portId) === hit.row.repeatPin!.port)
             : undefined
         const scene = renderer.getScene()
         const boundary = 'bnode' in hit ? hit.bnode : undefined
         const carryTarget = boundary !== undefined && repeatPin !== undefined && scene.occurrence !== undefined && !repeatPin.regionIndex && !repeatPin.regionUntil
           ? { graphId: tab.graphStack.get().at(-2)!, nodeId: scene.occurrence.owner.node,
               instancePath: scene.occurrence.owner.instancePath,
-              side: boundary.side === 'inputs' ? 'in' as const : 'out' as const, port: repeatPin.portId }
+              side: boundary.side === 'inputs' ? 'in' as const : 'out' as const,
+              port: boundary.side === 'inputs' ? repeatPin.address.port : repeatPin.portId }
           : repeatPin !== undefined && 'node' in hit
           ? { graphId: hit.node.source?.graphId ?? currentGraphId(tab), nodeId: hit.node.source?.nodeId ?? hit.node.id,
               instancePath: hit.node.source?.instancePath ?? tab.instancePath.get(),
@@ -5689,7 +5691,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             action: { kind: 'command' as const, invocation: {
               command: carryTarget.side === 'in' ? 'region.setPortRole' : 'region.setOutputRole',
               params: { graphId: carryTarget.graphId, nodeId: carryTarget.nodeId,
-                ...(carryTarget.side === 'in' ? { side: 'input', portId: repeatPin.portId } : { outputId: repeatPin.portId }), role: choice.value },
+                ...(carryTarget.side === 'in' ? { side: 'input', portId: carryTarget.port } : { outputId: carryTarget.port }), role: choice.value },
             } },
           })) })
         }
@@ -8752,7 +8754,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const repeatPin = hit.row.repeatPin
       const wallType = repeatPin === undefined ? undefined
         : (() => {
-            const pin = hit.node.layout.pins.find((pin) => pin.portId === repeatPin.port && pin.direction === (hit.bnode?.side === 'inputs' ? 'out'
+            const pin = hit.node.layout.pins.find((pin) => (hit.bnode?.side === 'inputs' ? pin.address.port : pin.portId) === repeatPin.port && pin.direction === (hit.bnode?.side === 'inputs' ? 'out'
               : hit.bnode?.side === 'outputs' ? 'in' : repeatPin.side))
             return pin?.wallType ?? pin?.innerType ?? pin?.type
           })()

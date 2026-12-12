@@ -2805,26 +2805,48 @@ export function layoutBoundaryNode(
   const pins: PinLayout[] = []
   const boxes: LayoutBox[] = []
   const trees: { first: number; last: number; width: number }[] = []
+  const addRepeatMark = (port: string, choice: PinLayout['repeatChoice'], centerY: number) => {
+    if (choice === undefined || choice.choices.length < 2) return
+    const roleSide = side === 'inputs' ? 'in' : 'out'
+    const key = `$repeat:${roleSide}:${port}`
+    rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port }, label: '', rows: 1,
+      repeatPin: { side: roleSide, port }, y: centerY - canvasPaintTokens.region.markHeight / 2,
+      height: canvasPaintTokens.region.markHeight, inset: 0,
+      width: canvasPaintTokens.region.wallWidth - canvasPaintTokens.region.markInset * 2,
+      type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
+      derivedValue: choice.value,
+      spec: { widgetType: 'COMBO', default: choice.choices[0]!.value,
+        options: { options: choice.choices.map((entry) => ({ ...entry })) } },
+    })
+  }
   let y = tokens.headerHeight
   for (const slot of slots) {
     const type: TypeExpr = slot.type ?? { kind: 'wildcard' }
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
+      if (slot.pinless !== true)
+        for (const pin of tree.pins) addRepeatMark(pin.address.port, pin.repeatChoice, pin.y + y)
       const first = rows.length
       if (slot.pinless !== true) {
         if (tree.pins.length > 0) pins.push(...tree.pins.map((pin) => ({ ...pin, y: pin.y + y })))
         else pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type })
       }
-      rows.push(...tree.rows.map((row): LayoutRow => ({ ...row, y: row.y + y,
-        ...('top' in row ? { top: row.top + y } : {}),
-      })))
+      rows.push(...tree.rows.map((row): LayoutRow => {
+        const port = row.kind === 'ports' ? row.input?.portId : row.kind === 'widget' ? row.inputId : undefined
+        const marked = slot.pinless !== true && tree.pins.some((pin) => pin.address.port === port && (pin.repeatChoice?.choices.length ?? 0) > 1)
+        return { ...row, y: row.y + y, ...('top' in row ? { top: row.top + y } : {}),
+          ...(marked && row.kind === 'ports' ? { nameInset: (row.nameInset ?? 0) + canvasPaintTokens.region.wallWidth } : {}),
+          ...(marked && row.kind === 'widget' ? { inset: row.inset + canvasPaintTokens.region.wallWidth } : {}),
+        }
+      }))
       trees.push({ first, last: rows.length, width: tree.width })
       boxes.push(...(tree.boxes ?? []).map((box) => ({ ...box, y: box.y + y, first: box.first + first, last: box.last + first })))
       y += tree.height
       continue
     }
     if (slot.fields !== undefined && slot.fields.length > 0 && direction === 'out') {
-      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: slot.acceptsList } : {}) })
+      if (slot.pinless !== true) pins.push({ address: { port: slot.id }, portId: slot.id, label: slot.label, direction, y: y + tokens.rowHeight / 2, type, ...(slot.acceptsList ? { acceptsList: slot.acceptsList } : {}), ...(slot.repeatChoice === undefined ? {} : { repeatChoice: slot.repeatChoice }) })
+      if (slot.pinless !== true) addRepeatMark(slot.id, slot.repeatChoice, y + tokens.rowHeight / 2)
       for (const [index, field] of slot.fields.entries()) {
         const height = field.viewId === 'core.text' ? multilineWidgetHeight(field.rows, tokens) : field.rows * tokens.rowHeight
         const fieldY = y
@@ -2846,20 +2868,7 @@ export function layoutBoundaryNode(
     }
     const height = tokens.rowHeight
     const label = slot.label
-    if (slot.repeatChoice !== undefined && slot.repeatChoice.choices.length > 1) {
-      const roleSide = side === 'inputs' ? 'in' : 'out'
-      const key = `$repeat:${roleSide}:${slot.id}`
-      rows.push({ kind: 'widget', inputId: key, valueKey: key, address: { port: slot.id }, label: '', rows: 1,
-        repeatPin: { side: roleSide, port: slot.id },
-        y: y + (height - canvasPaintTokens.region.markHeight) / 2,
-        height: canvasPaintTokens.region.markHeight, inset: 0,
-        width: canvasPaintTokens.region.wallWidth - canvasPaintTokens.region.markInset * 2,
-        type: { kind: 'concrete', name: 'COMBO' }, viewId: 'core.select', socketless: true, unsent: true,
-        derivedValue: slot.repeatChoice.value,
-        spec: { widgetType: 'COMBO', default: slot.repeatChoice.choices[0]!.value,
-          options: { options: slot.repeatChoice.choices.map((choice) => ({ ...choice })) } },
-      })
-    }
+    addRepeatMark(slot.id, slot.repeatChoice, y + height / 2)
     const portSlot: PortSlot = { portId: slot.id, label, type, address: { port: slot.id }, ...(slot.regionIndex ? { regionIndex: true } : {}), ...(slot.regionUntil ? { regionUntil: true } : {}) }
     rows.push({
       kind: 'ports',
@@ -2922,7 +2931,9 @@ export function layoutBoundaryNode(
   width = Math.min(width, tokens.nodeMaxAutoWidth)
   // Shared-line cells already have their ordinary node widths. Keep that
   // floor so the panel's hit bounds contain every copied field.
-  const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree?.width ?? 0))
+  const minWidth = Math.max(tokens.nodeMinWidth, ...slots.map((slot) => slot.tree === undefined ? 0
+    : slot.tree.width + (slot.tree.pins.some((pin) => (pin.repeatChoice?.choices.length ?? 0) > 1)
+      ? canvasPaintTokens.region.wallWidth : 0)))
   width = Math.max(width, minWidth)
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]!
