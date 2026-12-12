@@ -317,6 +317,37 @@ describe('deriveBoundarySchema on the subgraph fixture', () => {
   })
 })
 
+describe('a definition is worked out once', () => {
+  const derivedIn = (document: WorkflowDocument, base: SchemaResolver = resolve): NodeSchema => documentResolver(document, base)('#g1')!
+
+  it('keeps its interface through edits elsewhere, and works it out again when it or a node type inside it changes', () => {
+    const doc = subgraphDoc()
+    const first = derivedIn(doc)
+
+    const editedElsewhere = { ...doc, graphs: { ...doc.graphs, g0: { ...doc.graphs['g0']!, name: 'Renamed' } } }
+    expect(derivedIn(editedElsewhere)).toBe(first)
+
+    const definition = structuredClone(doc.graphs['g1']!) as GraphDef
+    ;(definition.boundary as unknown as { body: { id: string; displayName?: string }[] }).body.find((row) => row.id === 'image')!.displayName = 'Picture'
+    const relabelled = derivedIn({ ...doc, graphs: { ...doc.graphs, g1: definition } })
+    expect(outputsOf(relabelled).map((output) => output.displayName)).toEqual(['Picture'])
+
+    const decodeToMask: NodeSchema = { ...innerSchemas['VAEDecode']!,
+      body: innerSchemas['VAEDecode']!.body.map((row) => row.kind === 'output' ? { ...row, type: { kind: 'concrete', name: 'MASK' } } : row) }
+    const retyped = derivedIn(doc, (type) => type === 'VAEDecode' ? decodeToMask : innerSchemas[type])
+    expect(outputsOf(retyped).map((output) => output.type)).toEqual([{ kind: 'concrete', name: 'MASK' }])
+    expect(outputsOf(derivedIn(doc)).map((output) => output.type)).toEqual([{ kind: 'concrete', name: 'IMAGE' }])
+
+    const renamed = derivedIn({ ...doc, graphs: { ...doc.graphs, g1: { ...doc.graphs['g1']!, name: 'Renamed definition' } } })
+    expect(renamed.displayName).toBe('Renamed definition')
+    const body = doc.graphs['g1']!
+    const direct = deriveBoundarySchema(body, resolve).schema!
+    const throughNodes = deriveBoundarySchema(body, resolve, undefined, (node) => node.type === 'VAEDecode' ? decodeToMask : innerSchemas[node.type]).schema!
+    expect(outputsOf(throughNodes).map((output) => output.type)).toEqual([{ kind: 'concrete', name: 'MASK' }])
+    expect(deriveBoundarySchema(body, resolve, undefined, (node) => innerSchemas[node.type]).schema).toEqual(direct)
+  })
+})
+
 describe('widget promotion vs socket-only', () => {
   const def = (promoted: boolean): GraphDef => asDef({
     id: 'gX',
