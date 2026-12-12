@@ -859,6 +859,8 @@ export interface ElaborateOptions {
   /** Held media facts. Sizes are width x height text for each ordered list item. */
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
+    /** Picture frames covered by each temporal latent cell, including zero-frame guides. */
+    readonly frameSizes?: readonly number[]
     readonly kind?: string
     /** Facts deferred to execution, rather than unavailable or invalid file facts. */
     readonly pending?: readonly FileFactName[]
@@ -2081,7 +2083,7 @@ function elaboratePass(
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
       const reference = fixed.get(name)
@@ -2089,6 +2091,8 @@ function elaboratePass(
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
+      if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
+        ? held.frameSizes.map(size => BigInt(size)) : undefined
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]

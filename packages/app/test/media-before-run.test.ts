@@ -266,6 +266,32 @@ describe('media before a run', () => {
       .toEqual({ kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] })
     expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: {} })).toBeUndefined()
     expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 64, 96] } })).toBeUndefined()
+    const spatial = { kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] }
+    const latent = (description: unknown, shape = [2, 16, 5, 64, 96]) =>
+      ({ typeId: 'LATENT', meta: { shape, description } })
+    const packed = pictureDescriptorFacts(latent({ kind: 'video', temporal: { axis: 2, sizes: [1, 4, 0, 3, 0] } }))
+    expect(packed).toEqual({ ...spatial, frames: 8, frameSizes: [1, 4, 0, 3, 0] })
+    expect(pictureDescriptorFacts(latent({ kind: 'video', temporal: { axis: 2, first: 1, stride: 4 } })))
+      .toEqual({ ...spatial, frames: 17, frameSizes: [1, 4, 4, 4, 4] })
+    expect(pictureDescriptorFacts(latent({ kind: 'video', temporal: { axis: 0, sizes: [2, 5] } })))
+      .toEqual({ ...spatial, frames: 7, frameSizes: [2, 5] })
+    for (const description of [undefined, { kind: 'picture' }, { kind: 'audio', temporal: { axis: 2, first: 1, stride: 4 } },
+      { kind: 'video', temporal: { axis: 2, sizes: [1, 4] } },
+      { kind: 'video', temporal: { axis: 5, first: 1, stride: 4 } },
+      { kind: 'video', temporal: { axis: 2, sizes: [-1, 4, 0, 3, 0], first: 1, stride: 4 } }]) {
+      expect(pictureDescriptorFacts(latent(description))).toEqual(spatial)
+    }
+    const { schemas, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      Readout: { nodeType: 'Readout', body: [
+        { kind: 'input', id: 'latent', type: { kind: 'concrete', types: ['LATENT'] } },
+        { kind: 'note', id: 'range', text: { formula: 'str(sum([frame_sizes(latent)[i] for i in range(2)])) + " / " + str(frames(latent))' } },
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const node = { id: asNodeId('readout'), type: 'Readout', values: {} }
+    const elab = elaborateInterface(schemas.get('Readout')!, node,
+      { isInputConnected: () => true, isOutputConnected: () => false }, { inputFacts: () => packed })
+    expect(elab.items.find(item => item.kind === 'note')).toMatchObject({ kind: 'note', text: '5 / 8' })
   })
 
   it('keeps the frames and the part of each frame that a run keeps', () => {
