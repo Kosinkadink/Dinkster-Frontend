@@ -313,12 +313,24 @@ const kindOfValue = (value: unknown): FormulaNameKind =>
   typeof value === 'bigint' ? 'int' : typeof value === 'number' ? 'float' : typeof value === 'boolean' ? 'bool' : 'text'
 
 /** The stored value of `value` in `field`, or why it does not fit. Invalid values fail; nothing is clamped. */
-export function fieldValue(field: ElaboratedInput, value: unknown, name: string): Json {
+export function fieldValue(field: ElaboratedInput, value: unknown, name: string, validation: 'all' | 'type' | 'limits' = 'all'): Json {
   const widget = field.spec.widget
   if (widget === undefined) return refuse(`${name} has no field a button can set.`)
+  if (validation === 'limits') {
+    switch (widget.widgetType) {
+      case 'INT':
+        if (isIntegerWidgetValue(value)) value = BigInt(value)
+        break
+      case 'FLOAT':
+        break
+      default:
+        return value as Json
+    }
+  }
   switch (widget.widgetType) {
     case 'INT': {
       if (typeof value !== 'bigint') return refuse(`${name} takes a whole number; the button gave ${display(value)}.`)
+      if (validation === 'type') return integerWidgetValue(value)
       const limits = numericStepConstraints(widget)
       if (!limits.integer) return refuse(`${name} takes a whole number.`)
       if (limits.special.includes(value)) return integerWidgetValue(value)
@@ -332,6 +344,7 @@ export function fieldValue(field: ElaboratedInput, value: unknown, name: string)
     case 'FLOAT': {
       const number = typeof value === 'bigint' ? Number(value) : value
       if (typeof number !== 'number' || !Number.isFinite(number)) return refuse(`${name} takes a number; the button gave ${display(value)}.`)
+      if (validation === 'type') return number
       const limits = numericStepConstraints(widget)
       if (limits.integer) return refuse(`${name} takes a whole number.`)
       if (limits.special.includes(number)) return number
@@ -1374,7 +1387,7 @@ class Press {
       this.skip(path)
       return []
     }
-    return [...this.materialize(field), { kind: 'value', path, value: fieldValue(field, value, path) }]
+    return [...this.materialize(field), { kind: 'value', path, value: fieldValue(field, value, path, this.options.onEdit === true ? 'type' : 'all') }]
   }
 
   materialize(field: ElaboratedInput): Action[] {
@@ -1794,9 +1807,10 @@ class Press {
    * skipping what changed meanwhile; the invocations to dispatch, and how
    * many fields they set.
    */
-  rebuild(live: DocumentStore, edited: ReadonlySet<string>): { readonly invocations: readonly CommandInvocation[]; readonly written: number } {
+  rebuild(live: DocumentStore, edited: ReadonlySet<string>): { readonly invocations: readonly CommandInvocation[]; readonly written: number; readonly values: ReadonlyMap<string, Json> } {
     const invocations: CommandInvocation[] = []
     const written = new Set<string>()
+    const values = new Map<string, Json>()
     for (const action of this.actions) {
       const view = viewOf(live.doc, action.kind === 'read' ? action.target ?? this.target : this.target, this.host) ?? refuse('The node was removed while the button waited.')
       if (action.kind === 'listCount') {
@@ -1864,6 +1878,10 @@ class Press {
       }
       if (built.length === 0) continue
       dispatchOn(live, built, this.session.allocationActor)
+      if (action.kind === 'value') {
+        if (action.value === undefined) values.delete(action.path)
+        else values.set(action.path, action.value)
+      }
       if ((action.kind === 'value' || action.kind === 'mode') && (this.target.instancePath?.length ?? 0) > 0 &&
           !(action.kind === 'value' && isOccurrenceListCount(view, this.target, action.path))) {
         const owner = view.valueOwners.get(action.path) ?? this.target
@@ -1875,7 +1893,7 @@ class Press {
       invocations.push(...built)
       if (action.kind === 'addNode') this.nodeAdded = true
     }
-    return { invocations, written: written.size }
+    return { invocations, written: written.size, values }
   }
 
   /** The value or mode this press leaves on each field it sets, keyed by node and field. */
@@ -2196,10 +2214,20 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
     const live = scratchOf(session.doc, host)
     dispatchOn(live, lead, actor)
     const invocations: CommandInvocation[] = [...lead]
+    const completed: { press: Press; values: ReadonlyMap<string, Json> }[] = []
     for (const press of presses) {
       const rebuilt = press.rebuild(live, edited.get(placeKey(press.target))!)
       invocations.push(...rebuilt.invocations)
       changed += rebuilt.written
+      completed.push({ press, values: rebuilt.values })
+    }
+    // On-edit formulas read one snapshot; numeric limits apply to the complete result.
+    if (options.onEdit === true) for (const { press, values } of completed) {
+      const view = viewOf(live.doc, press.target, host) ?? refuse('The node is gone.')
+      for (const [path, value] of values) {
+        const field = inputAt(view, path)
+        if (field !== undefined) fieldValue(field, value, path, 'limits')
+      }
     }
     if (invocations.length > 0) {
       const invocation = { ...batch(invocations),
