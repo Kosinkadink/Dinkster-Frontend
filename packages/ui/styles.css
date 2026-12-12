@@ -1437,6 +1437,8 @@ button.dinkster-row-main { cursor: pointer; }
   .dinkster-project-header:has(.dinkster-projects-back) > .dinkster-actions { grid-column: 2; grid-row: 1; justify-self: end; }
   .dinkster-project-header:has(.dinkster-projects-back) > .dinkster-project-header-copy { grid-column: 1 / -1; grid-row: 2; }
   .dinkster-project-header-copy > .dinkster-title { white-space: normal; overflow-wrap: anywhere; }
+  .dinkster-projects-detail:has(.installations-page-detail) { padding: 0; overflow: hidden; }
+  .dinkster-projects-detail:has(.installations-page-detail) > .dinkster-page-load { flex: 1; padding: var(--dinkster-space-24) var(--dinkster-space-32) var(--dinkster-space-32); }
   .dinkster-project-facts { grid-template-columns: minmax(0, 1fr); }
   @container project-facts (max-width: 420px) {
     .dinkster-project-fact { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(var(--dinkster-control-compact-height), auto); gap: var(--dinkster-space-4) var(--dinkster-space-12); padding-block: var(--dinkster-space-8); }

@@ -50,6 +50,7 @@ afterEach(() => {
   localStorage.clear()
   setLocale('en')
   vi.useRealTimers()
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
@@ -2000,7 +2001,12 @@ it('shows the Files parent with an output fallback and offers local folder revea
   await settle()
   expect(facts()).toContain('Files' + parent)
   expect(facts()).not.toContain(folder)
-  button('Show in folder')!.click()
+  const reveal = button('Show in folder')!
+  vi.spyOn(reveal, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(reveal, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+  reveal.click()
   await settle()
   expect(opened).toHaveBeenCalledWith('p-film')
   expect(document.body.textContent).toContain('The folder could not be opened on this computer.')
