@@ -1041,7 +1041,8 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
     const after = next.nodes.find((node) => node.id === id)
     return before !== undefined && (box.x !== before.x || box.y !== before.y ||
       box.width !== before.layout.width || box.height !== before.layout.height ||
-      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height))
+      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height ||
+        after.frame!.offsetX !== before.frame!.offsetX || after.frame!.offsetY !== before.frame!.offsetY))
   }))
   return commandsForFrameBounds(scene, changed)
 }
