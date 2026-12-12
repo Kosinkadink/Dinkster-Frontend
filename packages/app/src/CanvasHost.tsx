@@ -102,7 +102,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductCopyButton, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductCopyButton, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, ProductTooltip, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -12285,19 +12285,22 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
-        {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
-          {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
-            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
-            ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
-              fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
-            })]),
-            ...notice.kept.map(({ labels, reason }) => message(labels.length === 1
-              ? 'canvas.conversion.kept.one' : 'canvas.conversion.kept.many', {
-                fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(labels), reason,
-              })),
-          ].join(' ') }}
-            under={rect()} testId="edit-conversion-note" />}
-        </Show>}
+        {(notice) => {
+          const timer = setTimeout(() => props.app.conversionNotices.update(notices => notices.filter(item => item !== notice)), 2_000)
+          onCleanup(() => clearTimeout(timer))
+          const rect = () => {
+            sceneVersion()
+            const source = buttonNodeOf({ ...notice, button: '', menu: true })
+            const node = source === undefined ? undefined : paintedNodeFor(source.id)
+            const row = node?.layout.rows.find(row => row.kind === 'widget' && row.valueKey === notice.field)
+            return node === undefined || row === undefined ? undefined
+              : mediaScreenRect({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+                { x: 0, y: row.y, width: node.layout.width, height: row.height }, editorViewport(), canvasClientRect())
+          }
+          return <Show when={rect()}>{(at) => <ProductTooltip label={message('canvas.conversion.unavailable')}
+            tip={{ x: at().x, y: at().y, detailed: false, lines: [message('canvas.conversion.unavailable')],
+              paintedRect: () => new DOMRect(at().x, at().y, at().width, at().height) }} />}</Show>
+        }}
       </For>
       <For each={[...buttonPresses.states().values()].filter((state) => state.box !== undefined && shownOnThisGraph(state.place))}>
         {(state) => (

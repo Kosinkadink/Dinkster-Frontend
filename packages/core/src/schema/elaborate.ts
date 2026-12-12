@@ -75,7 +75,7 @@ import type {
   UseSpec,
   WidgetSpec,
 } from './model.js'
-import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isUpstreamSpec, scopeRowsOf } from './model.js'
+import { assetMultiSelect, canonicalTypeIdOf, isAssetWidgetInput, isFormulaSpec, isLookupSpec, isNumberWidget, isUpstreamSpec, scopeRowsOf } from './model.js'
 import { typeExprFromDinksterWire } from './dinkster-wire.js'
 import { recordFieldTypeFits } from './type-relations.js'
 import { recordTypeLabel } from './type-presentation.js'
@@ -2471,14 +2471,20 @@ function elaboratePass(
   const hintedWidget = (widget: WidgetSpec, scope: Scope): WidgetSpec => {
     const auto = widget.autoValue === undefined ? undefined : evaluate(widget.autoValue.formula, scope)
     const autoValue = auto?.kind === 'value' ? jsonOf(auto.value) : undefined
-    const percent = (widget.widgetType === 'INT' || widget.widgetType === 'FLOAT') && widget.options['unit'] === '%'
+    const percent = isNumberWidget(widget) && widget.options['unit'] === '%'
     const minimum = limitOf(widget.options['min']), maximum = limitOf(widget.options['max'])
+    const min = Math.min(100, Math.max(0, Number(minimum ?? 0)))
+    const max = Math.max(min, Math.min(100, Number(maximum ?? 100)))
     return {
       ...widget,
       options: {
         ...widget.options,
-        ...(percent ? { min: minimum !== undefined && minimum > 0 ? Number(minimum) : 0,
-          max: maximum !== undefined && maximum < 100 ? Number(maximum) : 100 } : {}),
+        ...(percent ? { min, max,
+          ...(Array.isArray(widget.options['special']) ? { special: widget.options['special'].filter(item => {
+            const value = item !== null && typeof item === 'object' ? limitOf(item.value) : undefined
+            return value !== undefined && value >= min && value <= max
+          }) } : {}),
+        } : {}),
         // Empty suppresses the multiline view's ordinary label-as-hint default.
         ...(widget.placeholder === undefined ? {} : { placeholder: answer(widget.placeholder, scope, 'string') ?? '' }),
         ...(typeof autoValue === 'number' && Number.isFinite(autoValue) && autoValue > 0 ? { autoValue } : {}),

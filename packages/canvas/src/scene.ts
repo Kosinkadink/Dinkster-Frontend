@@ -6,6 +6,7 @@
  */
 
 import {
+  atomNamesOf,
   asLinkId,
   asNodeId,
   asPortId,
@@ -1630,7 +1631,14 @@ function buildSceneWithPrimitives(
               construct: row.recordSelection.inputId, valueKey: row.recordSelection.inputId } }),
           pins: rawLayout.pins.map((pin) => {
             const fileRow = elaborated && elabInputsOf(elaborated).find((item) => item.spec.fileReader !== undefined && item.address.port === pin.address.port)
-            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
+            const disconnected = pin.direction === 'in' &&
+              !connectedByNode.get(node.id)?.has(connectedPortKey('in', pin.portId))
+            const accepted = disconnected && pin.dynamicSlot !== undefined
+              ? [...new Set(pin.dynamicSlot.variants.flatMap(variant => atomNamesOf(variant.type) ?? []))] : []
+            const declared = accepted.length > 1 ? { kind: 'union' as const, names: accepted } : pin.type
+            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ||
+              (disconnected && (atomNamesOf(declared)?.length ?? 0) > 1)
+              ? declared : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,

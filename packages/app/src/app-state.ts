@@ -3211,8 +3211,8 @@ export class AppState {
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
+    readonly field: string
     readonly labels: readonly string[]
-    readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
     readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
@@ -8542,7 +8542,7 @@ export class AppState {
           this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
         const parts = editAnalysis?.parts ?? []
         const steps = editAnalysis?.edit?.stepsOutcome
-        this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path)
+        this.reportUnconvertedEdit(tab, steps, parts, tab.graphStack.get() !== stack || tab.instancePath.get() !== path)
         const message = steps?.kind === 'failed'
           ? steps.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : steps?.message
         const diagnostics = message === undefined ? [] : parts.map((part) => diag('warning', 'command', 'onEdit.result', message,
@@ -8575,26 +8575,26 @@ export class AppState {
     return result instanceof Promise ? result.then(remember) : remember(result)
   }
 
-  private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false): void {
+  private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, parts: WorkflowEditAnalysis['parts'], leftView = false): void {
     tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
     // After navigation, name the edited root use rather than an unrelated use now in view.
     const graphId = leftView ? tab.store.doc.root : currentGraphId(tab)
     const instancePath = leftView ? [] : viewInstancePath(tab) ?? []
-    const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
+    const grouped = new Map<string, { field: string; labels: string[]; owners: { graphId: string; nodeId: string }[] }>()
     for (const { target, label, reason } of outcome?.unconverted ?? []) {
+      if (reason !== undefined) continue
       const path = target.instancePath ?? []
       const nodeId = path[instancePath.length] ?? target.nodeId
-      const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
-      const labels = reason === undefined ? entry.labels : entry.kept.get(reason) ?? []
-      if (!labels.includes(label)) labels.push(label)
-      if (reason !== undefined) entry.kept.set(reason, labels)
+      const field = parts.find(part => part.graphId === target.graphId && part.nodeId === target.nodeId)?.field
+      if (field === undefined) continue
+      const entry = grouped.get(nodeId) ?? { field, labels: [], owners: [{ graphId, nodeId }] }
+      if (!entry.labels.includes(label)) entry.labels.push(label)
       entry.owners.push({ graphId: target.graphId, nodeId: target.nodeId })
       grouped.set(nodeId, entry)
     }
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
       ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
-      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
-        kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
+      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, field: entry.field, labels: entry.labels,
         owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
       })),
     ])
@@ -8640,7 +8640,7 @@ export class AppState {
         if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
           result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
         }
-        if (result.ok) this.reportUnconvertedEdit(tab, outcome)
+        if (result.ok) this.reportUnconvertedEdit(tab, outcome, parts)
         const message = outcome.kind === 'failed' && result.ok
           ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
         const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(
