@@ -3095,10 +3095,13 @@ function projectSubgraphFrames(
     const edgePad = wallPadding()
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
-    const left = Math.min(0, ...geometry.map((item) => item.x))
-    const top = Math.min(0, ...geometry.map((item) => item.y))
-    const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
-    const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
+    // The frame wraps the body where it sits; an imported body keeps its authored
+    // coordinates, which can be thousands of units from zero.
+    const empty = geometry.length === 0
+    const left = empty ? 0 : Math.min(...geometry.map((item) => item.x))
+    const top = empty ? 0 : Math.min(...geometry.map((item) => item.y))
+    const right = empty ? 0 : Math.max(...geometry.map((item) => item.x + item.width))
+    const bottom = empty ? 0 : Math.max(...geometry.map((item) => item.y + item.height))
     const verticalPad = input.tokens.padX * 2
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.kind === 'widget'
@@ -3114,8 +3117,8 @@ function projectSubgraphFrames(
         + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
       : node.layout.minWidth - stripRow.inset * 2)
     const origin = {
-      x: Math.max(view?.origin?.x ?? 0, (view?.header === undefined ? edgePad : leftPad) - left),
-      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
+      x: Math.max(view?.origin?.x ?? -Infinity, (view?.header === undefined ? edgePad : leftPad) - left),
+      y: Math.max(view?.origin?.y ?? -Infinity, node.layout.headerHeight + verticalPad - top),
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y

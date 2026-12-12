@@ -112,6 +112,24 @@ it('draws open-frame bindings only between visible sockets while retaining const
   }
 })
 
+it('sizes a frame opened in place to its body wherever the body sits', () => {
+  const sample = boundarySample(1)
+  const frameAt = (body: { x: number; y: number }) => {
+    const document: WorkflowDocument = { ...sample, view: { graphs: {
+      root: { nodes: { first: { position: { x: 460, y: 170 }, frame: { open: true } } } },
+      detail: { nodes: { sample: { position: body } } },
+    } } }
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolveBoundarySample),
+      tokens: defaultTokens, measure, widgetMeasure })
+    const frame = scene.nodes.find((node) => node.id === 'first')!
+    const inner = scene.nodes.find((node) => node.source?.frameId === frame.id)!
+    return { width: frame.layout.width, height: frame.layout.height, x: inner.x - frame.x, y: inner.y - frame.y }
+  }
+  // Imported bodies keep their authored coordinates, often thousands of units from zero.
+  expect(frameAt({ x: 4200, y: 4160 })).toEqual(frameAt({ x: 200, y: 160 }))
+  expect(frameAt({ x: -3800, y: -3840 })).toEqual(frameAt({ x: 200, y: 160 }))
+})
+
 it('draws supplied growing frame bindings without connecting the hollow spare', () => {
   const image: TypeExpr = { kind: 'concrete', name: 'IMAGE' }
   const schema: NodeSchema = { type: 'Growing', displayName: 'Growing', category: 'test', source: 'v3', isOutputNode: true,
