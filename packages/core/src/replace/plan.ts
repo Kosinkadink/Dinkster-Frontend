@@ -159,6 +159,8 @@ export interface NodeReplacePlan {
   readonly viewRewires?: ReadonlyArray<{ readonly from: string; readonly to: string; readonly node?: string }>
   /** Connections no mapping consumes - removed explicitly (review-visible). */
   readonly dropLinks: readonly string[]
+  /** Source inputs whose lost wires the case warning already explains. */
+  readonly describedDiscards?: readonly string[]
   /** Net source rewires, including output-family member identity. */
   readonly netSourceRewires: ReadonlyArray<{
     readonly net: string
@@ -2364,6 +2366,7 @@ function planReplacementForCase(
       ...(tapGuards.length > 0 ? { tapGuards } : {}),
       ...(viewRewires.length > 0 ? { viewRewires } : {}),
       dropLinks,
+      ...(describedDiscards.size > 0 ? { describedDiscards: [...describedDiscards] } : {}),
       netSourceRewires,
       netSinks,
       ...(netSinkEdits.length > 0 ? { netSinkEdits } : {}),

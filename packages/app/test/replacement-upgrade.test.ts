@@ -37,9 +37,9 @@ const document = () => ({
   } } } },
 })
 
-function loadSchemas(app: AppState): void {
+function loadSchemas(app: AppState, catalog = payload): void {
   const backend = app.backends.get()[0]!
-  backend.registry.set(buildDinksterRegistry(backend.id, payload))
+  backend.registry.set(buildDinksterRegistry(backend.id, catalog))
 }
 
 describe('native open-time replacement', () => {
@@ -362,15 +362,20 @@ describe('native open-time replacement', () => {
     ])
   })
 
-  it.each([false, true])('applies lossy plans together with schemas initially available=%s', async (available) => {
+  it.each([false, true].flatMap((available) => [false, true].map((described) => ({ available, described }))))(
+    'applies lossy plans together with schemas initially available=$available, described=$described', async ({ available, described }) => {
+    const catalog = { ...payload, nodes: { Current: { ...payload.nodes.Current!, replacements: [{ from: 'Previous', cases: [{
+      to: 'Current', inputs: { amount: { kind: 'copy' as const, input: 'oldAmount' } },
+      ...(described ? { discardInputs: ['font_color'], warning: 'The unused color wire is not kept.' } : {}),
+    }] }] } } }
     expect(app.registry.get()).toBeUndefined()
-    if (available) loadSchemas(app)
+    if (available) loadSchemas(app, catalog)
     const original = document()
     expect((await app.openDocument(original, 'Historical document'))).toEqual([])
     const tab = app.activeTab()!
     if (!available) {
       expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
-      loadSchemas(app)
+      loadSchemas(app, catalog)
     }
     await expect.poll(() => [tab.store.doc.graphs.g0!.nodes.first!.type, tab.store.doc.graphs.g0!.nodes.second!.type])
       .toEqual(['Current', 'Current'])
@@ -382,9 +387,9 @@ describe('native open-time replacement', () => {
     const notice = app.adjustmentNotices.get().get(tab.id)!
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
-    expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
-      'Its wire from discarded was removed.', 'Its wire into font color was removed.',
-    ])
+    expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual(described ? [
+      'The unused color wire is not kept.', 'Its wire from discarded was removed.', 'The unused color wire is not kept.',
+    ] : ['Its wire from discarded was removed.', 'Its wire into font color was removed.'])
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('was removed')
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
