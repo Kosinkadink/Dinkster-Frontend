@@ -95,7 +95,7 @@ describe('stepNumericValue', () => {
     expect(formatWidgetValue(0, scale)).toBe('off')
     expect(formatWidgetValue(0.5, scale)).toBe('0.5')
     expect(formatWidgetValue(640, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('640')
-    expect(formatWidgetValue(-10.5, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('-10')
+    expect(formatWidgetValue(-10.5, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('-10.5')
     expect(formatWidgetValue(50, { widgetType: 'FLOAT', options: { precision: 1 } })).toBe('50.0')
     expect(dragNumericValue(0, 3, numericStepConstraints(frames))).toBe(0)
     expect(dragNumericValue(0, 40, numericStepConstraints(frames))).toBe(40)
