@@ -58,6 +58,7 @@ import {
 } from '@dinkster/core'
 import {
   BoundaryTree,
+  createMessageLayout,
   ProductButton as UiButton,
   ProductCheckbox as UiCheckbox,
   ProductIcon,
@@ -1225,25 +1226,28 @@ export function BoundaryPanel(props: { app: AppState }) {
           <span class="boundary-tree-quiet">{kindLabel()}</span>
         </div>
         <For each={diagsFor(row().item)}>
-          {(d) => (
-            <div class="boundary-tree-problem" data-testid="boundary-diag" data-code={d.code} role="alert">
+          {(d) => {
+            let element!: HTMLDivElement
+            createMessageLayout(() => element)
+            return <div ref={element} class="boundary-tree-problem" data-testid="boundary-diag" data-code={d.code} role="alert">
               <ProductIcon icon={TriangleAlert} />
-              <span>{problemText(d)}</span>
+              <span data-message-copy>{problemText(d)}</span>
               <Show when={d.code === 'boundary.limitsNotNumber'}>
-                <UiButton
-                  type="button"
-                  density="panel"
-                 
-                  data-testid="boundary-clear-limits"
-                  disabled={editingDisabled()}
-                  onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
-                >
-                  <ProductIcon icon={Eraser} />
-                  {message('boundaryPanel.problem.clearLimits')}
-                </UiButton>
+                <span class="dinkster-message-actions" data-message-actions>
+                  <UiButton
+                    type="button"
+                    density="panel"
+                    data-testid="boundary-clear-limits"
+                    disabled={editingDisabled()}
+                    onClick={() => void dispatch('boundary.setLimits', { itemId: id(), min: null, max: null }, rowKey(row()))}
+                  >
+                    <ProductIcon icon={Eraser} />
+                    {message('boundaryPanel.problem.clearLimits')}
+                  </UiButton>
+                </span>
               </Show>
             </div>
-          )}
+          }}
         </For>
         <Show when={notice()?.key === rowKey(row())}>
           <p class="boundary-message" data-tone="notice" data-testid="boundary-notice" role="status">{notice()!.text}</p>

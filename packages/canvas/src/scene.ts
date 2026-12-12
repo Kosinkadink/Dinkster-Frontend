@@ -126,7 +126,7 @@ import {
   type TextMeasurer,
   type WidgetMeasure,
 } from './layout.js'
-import { canvasPaintTokens, type DesignTokens } from './tokens.js'
+import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 import { boundaryItems } from '@dinkster/core'
 import { subgraphOccurrenceCounts, titleBadgeWidth } from './badges.js'
 
@@ -811,6 +811,14 @@ export interface BuildSceneInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
   readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
+  /**
+   * Solvers made from this input's document and resolver: `types` with no
+   * facts, `projection` with this input's `fileFacts` and
+   * `listCountEstimateOf`. A caller that draws several graphs of one
+   * workflow passes the same pair to each, so between them they solve each
+   * occurrence, and find the fields primitives feed, once.
+   */
+  readonly solvers?: { readonly types: ReturnType<typeof occurrenceTypeSolver>; readonly projection: ReturnType<typeof occurrenceTypeSolver> }
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
@@ -1054,12 +1062,12 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 
 export function buildScene(input: BuildSceneInput, projectFrames = true): Scene {
   noteWork('scenes')
-  const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
-  const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
+  const typeSolver = input.solvers?.types ?? occurrenceTypeSolver(input.document, input.resolve)
+  const projectionSolver = input.solvers?.projection ?? (input.fileFacts === undefined && input.listCountEstimateOf === undefined
     ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
-    })
+    }))
   return buildSceneWithPrimitives(input,
     documentPrimitiveResolver(input.document, input.resolve, typeSolver), projectionSolver, projectFrames)
 }
@@ -1566,8 +1574,8 @@ function buildSceneWithPrimitives(
           input.schemasPending === true,
           input.document.environment?.nodes[node.type]?.inputLabels,
         ), ...(node.title === undefined && definitionName !== undefined ? { titleRenamed: false } : {}) }
-    // A promoted boundary input owns the value and editable menu of the
-    // inner row it binds; edits on that row write to the owning instance.
+    // Promoted fields retain their owning instance for value and menu
+    // routing; the bound inner row displays the value without editing it.
     const optionsOwnerFor = (row: Extract<typeof baseLayout.rows[number], { kind: 'widget' }>) => {
       if (row.optionsTarget === undefined) return undefined
       const owner = input.occurrenceView?.valueOwners?.get(node.id)?.get(row.valueKey)
@@ -1731,7 +1739,8 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
+      ...((view?.previewFolded ?? layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined))
+        ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
@@ -2898,7 +2907,9 @@ function buildSceneWithPrimitives(
           if (row.kind === 'section' && b.kind === 'construct' && row.sectionId === `group:${b.port}`)
             return { ...row, ...(label !== undefined ? { subgraphMark: { item: item.id, label } } : {}) }
           if (row.kind !== 'widget' || !(row.address.port === b.port || (b.kind === 'construct' && row.address.port.startsWith(`${b.port}.`)))) return row
-          return { ...row, ...(b.kind === 'construct' && row.selector === undefined && row.familyOwner === undefined ? { readOnly: true as const, boundaryOwned: true as const } : {}),
+          return { ...row, ...((b.kind === 'port' && item.promoted === true) ||
+            (b.kind === 'construct' && row.selector === undefined && row.familyOwner === undefined)
+            ? { readOnly: true as const, boundaryOwned: true as const } : {}),
             ...(b.kind === 'port' && row.kept !== undefined && row.derivedValue === undefined && Object.hasOwn(fieldValues, item.id)
               ? { derivedValue: fieldValues[item.id]! } : {}),
             ...(label !== undefined && (b.kind === 'port' || row.inputId === b.port) ? { subgraphMark: { item: item.id, label } } : {}),

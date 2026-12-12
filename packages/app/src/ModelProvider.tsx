@@ -142,7 +142,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <Show when={props.reserve || status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
   </div>
   const StatusProblem = () => <Show when={page.error()}>{(cause) => <ProductInlineProblem message={cause().message} retryPresentation="text"
-    onRetry={status() === undefined && (!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable) ? refresh : undefined} retryDisabled={busy()} />}</Show>
+    onRetry={status() === undefined && (!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable) ? refresh : undefined} retryPending={busy()} />}</Show>
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>

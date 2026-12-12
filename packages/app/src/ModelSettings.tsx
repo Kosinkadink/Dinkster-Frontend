@@ -1,7 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Eye from 'lucide-solid/icons/eye'
-import Copy from 'lucide-solid/icons/copy'
 import Folder from 'lucide-solid/icons/folder'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import Pencil from 'lucide-solid/icons/pencil'
@@ -19,7 +18,7 @@ import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
 import { ModelLicenseSettings } from './ModelLicenseSettings.js'
 import { createFolderChooser } from './ChooseFolder.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCopyButton, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { engineRead } from './engine-reads.js'
@@ -218,11 +217,6 @@ export function ModelSettings(props: {
     catch (cause) { if (owner === generation) setError(failureMessage(cause)) }
     finally { if (owner === generation) setBusy(false) }
   }
-  const copy = async (value: string) => {
-    const owner = generation
-    try { await copyText(value) }
-    catch (cause) { if (owner === generation) setError(failureMessage(cause)) }
-  }
   const disabled = () => busy() || state()?.changesAllowed !== true
   const changed = () => {
     const previous = state()?.settings.locations.find((row) => row.id === editing())
@@ -283,7 +277,7 @@ export function ModelSettings(props: {
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
         <div><p>{message('modelSettings.description')}</p></div>
-        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('projectFolders.refresh')}</ProductButton>
+        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('common.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
       <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
@@ -331,19 +325,20 @@ export function ModelSettings(props: {
                 <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: folderName(locationId) })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: folderName(locationId) })}</label>
               </div>
               <div class="project-folder-actions">
-                <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(location().path)}>{message('modelSettings.copy')}</ProductButton>
+                <ProductCopyButton fill="outline" disabled={busy()} label={message('modelSettings.copy')} copy={() => copyText(location().path)} />
                 <Show when={props.backendUrl !== undefined && desktopFileBridge()?.revealModelLocation}>
                   <ProductReservedControl visible={nativeChoice()} fallback={
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>
                       {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
                         onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void native.load(nativeRead()) } : undefined}
-                        retryDisabled={native.pending()} />}
+                        retryPending={native.pending()} />}
                     </Show>
                   }><ProductButton icon={ExternalLink} disabled={busy() || native.pending() || !!native.error()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></ProductReservedControl>
                   <ProductReservedControl visible={nativeChoice() && !!native.error()}>
                     <ProductInlineProblem message={native.error()?.message ?? message('folders.choiceFailed')} retryPresentation="text"
                       onRetry={() => { void native.load(nativeRead()) }}
-                      retryDisabled={native.pending() || native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
+                      retryPending={native.pending()}
+                      retryDisabled={native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
                   </ProductReservedControl>
                 </Show>
                 <Show when={props.onEditFolder}><ProductButton icon={Pencil} disabled={disabled()} onClick={() => props.onEditFolder?.(locationId)}>{message('modelSettings.edit')}</ProductButton></Show>

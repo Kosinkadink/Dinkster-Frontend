@@ -6,7 +6,7 @@
  * the randomize grids.
  */
 import { describe, expect, it } from 'vitest'
-import { correctNumericValue, dragNumericValue, formatWidgetValue, numericStepConstraints, randomNumericValue, stepNumericValue } from '../src/index.js'
+import { correctNumericValue, dragNumericValue, formatWidgetDisplayValue, formatWidgetValue, numericStepConstraints, randomNumericValue, stepNumericValue } from '../src/index.js'
 
 describe('numericStepConstraints', () => {
 
@@ -97,6 +97,12 @@ describe('stepNumericValue', () => {
     expect(formatWidgetValue(640, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('640')
     expect(formatWidgetValue(-10.5, { widgetType: 'FLOAT', options: { precision: 0 } })).toBe('-10.5')
     expect(formatWidgetValue(50, { widgetType: 'FLOAT', options: { precision: 1 } })).toBe('50.0')
+    const percent = { widgetType: 'FLOAT', options: { step: 0.1, unit: '%' } }
+    expect(formatWidgetDisplayValue(12.5, percent)).toBe('12.5%')
+    expect(formatWidgetValue(12.5, percent)).toBe('12.5')
+    expect(stepNumericValue(12.5, 1, numericStepConstraints(percent))).toBe(12.6)
+    expect(formatWidgetDisplayValue(-3, { widgetType: 'INT', options: { unit: 'ms', unitSpace: true } })).toBe('-3 ms')
+    expect(formatWidgetDisplayValue(0, { ...scale, options: { ...scale.options, unit: '%' } })).toBe('off')
     expect(dragNumericValue(0, 3, numericStepConstraints(frames))).toBe(0)
     expect(dragNumericValue(0, 40, numericStepConstraints(frames))).toBe(40)
   })

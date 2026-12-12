@@ -193,14 +193,16 @@ export function traceEndpoint(
       const key = `t:${portRefKey(ref)}`
       if (visited.has(key)) return { kind: 'tapCycle', node: current.node, input: current.tap }
       visited.add(key)
-      const driver = index?.inputDriverOf.get(portRefKey(ref)) ?? Object.values(def.links).find((l) =>
-        !isRerouteRef(l.to) && !isWidgetTapRef(l.to) && portRefKey(l.to) === portRefKey(ref))
+      // The index lists every driven input, so a miss in it is final.
+      const refKey = portRefKey(ref)
+      const driver = index ? index.inputDriverOf.get(refKey) : Object.values(def.links).find((l) =>
+        !isRerouteRef(l.to) && !isWidgetTapRef(l.to) && portRefKey(l.to) === refKey)
       if (driver) {
         lastLink = driver
         current = driver.from
         continue
       }
-      const source = index?.netSourceOf.get(portRefKey(ref)) ?? Object.values(def.nets).find((n) => n.sinks.some((s) => portRefKey(s) === portRefKey(ref)))?.source
+      const source = index ? index.netSourceOf.get(refKey) : Object.values(def.nets).find((n) => n.sinks.some((s) => portRefKey(s) === refKey))?.source
       if (source) return lastLink ? { kind: 'output', ref: source, lastLink } : { kind: 'output', ref: source }
       return lastLink ? { kind: 'tapValue', node: current.node, input: current.tap, lastLink } : { kind: 'tapValue', node: current.node, input: current.tap }
     }

@@ -31,7 +31,6 @@
 .project-import-project > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .project-import-results { flex: 1; min-height: 0; overflow: auto; }
 .project-import-added { display: inline-flex; align-items: center; gap: var(--dinkster-space-4); color: var(--dinkster-success-foreground); white-space: nowrap; }
-.project-import-error { display: block; color: var(--dinkster-danger-foreground); }
 
 .desktop-management-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-8); }
 .desktop-management-message { margin: 0; padding: var(--dinkster-space-8) var(--dinkster-space-12); color: var(--dinkster-info-foreground); background: var(--dinkster-info-background); border: 1px solid var(--dinkster-info-border); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }

@@ -308,6 +308,9 @@ test('Delete record and Clear finished act immediately and preserve assets and p
   })
   expect(saved.ok).toBe(true)
   const savedFile = await saved.json() as { asset: { digest: string } }
+  // Automatic preview sizing is independent of deleting a run record.
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc
+    .view?.graphs?.g0?.nodes?.grad?.size)).toBeDefined()
   const workflow = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc))
   const assetUrl = `${NATIVE_BACKEND}/api/assets/${encodeURIComponent(sourceDoc!)}`
   const before = await fetch(assetUrl)

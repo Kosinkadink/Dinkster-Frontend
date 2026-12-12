@@ -622,6 +622,8 @@ test('removing a missing node refuses a used output until its wire is removed', 
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
   await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort()))
+    .toEqual(['n1', 'n2', 'n3', 'n4'])
   const errorTab = await tabPoint(page, 'n2', 'core.problem.error')
   await page.mouse.click(errorTab.x, errorTab.y)
   const box = page.getByTestId('problem-box')

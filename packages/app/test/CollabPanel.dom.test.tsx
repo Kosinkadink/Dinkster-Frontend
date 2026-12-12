@@ -10,7 +10,7 @@ import {
 } from '@dinkster/core'
 import { render } from 'solid-js/web'
 import { createSignal, Show } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppState, type CollabTabState, type Tab } from '../src/app-state.js'
 import type { CollabTransport } from '../src/collab.js'
 import { CollabPanel } from '../src/CollabPanel.js'
@@ -21,6 +21,13 @@ const flush = async (): Promise<void> => { await Promise.resolve(); await Promis
 const nextTask = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)); await flush() }
 const confirmationButton = (root: HTMLElement, label: string): HTMLButtonElement =>
   [...root.querySelectorAll<HTMLButtonElement>('[data-testid="collab-end-confirm"] button')].find((button) => button.textContent === label)!
+
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+})
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -525,7 +532,7 @@ describe('CollabPanel', () => {
     expect(joins[1]!.getAttribute('aria-disabled')).toBe('false')
     firstJoin.resolve('join request refused')
     await flush()
-    expect(mounted.root.querySelector('[data-testid="collab-join-error"]')?.textContent).toContain('join request refused')
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('join request refused')
     expect(document.activeElement).toBe(joins[0])
   })
 
@@ -689,7 +696,7 @@ describe('CollabPanel', () => {
     expect(confirm.getAttribute('aria-busy')).toBe('true')
     ending.resolve('session owner refused the request')
     await flush()
-    expect(mounted.root.querySelector('[data-testid="collab-end-confirm"] [role="alert"]')?.textContent).toContain('session owner refused')
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toContain('session owner refused')
     expect(mounted.root.querySelector('[data-testid="collab-end-confirm"]')).not.toBeNull()
     expect(document.activeElement).toBe(confirmationButton(mounted.root, 'Cancel'))
 

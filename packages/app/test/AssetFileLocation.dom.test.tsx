@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { createSignal, Show } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AssetFileLocation } from '../src/AssetFileLocation.js'
 import { MountFolderForm } from '../src/MountFolderForm.js'
 import type { AssetLocation } from '@dinkster/client'
@@ -10,6 +10,12 @@ import { desktopBridge, resolveDroppedAsset, type DinksterDesktopBridge } from '
 const digest = `blake3:${'a'.repeat(64)}`
 const locationConnection = (fetchAssetLocationDetails: () => Promise<readonly AssetLocation[]>) => ({
   fetchAssetLocationDetails, principalGeneration: createCoreSignal(0), onMountsChanged: (_listener: () => void) => () => {},
+})
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
 })
 afterEach(() => { delete window.dinksterDesktop; document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 

@@ -102,7 +102,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductCopyButton, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -201,7 +201,7 @@ import {
   type TypeAcceptance,
   widgetRepresentationChoices,
 } from '@dinkster/core'
-import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Pause, Play, Plus, Rotate3d, Workflow } from 'lucide-solid'
+import { ArrowDownToLine, ChevronLeft, ChevronRight, CopyPlus, Download, ExternalLink, Film, Image as ImageIcon, Images, Maximize2, Pause, Play, Plus, Rotate3d, Workflow } from 'lucide-solid'
 import Snowflake from 'lucide-solid/icons/snowflake'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
@@ -1340,9 +1340,8 @@ export function NodeValueOverlay(props: {
           <Show when={props.state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.caption}>{(text) => <span class="node-output-heading-detail" data-testid="value-heading-facts">{text()}</span>}</Show>
           <Show when={copy()}>{(text) =>
-            <ProductButton icon={Copy} size="compact" type="button" class="node-value-copy"
-              data-tooltip-label={message('preview.value.copy')} aria-label={message('preview.value.copy')}
-              onClick={() => { void copyText(text()) }} />
+            <ProductCopyButton iconOnly checkOnSuccess label={message('preview.value.copy')}
+              copiedLabel={message('viewer.copied')} copy={() => copyText(text())} />
           }</Show>
         </div>
         <div class="node-media-body node-value-body">
@@ -2222,11 +2221,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const diagnosticsKey = (tab: Tab) => {
     const backend = props.app.backendForTab(tab)
     return { owner: tab.store, key: JSON.stringify(['scene-diagnostics', backend.id,
-      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0, locale().tag]) }
+      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0]) }
   }
   let diagnosticsScope: ReturnType<typeof diagnosticsKey> | undefined
   createEffect(() => {
-    backendsTick(); tabTargets(); locale()
+    backendsTick(); tabTargets()
     const tab = activeTab()
     const key = tab === undefined ? undefined : diagnosticsKey(tab)
     if (key?.owner === diagnosticsScope?.owner && key?.key === diagnosticsScope?.key) return
@@ -3773,7 +3772,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly netLinkSceneId?: string | undefined
     /** Drilled-occurrence identity: items resolved for one occurrence must not outlive a switch to another. */
     readonly pathKey: string
-    documentRevision: number
   }
   const [menu, setMenu] = createSolidSignal<OwnedMenuAnchor | undefined>(undefined)
   const menuPresence = createProductMenuPresence(menu)
@@ -4083,15 +4081,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           event.preventDefault()
           event.stopImmediatePropagation()
         } else dismiss(event, () => {
-          // A field left with Escape keeps the keyboard on its row.
-          const closing = editor()
           setEditor(undefined)
-          queueMicrotask(() => {
-            canvasEl.focus()
-            if (closing?.inRow !== undefined && closing.target.kind === 'input') {
-              focusEditorRow({ nodeId: closing.target.nodeId, valueKey: closing.target.valueKey })
-            }
-          })
+          queueMicrotask(() => canvasEl.focus())
         })
       }
       else if (cornerOpen) dismiss(event, closeCornerMenu)
@@ -5039,13 +5030,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           stub.netId === target.netId && stub.nodeId === target.nodeId && stub.role === target.role && stub.portId === target.portId)?.id } : {}),
         ...(target.kind === 'link' && target.netId !== undefined ? { netLinkSceneId: target.linkId } : {}),
         pathKey: (viewInstancePath(tab) ?? []).join('/'),
-        documentRevision: tab.store.revision,
       })
       const opened = menu()
+      const openedDocument = tab.store.doc
+      const openedSelection = selectionIntentVersion
       refreshMenuScopes = menuNodeIds.length === 0 ? undefined : () => {
-        if (menu() === opened && activeTab() === tab && tab.store.revision === opened?.documentRevision) {
-          openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
+        if (menu() !== opened || opened === undefined) return
+        const current = activeTab()
+        if (current === undefined || current.id !== tab.id || currentGraphId(current) !== opened.graphId ||
+            (viewInstancePath(current) ?? []).join('/') !== opened.pathKey || selectionIntentVersion !== openedSelection ||
+            !props.app.isContinuingExecutionDocument(tab.store, openedDocument, current)) {
+          setMenu(undefined)
+          return
         }
+        openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
       }
     }
 
@@ -5114,7 +5112,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const state = found?.item.looked![field]
           if (found === undefined || state === undefined || !('call' in state) || state.call === undefined || isReadOnlyTab(tab)) return
           const site = lookupSitesOf([found.item]).find((candidate) => candidate.call === state.call)
-          lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
+          return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
             site === undefined ? undefined : (answer) => lookupAnswerFits(site, answer))
         },
       }
@@ -7641,7 +7639,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           // The keyed menu must not remount: its retiring focusout would close
           // the equivalent replacement before the user can invoke it.
           openMenu.tab = tab
-          openMenu.documentRevision = tab.store.revision
         }
       } else setMenu(undefined)
       if (previousBuild?.key !== key || previousBuild.pathKey !== pathKey) setLinkDoubleClickMenu(undefined)
@@ -8598,7 +8595,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     // Selection toolbox: mode toggles + actions floating above the selected
     // nodes (the Nodes 2.0 above-node control strip). Host-derived like
-    // badges: recomputed on selection/document changes, placed by the canvas.
+    // badges: recomputed on selection/document/scene changes, placed by the canvas.
     // Read-only views grow no toolbox.
     // The row selected in the Boundary panel, marked where it is on screen:
     // its boundary row and every inner pin or field it goes to.
@@ -8633,6 +8630,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     createEffect(() => {
       selVersion()
       docTick()
+      sceneVersion()
       selectionScopesChanged()
       const tab = activeTab()
       const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
@@ -8962,7 +8960,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(automatic === undefined ? {} : { automatic, retryAutomatic: () => {
             const call = automatic().call
             if (call === undefined || isReadOnlyTab(tab)) return
-            lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
+            return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
           } }),
           ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         } } : {}),
@@ -9107,9 +9105,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const choices = widgetRepresentationChoices(row.spec, row.representationId)
       if (choices === undefined) return undefined
       return {
-        graphId: row.familyOwner?.graphId ?? currentGraphId(tab),
-        nodeId: row.familyOwner?.nodeId ?? node.id,
-        inputId: row.familyOwner?.valueKey ?? row.valueKey,
+        ...widgetRepresentationAddress(rowHit(node, row), currentGraphId(tab)),
         ...choices,
       }
     }
@@ -12269,7 +12265,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             bindClickAway={(handler) => { editorClickAway = handler }}
             {...(editsRowsInPlace() ? {
               moveRow: (from: { readonly nodeId: string; readonly valueKey: string }, direction: 1 | -1) => moveEditorRow(from, direction),
-              focusRow: (from: { readonly nodeId: string; readonly valueKey: string }) => focusEditorRow(from),
             } : {})}
             onAssetBackdropPointerDown={(event) => openAssetWidgetAt(event.clientX, event.clientY)}
             onAssetFileImport={(file) => { void assetFieldImports.start(ed, file) }}

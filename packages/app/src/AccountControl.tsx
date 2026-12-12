@@ -1,9 +1,8 @@
 import { Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from 'solid-js'
 import type { AccountStatus, DinksterConnection } from '@dinkster/client'
 import { CircleAlert, ExternalLink, LogIn, X } from 'lucide-solid'
-import { copyText, ProductAccountMenu, ProductButton, ProductDialog, ProductIcon, ProductPanel, ProductSignInControl } from '@dinkster/ui'
+import { copyText, ProductAccountMenu, ProductButton, ProductCopyButton, ProductDialog, ProductIcon, ProductPanel, ProductSignInControl } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
-import Copy from 'lucide-solid/icons/copy'
 import KeyRound from 'lucide-solid/icons/key-round'
 
 type AccountConnection = Pick<DinksterConnection, 'accountStatus' | 'startAccountSignIn' | 'cancelAccountSignIn' | 'signOutAccount' | 'accountSignInCode'>
@@ -190,7 +189,7 @@ export function MachineSignInDialog(props: { readonly session: AccountSession })
               <p class="machine-sign-in-text">{message('shell.account.typeCode')}</p>
               <span class="machine-sign-in-code">
                 <output class="dinkster-mono">{groupedCode(code())}</output>
-                <ProductButton density="panel" icon={Copy} onClick={() => { void copyText(code()) }}>{message('shell.account.copyCode')}</ProductButton>
+                <ProductCopyButton fill="outline" data-density="panel" label={message('shell.account.copyCode')} copy={() => copyText(code())} />
               </span>
             </>}</Show>
           </ProductPanel>

@@ -265,18 +265,18 @@ export function widgetRepresentationMenuGroup(input: {
 
 /**
  * Document address for representation view state. Dynamic widgets key view
- * state by their elaborated value key, and a row whose value is stored by a
- * promoted boundary input belongs to that owning instance node rather than
- * the visible node.
+ * state by their elaborated value key. A locked inner row keeps its own
+ * display choice even when an outside input owns its value.
  */
 export function widgetRepresentationAddress(
   hit: Extract<Hit, { kind: 'widget' }>,
   graphId: string,
 ): { readonly graphId: string; readonly nodeId: string; readonly inputId: string } {
+  const owner = hit.row.boundaryOwned === true ? undefined : hit.row.familyOwner
   return {
-    graphId: hit.row.familyOwner?.graphId ?? graphId,
-    nodeId: hit.row.familyOwner?.nodeId ?? hit.node.id,
-    inputId: hit.row.familyOwner?.valueKey ?? hit.row.valueKey,
+    graphId: owner?.graphId ?? graphId,
+    nodeId: owner?.nodeId ?? hit.node.id,
+    inputId: owner?.valueKey ?? hit.row.valueKey,
   }
 }
 

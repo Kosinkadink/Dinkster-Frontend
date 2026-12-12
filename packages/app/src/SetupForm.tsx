@@ -13,7 +13,7 @@ import { windowBarPlatform } from './ShellChrome.js'
 import { createWslJob, WslJobProgress } from './wsl-job.js'
 import { useAppMessage } from './locale.js'
 import { createSetupController, setupJobActive, type SetupJob, type SetupQuery, type UnusableGraphicsCard } from './setup-job.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 import './styles/setup.css'
 
 export type SetupStatus = 'not-set-up' | 'setting-up'
@@ -44,7 +44,6 @@ export function SetupForm(props: {
   const checkWsl = async () => {
     if (hostChanging()) return
     setHostChanging(true)
-    setHostError(false)
     setWslRoot(undefined)
     try {
       const status = await bridge!.wslStatus!()
@@ -57,6 +56,7 @@ export function SetupForm(props: {
         setWslRoot(root)
         await setup.refresh({ root })
       }
+      if (!disposed) setHostError(false)
     } catch {
       if (!disposed) setHostError(true)
     } finally {
@@ -237,29 +237,34 @@ export function SetupForm(props: {
           }</ProductField></Show>
           <folderChooser.Content when={!isWsl() && canChange()}>
           <div class="setup-facts">
-          <ProductPanel fill="quiet">
+          <ProductPanel fill="quiet" fit={host() === 'wsl' ? 'message' : undefined}>
           <div class="dinkster-stack">
           <Show when={host() === 'wsl'}>
-            <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>
+            <Show when={hostChanging() && !hostError()}><span role="status">{message('wsl.checking')}</span></Show>
             <Show when={!hostChanging() && !hostError() && wslStatus()?.available && !preparation.failedRead() && !preparation.unresolvedStart()}>
-              <p>{message(wslStatus()!.ready ? 'wsl.readyDescription' : 'wsl.prepareDescription')}</p>
+              <Show when={wslStatus()!.ready} fallback={<ProductNotice tone="status" action={
+                <Show when={!busy()}><ProductButton icon={Wrench} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></Show>
+              }>{message('wsl.prepareDescription')}</ProductNotice>}>
+                <p>{message('wsl.readyDescription')}</p>
+              </Show>
             </Show>
             <Show when={!hostChanging() && !hostError() && wslStatus() && !wslStatus()!.ready}>
-              <Show when={wslStatus()!.available} fallback={<>
-                <ProductNotice tone="warning">{message('wsl.unavailable')}</ProductNotice>
-                <p class="dinkster-description">{wslStatus()!.detail}</p>
-                <Show when={!busy()}><div class="dinkster-actions"><ProductButton icon={RotateCw} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></div></Show>
-              </>}>
-                <Show when={!busy()}><div class="dinkster-actions"><ProductButton icon={Wrench} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div></Show>
+              <Show when={!wslStatus()!.available}>
+                <ProductNotice tone="warning" detail={wslStatus()!.detail} action={
+                  <Show when={!busy()}><ProductButton icon={RotateCw} onClick={() => { void checkWsl() }}>{message('setup.retry')}</ProductButton></Show>
+                }>{message('wsl.unavailable')}</ProductNotice>
+              </Show>
+              <Show when={wslStatus()!.available && (preparation.failedRead() || preparation.unresolvedStart()) && !busy()}>
+                <div class="dinkster-actions"><ProductButton icon={Wrench} onClick={() => { void preparation.start() }}>{message('wsl.prepare')}</ProductButton></div>
               </Show>
             </Show>
             <WslJobProgress control={preparation} />
             <Show when={hostError() || preparation.failedRead() && preparation.job()}>
               <ProductPanelMessage tone="error" message={message(hostError() ? 'wsl.statusReadFailed' : 'wsl.operationReadFailed')} action={
-                <ProductButton density="panel" icon={RotateCcw} disabled={hostChanging()} onClick={() => {
-                  if (!hostError() && preparation.failedRead() && preparation.job()) preparation.retry()
-                  else void checkWsl()
-                }}>{message('common.tryAgain')}</ProductButton>
+                <ProductRetryButton pending={hostChanging() || preparation.changing()} onClick={() => {
+                  if (!hostError() && preparation.failedRead() && preparation.job()) return preparation.retry()
+                  return checkWsl()
+                }} />
               } />
             </Show>
           </Show>

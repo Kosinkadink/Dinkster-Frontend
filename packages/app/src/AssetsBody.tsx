@@ -23,7 +23,7 @@ import { pageLoadFailure } from './request-failure.js'
 import { activeProjectId } from './projects.js'
 import { useSignal } from './solid-adapter.js'
 import { draggableMediaAsset, endAssetDrag, startAssetDrag, type AssetDrag } from './asset-browser/drag.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 import Search from 'lucide-solid/icons/search'
 
 type AssetMessage = (key: string, params?: MessageParams) => string
@@ -188,7 +188,7 @@ export function AssetsBody(props: {
   const DiscoveryStatus = () => <>
     <Show when={discoveryError()} keyed>{(failure) =>
       <ProductPanelMessage testId="assets-error" tone="error" message={failure.message} action={failure.retryable
-        ? <ProductFilledButton density="panel" icon={RotateCcw} data-testid="assets-retry" onClick={() => setRetryTick((tick) => tick + 1)}>{message('common.tryAgain')}</ProductFilledButton> : undefined} />
+        ? <ProductRetryButton pending={discovery.pending()} data-testid="assets-retry" onClick={() => { setRetryTick((tick) => tick + 1) }} /> : undefined} />
     }</Show>
     <For each={mounts().filter((mount) => mount.state === 'scanning')}>{(mount) => {
       const label = `${placeLabel(mount.id)}: ${mount.scanProgress
@@ -257,7 +257,7 @@ export function AssetsBody(props: {
                 <Icon icon={Info} />
                 <span class="asset-notice-text">{message('assets.notice.noOutput')}</span>
                 <Show when={props.onOpenStorage}>
-                  <ProductFilledButton icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductFilledButton>
+                  <ProductFilledButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storagePanel.title')}</ProductFilledButton>
                 </Show>
               </div>
             </Show>

@@ -14,7 +14,7 @@ let anchors = 0
 
 const measurements = new Set<() => () => void>()
 let measurementFrame = 0
-function scheduleMeasurement(read: () => () => void): void {
+export function scheduleMeasurement(read: () => () => void): void {
   measurements.add(read)
   if (measurementFrame !== 0) return
   measurementFrame = requestAnimationFrame(() => {

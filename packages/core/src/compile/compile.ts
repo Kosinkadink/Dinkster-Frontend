@@ -191,12 +191,22 @@ export type DocumentPrimitiveResolver = (
   instancePath?: readonly NodeId[],
 ) => EffectivePrimitiveSpec | undefined
 
+const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
+
 export function documentPrimitiveResolver(
   doc: WorkflowDocument,
   base: SchemaResolver,
   typeSolver = occurrenceTypeSolver(doc, base),
 ): DocumentPrimitiveResolver {
   const resolve = documentResolver(doc, base)
+  // The fields primitives feed are found by compiling the whole workflow, once for all readers given the same solver.
+  const fedFields = (): readonly FedConsumer[] => {
+    let known = fedConsumers.get(typeSolver)
+    if (known === undefined) fedConsumers.set(typeSolver, known = new WeakMap())
+    let found = known.get(base)
+    if (found === undefined) known.set(base, found = compileImpl({ query: 'fedFields', document: doc, resolve: base }, true, typeSolver).consumers)
+    return found
+  }
   let consumers: readonly FedConsumer[] | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
   // One trace of a graph's wires serves every primitive in it.
@@ -207,7 +217,7 @@ export function documentPrimitiveResolver(
     if (!shape) return undefined
     const key = JSON.stringify([graphId, node.id, instancePath ?? null])
     if (cache.has(key)) return cache.get(key)
-    consumers ??= compileImpl({ query: 'fedFields', document: doc, resolve: base }, true, typeSolver).consumers
+    consumers ??= fedFields()
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()

@@ -2504,16 +2504,16 @@ const viewSetPreviewFolded: CommandDefinition = {
     const viewNode = doc.view.graphs[graphId]?.nodes[params.nodeId]
     const key = viewNode?.collapsed === true ? 'minimizedPreviewOpen' : 'previewFolded'
     const stored = key === 'minimizedPreviewOpen' ? !params.folded : params.folded
-    if ((viewNode?.[key] === true) === stored) return []
-    if (!stored) {
+    if (viewNode?.[key] === stored) return []
+    if (!stored && key === 'minimizedPreviewOpen') {
       tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, key])
       return []
     }
     ensureViewGraph(tx, graphId)
     if (!viewNode) {
-      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { [key]: true })
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], { [key]: stored })
     } else {
-      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, key], true)
+      tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, key], stored)
     }
     return []
   },

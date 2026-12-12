@@ -30,10 +30,13 @@ import {
   elaborateInterface,
   fileRowPinType,
   groupBoxKey,
+  isNumberWidget,
   isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
+  numberWidgetUnit,
   normalizedComboOptions,
+  numericStepConstraints,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
   selectedMember,
@@ -2445,6 +2448,25 @@ export function layoutNode(
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') +
     (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
+  const numericFieldWidth = (label: string, spec: WidgetSpec): number => {
+    if (spec.options['unit'] === undefined && spec.looked?.unit === undefined) {
+      return measure(label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth
+    }
+    let valueWidth: number = canvasPaintTokens.node.widgetValueMinWidth
+    const maximum = spec.options['max']
+    if (typeof maximum === 'number' && Number.isFinite(maximum)) {
+      const precision = numericStepConstraints(spec).integer ? 0 : spec.options['precision']
+      const decimals = typeof precision === 'number' ? precision : 1
+      const minimum = spec.options['min']
+      const bounds = typeof minimum === 'number' && Number.isFinite(minimum) ? [minimum, maximum] : [maximum]
+      for (const bound of bounds) {
+        valueWidth = Math.max(valueWidth, measure(bound.toFixed(decimals) + numberWidgetUnit(spec), 'value'))
+      }
+    }
+    return measure(label, 'label') + tokens.rowGeometry.stepperLabelInset + canvasPaintTokens.widget.labelValueGap +
+      valueWidth + tokens.rowGeometry.stepperZone * 2 +
+      (spec.chain === undefined ? 0 : canvasPaintTokens.widget.opener.trailingReserve)
+  }
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!
@@ -2479,6 +2501,9 @@ export function layoutNode(
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      if (row.kind === 'widget' && isNumberWidget(row.spec)) {
+        content = Math.max(content, numericFieldWidth(row.label, row.spec) + extra)
+      }
       if (row.kind === 'widget' && row.viewId === 'core.mount') {
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
@@ -2528,6 +2553,15 @@ export function layoutNode(
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
+    if (line.some(row => row.widget !== undefined && isNumberWidget(row.widget.spec) &&
+      (row.widget.spec.options['unit'] !== undefined || row.widget.spec.looked?.unit !== undefined))) {
+      // Shared cells have equal widths, and a chain shortens the last one.
+      const cellWidth = Math.max(...line.map(row => row.widget !== undefined && isNumberWidget(row.widget.spec)
+        ? numericFieldWidth(row.widget.label, row.widget.spec)
+        : measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth))
+      width = Math.max(width, cellWidth * line.length + (line.length - 1) * cellGap +
+        fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) * 2)
+    }
   }
   if (options.allBoxesOpen !== true && [...decls.values()].some((decl) => decl.closed)) {
     // Opening or closing a section or group never changes the node's width:
