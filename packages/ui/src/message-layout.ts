@@ -78,7 +78,7 @@ export function createMessageLayout(target: () => HTMLElement): void {
         pending = false
         if (disposed) return
         element.dataset.actionsBelow = String(below)
-        element.dataset.messageWrapped = String(lines + headingLines > 1)
+        element.dataset.messageWrapped = String(lines > 1 || headingLines > 1)
         if (changed) { changed = false; schedule() }
       }
     }
