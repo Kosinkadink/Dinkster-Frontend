@@ -7725,6 +7725,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     // and the dormant stored value must survive untouched underneath.
     let companionInputs: CompanionSourceMap = new Map()
     let previewOwner: string | undefined
+    const executedPreviews = new Map<string, { type: string; source: PreviewSource; preview: NodePreview }>()
     const emptyCompanionSchemas = new Map<string, NodeSchema>()
     let companionDisplays: CompanionMap = {}
     let regionMetadataFor: SceneOverlayModel['regionMetadataFor'] = () => undefined
@@ -7916,6 +7917,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (tab !== undefined && displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return
       if (!tab) {
         displayCompanionWorker.dispose()
+        executedPreviews.clear()
+        previewOwner = undefined
         setBadgePopover(undefined)
         renderer.setInactiveNodes(undefined)
         companionInputs = new Map()
@@ -8322,18 +8325,34 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             : {}),
         }]
       }))
-      const owner = JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, lens.id])
-      if (previewOwner === owner && (exec?.status === 'queued' || exec?.status === 'running')) {
-        const previous = renderer.getNodePreviews()
-        for (const node of scene.nodes) {
-          const next = previews[node.id]
-          const last = previous[node.id]
-          if (last?.status !== undefined || last?.image === undefined && last?.src === undefined ||
-              last.kind === 'audio' || last.kind === 'model3d' || last.kind === 'value' ||
-              next?.status === undefined && (next?.image !== undefined || next?.src !== undefined || next?.value !== undefined)) continue
-          const { captionControls: _controls, savedCaptionHeight: _caption, ...content } = last
-          previews[node.id] = { ...content, state: 'cached', dimmed: true }
+      const owner = JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, lens.id, props.app.backendForTab(tab).id])
+      if (previewOwner !== owner || exec === undefined) executedPreviews.clear()
+      const previewNodes = new Set(scene.nodes.map((node) => node.id))
+      for (const id of executedPreviews.keys()) if (!previewNodes.has(id)) executedPreviews.delete(id)
+      for (const node of scene.nodes) {
+        const next = previews[node.id]
+        const source = model.previewSources[node.id]
+        if (executedPreviews.get(node.id)?.type !== node.node.type ||
+            next?.kind === 'audio' || next?.kind === 'model3d' || next?.kind === 'value') executedPreviews.delete(node.id)
+        const picture = next?.status === undefined && (next?.image !== undefined || next?.src !== undefined)
+        if (picture && next?.state !== 'estimate' && source?.runtimeId !== undefined) {
+          executedPreviews.set(node.id, { type: node.node.type, source, preview: next! })
+          continue
         }
+        const last = executedPreviews.get(node.id)
+        if (last === undefined || picture && next?.state !== 'estimate' ||
+            next?.status === 'failed' || next?.status === 'unavailable' || next?.value !== undefined) continue
+        if (exec?.status !== 'queued' && exec?.status !== 'running') {
+          if (next?.status === 'loading') previews[node.id] = { ...next, reservePanel: true }
+          continue
+        }
+        // A file edit can replace the painted picture with loading before
+        // submission. Keep its executed source, not that intermediate row.
+        // Resolve again because the loader owns and may evict decoded media.
+        const decoded = previewLoader.resolve({ ...last.source, cancellationKey: last.source.key })
+        if (decoded === undefined || decoded.status !== undefined) continue
+        const { captionControls: _controls, savedCaptionHeight: _caption, ...content } = last.preview
+        previews[node.id] = { ...content, ...decoded, state: 'cached', dimmed: true }
       }
       previewOwner = owner
       const regions = buttonBodyRegions.get(tab) ?? new Map<string, (scene: Scene) => Scene>()
