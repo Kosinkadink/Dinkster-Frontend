@@ -2221,11 +2221,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const diagnosticsKey = (tab: Tab) => {
     const backend = props.app.backendForTab(tab)
     return { owner: tab.store, key: JSON.stringify(['scene-diagnostics', backend.id,
-      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0, locale().tag]) }
+      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0]) }
   }
   let diagnosticsScope: ReturnType<typeof diagnosticsKey> | undefined
   createEffect(() => {
-    backendsTick(); tabTargets(); locale()
+    backendsTick(); tabTargets()
     const tab = activeTab()
     const key = tab === undefined ? undefined : diagnosticsKey(tab)
     if (key?.owner === diagnosticsScope?.owner && key?.key === diagnosticsScope?.key) return
