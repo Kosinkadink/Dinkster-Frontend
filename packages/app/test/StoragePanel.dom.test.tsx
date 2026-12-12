@@ -588,6 +588,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   const studio = { ...location, id: 'studio', path: '/studio' }
   const portraits = { ...location, id: 'portraits', path: '/portraits' }
   const retried: string[] = []
+  let mountsChanged = () => {}
   let finishInspection!: () => void
   const inspection = new Promise<void>((resolve) => { finishInspection = resolve })
   disposers.push(() => finishInspection())
@@ -604,7 +605,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
       { ...studio, enabled: true, active: true, mounts: ['studio-lora', 'studio-vae', 'studio-clip'] },
       { ...portraits, enabled: true, active: true, mounts: ['portraits-checkpoint'] },
     ], changesAllowed: true }),
-    onMountsChanged: () => () => {},
+    onMountsChanged: (listener: () => void) => { mountsChanged = listener; return () => {} },
     retryMount: async (id: string) => { retried.push(id); mounts = mounts.map((row) => row.id === id ? { ...row, state: 'ready', error: '' } : row) },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
@@ -653,7 +654,12 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   }
   expect(root.querySelector('[data-mount-id="archive"] .storage-folder-description code .dinkster-visually-hidden')?.textContent).toBe('/offline/archive')
   expect(warnings('[data-mount-id="archive"]')[0]?.querySelector('code')).toBeNull()
-  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error))
+  const initialFailures = mounts.filter((mount) => mount.state === 'failed').map((mount) => mount.error)
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
+  mounts = [...mounts, { id: 'new-folder', path: '/new-folder', mode: 'read', state: 'ready', error: '' }]
+  mountsChanged()
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="new-folder"]')).not.toBeNull())
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
   const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
@@ -674,6 +680,14 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(retried).toEqual(['archive', 'models-lora', 'models-vae', 'studio-lora', 'studio-vae'])
   expect(warnings('[data-model-location="studio"]')[0]?.querySelector('code')?.textContent).toBe('clip')
   expect(root.textContent).toContain('Dinkster is not allowed to read this folder.')
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, state: 'failed', error: initialFailures[0]! } : mount)
+  mountsChanged()
+  await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(1))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0]])
+  mounts = mounts.map((mount) => mount.id === 'archive' ? { ...mount, error: 'Permission denied: /offline/archive' } : mount)
+  mountsChanged()
+  await vi.waitFor(() => expect(root.querySelector('[data-mount-id="archive"]')?.textContent).toContain('Dinkster is not allowed to read this folder.'))
+  expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual([...initialFailures, initialFailures[0], 'Permission denied: /offline/archive'])
 })
 
 it.each([true, false])('adds a model folder from Model management with download destination enabled: %s, and returns there', async (download) => {
