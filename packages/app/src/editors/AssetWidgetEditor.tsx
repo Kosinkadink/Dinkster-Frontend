@@ -1259,9 +1259,11 @@ export const AssetWidgetEditor: Component<WidgetEditorProps> = (props) => {
     const revision = store.revision
     const registry = props.app.registryForTab(openedTab)
     const current = (): boolean => props.app.backendForTab(ed.tab) === backend
-    const unchanged = (): boolean => openedTab.store === store && store.doc === document && store.revision === revision &&
-      (ed.tab === openedTab || props.app.liveTabContinuing(store) === ed.tab) &&
-      tabDocumentUnchanged(openedTab, revision, ed.tab) && props.app.tabs.get().includes(ed.tab) &&
+    // Saving preview-driven node geometry does not change the picker's target.
+    const unchanged = (): boolean => openedTab.store === store &&
+      Object.keys({ ...document, ...store.doc }).every((key) => key === 'view' || Reflect.get(store.doc, key) === Reflect.get(document, key)) &&
+      (ed.tab === openedTab || props.app.liveTabContinuing(store) === ed.tab && tabDocumentUnchanged(openedTab, revision, ed.tab)) &&
+      props.app.tabs.get().includes(ed.tab) &&
       current() && props.app.registryForTab(ed.tab) === registry
     const [backendTick, setBackendTick] = createSolidSignal(0)
     if (ed.spec?.selection === true) {
