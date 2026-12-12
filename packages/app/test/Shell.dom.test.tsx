@@ -406,12 +406,35 @@ describe('the one app shell', () => {
     expect(view.recorded).toEqual([])
   })
 
-  it('says so when an installation has no editor this build can open', async () => {
-    const view = mount()
+  it('confirms a missing editor and checks fresh installation facts after an external update', async () => {
+    const reads = new Map<string, () => Promise<Response>>()
+    const view = mount(undefined, reads)
     view.shell.openProject('old', { root: '/none', engine: 'main' })
     await vi.waitFor(() => expect(view.text('failed')).toContain('no editor this Dinkster can open'))
+    expect(view.shell.opening()?.requiresEditorUpdate).toBe(true)
+    expect(view.shell.selectedProjectId()).toBe('old')
     expect(view.opened).toEqual([])
     expect(view.navigated).toEqual([])
+    reads.set('/supervisor/installations', async () => Response.json({ installations: [
+      { root: '/none', frontend: { wire: here, selected: null, available: true } },
+    ] }))
+    view.become({ state: 'ready', open: { root: '/none', engine: 'main' } })
+    view.shell.openProject('old', { root: '/none', engine: 'main' })
+    await vi.waitFor(() => expect(view.editors).toEqual(['old']))
+    expect(view.shell.opening()?.requiresEditorUpdate).toBeUndefined()
+  })
+
+  it.each([null, 403, 500])('does not claim a missing editor from an absent or refused project binding (%s)', async (status) => {
+    const reads = new Map<string, () => Promise<Response>>([
+      ['/supervisor/projects/film/installation', async () => status === null
+        ? Response.json({ root: null }) : new Response('{}', { status })],
+    ])
+    const view = mount(undefined, reads)
+    view.shell.openProject('film')
+    await vi.waitFor(() => expect(view.text('failed')).toBe('The editor did not open'))
+    expect(view.shell.opening()?.requiresEditorUpdate).toBeUndefined()
+    expect(view.shell.selectedProjectId()).toBe('film')
+    expect(view.opened).toEqual([])
   })
 
   it('lands a reload of an editor whose installation needs its own frontend on the page, opening', async () => {

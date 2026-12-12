@@ -53,6 +53,8 @@ export interface ProjectOpening {
   readonly reason?: string
   /** The failed row's text, such as "Nightly did not start". */
   readonly failed?: string
+  /** Confirmed installation facts require an editor update before another check. */
+  readonly requiresEditorUpdate?: boolean
   readonly showLog?: boolean
 }
 
@@ -440,7 +442,10 @@ export function Shell(props: {
 
   const open = async (projectId: string, installation?: ShellInstallation, projectName?: string): Promise<void> => {
     const run = ++attempt
-    if (run !== 1) home = undefined
+    if (run !== 1) {
+      home = undefined
+      facts = undefined
+    }
     if (projectId === editorProject() && openInstallation !== undefined &&
         sameInstallation(editorInstallation, openInstallation) &&
         (installation === undefined || sameInstallation(editorInstallation, installation))) {
@@ -473,7 +478,7 @@ export function Shell(props: {
           projectId,
           line: message('shell.opening.here'),
           reason: detail,
-          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.unavailable'),
+          failed: isLibraryPauseErrorText(detail) ? message('shell.library.couldNotOpen') : message('shell.opening.editorFailed'),
           ...(isLibraryPauseErrorText(detail) ? { showLog: false } : {}),
         })
         if (!pageShown() || !pageOpaque()) await fadePage(true)
@@ -487,7 +492,10 @@ export function Shell(props: {
     if (path.kind === 'unavailable') {
       push({ kind: 'projects', newProject: false })
       if (!pageShown() || !pageOpaque()) await fadePage(true)
-      setOpening({ projectId, line: message('shell.opening.here'), failed: message('shell.opening.unavailable') })
+      setOpening({ projectId, line: message('shell.opening.here'),
+        failed: message(installation === undefined ? 'shell.opening.editorFailed' : 'shell.opening.unavailable'),
+        ...(installation === undefined ? {} : { requiresEditorUpdate: true }),
+      })
       return
     }
     return openHere(projectId, installation, run, projectName)
