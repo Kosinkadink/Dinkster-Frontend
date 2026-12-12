@@ -541,13 +541,17 @@ it.each([true, false])('lets opened frames shrink around folded previews and gro
     root: { nodes: { frame: { position: { x: 400, y: 200 }, frame: { open: true, width: 1, height: 1 } } } },
     body: { nodes: { picture: { position: { x: 80, y: 70 }, size: { width: 360, height: 900 }, previewFolded: true } } },
   } } }).document!
-  const project = () => {
+  const project = (hasPicture = true) => {
     const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure, widgetMeasure })
     const picture = scene.nodes.find((node) => node.source?.nodeId === 'picture')!
-    return CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens, {
+    return CanvasRenderer.sceneWithBodyRegions(scene, undefined, defaultTokens, hasPicture ? {
       [picture.id]: { image: {} as CanvasImageSource, width: 320, height: 240 },
-    })
+    } : {})
   }
+  const empty = project(false)
+  const emptyPicture = empty.nodes.find((node) => node.source?.nodeId === 'picture')!
+  const emptyFrame = empty.nodes.find((node) => node.id === 'frame')!
+  expect(emptyFrame.layout.height).toBe(emptyPicture.y + emptyPicture.layout.height + emptyFrame.frame!.padding!.y - emptyFrame.y)
   const folded = project()
   const picture = folded.nodes.find((node) => node.source?.nodeId === 'picture')!
   const frame = folded.nodes.find((node) => node.id === 'frame')!
