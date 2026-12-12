@@ -159,6 +159,7 @@ export function VideoPreview(props: {
     return true
   }
   const source = createMemo(() => props.media.src)
+  const retainedPlayback = createMemo(() => props.playback)
   const autoplay = createMemo(() => props.autoplay ?? preferences().autoplay)
   const muted = () => props.overview === true || preferences().muted
   const releaseFrame = (): void => {
@@ -219,9 +220,9 @@ export function VideoPreview(props: {
       playing: playing(), level: level(), preferences: { ...preferences() },
     }
   }
-  createEffect(on([source, () => props.playback], () => {
+  createEffect(on([source, retainedPlayback], () => {
     rememberPlayback()
-    playback = props.playback
+    playback = retainedPlayback()
     restoring = playback?.current
     setLevel(restoring?.level ?? 1)
     if (restoring !== undefined) {
