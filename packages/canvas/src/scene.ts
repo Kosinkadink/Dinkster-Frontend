@@ -897,7 +897,10 @@ interface SceneLive {
 interface KeptNode {
   readonly node: NodeData
   readonly view: unknown
-  readonly schema: NodeSchema
+  /** Undefined for a node drawn without a declaration, from what the document holds of it. */
+  readonly schema: NodeSchema | undefined
+  /** The title given to a node without a declaration when it has none of its own. */
+  readonly missingTitle: string | undefined
   readonly scene: SceneNode
   /** Pins as laid out, before the type solve colours them. */
   readonly rawPins: NodeLayout['pins']
@@ -1722,7 +1725,8 @@ function buildSceneWithPrimitives(
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
         kept.asked.reads.every((read) => structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
-        structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined))) &&
+        (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
+          : structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
         structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
           : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type)) {
       for (const diagnostic of kept.diagnostics) noteField(diagnostic)
@@ -1958,10 +1962,12 @@ function buildSceneWithPrimitives(
       ...(schema || failure.length > 0 ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
     }
     // Only a plain node is kept: a subgraph, a region, a primitive or a host-drawn node reads other graphs or the host.
-    if (keptNodes !== undefined && schema !== undefined && elaborated !== undefined && occurrenceNode === node && definitionId === undefined &&
-        node.region === undefined && virtual === undefined && node.virtual !== true && primitiveOf(schema) === undefined && input.resolve(node.type) === schema) {
+    // A node without a declaration is plain too: it is drawn from the node, its wires and the title the page gives it.
+    if (keptNodes !== undefined && occurrenceNode === node && definitionId === undefined && node.region === undefined && virtual === undefined && node.virtual !== true &&
+        (schema === undefined ? failure.length === 0 && input.resolve(node.type) === undefined
+          : elaborated !== undefined && primitiveOf(schema) === undefined && input.resolve(node.type) === schema)) {
       keptNodes.set(node.id, {
-        node, view, schema, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
+        node, view, schema, missingTitle: input.missingNodeTitles?.get(node.type), scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
         previewOutput: previewOutput === undefined ? undefined : { id: previewOutput.id, type: previewOutput.type },
         problemPorts: problemPorts.get(node.id), countValues: countValues.get(node.id),
         connected: connectedByNode.get(node.id), wireless: wirelessByNode.get(node.id),
