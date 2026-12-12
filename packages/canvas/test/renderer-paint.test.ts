@@ -568,6 +568,10 @@ it.each([true, false])('lets opened frames shrink around folded previews and gro
   const openFrame = opened.nodes.find((node) => node.id === 'frame')!
   expect(openFrame.layout.height).toBeGreaterThan(frame.layout.height)
   expect(openFrame.layout.height).toBe(openPicture.y + openPicture.layout.height + openFrame.frame!.padding!.y - openFrame.y)
+  const openEmpty = CanvasRenderer.sceneWithBodyRegions(openScene, undefined, defaultTokens)
+  const openEmptyPicture = openEmpty.nodes.find((node) => node.id === picture.id)!
+  const openEmptyFrame = openEmpty.nodes.find((node) => node.id === 'frame')!
+  expect(openEmptyFrame.layout.height).toBe(openEmptyPicture.y + openEmptyPicture.layout.height + openEmptyFrame.frame!.padding!.y - openEmptyFrame.y)
 })
 
 it('fits long boundary names to the minimum node width in frames and entered views without cutting short names', () => {

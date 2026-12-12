@@ -118,7 +118,7 @@ import {
   TITLE_START,
   layoutNode,
   memberSpans,
-  withFoldedPreviewRegion,
+  withCompactPreviewRegion,
   type BoundarySlotInfo,
   type LayoutRow,
   type NodeLayout,
@@ -3107,10 +3107,11 @@ function projectSubgraphFrames(
     const rightPad = wallPadding('out')
     const edgePad = wallPadding()
     const geometry = [...body.nodes.map((child) => {
-      // A saved open Preview height is not occupied space while it is folded.
+      // Start at the caption floor; painted Preview content grows the frame.
       const layout = child.frame === undefined && child.previewSection !== false &&
-        child.previewInBody !== true && child.layout.minimized !== true && previewFoldedOf(child)
-        ? withFoldedPreviewRegion(child.layout, input.tokens) : child.layout
+        child.previewInBody !== true && child.layout.minimized !== true &&
+        (child.previewCapable === true || previewFoldedOf(child))
+        ? withCompactPreviewRegion(child.layout, input.tokens) : child.layout
       return { x: child.x, y: child.y, width: layout.width, height: layout.height }
     }),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
