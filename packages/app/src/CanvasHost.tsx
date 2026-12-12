@@ -218,7 +218,7 @@ import { liveExactnessFor } from './companion-display.js'
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-problem-standing.js'
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
-import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
+import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, watchInputPreviewAvailability, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
 import { anyKindPreviewOutput, copyTextOf, regionMaskPicture } from './value-preview.js'
 import { ProductSlider } from './ProductSlider.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
@@ -3591,6 +3591,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
+  })
+
+  createEffect(() => {
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    if (backend.protocol !== 'dinkster') return
+    onCleanup(watchInputPreviewAvailability(previewLoader, backend.connection))
   })
 
   // GPU image estimates for schema-declared glsl mirrors: one lazy WebGL2

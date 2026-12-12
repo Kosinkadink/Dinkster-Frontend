@@ -4,12 +4,13 @@
  * pipeline - a bounded decode-once cache, in-flight dedupe, and a negative
  * cache for definitive peek misses. This module is framework-free: the host
  * decides which nodes want previews and re-assembles the preview
- * map when a decode lands (onDecoded); this module never subscribes to
- * anything and touches no reactive state.
+ * map when a decode lands (onDecoded). The host binds recovery to its
+ * active connection with watchInputPreviewAvailability.
  */
 
 import { canvasPaintTokens, type EditorSummary, type NodePreview, type NodePreviewAnimation } from '@dinkster/canvas'
-import type { DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
+import type { DinksterConnection, DinksterValuesClient, ExecutionState, PreviewData, PreviewRing } from '@dinkster/client'
+import { requestWithDeadline } from '@dinkster/client'
 import {
   parseListTypeId,
   typeExprFromTypeId,
@@ -146,6 +147,7 @@ export interface PreviewSource {
   readonly listStarts?: readonly number[] | undefined
   readonly refusal?: string | undefined
   readonly cancellationKey?: string
+  readonly inputAsset?: { readonly digest: string; readonly url: string }
   load(signal?: AbortSignal): Promise<NodePreview>
 }
 
@@ -735,7 +737,10 @@ export function createPreviewLoader(deps: {
   renderModel3dPoster?: (src: string, mime?: string, options?: Model3dLoadOptions) => Promise<{ readonly image: CanvasImageSource; readonly width: number; readonly height: number }>
   /** Injectable fetch for recorded outputs, which become owned blob URLs so downloads work across origins. */
   fetchRecordedOutput?: (url: string, options?: RequestInit) => Promise<Response>
-}): PreviewLoader & { dispose(): void } {
+}): PreviewLoader & {
+  retryAvailableInputs(check: (digests: readonly string[], signal: AbortSignal) => Promise<readonly string[]>, signal: AbortSignal): Promise<void>
+  dispose(): void
+} {
   const cache = new Map<string, NodePreview>()
   const pending = new Map<string, symbol>()
   const textCache = new Map<string, string>()
@@ -750,7 +755,17 @@ export function createPreviewLoader(deps: {
   const peekAttribution = new WeakMap<NodePreview, { readonly runtimeId: string; readonly outputId: string }>()
   const requests = new Map<string, { readonly key: string; readonly controller: AbortController }>()
   const file3dResources = new WeakMap<NodePreview, () => void>()
+  const failedInputs = new Map<string, { readonly source: PreviewSource; available?: boolean }>()
+  let availabilityRead: AbortController | undefined
   let disposed = false
+
+  const rememberFailedInput = (source: PreviewSource): void => {
+    if (source.inputAsset === undefined) return
+    const key = JSON.stringify([source.key, source.inputAsset.url])
+    if (failedInputs.has(key)) return
+    if (failedInputs.size >= IMAGE_MISS_MAX) failedInputs.delete(failedInputs.keys().next().value!)
+    failedInputs.set(key, { source })
+  }
 
   const release = (preview: NodePreview): void => {
     file3dResources.get(preview)?.()
@@ -1154,6 +1169,7 @@ export function createPreviewLoader(deps: {
       if (url === undefined) return undefined
       if (edits?.length) return {
         key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}`,
+        inputAsset: { digest, url },
         mediaKind: 'image',
         load: async (signal) => {
           const facts = await deps.inputFileFacts?.(digest)
@@ -1182,6 +1198,7 @@ export function createPreviewLoader(deps: {
       return {
         key,
         failureKey: `asset-url:${url}`,
+        inputAsset: { digest, url },
         ...(mediaKind !== 'image' ? { mediaKind } : {}),
         load: (signal) => {
           const decode = async (): Promise<NodePreview> => {
@@ -1447,6 +1464,42 @@ export function createPreviewLoader(deps: {
       return undefined
     },
 
+    async retryAvailableInputs(check, signal) {
+      if (disposed || signal.aborted || (availabilityRead !== undefined && !availabilityRead.signal.aborted)) return
+      const candidates = [...failedInputs.values()].filter(({ source }) =>
+        source.inputAsset !== undefined && deps.assetUrlForInput(source.inputAsset.digest) === source.inputAsset.url &&
+        (imageMisses.has(source.failureKey ?? source.key) || cache.get(source.key)?.status === 'unavailable'))
+      if (candidates.length === 0) return
+      const controller = new AbortController()
+      availabilityRead = controller
+      const abort = (): void => controller.abort()
+      signal.addEventListener('abort', abort, { once: true })
+      try {
+        const available = new Set(await requestWithDeadline((requestSignal) =>
+          check([...new Set(candidates.map(({ source }) => source.inputAsset!.digest))], requestSignal), undefined, controller.signal))
+        if (disposed || controller.signal.aborted) return
+        let changed = false
+        for (const entry of candidates) {
+          const { source } = entry
+          const asset = source.inputAsset!
+          if (deps.assetUrlForInput(asset.digest) !== asset.url) continue
+          const present = available.has(asset.digest)
+          // A present but undecodable file must not retry on every scan event.
+          if (present && entry.available !== true) {
+            imageMisses.delete(source.failureKey ?? source.key)
+            if (cache.get(source.key)?.status === 'unavailable') evict(source.key)
+            changed = true
+          }
+          entry.available = present
+        }
+        if (changed) deps.onDecoded()
+      } catch {
+        // No answer preserves both the displayed result and the retry state.
+      } finally {
+        signal.removeEventListener('abort', abort)
+        if (availabilityRead === controller) availabilityRead = undefined
+      }
+    },
     resolve(source) {
       if (disposed) return undefined
       const cancellationKey = source.cancellationKey ?? source.key
@@ -1472,6 +1525,7 @@ export function createPreviewLoader(deps: {
             return
           }
           put(source.key, p)
+          if (p.status === 'unavailable') rememberFailedInput(source)
           deps.onDecoded()
         })
         .catch((e: unknown) => {
@@ -1490,6 +1544,7 @@ export function createPreviewLoader(deps: {
           if (isUrlBackedSourceKey(source.key) && (e as { transient?: boolean } | null)?.transient !== true) {
             if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
             imageMisses.add(source.failureKey ?? source.key)
+            rememberFailedInput(source)
             deps.onDecoded()
           }
         })
@@ -1504,6 +1559,8 @@ export function createPreviewLoader(deps: {
     },
     dispose() {
       disposed = true
+      availabilityRead?.abort()
+      failedInputs.clear()
       for (const request of requests.values()) request.controller.abort()
       requests.clear()
       for (const request of textPending.values()) request.controller.abort()
@@ -1522,5 +1579,32 @@ export function createPreviewLoader(deps: {
       peekMisses.clear()
       imageMisses.clear()
     },
+  }
+}
+
+export function watchInputPreviewAvailability(loader: ReturnType<typeof createPreviewLoader>, connection: DinksterConnection): () => void {
+  let controller = new AbortController()
+  const retry = (): void => {
+    if (connection.status.get() !== 'connected') return
+    void loader.retryAvailableInputs(async (digests, signal) => {
+      const answers = await connection.checkAssetAvailability(digests, { scope: 'local', signal })
+      return answers.filter((answer) => answer.status === 'available').map((answer) => answer.digest)
+    }, controller.signal)
+  }
+  const changedScope = (): void => {
+    controller.abort()
+    controller = new AbortController()
+    retry()
+  }
+  const stop = [
+    connection.onMountsChanged(retry),
+    connection.onLibraryChanged(retry),
+    connection.status.subscribe(changedScope),
+    connection.principalGeneration.subscribe(changedScope),
+  ]
+  retry()
+  return () => {
+    controller.abort()
+    stop.forEach((dispose) => dispose())
   }
 }
