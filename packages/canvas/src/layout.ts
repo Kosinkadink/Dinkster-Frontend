@@ -2983,8 +2983,15 @@ export function layoutBoundaryNode(
   width = Math.max(width, minWidth)
   for (let index = 0; index < rows.length; index++) {
     const row = rows[index]!
-    if (row.kind === 'widget' && row.repeatPin !== undefined)
-      rows[index] = { ...row, inset: side === 'inputs' ? tokens.padX : width - tokens.padX - row.width! }
+    if (row.kind === 'widget' && row.repeatPin !== undefined) {
+      const member = rows.find((candidate) => candidate.kind === 'ports'
+        ? (candidate.input ?? candidate.output)?.portId === row.repeatPin!.port
+        : candidate.kind === 'widget' && candidate.repeatPin === undefined && candidate.inputId === row.repeatPin!.port)
+      const grip = member?.kind === 'ports' || member?.kind === 'widget' ? member.reorder : undefined
+      rows[index] = { ...row, inset: side === 'inputs'
+        ? grip === undefined ? tokens.padX : Math.max(tokens.padX, grip.gripX + canvasPaintTokens.node.box.grip.hit / 2 + canvasPaintTokens.node.box.cross.fieldGap)
+        : width - tokens.padX - row.width! }
+    }
   }
 
   // As on an ordinary node, the first cell takes extra room and any
