@@ -72,6 +72,7 @@ test('schema adjacency keeps separate prefix and mount controls through selectio
   await page.keyboard.press('Escape')
   await page.setViewportSize({ width: 600, height: 700 })
   await page.getByRole('button', { name: /^Toggle right rail/ }).click()
+  await page.getByTestId('graph-canvas').click({ trial: true })
   const narrowPoint = await mountPoint(page)
   expect(narrowPoint.y).toBe((await mountPoint(page, 'prefix')).y)
   await page.mouse.click(narrowPoint.x, narrowPoint.y)
