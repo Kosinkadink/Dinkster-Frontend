@@ -25,6 +25,8 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
         environment: { id: environment(), lastSnapshot: null, lastRunAt: null } })
       const sibling = { ...project(), id: 'sibling', uid: '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457', name: 'Sibling', packs: { extra: ['image-tools'] },
         environment: { id: source, lastSnapshot: '1', lastRunAt: '2026-01-01T00:00:00Z' } }
+      const siblings = scope === 'only-project' ? [sibling, { ...sibling, id: 'other',
+        uid: 'e62972ec-9e19-4f76-a945-7397aec66b5e', name: 'Other project' }] : [sibling]
       const wire = { ...catalog.nodes['comfy.EmptyImage'], displayName: 'Catalog Image', pack: 'image-tools', signature: 'image-v1' }
       const body = JSON.stringify({ packName: 'image-tools', version: '1.2.0', schemas: [{ nodeType: 'image.catalog', schemaVersion: 1,
         schemaWireVersion: 2, schemaSignature: 'image-v1', schema: wire }] })
@@ -42,7 +44,7 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
         nodes: extras.length > 0 ? { 'image.catalog': wire } : {},
       } }))
       await page.route('/api/environment', (route) => route.fulfill({ json: { environment: { id: environment(), snapshot: activated ? '2' : '1' } } }))
-      await page.route('/api/projects?*', (route) => route.fulfill({ json: { items: [project(), sibling], cursor: null } }))
+      await page.route('/api/projects?*', (route) => route.fulfill({ json: { items: [project(), ...siblings], cursor: null } }))
       await page.route('/api/projects/default', (route) => {
         if (route.request().method() === 'PATCH') {
           expect(activated).toBe(true)
@@ -55,7 +57,7 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
       await page.route('/api/projects/default/needs', (route) => route.fulfill({ json: {
         packs: [], extra: extras, unknown: [], installed: activated ? [{ pack: 'image-tools', version: '1.2.0' }] : [],
       } }))
-      await page.route('/api/projects/sibling/needs', (route) => route.fulfill({ json: {
+      await page.route(/\/api\/projects\/(sibling|other)\/needs$/, (route) => route.fulfill({ json: {
         packs: [], extra: ['image-tools'], unknown: [], installed: [],
       } }))
       await page.route('/api/packs/install/prepare', async (route) => {
@@ -151,7 +153,9 @@ for (const entry of ['search', 'import', 'browser-import'] as const) {
       await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.backends.get()[0]!.registry.get()?.schemas.has('image.catalog') === false)).toBe(true)
       await expect(needs.getByRole('combobox')).toHaveCount(0)
       await expect(page.getByTestId('project-needs')).toHaveCount(0)
-      await expect(needs).toContainText('Installing it changes the environment that Sibling also use.')
+      await expect(needs).toContainText(scope === 'only-project'
+        ? 'Installing it changes the environment that Other project, Sibling also use.'
+        : 'Installing it changes the environment that Sibling also uses.')
       await page.screenshot({ path: info.outputPath('retained-project-review.png') })
       await needs.getByRole('button', { name: scope === 'only-project' ? 'Install separately' : 'Install', exact: true }).click()
       await expect.poll(() => extras).toEqual(['image-tools'])

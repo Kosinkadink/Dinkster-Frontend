@@ -79,7 +79,7 @@ export function BadgePopover(props: {
                   props.onOpenSubgraph(props.anchor.nodeId)
                 }}
               >
-                Open Subgraph
+                {message('canvas.hover.toolbox.open')}
               </ProductButton>
             </>
           )}
