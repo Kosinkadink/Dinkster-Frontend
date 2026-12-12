@@ -7,6 +7,7 @@
  */
 import { createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
+import { ProductRetryButton } from '@dinkster/ui'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import AudioLines from 'lucide-solid/icons/audio-lines'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
@@ -507,7 +508,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
           </Show>
           <Show when={props.shell.recovery?.state() === 'failed' && !props.shell.recovery.bannerDismissed()}>
             <ProductErrorBanner onDismiss={() => props.shell.recovery?.dismissBanner()}
-              action={<ProductButton density="panel" icon={props.shell.recovery?.retrying() ? undefined : RotateCcw} pending={props.shell.recovery?.retrying() === true} onClick={() => { void props.shell.recovery?.retry() }}>{message('common.tryAgain')}</ProductButton>}>
+              action={<ProductRetryButton pending={props.shell.recovery?.retrying() === true} onClick={() => props.shell.recovery?.retry()} />}>
               {message('shell.status.notAnsweringSentence')}
             </ProductErrorBanner>
           </Show>
@@ -821,7 +822,7 @@ export function ProjectsView(props: {
     const definitions = () => definitionsPage.value()
     const problem = (page: { error: () => Error | undefined; pending: () => boolean; refresh: () => Promise<void> }, reserve = false) => (
       <Show when={page.error()} fallback={reserve ? <ProductInlineProblem message={undefined} /> : undefined}>{(error) => <ProductInlineProblem message={error().message}
-        onRetry={error() instanceof PageLoadError && !(error() as PageLoadError).retryable ? undefined : () => { void page.refresh() }} retryDisabled={page.pending()} />}</Show>
+        onRetry={error() instanceof PageLoadError && !(error() as PageLoadError).retryable ? undefined : () => page.refresh()} retryPending={page.pending()} />}</Show>
     )
     const packs = createMemo(() => {
       const needs = needsPage.value()
@@ -849,6 +850,12 @@ export function ProjectsView(props: {
       </span></Show>{problem(needsPage)}</>,
     }
     const here = () => opening()?.projectId === project().id ? opening() : undefined
+    const [retryFailure, setRetryFailure] = createSignal<ReturnType<typeof opening>>()
+    createEffect(() => {
+      const current = here()
+      if (!current || current.failed !== undefined) setRetryFailure(undefined)
+    })
+    const openFailure = () => retryFailure() ?? (here()?.failed === undefined ? undefined : here())
     const installation = () => installations()?.all.find((row) => row.root === bindingPage.value())
     const noInstallations = () => installations()?.all.length === 0
     const installationPending = () => !noInstallations() && (installations() === undefined || bindingPage.value() === undefined && !bindingPage.error())
@@ -879,7 +886,7 @@ export function ProjectsView(props: {
           <Show when={installation()}><span class="dinkster-project-fact-detail">{' - '}{message('projects.facts.thisComputer')}</span></Show>
           </span>
         </Show><Show when={!noInstallations()}>{problem(bindingPage)}</Show><Show when={installationPage.error()}><ProductInlineProblem
-          message={message('projects.facts.unknownInstallation')} onRetry={() => { void installationPage.load(installationRead()) }} retryDisabled={installationPage.pending()} /></Show></>,
+          message={message('projects.facts.unknownInstallation')} onRetry={() => installationPage.load(installationRead())} retryPending={installationPage.pending()} /></Show></>,
         action: <Show when={firstRun()} fallback={<Show when={(installations()?.all.length ?? 0) > 1}>
           <ProductMenu label={message('projects.facts.change')} disabled={installationChanging()} items={(installations()?.all ?? []).map((row) => ({
             label: row.name,
@@ -899,7 +906,7 @@ export function ProjectsView(props: {
           subtitle={projectSubtitle(project())}
           actions={
             <Show
-              when={here() && here()!.failed === undefined}
+              when={here() && here()!.failed === undefined && !retryFailure()}
               fallback={
                 <>
                   <ProductMenu
@@ -935,6 +942,7 @@ export function ProjectsView(props: {
                     ]}
                   />
                   <Show when={!firstRun()}>
+                    <Show when={openFailure() !== undefined} fallback={
                     <ProductButton
                       icon={FolderOpen}
                       labels={[message('projects.action.tryAgain'), message('projects.action.open'), message('projects.action.opening')]}
@@ -945,8 +953,13 @@ export function ProjectsView(props: {
                       disabled={!installation()}
                       onClick={open}
                     >
-                      {here()?.failed !== undefined ? message('projects.action.tryAgain') : message('projects.action.open')}
+                      {message('projects.action.open')}
                     </ProductButton>
+                    }><ProductRetryButton data-testid="projects-open" pending={retryFailure() !== undefined} disabled={!installation()} onClick={() => {
+                      const failure = here()
+                      open()
+                      setRetryFailure(failure)
+                    }} /></Show>
                   </Show>
                 </>
               }
@@ -958,13 +971,13 @@ export function ProjectsView(props: {
             </Show>
           }
           problem={<Show when={unsavedPage.error()}><ProductInlineProblem message={message('projects.unsaved.failed')} retryPresentation="text"
-            onRetry={() => { void unsavedPage.load(unsavedRead(), { loading: false }) }} retryDisabled={unsavedPage.pending()} /></Show>}
+            onRetry={() => unsavedPage.load(unsavedRead(), { loading: false })} retryPending={unsavedPage.pending()} /></Show>}
         />
-        <Show when={here()?.failed !== undefined && bannerShown() && !isLibraryPauseErrorText(here()?.reason)}>
-          <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={here()?.showLog
+        <Show when={openFailure() !== undefined && bannerShown() && !isLibraryPauseErrorText(openFailure()?.reason)}>
+          <ProductErrorBanner onDismiss={() => setBannerShown(false)} action={openFailure()?.showLog
             ? <ProductButton density="panel" icon={ScrollText} onClick={() => setLogProject(project().id)}>{message('shell.engine.showLog')}</ProductButton>
             : undefined}>
-            {message('projects.failed.banner', { failed: here()!.failed!, project: project().name })}
+            {message('projects.failed.banner', { failed: openFailure()!.failed!, project: project().name })}
           </ProductErrorBanner>
         </Show>
         <Show when={logProject() === project().id}>
@@ -1374,7 +1387,7 @@ export function ProjectsView(props: {
       <><div class="projects-page-first-run" data-testid="projects-first-run">
         <Show when={projects() === null}>
           <ProductPanelMessage tone="error" message={message('projects.unreadable')}
-            action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
+            action={<ProductRetryButton pending={page.pending()} onClick={() => rereadPage()} />} />
         </Show>
         {setupInstructions()}
       </div><ProductScrollbar /></>
@@ -1412,7 +1425,7 @@ export function ProjectsView(props: {
           <ProductPageLoad page={page} read={pageRead()} loadingLabel={message('projects.loading')} arrival="fade">
           <Show when={projects() !== null} fallback={
             <ProductPanelMessage tone="error" message={message('projects.unreadable')}
-              action={<ProductButton density="panel" icon={RotateCcw} disabled={page.pending()} onClick={() => void rereadPage()}>{message('projects.action.tryAgain')}</ProductButton>} />
+              action={<ProductRetryButton pending={page.pending()} onClick={() => rereadPage()} />} />
           }>
           <Show when={live()?.length === 0}>
             <ProductPanelMessage message={message('projects.empty')} />

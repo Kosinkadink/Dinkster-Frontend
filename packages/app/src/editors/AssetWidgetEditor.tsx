@@ -11,6 +11,7 @@ import Folder from 'lucide-solid/icons/folder'
 import LayoutGrid from 'lucide-solid/icons/layout-grid'
 import Mic from 'lucide-solid/icons/mic'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Upload from 'lucide-solid/icons/upload'
 import X from 'lucide-solid/icons/x'
@@ -36,7 +37,6 @@ import { ProductEmptyState } from '../ProductSurfaces.js'
 import type { AssetBrowserItem } from '../asset-browser/types.js'
 import { CollectionPanel, type CollectionPanelState } from '../CollectionPanel.js'
 import type { CollectionViewMode } from '../collections.js'
-import { Icon } from '../Icon.js'
 import { assetGuessCandidateToRef } from '../dialog-requests.js'
 import { SearchInput, SearchState } from '../SearchSurface.js'
 import { WidgetEditorController, type WidgetEditorImplementationProps, type WidgetEditorProps } from '../WidgetEditorController.js'
@@ -580,21 +580,20 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   }
 
   const retryAssetMatch = async (): Promise<void> => {
-    if (unresolvedAsset === undefined) return
+    if (unresolvedAsset === undefined || assetMatchPending()) return
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       setAssetMatchError('Retry matching requires a native Dinkster backend')
       return
     }
     setAssetMatchPending(true)
-    setAssetMatchError(undefined)
-    setAssetMatchCandidates([])
     try {
       const matches = await backend.connection.guessAssets([unresolvedAsset])
       if (!live) return
       setAssetMatchCandidates(matches.flatMap((match) =>
         match.candidates.filter((candidate) => assetGuessCandidateToRef(candidate) !== undefined),
       ))
+      setAssetMatchError(undefined)
     } catch (error) {
       if (live) setAssetMatchError(failureMessage(error))
     } finally {
@@ -995,13 +994,13 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       ]} />
     </div>
     <div class="collection-content asset-model-rows" id={modelResultsId}>
-      <Show when={!(models?.loading() ?? true)} fallback={<Show when={models?.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
+      <Show when={!(models?.loading() ?? true) || models?.loadFailed() || models?.partialError()} fallback={<Show when={models?.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={modelRows().length > 0} fallback={
           <Show when={models?.loadFailed() ?? models?.partialError()} keyed fallback={<Show when={!models?.reading()}>
             <ProductEmptyState title={message(modelQuery().trim() ? 'library.models.noMatch' : 'library.models.empty')} />
           </Show>}>
             {(failure) => <ProductPanelMessage tone="error" message={failure.message}
-              action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}
+              action={failure.retryable ? <ProductRetryButton pending={models?.page.pending()} onClick={() => models?.load()} /> : undefined} />}
           </Show>
         }>
           <ProductModelList label={message('assets.models.title')} models={modelRows()} icon={ASSET_FAMILY_ICONS.model} factsLine
@@ -1018,7 +1017,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
         <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
       </div>}</Show>
       <Show when={modelRows().length > 0 ? (models?.loadFailed() ?? models?.partialError()) : undefined} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-        action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => { void models?.load() }}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
+        action={failure.retryable ? <ProductRetryButton pending={models?.page.pending()} onClick={() => models?.load()} /> : undefined} />}</Show>
     </div>
     <ProductScrollbar />
     </Show>
@@ -1039,14 +1038,15 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
               <span class="asset-section-eyebrow">Unresolved import</span>
               <h3>Choose a local replacement</h3>
             </div>
-            <ProductButton size="compact"
+            <Show when={assetMatchError() !== undefined} fallback={<ProductButton size="compact"
               type="button"
+              icon={RotateCw}
               data-testid="asset-retry-match"
-              disabled={assetMatchPending() || assetUploading()}
+              loading={assetMatchPending()} disabled={assetUploading()}
               onClick={() => { void retryAssetMatch() }}
             >
-              <Icon icon={RotateCw} /> {assetMatchPending() ? 'Matching...' : 'Retry matching'}
-            </ProductButton>
+              {message('common.refresh')}
+            </ProductButton>}><ProductRetryButton data-testid="asset-retry-match" pending={assetMatchPending()} disabled={assetUploading()} onClick={retryAssetMatch} /></Show>
           </header>
           <p>The imported reference is not available. Select an exact local asset below.</p>
           <dl class="widget-modal-metadata">
@@ -1059,7 +1059,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             <ProductNotice tone="error" testId="asset-match-error">{text()}</ProductNotice>
           )}</Show>
           <Show when={!assetMatchPending() && assetMatchCandidates().length === 0 && assetMatchError() === undefined}>
-            <SearchState kind="empty" title="No exact local matches" detail="Retry matching or search the assets below." />
+            <SearchState kind="empty" title="No exact local matches" detail="Refresh or search the assets below." />
           </Show>
           <div class="asset-match-candidates">
             <For each={assetMatchCandidates()}>
@@ -1101,7 +1101,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 <Show when={!mountDiscoveryLoading() && mountDiscoveryError() !== undefined && assetSources() === undefined}>
                   <ProductInlineProblem message={message('assets.place.findFailed')} />
                 </Show>
-                <Show when={discovery.probing()}>
+                <Show when={discovery.probing() && discovery.probeFailures().length === 0}>
                   <span class="asset-chooser-places-note" role="status">{message('assets.place.checkingMore')}</span>
                 </Show>
                 <Show when={discovery.probeFailures().length > 0}>
@@ -1109,7 +1109,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                     message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => placeLabel(f.mountId)).join(', ') })}
                     retryPresentation="text"
                     onRetry={() => discovery.retryProbes()}
-                    retryDisabled={discovery.probing()} />
+                    retryPending={discovery.probing()} />
                 </Show>
               </>}
               onSelect={(id) => { const controls = browse(); if (!controls) return; if (id === controls.selectedId()) controls.navigate(''); else { setRecursive(true); controls.select(id) } }}

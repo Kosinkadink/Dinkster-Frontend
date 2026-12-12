@@ -172,7 +172,7 @@ export function MachineTrustSettings(props: {
             </div>
           }}</Index>
           <Show when={page.error()} keyed>{(failure) => <p class="dinkster-settings-note">
-            <ProductInlineProblem message={failure.message} retryDisabled={page.pending()}
+            <ProductInlineProblem message={failure.message} retryPending={page.pending()}
               onRetry={!(failure instanceof PageLoadError) || failure.retryable ? () => { void page.load(read()) } : undefined} />
           </p>}</Show>
         </div>

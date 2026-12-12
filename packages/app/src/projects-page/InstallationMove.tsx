@@ -25,8 +25,10 @@ export function InstallationMove(props: {
   const [error, setError] = createSignal<string>()
   const [size, setSize] = createSignal<number | null>(null)
   const [sizeStatus, setSizeStatus] = createSignal<'pending' | 'ready' | 'error'>('pending')
+  const [sizePending, setSizePending] = createSignal(false)
   const [free, setFree] = createSignal<number | null>(null)
   const [freeStatus, setFreeStatus] = createSignal<'idle' | 'pending' | 'ready' | 'error'>('idle')
+  const [freePending, setFreePending] = createSignal(false)
   const [freeRetry, setFreeRetry] = createSignal(0)
   const [choosing, setChoosing] = createSignal(false)
   const folderChooser = createFolderChooser()
@@ -36,7 +38,8 @@ export function InstallationMove(props: {
   const busy = () => props.jobs.changing() || choosing()
   const edit = (value: string) => { setDestination(value); setInvalid(undefined) }
   const readSize = async () => {
-    setSizeStatus('pending')
+    if (sizePending()) return
+    setSizePending(true)
     try {
       const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
@@ -47,18 +50,24 @@ export function InstallationMove(props: {
       }
     } catch {
       if (!disposed) setSizeStatus('error')
+    } finally {
+      if (!disposed) setSizePending(false)
     }
   }
   void readSize()
+  let lastDestination = ''
   createEffect(() => {
     const value = destination().trim()
     freeRetry()
+    const changed = value !== lastDestination
+    lastDestination = value
     setFree(null)
     if (!value) {
       setFreeStatus('idle')
       return
     }
-    setFreeStatus('pending')
+    if (changed) setFreeStatus('pending')
+    setFreePending(true)
     const controller = new AbortController()
     const timer = setTimeout(async () => {
       try {
@@ -73,6 +82,8 @@ export function InstallationMove(props: {
         }
       } catch {
         if (!controller.signal.aborted) setFreeStatus('error')
+      } finally {
+        if (!controller.signal.aborted) setFreePending(false)
       }
     }, 250)
     onCleanup(() => { clearTimeout(timer); controller.abort() })
@@ -119,12 +130,12 @@ export function InstallationMove(props: {
   const sizeAside = () => sizeStatus() === 'pending'
     ? <span class="dinkster-description">{message('installations.sizeLoading')}</span>
     : sizeStatus() === 'error'
-      ? <ProductInlineProblem message={message('installations.sizeFailed')} onRetry={() => { void readSize() }} />
+      ? <ProductInlineProblem message={message('installations.sizeFailed')} retryPending={sizePending()} onRetry={readSize} />
       : size() === null ? undefined : formatByteSize(size()!)
   const freeAside = () => freeStatus() === 'pending'
     ? <span class="dinkster-description">{message('installations.sizeLoading')}</span>
     : freeStatus() === 'error'
-      ? <ProductInlineProblem message={message('installations.move.freeFailed')} onRetry={() => setFreeRetry((n) => n + 1)} />
+      ? <ProductInlineProblem message={message('installations.move.freeFailed')} retryPending={freePending()} onRetry={() => setFreeRetry((n) => n + 1)} />
       : free() === null ? undefined : message('installations.move.free', { size: formatByteSize(free()!) })
   return <><ProductDialog title={message('installations.move.title', { name: props.name })} pending={busy()} onDismiss={props.onDismiss}
       action={<ProductButton icon={FolderInput} type="submit" form={form} fill="solid">{message('installations.move.apply')}</ProductButton>}>

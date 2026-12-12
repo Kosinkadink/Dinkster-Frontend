@@ -118,7 +118,7 @@ export interface RowLookups {
     readonly looked: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   } | undefined
   /** Refresh or Try again for one field: asks its call again. Nothing is stored. */
-  readonly refresh: (field: LookedWidgetField) => void
+  readonly refresh: (field: LookedWidgetField) => void | Promise<void>
 }
 
 export interface WidgetEditorState {
@@ -188,7 +188,7 @@ export interface WidgetEditorState {
      */
     readonly automatic?: () => AutomaticState
     /** Ask the current automatic lookup again without storing a value. */
-    readonly retryAutomatic?: () => void
+    readonly retryAutomatic?: () => void | Promise<void>
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */

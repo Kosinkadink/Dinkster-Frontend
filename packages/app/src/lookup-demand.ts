@@ -81,11 +81,11 @@ export class LookupDemand {
   }
 
   /** Try again or Refresh: ask for `call` again even when an answer is kept. */
-  refresh(nodeType: string, node: string, call: LookupCallSpec, accepts?: (answer: unknown) => boolean): void {
-    void this.lookups.request(
+  refresh(nodeType: string, node: string, call: LookupCallSpec, accepts?: (answer: unknown) => boolean): Promise<void> {
+    return this.lookups.request(
       { nodeType: call.nodeType ?? nodeType, node, function: call.lookup, args: call.args },
       { refresh: true, ...(accepts === undefined ? {} : { accept: accepts }) },
-    ).catch(() => undefined)
+    ).then(() => undefined, () => undefined)
   }
 
   dispose(): void {

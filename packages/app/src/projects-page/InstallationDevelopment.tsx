@@ -67,7 +67,7 @@ function SourceFields(props: {
   const versionStatus = () => {
     if (refs.error()) {
       return <ProductInlineProblem message={message('installations.development.refsFailed')}
-        retryDisabled={refs.pending()} onRetry={() => setRefsRetry((n) => n + 1)} />
+        retryPending={refs.pending()} onRetry={() => setRefsRetry((n) => n + 1)} />
     }
     if (refs.pending() && address()) return message('installations.development.refsLoading')
     return '\u00a0'

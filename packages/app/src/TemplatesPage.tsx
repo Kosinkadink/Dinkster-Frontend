@@ -423,6 +423,7 @@ export function TemplatesPage(props: {
             </span>
             <Show when={folders().page.error()}>{(problem) =>
               <ProductInlineProblem message={problem().message}
+                retryPending={folders().page.pending()}
                 onRetry={(problem() as PageLoadError).retryable ? () => { void folders().page.load(folders().read) } : undefined} />
             }</Show>
             </Show>

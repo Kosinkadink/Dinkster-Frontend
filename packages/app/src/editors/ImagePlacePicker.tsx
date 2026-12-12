@@ -59,6 +59,7 @@ export function ImagePlacePicker(props: {
     discoveryWaiters.push(wake)
   })
   const [countState, setCountState] = createSignal<PlaceCountState>()
+  const [countPending, setCountPending] = createSignal(false)
   let request: AbortController | undefined
   let activePlaceKey = ''
   onCleanup(() => {
@@ -87,7 +88,8 @@ export function ImagePlacePicker(props: {
     request?.abort()
     const abort = new AbortController()
     request = abort
-    setCountState({ kind: 'pending', source, folder })
+    setCountPending(true)
+    if (!force) setCountState({ kind: 'pending', source, folder })
     void props.connection.listMountEntries(source.slice(6), {
       path: folder, kind: 'media/image', recursive: false, limit: 1, signal: abort.signal,
     }).then((page) => {
@@ -98,7 +100,7 @@ export function ImagePlacePicker(props: {
       if (!abort.signal.aborted) {
         setCountState({ kind: 'error', source, folder, message: failureMessage(reason, message('assets.place.countFailed')) })
       }
-    })
+    }).finally(() => { if (!abort.signal.aborted) setCountPending(false) })
   }
 
   const retryCount = () => {
@@ -192,7 +194,7 @@ export function ImagePlacePicker(props: {
       </section>
     </div>
     <ProductActionFooter status={<Show when={countError()}>{(failure) =>
-      <ProductInlineProblem message={failure()} onRetry={retryCount} />
+      <ProductInlineProblem message={failure()} retryPending={countPending()} onRetry={retryCount} />
     }</Show>}>
       <ProductButton onClick={props.close}>{message('choiceList.cancel')}</ProductButton>
       <ProductButton variant="primary" icon={Folder} disabled={!readyPlace() || readyPlace()!.count === 0} onClick={() => {

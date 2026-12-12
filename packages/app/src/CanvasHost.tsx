@@ -5119,7 +5119,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const state = found?.item.looked![field]
           if (found === undefined || state === undefined || !('call' in state) || state.call === undefined || isReadOnlyTab(tab)) return
           const site = lookupSitesOf([found.item]).find((candidate) => candidate.call === state.call)
-          lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
+          return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
             site === undefined ? undefined : (answer) => lookupAnswerFits(site, answer))
         },
       }
@@ -8967,7 +8967,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(automatic === undefined ? {} : { automatic, retryAutomatic: () => {
             const call = automatic().call
             if (call === undefined || isReadOnlyTab(tab)) return
-            lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
+            return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
           } }),
           ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         } } : {}),

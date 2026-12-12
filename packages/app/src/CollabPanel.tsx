@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
+import { ProductRetryButton } from '@dinkster/ui'
 import Users from 'lucide-solid/icons/users'
 import type { CollabSessionDescriptor, SharedSessionStatus } from '@dinkster/core'
 import type { AppState, CollabTabState, Tab } from './app-state.js'
@@ -634,11 +635,11 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
         <Show when={listStates()[source] === 'loading' && pages[source].loading()}>
           <div class="collab-source-feedback" data-testid="collab-loading" aria-live="polite"><span class="dinkster-description" role="status">{message(source === 'board' ? 'collab.loadingBoards' : 'collab.loading')}</span></div>
         </Show>
-        <Show when={listStates()[source] === 'error' && pages[source].error()} keyed>{(error) => (
+        <Show when={listStates()[source] === 'error' && pages[source].error()}>{(error) => (
           <div class="collab-source-feedback" data-testid="collab-list-error"><ProductInlineProblem
             message={message(source === 'board' ? 'collab.loadBoardsFailed' : 'collab.loadWorkflowsFailed')}
-          /><Show when={!(error instanceof PageLoadError) || error.retryable}>
-            <SharedButton density="panel" disabled={isPending('refresh') || backend() === undefined} onClick={() => void refresh()}>{message('common.tryAgain')}</SharedButton>
+          /><Show when={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable}>
+            <ProductRetryButton pending={isPending('refresh')} disabled={backend() === undefined} onClick={() => refresh()} />
           </Show></div>
         )}</Show>
         <Show when={source === 'workflow' && sources().every((source) => listStates()[source] === 'ready') && sessions().length === 0}>

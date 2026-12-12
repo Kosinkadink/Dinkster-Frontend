@@ -173,17 +173,17 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
               <Show when={discovery.page.pending()}><p class="asset-quick-status" role="status">{message('assets.quickList.loading')}</p></Show>
             }>{(failure) =>
               <div class="asset-quick-status">
-                <ProductInlineProblem message={failure()} onRetry={() => void discovery.load()} retryDisabled={discovery.page.pending()} />
+                <ProductInlineProblem message={failure()} onRetry={() => discovery.load()} retryPending={discovery.page.pending()} />
               </div>
             }</Show>
           }>
             <Show when={sources().length > 0} fallback={
-              <Show when={discovery.probing()} fallback={
+              <Show when={discovery.probing() && discovery.probeFailures().length === 0} fallback={
                 <Show when={discovery.probeFailures().length > 0} fallback={<p class="asset-quick-status">{message('assets.quickList.empty')}</p>}>
                   <div class="asset-quick-status">
                     <ProductInlineProblem
                       message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
-                      onRetry={() => discovery.retryProbes()} retryDisabled={discovery.probing()} />
+                      onRetry={() => discovery.retryProbes()} retryPending={discovery.probing()} />
                   </div>
                 </Show>
               }>
@@ -227,7 +227,7 @@ export const AssetQuickList: Component<AssetQuickListProps> = (props) => {
                 <div class="asset-quick-status">
                   <ProductInlineProblem
                     message={message('assets.place.probeFailed', { places: discovery.probeFailures().map((f) => assetPlaceLabel(f.mountId, message)).join(', ') })}
-                    onRetry={() => discovery.retryProbes()} retryDisabled={discovery.probing()} />
+                    onRetry={() => discovery.retryProbes()} retryPending={discovery.probing()} />
                 </div>
               </Show>
             </Show>

@@ -87,11 +87,11 @@ export function createAssetSourceDiscovery(
       for (const mount of targets) next.add(mount.id)
       return next
     })
-    setProbeFailures((current) => current.filter((failure) => !targets.some((mount) => mount.id === failure.mountId)))
     for (const mount of targets) {
       void owner.listMountEntries(mount.id, { path: '', recursive: true, limit: 1, kind: wanted, signal: abort.signal })
         .then((result) => {
           if (gen !== probeGeneration || abort.signal.aborted) return
+          setProbeFailures((current) => current.filter((failure) => failure.mountId !== mount.id))
           if (result.entries.length > 0) {
             setProbedIds((current) => new Set(current).add(mount.id))
           }

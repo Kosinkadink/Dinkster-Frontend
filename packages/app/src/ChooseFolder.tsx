@@ -154,7 +154,7 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
         <Show when={page.error()} fallback={<Show when={page.pending()}><span role="status">{strings.loading}</span></Show>}>
           {(error) => <ProductInlineProblem compact message={error().message}
             onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void page.load(read()) } : undefined}
-            retryDisabled={page.pending()} />}
+            retryPending={page.pending()} />}
         </Show>
       }>{props.children}</ProductReservedControl>,
     Content: (props: {
@@ -201,7 +201,7 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
               <ProductInlineProblem
                 message={detail.message}
                 retryPresentation="text"
-                retryDisabled={page.pending()}
+                retryPending={page.pending()}
                 onRetry={retryable ? retry : undefined}
               />
             )

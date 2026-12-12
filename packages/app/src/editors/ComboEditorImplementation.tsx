@@ -106,7 +106,7 @@ export function createComboChoices(props: {
     if (!spec.remote || !isComboValue(props.initial) || available.some((option) => option.value === props.initial)) return available
     return [{ value: props.initial, label: String(props.initial) }, ...available]
   }
-  const load = (refresh = false): void => {
+  const load = (refresh = false) => {
     const sourceSpec = spec.remote
     if (!sourceSpec || props.commitPending()) return
     if (!refresh && choices.pending() && remote() !== undefined) return
@@ -131,7 +131,7 @@ export function createComboChoices(props: {
       setCompletionFailure(undefined)
       return choices.load(read)
     })
-    void loaded.then(() => {
+    return loaded.then(() => {
       if (!live || token !== requestToken || client.remoteChoiceAuthority() !== current.authority || choices.error() || received === undefined) return
       return plan?.complete(received)
     }).catch((error: unknown) => {

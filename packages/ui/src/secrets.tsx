@@ -1,8 +1,7 @@
 import { Show, createEffect, createMemo, createSignal, createUniqueId, mapArray, onCleanup } from 'solid-js'
-import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Save from 'lucide-solid/icons/save'
 import Trash2 from 'lucide-solid/icons/trash-2'
-import { ProductButton, ProductField, ProductTextInput } from './controls.js'
+import { ProductButton, ProductField, ProductRetryButton, ProductTextInput } from './controls.js'
 import { ProductSelect } from './select.js'
 import { ProductConfirmation, ProductDialog, ProductErrorBanner } from './messages.js'
 import { useProductStrings } from './strings.js'
@@ -83,12 +82,11 @@ export function ProductSecretDialog(props: {
     clear()
     props.onCancel()
   }
-  const save = async (event: SubmitEvent) => {
-    event.preventDefault()
+  const save = async (event?: SubmitEvent) => {
+    event?.preventDefault()
     if (!canSave() || pending()) return
     const attempt = generation
     setPending(true)
-    setFailure(undefined)
     try {
       const reason = useSaved() ? await props.onUse(name()) : await props.onSave(value(), scope(), name())
       if (attempt !== generation) return
@@ -126,9 +124,11 @@ export function ProductSecretDialog(props: {
           setFailure(undefined)
           setRemoving(true)
         }}>{strings.secretRemove}</ProductButton>}
-      action={available.value() === undefined || removing() ? undefined : <ProductButton icon={!pending() && failure() !== undefined ? RotateCw : Save} labels={[strings.secretSaving, strings.tryAgain, strings.secretUse, strings.secretSave]} type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
-        {pending() ? strings.secretSaving : failure() !== undefined ? strings.tryAgain : useSaved() ? strings.secretUse : strings.secretSave}
-      </ProductButton>}>
+      action={available.value() === undefined || removing() ? undefined : <Show when={failure() !== undefined} fallback={
+        <ProductButton icon={Save} labels={[strings.secretSaving, strings.secretUse, strings.secretSave]} type="submit" form={formId} fill="solid" disabled={!canSave()} pending={pending()}>
+          {pending() ? strings.secretSaving : useSaved() ? strings.secretUse : strings.secretSave}
+        </ProductButton>
+      }><ProductRetryButton disabled={!canSave()} pending={pending()} onClick={() => save()} /></Show>}>
       <ProductPageLoad page={available} read={readNames()} loadingLabel={strings.loading}>
       <Show when={removing()} fallback={<form id={formId} class="dinkster-stack" autocomplete="off" noValidate onSubmit={save} aria-busy={pending()}>
         <Show when={failure()}>

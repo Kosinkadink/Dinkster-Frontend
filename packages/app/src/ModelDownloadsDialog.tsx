@@ -33,7 +33,7 @@ function ModelSourceChoices(props: { readonly sources: readonly string[]; readon
     <For each={props.sources}>{(url) => <ProductRadio name={props.name} label={url} checked={source() === url} onChange={() => setSource(url)} />}</For>
     <div class="dinkster-model-download-source-check">
       <ProductField label={message('modelDownloads.pasteSource')}>{(attributes) => <ProductTextInput id={attributes.id} type="url" value={source()} onInput={(event) => setSource(event.currentTarget.value)} />}</ProductField>
-      <ProductButton icon={RotateCw} disabled={!source()} onClick={() => props.check(source())}>{message('modelDownloads.check')}</ProductButton>
+      <ProductButton icon={RotateCw} disabled={!source()} onClick={() => props.check(source())}>{message('common.refresh')}</ProductButton>
     </div>
   </div>
 }
@@ -138,7 +138,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     const folder = folderLabel(parent, root)
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
     const action = (label: string, onClick: () => void, icon: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
-    const retry = action('modelDownloads.tryAgain', () => review(key), RotateCw)
+    const retry = { ...action('modelDownloads.tryAgain', () => review(key), RotateCw), pending: row.pending }
     if (row.error || row.interrupted || job?.status === 'failed' || job?.status === 'cancelled') return {
       ...base, state: 'failed', reason: row.error ?? job?.error ?? message('modelDownloads.stopped'), action: retry,
     }
@@ -231,8 +231,8 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
     <ProductModelDownloads listLabel={message('modelDownloads.list')}
       destination={{ label: message('modelDownloads.saveTo'), selectedId: locationId(), emptyLabel: message('modelDownloads.chooseFolder'),
         ...(!settings() && settingsConnection()?.fetchModelSettings ? { status: {
-          label: message(!settingsPage.pending() && settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
-          ...(!settingsPage.pending() && settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, onClick: () => {
+          label: message(settingsPage.error() ? 'modelDownloads.destinationFailed' : 'modelDownloads.destinationReading'),
+          ...(settingsPage.error() ? { retry: { label: message('modelDownloads.tryAgain'), icon: RotateCw, pending: settingsPage.pending(), onClick: () => {
             const connection = settingsConnection()!
             void settingsPage.load(retainedPageRead(connection, JSON.stringify(['model-download-settings', settingsOwner().principal()]),
               () => connection.fetchModelSettings!()), { loading: false })

@@ -20,7 +20,7 @@ import { ASSET_FAMILY_ICONS } from './asset-tiles.js'
 import { AssetFolderRows, AssetOptionsMenu, AssetPlaceMenu, type AssetSort } from './control-bar.js'
 import { createModelInventory } from './model-inventory.js'
 import { assetAgeLabel } from './presentation.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 import Undo2 from 'lucide-solid/icons/undo-2'
 
 /** Hidden models are listed by these ids, apart from the models on disk. */
@@ -185,7 +185,7 @@ export function AssetModels(props: {
     </Show>
     <Show when={error()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('modelVisibility.error')}</ProductErrorBanner></Show>
     <div class="collection-content asset-model-rows" id={resultsId}>
-      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
+      <Show when={!models.loading() || failure()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={rows().length > 0} fallback={
           <Show when={failure()} keyed fallback={<Show when={!models.reading()}>
             <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
@@ -194,7 +194,7 @@ export function AssetModels(props: {
               action={<ProductButton density="panel" icon={Folder} onClick={() => add()()}>{message('library.models.addFolder')}</ProductButton>} />}</Show>
           </Show>}>
             {(err) => <ProductPanelMessage tone="error" message={err.message}
-              action={err.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}
+              action={err.retryable ? <ProductRetryButton pending={models.page.pending()} onClick={() => models.load()} /> : undefined} />}
           </Show>
         }>
           <ProductModelList label={message('assets.kind.models')} models={rows()} icon={ASSET_FAMILY_ICONS.model} factsLine
@@ -208,7 +208,7 @@ export function AssetModels(props: {
         <ProductProgress label={message('library.models.reading')} value={progress().bytesTotal > 0 ? progress().bytesDone / progress().bytesTotal : undefined} />
       </div>}</Show>
       <Show when={rows().length > 0 ? failure() : undefined} keyed>{(err) => <ProductPanelMessage tone="error" message={err.message}
-        action={err.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
+        action={err.retryable ? <ProductRetryButton pending={models.page.pending()} onClick={() => models.load()} /> : undefined} />}</Show>
     </div>
     <ProductScrollbar />
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
