@@ -271,8 +271,6 @@
   background: var(--dinkster-surface-inset);
 }
 .app-preview-media { display: block; width: 100%; max-height: 560px; height: auto; object-fit: contain; }
-/* The canvas is exactly the picture, at most 560px tall, so its transparency checker covers only the picture. */
-.app-preview-image { display: block; width: min(100%, calc(560px * var(--app-preview-aspect, 1))); height: auto; }
 .app-preview-status { margin: 0; color: var(--dinkster-text-secondary); }
 /* Caption bar under the media: dimensions and frame count in flow, not
    overlaid on the image. */

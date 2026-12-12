@@ -266,6 +266,7 @@ export function createLookupClient(config: LookupClientConfig): LookupClient {
         // The host moved to a newer catalog: wait, without asking again, for
         // the editor to fetch it, which starts a new partition.
         if (error instanceof Superseded) return settle(entry, { state: 'loading' })
+        entry.old = false
         const reason = error instanceof LookupFault ? error.reason : 'failed'
         return settle(
           entry,

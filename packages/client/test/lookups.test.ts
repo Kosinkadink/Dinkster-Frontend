@@ -182,9 +182,13 @@ describe('lookup client', () => {
     expect(await client.request(call('a', 'sdxl'))).toEqual({ state: 'unavailable', reason: 'failed' })
     expect(host.seen).toHaveLength(3)
     // An answer that does not fit where it is used keeps the earlier one, stale.
-    const misfit = client.request(call('a', 'sd'), { refresh: true, accept: (answer) => Array.isArray(answer) })
+    client.invalidate()
+    const misfit = client.request(call('a', 'sd'), { accept: (answer) => Array.isArray(answer) })
     await host.answer(200, { answer: 7 })
     expect(await misfit).toEqual({ state: 'stale', answer: ['sd/x'], reason: 'wrong-shape' })
+    expect(client.isOld(call('a', 'sd'))).toBe(false)
+    expect(await client.request(call('a', 'sd'))).toEqual({ state: 'stale', answer: ['sd/x'], reason: 'wrong-shape' })
+    expect(host.seen).toHaveLength(4)
   })
 
   it('keeps no answer that arrives after the host moved to another pack catalog', async () => {

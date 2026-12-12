@@ -376,6 +376,8 @@ export const evaluatePredicate = (p: ReplacementPredicate, s: SourceState): bool
       return true
     case 'inputConnected':
       return isConnected(s, p.input)
+    case 'inputControlled':
+      return Object.hasOwn(s.node.controllers ?? {}, p.input)
     case 'inputTypeNotIn': {
       const types = s.incomingTypes.get(p.input)
       return !s.boundaryInputs.has(p.input) && types?.length === 1 &&
@@ -409,6 +411,7 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
     case 'valuePresent':
     case 'always':
     case 'inputConnected':
+    case 'inputControlled':
     case 'inputTypeNotIn':
     case 'outputConnected':
       return []
@@ -869,8 +872,10 @@ function planReplacementForCase(
   const primaryConstructPaths = Object.keys(matched.slotVariants ?? {}).filter((path) => !path.includes(':'))
   if (rule.migration !== undefined) {
     const carriesTargetState = primaryConstructPaths.some((path) =>
-      Object.keys(node.dynamic ?? {}).some((key) => key === path || key.startsWith(`${path}.`)) ||
-      Object.keys(node.values).some((key) => key.startsWith(`${path}.`)),
+      !migrationHistoricalInputs.has(path) && (
+        Object.keys(node.dynamic ?? {}).some((key) => key === path || key.startsWith(`${path}.`)) ||
+        Object.keys(node.values).some((key) => key.startsWith(`${path}.`))
+      ),
     )
     if (carriesTargetState) return { diagnostics: [] }
   }

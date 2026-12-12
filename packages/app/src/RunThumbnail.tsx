@@ -19,30 +19,13 @@ import type { PeekValues } from './peek-preview.js'
 
 /** A paused video frame or image in a run row. */
 export function RunThumbnail(props: { readonly url: string; readonly mediaType: string }) {
-  const [failed, setFailed] = createSignal(false)
-  const [ready, setReady] = createSignal(false)
-  // Backend refreshes can invalidate props without changing the loaded media.
-  const url = createMemo(() => props.url)
-  const mediaType = createMemo(() => props.mediaType)
-  createEffect(() => {
-    url()
-    mediaType()
-    setFailed(false)
-    setReady(false)
-  })
-  return <Show when={props.mediaType.startsWith('video/')} fallback={
-    <ProductImage place="run" src={props.url} sourceKey={props.mediaType} alt="" draggable fallback={
+  return <ProductImage place="run" src={props.url} sourceKey={props.mediaType} alt="" draggable
+    video={props.mediaType.startsWith('video/') ? { muted: true, preload: 'auto' } : undefined}
+    fallback={
       props.mediaType.startsWith('image/')
         ? <span class="run-thumbnail"><ProductImageUnavailable /></span>
         : null
     } />
-  }>
-    <Show when={!failed()}>
-      <video class="run-thumbnail" data-testid="run-thumbnail" data-ready={ready()} src={props.url}
-        aria-hidden="true" muted playsinline preload="auto"
-        onLoadedData={() => setReady(true)} onError={() => setFailed(true)} />
-    </Show>
-  </Show>
 }
 
 type OutputKind = 'video' | 'audio' | 'model' | 'image' | 'text' | 'file'

@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -99,7 +99,7 @@ export function CollectionPanel(props: {
     readonly start: (entry: CollectionEntry, event: DragEvent, owner?: string) => void
   }
   /** Optional handler for per-entry actions (entry.actions clicks). */
-  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => void
+  readonly onAction?: (sourceId: string, entry: CollectionEntry, actionId: string) => unknown
   /** Source-scoped toolbar operations (bulk clear, ...), host-provided. */
   readonly sourceActions?: readonly { sourceId: string; id: string; label: string }[]
   /** Host actions placed after the view toggle, scoped to the selected source. */
@@ -736,9 +736,9 @@ export function CollectionPanel(props: {
   // Entry actions render on the SELECTED entry only; a click routes to the
   // action handler and never doubles as activation (stopPropagation).
   const Actions = (p: { entry: CollectionEntry }) => (
-    <div class="collection-actions" data-testid="collection-actions">
+    <div class="collection-actions" data-testid="collection-actions" onClick={(event) => event.stopPropagation()}>
       <For each={p.entry.actions ?? []}>
-        {(a) => <ProductButton
+        {(a) => <Show when={a.id === 'copy-link'} fallback={<ProductButton
           class="collection-action"
           size="compact"
           data-testid="collection-action"
@@ -751,7 +751,11 @@ export function CollectionPanel(props: {
           }}
         >
           {a.label}
-        </ProductButton>}
+        </ProductButton>}>
+          <ProductCopyButton data-density="panel" fill="outline" label={a.label}
+            data-testid="collection-action" data-action={a.id}
+            copy={async () => { await props.onAction?.(sourceId(), p.entry, a.id) }} />
+        </Show>}
       </For>
     </div>
   )

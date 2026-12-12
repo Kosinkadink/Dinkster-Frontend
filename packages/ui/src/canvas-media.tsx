@@ -1,6 +1,7 @@
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
-import { containRect } from '@dinkster/canvas'
+import { paintContainedImage } from '@dinkster/canvas'
 import { ProductIconButton } from './controls.js'
+import { ProductImage } from './image.js'
 import Play from 'lucide-solid/icons/play'
 import Pause from 'lucide-solid/icons/pause'
 
@@ -246,10 +247,10 @@ export function CanvasMediaPicture(props: {
   onThumbnails?: (frames: readonly string[]) => void
   onError?: () => void; onFrame?: (index: number) => void
 }) {
-  let canvas!: HTMLCanvasElement
   let frame!: HTMLDivElement
   let currentFrame = 0
   const [media, setMedia] = createSignal<HTMLVideoElement | HTMLImageElement>()
+  const [pictureFrame, setPictureFrame] = createSignal(0)
   const [playbackSrc, setPlaybackSrc] = createSignal(props.src)
   let retry: () => boolean = () => false
   createEffect(() => {
@@ -291,9 +292,7 @@ export function CanvasMediaPicture(props: {
     const element = media()
     if (!element) return
     if (element instanceof HTMLVideoElement ? element.readyState < 2 : element.naturalWidth === 0) return
-    const box = props.sourceBox
-    canvas.width = Math.max(1, Math.round(box.width)); canvas.height = Math.max(1, Math.round(box.height))
-    canvas.getContext('2d')?.drawImage(element, box.x, box.y, box.width, box.height, 0, 0, canvas.width, canvas.height)
+    setPictureFrame((revision) => revision + 1)
   }
   createEffect(() => {
     const source = playbackSrc(), video = props.video
@@ -346,9 +345,8 @@ export function CanvasMediaPicture(props: {
     video.onloadeddata = seek
     video.onseeked = () => {
       const context = thumb.getContext('2d')!
-      const fit = containRect({ x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
       context.clearRect(0, 0, thumb.width, thumb.height)
-      context.drawImage(video, box.x, box.y, box.width, box.height, fit.x, fit.y, fit.width, fit.height)
+      paintContainedImage(context, video, { x: 0, y: 0, width: thumb.width, height: thumb.height }, box)
       images.push(thumb.toDataURL('image/jpeg', 0.6))
       receive([...images])
       if (++index < 10) seek()
@@ -395,6 +393,7 @@ export function CanvasMediaPicture(props: {
     onCleanup(() => cancelAnimationFrame(animation))
   })
   return <div ref={frame} class="dinkster-media-picture">
-    <canvas ref={canvas} data-checker={props.checker ? 'true' : undefined} />{props.children}
+    <ProductImage place="editor" src={undefined} image={media()} sourceBox={props.sourceBox}
+      frame={pictureFrame()} checker={props.checker} alt="" fallback={null} />{props.children}
   </div>
 }

@@ -2897,7 +2897,7 @@
   "shell.status.readingProgress": "Reading {name}: {done} / {total} files",
   "shell.status.readingWaiting": "{name}: waiting for the run",
   "shell.status.memoryStale": "Stale",
-  "shell.status.workflowContext": "{count} nodes, {selected} selected",
+  "shell.status.workflowContext": "{count, plural, one {# node} other {# nodes}}, {selected} selected",
   "shell.status.nodeSchemas": "{count} node schemas",
   "shell.status.problems": "{count, plural, one {# problem} other {# problems}}, worst severity {severity}",
   "shell.tasksNotifications": "Tasks and notifications",

@@ -264,9 +264,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const [shown, setShown] = createStore<CanvasListOption[]>([])
   createEffect(() => setShown(reconcile(listed().slice(window().start, window().end), { key: 'key' })))
   const target = ed.target
-  const focusRow = (): void => {
-    if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-  }
   const store = (value: Json): void => {
     if (props.commitPending()) return
     if (multi) {
@@ -278,10 +275,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       })
       return
     }
-    if (value === stored) { props.close(); focusRow(); return }
-    void props.commitValue(mount && value === '' ? null : value).then((closed) => {
-      if (closed || !live) focusRow()
-    })
+    if (value === stored) { props.close(); return }
+    void props.commitValue(mount && value === '' ? null : value)
   }
   const openFolder = (path: readonly string[]): void => {
     setFolder(path)
@@ -426,7 +421,6 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     } else if (event.key === 'Escape') {
       event.preventDefault()
       props.close()
-      focusRow()
     } else if (event.key === 'Tab') {
       // Tab keeps the stored value and moves to the next or previous row.
       event.preventDefault()
