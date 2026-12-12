@@ -153,7 +153,7 @@
 .node-output-heading[data-rate-without-room] > .node-output-frame-rate,
 .node-output-heading[data-count-without-room] > .node-output-count,
 .node-output-heading[data-arrows-without-room] > :is(.node-output-page-previous, .node-output-page-next) { display: none; }
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button) {
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, button.dinkster-button, a.dinkster-button) {
   flex: none;
   width: calc(var(--node-output-caption-height) - 4px);
   min-width: 0;
@@ -165,8 +165,8 @@
   color: var(--dinkster-text-primary);
   background: var(--dinkster-action-neutral-bg);
 }
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):hover:where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-action-neutral-hover); }
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, button.dinkster-button, a.dinkster-button):hover:where(:not(:disabled, [aria-disabled='true'])) { background: var(--dinkster-action-neutral-hover); }
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button.product-button, button.dinkster-button, a.dinkster-button):focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; }
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading :is(button, a) > .dinkster-icon { width: 12px; height: 12px; }
 /* Without room left of the count, the buttons take the size's place at the right. */
 .node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
@@ -565,7 +565,7 @@
 .node-value-region-number { color: var(--dinkster-text-muted); font-variant-numeric: tabular-nums; }
 .node-value-region-fact { display: inline-flex; align-items: center; gap: 3px; color: var(--dinkster-text-secondary); overflow-wrap: anywhere; }
 .node-value-swatch { width: 10px; height: 10px; flex: none; }
-.node-value-overlay .node-output-heading :is(button.product-button) {
+.node-value-overlay .node-output-heading :is(button.product-button, button.dinkster-button) {
   flex: none;
   width: calc(var(--node-output-caption-height) - 4px);
   min-width: 0;

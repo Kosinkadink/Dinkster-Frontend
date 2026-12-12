@@ -14,12 +14,13 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductFacts } from './account.js'
+import { ProductCopyButton, ProductFacts } from './account.js'
 import {
   ProductButton,
   ProductCheckbox,
   ProductIcon,
   ProductIconButton,
+  ProductRetryButton,
 } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { ProductMenu } from './menu.js'
@@ -30,6 +31,7 @@ interface RowAction {
   readonly icon: LucideIcon
   readonly onClick: () => void
   readonly disabled?: boolean
+  readonly pending?: boolean
 }
 
 export type ProductModelDownloadRow = {
@@ -44,7 +46,7 @@ export type ProductModelDownloadRow = {
       readonly onSelect: (selected: boolean) => void
       readonly detailsLabel: string
       readonly facts: readonly { label: string; value: JSX.Element }[]
-      readonly factsAction?: RowAction
+      readonly factsAction?: { readonly label: string; readonly copy: () => Promise<void>; readonly disabled?: boolean }
       readonly initiallyExpanded?: boolean
     }
   | {
@@ -206,14 +208,13 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             <ProductFacts label={props.row.name} items={entry().facts} />
             <Show when={entry().factsAction}>
               {(action) => (
-                <ProductButton
-                  density="panel"
-                  icon={action().icon}
+                <ProductCopyButton
+                  data-density="panel"
+                  fill="outline"
                   disabled={action().disabled === true}
-                  onClick={action().onClick}
-                >
-                  {action().label}
-                </ProductButton>
+                  label={action().label}
+                  copy={action().copy}
+                />
               )}
             </Show>
           </div>
@@ -251,14 +252,8 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         {(entry) => (
           <div class="dinkster-model-download-failure" role="alert">
             <span>{entry().reason}</span>
-            <ProductButton
-              density="panel"
-              icon={entry().action.icon}
-              disabled={entry().action.disabled === true}
-              onClick={() => entry().action.onClick()}
-            >
-              {entry().action.label}
-            </ProductButton>
+            <ProductRetryButton pending={entry().action.pending} disabled={entry().action.disabled === true}
+              onClick={() => entry().action.onClick()} />
           </div>
         )}
       </Show>
@@ -419,13 +414,7 @@ export function ProductModelDownloads(props: {
                       </span>
                       <Show when={status().retry}>
                         {(retry) => (
-                          <ProductButton
-                            density="panel"
-                            icon={retry().icon}
-                            onClick={retry().onClick}
-                          >
-                            {retry().label}
-                          </ProductButton>
+                          <ProductRetryButton pending={retry().pending} onClick={retry().onClick} />
                         )}
                       </Show>
                     </div>

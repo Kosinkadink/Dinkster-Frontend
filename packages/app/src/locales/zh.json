@@ -2890,7 +2890,7 @@
   "shell.status.readingProgress": "正在读取 {name}：{done} / {total} 个文件",
   "shell.status.readingWaiting": "{name}：等待运行结束",
   "shell.status.memoryStale": "数据已过期",
-  "shell.status.workflowContext": "{count} 个节点，已选择 {selected} 个",
+  "shell.status.workflowContext": "{count, plural, other {# 个节点}}，已选择 {selected} 个",
   "shell.status.composingPacks": "组合包 {done}/{total}",
   "shell.status.frameRate": "{fps} FPS / 最慢 {slowest} ms / 工作峰值 {work} ms",
   "shell.status.frameRateMeasuring": "正在测量帧率...",

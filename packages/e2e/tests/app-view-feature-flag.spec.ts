@@ -159,6 +159,8 @@ test('opting in restores authored controls and disabling returns to Graph withou
   await expect(page.getByTestId('app-view')).toBeVisible()
   await page.keyboard.press('Alt+v')
   await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'input')?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'steps') ?? false)).toBe(true)
   const widgetPoint = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'input')!
     const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'steps')!

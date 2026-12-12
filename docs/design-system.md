@@ -163,7 +163,16 @@ every core tab once.
   settling). Both default to rise; callers do not need to choose an arrival.
   Reduced motion disables both animations.
   `pending` covers the whole read, `value` retains the previous answer during
-  refresh, and `error` exposes a failed read. A newer `load` supersedes an older
+  refresh, and `error` retains a failed read's message during a same-scope retry
+  until success replaces it. `ProductRetryButton` owns Try again with a
+  counterclockwise arrow and a visible outline; inside canvas nodes it uses
+  the arrow alone with a Try again tooltip. Pending keeps the message, words
+  and button position, disables another press and replaces the arrow with a
+  spinner. Another failure restores the same action without counts or new
+  words. Refresh uses a clockwise arrow for an unbroken list; Check again
+  re-examines the computer. Named operations such as Run again, Restart engine,
+  Upload again and Sign in again keep their names.
+  A newer `load` supersedes an older
   completion; Solid owner disposal cancels timers and ignores late answers.
   A project list can use `ProductProjectListHeader` with an `id` outside the
   loading region and `ProductProjectRows` with that `labelledBy` inside it;
@@ -258,7 +267,14 @@ every core tab once.
   contain shared links. `ProductCodeBlock` preserves selectable multiline text
   and wraps long values without widening the page. `ProductCopyValue` adds a
   neutral Copy button, holds it pending until the clipboard write finishes,
-  and shows a dismissible error on refusal. Its caller owns success feedback
+  and uses `ProductCopyButton` for transient feedback without reflow. On refusal
+  the button reads Copy failed for two seconds, then returns to its normal
+  label; its copy icon stays. Icon-only copy controls show that label without
+  hover and use a check for two seconds on success. No failure banner is added.
+  Worded controls reserve their widest state label. Copy menu items close before
+  the clipboard result; refusal shows the same small label by a surviving trigger
+  for two seconds, or an ordinary short error toast if there is no visible trigger.
+  Its caller owns success feedback
   through `onCopied` and must discard show-once secrets when the page leaves;
   the component stores nothing. `ProductDisclosure` uses native details/summary
   keyboard behavior for inactive history, initially closed unless `open`.
