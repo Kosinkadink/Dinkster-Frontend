@@ -284,7 +284,7 @@ test('control coverage: string/boolean/combo edit inline', async ({ page }) => {
   const combo = page.getByTestId('app-view-combo')
   await expect(combo).toHaveRole('combobox')
   await expect(combo).toHaveText(/alpha/)
-  await expect(combo).toHaveAttribute('data-selected-id', '0')
+  await expect(combo).toHaveAttribute('data-selected-id', 'value:"alpha"')
   expect(await combo.evaluate((element) => element.tagName)).toBe('BUTTON')
 
   await expect(page.getByTestId('app-view-text')).toHaveAttribute('placeholder', 'Title hint')
