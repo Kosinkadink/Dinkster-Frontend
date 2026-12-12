@@ -29,7 +29,6 @@ import {
   constructsOf,
   elaborateInterface,
   fileRowPinType,
-  formatWidgetDisplayValue,
   groupBoxKey,
   isNumberWidget,
   isUpstreamSpec,
@@ -2449,7 +2448,7 @@ export function layoutNode(
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') +
     (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
-  const numericFieldWidth = (label: string, spec: WidgetSpec, value: unknown): number => {
+  const numericFieldWidth = (label: string, spec: WidgetSpec): number => {
     if (spec.options['unit'] === undefined && spec.looked?.unit === undefined) {
       return measure(label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth
     }
@@ -2464,7 +2463,6 @@ export function layoutNode(
         valueWidth = Math.max(valueWidth, measure(bound.toFixed(decimals) + numberWidgetUnit(spec), 'value'))
       }
     }
-    valueWidth = Math.max(valueWidth, measure(formatWidgetDisplayValue(value ?? spec.default, spec), 'value'))
     return measure(label, 'label') + tokens.rowGeometry.stepperLabelInset + canvasPaintTokens.widget.labelValueGap +
       valueWidth + tokens.rowGeometry.stepperZone * 2 +
       (spec.chain === undefined ? 0 : canvasPaintTokens.widget.opener.trailingReserve)
@@ -2504,7 +2502,7 @@ export function layoutNode(
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
       if (row.kind === 'widget' && isNumberWidget(row.spec)) {
-        content = Math.max(content, numericFieldWidth(row.label, row.spec, row.derivedValue ?? node.values[row.valueKey]) + extra)
+        content = Math.max(content, numericFieldWidth(row.label, row.spec) + extra)
       }
       if (row.kind === 'widget' && row.viewId === 'core.mount') {
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
@@ -2559,7 +2557,7 @@ export function layoutNode(
       (row.widget.spec.options['unit'] !== undefined || row.widget.spec.looked?.unit !== undefined))) {
       // Shared cells have equal widths, and a chain shortens the last one.
       const cellWidth = Math.max(...line.map(row => row.widget !== undefined && isNumberWidget(row.widget.spec)
-        ? numericFieldWidth(row.widget.label, row.widget.spec, row.widget.derivedValue ?? node.values[row.widget.valueKey])
+        ? numericFieldWidth(row.widget.label, row.widget.spec)
         : measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth))
       width = Math.max(width, cellWidth * line.length + (line.length - 1) * cellGap +
         fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) * 2)
