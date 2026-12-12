@@ -2,6 +2,9 @@ import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady,
 
 
 async function openPainter(page: Page, nodeId = 'paint'): Promise<void> {
+  await page.waitForFunction((nodeId) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) =>
+    node.id === nodeId && node.layout.rows.some((row) => row.kind === 'widget' && row.viewId === 'core.painter')),
+  nodeId, { timeout: 5000 })
   const point = await page.evaluate((nodeId) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === nodeId)!
     const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.viewId === 'core.painter')!
