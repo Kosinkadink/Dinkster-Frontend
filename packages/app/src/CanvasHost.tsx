@@ -4699,6 +4699,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           dispatch: async (command) => {
             const outcome = await props.app.dispatchTo(tab, command, logGestureRefusal)
+            if (outcome.ok && selection.frameId !== undefined) await waitForPresentation(tab, target.isCurrent)
             if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
             return outcome
           },
@@ -4738,7 +4739,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           measure,
           widgetMeasure,
           report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
-          dispatch: (invocation) => props.app.dispatchTo(tab, invocation, logGestureRefusal),
+          dispatch: async (invocation) => {
+            const outcome = await dispatchInsertion(tab, invocation, undefined, logGestureRefusal)
+            if (outcome.ok && selection.frameId !== undefined) await waitForPresentation(tab, target.isCurrent)
+            return outcome
+          },
           selectNodes: (ids) => target.selectNodes(selection.frameId === undefined ? ids
             : renderer.getScene().nodes.filter((node) => node.source !== undefined && node.source.frameId === selection.frameId &&
               ids.includes(node.source.nodeId)).map((node) => node.id)),
