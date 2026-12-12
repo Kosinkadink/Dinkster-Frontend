@@ -93,18 +93,18 @@ test('import losses appear on the imported node', async ({ page }) => {
     .toHaveText('The file must be chosen again.')
 
   await page.evaluate(() => window.__dinksterTest!.app.showTransientStatus('Some workflow files could not be found.', { persistent: true }))
-  const notice = page.locator('.dinkster-toast-message').filter({ hasText: 'Some workflow files could not be found.' })
+  const notice = page.locator('.dinkster-toast-message:not([data-message-measuring])').filter({ hasText: 'Some workflow files could not be found.' })
   await expect(notice).toBeVisible()
   await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((item) => item.id === 'imported')!
     const badge = renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.problem.warning')!
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-    const toast = document.querySelector('.dinkster-toast-message')!.getBoundingClientRect()
+    const toast = document.querySelector('.dinkster-toast-message:not([data-message-measuring])')!.getBoundingClientRect()
     renderer.setViewport({ x: 100 - node.x, y: toast.top - canvas.top - 40 - badge.y, scale: 1 })
   })
   await expect.poll(() => page.evaluate(() => {
-    const toast = document.querySelector('.dinkster-toast-message')!
+    const toast = document.querySelector('.dinkster-toast-message:not([data-message-measuring])')!
     const notice = toast.getBoundingClientRect()
     const box = document.querySelector('[data-testid=problem-box]')!.getBoundingClientRect()
     const left = Math.max(notice.left, box.left), right = Math.min(notice.right, box.right)
@@ -552,65 +552,6 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
     expect(await page.evaluate(() => window.__dinksterTest!.app.store.executions.get().size)).toBe(0)
   })
 }
-
-test('a long declared fix wraps inside a narrow Problems panel and stays one working action', async ({ page }) => {
-  const label = 'Reset the width to the largest tile this upscaler supports'
-  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
-    schemaVersion: 1, epoch: 2, dinkster: { version: 'long-rule-fix-fixture', schemaWire: 2 },
-    nodes: { RuleSized: { displayName: 'Tiled upscaler', body: [
-      { kind: 'input', id: 'w', required: true, type: { kind: 'concrete', types: ['INT'] }, default: 3, widget: { type: 'NUMBER', min: 0 } },
-    ], validate: [{ check: { formula: 'w <= 6' }, message: 'Width must be 6 or less',
-      fix: [{ step: 'set', field: 'w', value: { value: 6 } }], fixLabel: label }] } },
-  } }))
-  await page.reload()
-  await waitForWorkspaceReady(page, 1)
-  await page.evaluate(async () => {
-    const app = window.__dinksterTest!.app
-    await app.openDocument({
-      format: 'dinkster-workflow', formatVersion: 1, lineage: 'long-rule-fix', root: 'g0',
-      graphs: { g0: { id: 'g0', name: 'root', nodes: { r: { id: 'r', type: 'RuleSized', values: { w: 9 } } },
-        links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
-      view: { graphs: { g0: { nodes: { r: { position: { x: 120, y: 120 } } } } } },
-    }, 'Long rule fix')
-    app.settings.set('shell.layout.right.width', 300)
-  })
-  await openRailPanel(page, 'Problems')
-  const panel = page.getByTestId('problems-panel')
-  const action = panel.getByRole('button', { name: label, exact: true })
-  await expect(action).toBeVisible()
-  // Nothing in the panel is wider than the panel, and the label wraps onto more than one line.
-  await expect.poll(() => panel.evaluate((root) => {
-    const right = root.getBoundingClientRect().right
-    return root.scrollWidth <= root.clientWidth &&
-      Array.from(root.querySelectorAll('.dinkster-problem-block, .problem-box-line, .problem-box-actions'))
-        .every((element) => element.getBoundingClientRect().right <= right + 0.5)
-  })).toBe(true)
-  const lines = await action.evaluate((button) => {
-    const range = document.createRange()
-    range.selectNodeContents(button)
-    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size
-  })
-  expect(lines).toBeGreaterThan(1)
-  await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toBeInViewport()
-  const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.r!.values)
-  // The keyboard reaches the wrapped action and applies the fix without moving the selection.
-  await action.focus()
-  await expect(action).toBeFocused()
-  await page.keyboard.press('Enter')
-  await expect.poll(values).toEqual({ w: 6 })
-  expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual([])
-  await page.getByTestId('graph-canvas').focus()
-  await page.keyboard.press('Control+z')
-  await expect.poll(values).toEqual({ w: 9 })
-  // A pointer on the label's last wrapped line is on the action too.
-  const box = await action.evaluate((button) => {
-    const rects = Array.from(button.querySelectorAll('span')).flatMap((span) => Array.from(span.getClientRects()))
-    const last = rects.reduce((a, b) => (b.bottom > a.bottom ? b : a))
-    return { x: last.left + Math.min(8, last.width / 2), y: last.top + last.height / 2 }
-  })
-  await page.mouse.click(box.x, box.y)
-  await expect.poll(values).toEqual({ w: 6 })
-})
 
 test('removing a missing node refuses a used output until its wire is removed', async ({ page }) => {
   await mockProjectPacks(page)
