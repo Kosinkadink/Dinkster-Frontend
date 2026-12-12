@@ -10134,9 +10134,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             )
             const targetKey = clipboardEndpointKey('input', stub.target.node, stub.target.port)
             const currentTypes = clipboardSceneEndpointTypes(scene)
-            return scope?.tab === tab && scope.graphId === graphId &&
+            const source = scope?.sources.get(stub.source.node)
+            return scope !== undefined && source !== undefined &&
+              props.app.liveTabContinuing(scope.tab.store) === tab && scope.graphId === graphId &&
               JSON.stringify(scope.instancePath) === JSON.stringify(instancePath) &&
-              scope.sources.get(stub.source.node) === tab.store.doc.graphs[graphId]?.nodes[stub.source.node] &&
+              props.app.isContinuingNode(scope.tab.store, graphId, source, tab.store.doc.graphs[graphId]?.nodes[stub.source.node]) &&
               scope.endpointTypes.has(targetKey) && scope.endpointTypes.get(sourceKey) !== undefined &&
               scope.endpointTypes.get(sourceKey) === currentTypes.get(sourceKey)
           },

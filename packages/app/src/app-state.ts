@@ -4606,7 +4606,10 @@ export class AppState {
       // the continuation so they follow the live session instead of dying,
       // and keep their mutation tracking watching the session that now
       // publishes the document.
-      this.sessionContinuations.set(tab.store, session)
+      this.sessionContinuations.set(tab.store, {
+        session,
+        ...(sameDocument ? { previous: tab.store.doc, adopted: session.doc } : {}),
+      })
       this.adoptControllerMutations(tab.store, session)
       this.reconcileDocumentPersistenceRevision(tab.id, tab.store.doc, session.doc)
       reconcileGraphNavigation(replacement)
@@ -13865,7 +13868,11 @@ export class AppState {
    * plans captured against the closed session must never advance the
    * fresh one, even though the lineage matches.
    */
-  private readonly sessionContinuations = new WeakMap<DocumentSession, DocumentSession>()
+  private readonly sessionContinuations = new WeakMap<DocumentSession, {
+    readonly session: DocumentSession
+    readonly previous?: WorkflowDocument
+    readonly adopted?: WorkflowDocument
+  }>()
 
   /**
    * The live tab whose editing session continues `session`: the tab still
@@ -13876,9 +13883,22 @@ export class AppState {
   liveTabContinuing(session: DocumentSession): Tab | undefined {
     let current = session
     for (let next = this.sessionContinuations.get(current); next; next = this.sessionContinuations.get(current)) {
-      current = next
+      current = next.session
     }
     return this.tabs.get().find((tab) => !isReadOnlyTab(tab) && tab.store === current)
+  }
+
+  /** Follow node identity only through an identical-document authority swap. */
+  isContinuingNode(session: DocumentSession, graphId: string, source: GraphDef['nodes'][string], current: GraphDef['nodes'][string] | undefined): boolean {
+    let node = source
+    for (let next = this.sessionContinuations.get(session); next; next = this.sessionContinuations.get(session)) {
+      if (next.previous?.graphs[graphId]?.nodes[node.id] !== node) return false
+      const adopted = next.adopted?.graphs[graphId]?.nodes[node.id]
+      if (adopted === undefined) return false
+      node = adopted
+      session = next.session
+    }
+    return node === current
   }
 
   /**
