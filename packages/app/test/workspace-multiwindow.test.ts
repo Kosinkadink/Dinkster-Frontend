@@ -847,8 +847,15 @@ describe('AppState multi-window workspace', () => {
     }
   })
 
-  it.each(['changed', 'identical', 'untouched', 'single window'] as const)(
-    'opens a recovered tab only for a differing edited shared workflow: %s', async (otherWindow) => {
+  it.each([
+    { otherWindow: 'changed', dismiss: 'none' },
+    { otherWindow: 'changed', dismiss: 'save' },
+    { otherWindow: 'changed', dismiss: 'close' },
+    { otherWindow: 'identical', dismiss: 'none' },
+    { otherWindow: 'untouched', dismiss: 'none' },
+    { otherWindow: 'single window', dismiss: 'none' },
+  ] as const)(
+    'recovers differing edited shared work: $otherWindow, dismissal: $dismiss', async ({ otherWindow, dismiss }) => {
       const factories = authorityFactories()
       const initial = workflow()
       const recovered: WorkflowDocument = {
@@ -892,13 +899,38 @@ describe('AppState multi-window workspace', () => {
           expect(copies[0]!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
           expect(app.isTabDirty(copies[0]!.id)).toBe(true)
           expect(peer!.doc.graphs.g0!.nodes.n1!.title).toBe('Other window edit')
+          expect(app.activeTabId.get()).toBe(copies[0]!.id)
+          expect(app.tabs.get().indexOf(copies[0]!)).toBe(app.tabs.get().indexOf(shared) + 1)
+          expect(app.requestCloseTab(copies[0]!.id, () => false)).toBe(false)
+          expect(app.problems.get()).toContain(notices[0])
+          if (dismiss === 'save') {
+            vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+              if (String(input).endsWith('/api/assets') && init?.method === 'POST') {
+                return Response.json({ digest: `blake3:${'a'.repeat(64)}` })
+              }
+              if (String(input).includes('/api/library') && init?.method === 'POST') {
+                return Response.json({ id: 'saved-recovery', name: 'Workflow (recovered)', scope: 'local',
+                  digest: `blake3:${'a'.repeat(64)}`, mediaType: WORKFLOW_MEDIA_TYPE,
+                  labels: ['workflow'], created: 1, modified: 2, revision: 1 })
+              }
+              return new Response('{}', { status: 404 })
+            })
+            expect(await app.saveWorkflow(copies[0]!.id)).toBe(true)
+            expect(app.isTabDirty(copies[0]!.id)).toBe(false)
+          }
+          if (dismiss === 'close') expect(app.requestCloseTab(copies[0]!.id, () => true)).toBe(true)
+          if (dismiss !== 'none') {
+            expect(app.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow')).toEqual([])
+          }
         }
         app.flushPersistTabs()
         await drainTasks()
         app.dispose()
         const refreshed = createEditableApp()
         await refreshed.enableWorkspaceAuthority(factories.document, factories.workspace)
-        expect(refreshed.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')).toHaveLength(copies.length)
+        expect(refreshed.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')).toHaveLength(
+          dismiss === 'close' ? 0 : copies.length,
+        )
         expect(refreshed.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow')).toEqual([])
       } finally {
         app.dispose()

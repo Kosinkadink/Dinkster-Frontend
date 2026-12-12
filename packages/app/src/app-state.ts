@@ -4640,7 +4640,7 @@ export class AppState {
         this.markTabDirty(recovered)
         const time = this.workspaceRecoveredStores.get(tab.store)
         this.reportProblems(Symbol('workspace-recovered-workflow'), [diag(
-          'info', 'command', 'workspace.recovery.differingWindow',
+          'warning', 'command', 'workspace.recovery.differingWindow',
           t(time === undefined ? 'workspaceRecovery.differingWindow' : 'workspaceRecovery.differingWindowAt', {
             title: current.title, recoveredTitle: recovered.title,
             ...(time === undefined ? {} : { time: formatDate(time, { hour: 'numeric', minute: '2-digit' }) }),

@@ -268,7 +268,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
     key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
       key: entry.data?.['recoveredTabId'] === undefined ? entry.code : `${entry.code}:${entry.data['recoveredTabId']}`,
-      kind: entry.severity === 'info' ? 'info' : 'warning', message: entry.message,
+      kind: 'warning', message: entry.message,
       actions: entry.code === 'workspace.recovery.storageFailed' ? [{ id: 'save-recovery', label: message('command.workflow.save') }] : [],
     })),
   }]
