@@ -25,6 +25,7 @@ import { boundaryOf, boundaryItems } from '../src/format/document.js'
 import { compile } from '../src/compile/compile.js'
 import { joinedNodeRemovalInvocation, planReplacementJoins } from '../src/replace/join-plan.js'
 import { importLitegraph } from '../src/format/import-litegraph.js'
+import { parseDinksterSchema } from '../src/schema/dinkster-wire.js'
 
 // ---------------------------------------------------------------------------
 // Builders
@@ -1351,7 +1352,12 @@ describe('output family replacement', () => {
       }),
     })
     const resolve = (type: string) => type === 'FamilyOutputOld' && !available ? undefined : outputResolve(type)
-    const planned = planReplacement(original, 'g0', 'old', copyRule, resolve)
+    const multiRule: ReplacementRule = { ...copyRule, cases: [{
+      to: 'FamilyOutputNew',
+      when: { kind: 'valueEquals', input: 'count', value: 999 },
+      outputs: { 'items.0': 'results.0' },
+    }, ...copyRule.cases] }
+    const planned = planReplacement(original, 'g0', 'old', multiRule, resolve)
     expect(planned.diagnostics).toEqual([])
     expect(planned.plan?.values).toEqual({ quantity: 2 })
     expect(planned.plan?.outputRewires).toEqual([{ link: 'linked', port: 'items.0', fromPort: 'results.0' }])
@@ -1366,6 +1372,45 @@ describe('output family replacement', () => {
     expect(store.doc).toEqual(original)
     expect(store.redo()).toBe(true)
     expect(store.doc.graphs.g0!.links.linked!.from).toEqual(port('old', 'items.0'))
+    if (available) {
+      const staticFamilyRule: ReplacementRule = { ...copyRule, cases: [{
+        to: 'FamilyOutputNew', outputs: { 'items.0': 'results.0' },
+      }] }
+      const refused = planReplacement(original, 'g0', 'old', staticFamilyRule, resolve)
+      expect(refused.plan).toBeUndefined()
+      expect(refused.diagnostics.some((diagnostic) => diagnostic.code === 'replace.source.dynamicPath')).toBe(true)
+    }
+    const family: Json = {
+      kind: 'group', id: 'results', keys: { numbered: { prefix: '', start: 0 } },
+      minMembers: 0, maxMembers: 8, grows: { count: 'count' },
+      value: { kind: 'output', id: 'value', type: { kind: 'concrete', types: ['IMAGE'] } },
+    }
+    const count: Json = { kind: 'input', id: 'count', type: { kind: 'concrete', types: ['INT'] }, required: false, default: 2 }
+    for (const conditional of [
+      { kind: 'choice', id: 'mode', default: 'a', options: [{ key: 'a', rows: [count, family] }] },
+      { kind: 'typeChoice', id: 'mode', required: true, default: 'a', variants: [{ key: 'a', type: { kind: 'concrete', types: ['IMAGE'] }, rows: [count, family] }] },
+      { kind: 'choice', id: 'mode', default: 'a', shared: [family], options: [{ key: 'a', rows: [count, { kind: 'use', id: 'results' }] }] },
+    ] as Json[]) {
+      const sourceBody: Json[] = [conditional, { kind: 'output', id: 'left', type: { kind: 'concrete', types: ['IMAGE'] } }]
+      const parsed = parseDinksterSchema('FamilyOutputOld', { body: sourceBody })
+      const nestedSource = parsed.schema!
+      expect(nestedSource, JSON.stringify(parsed.diagnostics)).toBeDefined()
+      const nested = doc({ g0: graph({ id: 'g0', nodes: {
+        old: { ...node('old', 'FamilyOutputOld', { 'mode.count': 2, legacy: 'old' }), dynamic: { mode: { selected: 'a' } } },
+        dst: node('dst', 'Consumer'),
+      }, links: { linked: link('linked', port('old', 'mode.results.0'), port('dst', 'image')) } }) })
+      for (const migration of [false, true]) {
+        const refused = planReplacement(nested, 'g0', 'old', {
+          from: 'FamilyOutputOld',
+          ...(migration ? { migration: { historicalInputs: ['legacy', 'mode'] } } : {}),
+          ...(!available ? { sourceBody } : {}),
+          cases: [{ to: migration ? 'FamilyOutputOld' : 'StaticOutputOld',
+            ...(migration ? { slotVariants: { mode: 'a' } } : {}), outputs: { left: 'mode.results.0' } }],
+        }, (type) => type === 'FamilyOutputOld' ? (available || migration ? nestedSource : undefined) : outputResolve(type))
+        expect(refused.plan, JSON.stringify(refused.diagnostics)).toBeUndefined()
+        expect(refused.diagnostics.some((diagnostic) => diagnostic.code === 'replace.source.dynamicPath'), JSON.stringify(refused.diagnostics)).toBe(true)
+      }
+    }
   })
 
   it('maps ordinary source outputs to explicit canonical target members', () => {

@@ -57,6 +57,8 @@ export function ModelSettings(props: {
   const [visibility, setVisibility] = createSignal<ModelLocation['visibility']>('always-on')
   const [removing, setRemoving] = createSignal<string>()
   const [editing, setEditing] = createSignal<string>()
+  const [providerPending, setProviderPending] = createSignal(true)
+  const [licensesPending, setLicensesPending] = createSignal(true)
   let editRevision = ''
   const resetForm = () => { setEditing(undefined); setId(''); setPath(''); setKind(''); setWritable(false); setVisibility('always-on') }
   const startEdit = (location: ModelLocation, revision: string) => {
@@ -277,10 +279,10 @@ export function ModelSettings(props: {
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
         <div><p>{message('modelSettings.description')}</p></div>
-        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('projectFolders.refresh')}</ProductButton>
+        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('common.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
+      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} onPendingChange={setProviderPending} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
         invalidatePageReads(props.connection)
         void load()
         props.onChanged?.()
@@ -289,11 +291,23 @@ export function ModelSettings(props: {
       <Show when={state()}>{(current) => <>
         <p>{message('modelSettings.project')}</p>
         <Show when={props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings}>
-          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} />
+          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} onPendingChange={setLicensesPending} />
         </Show>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
-            if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })
+            if (!props.focusHiddenModels) return
+            const owner = generation
+            let scrolled = false
+            createEffect(() => {
+              if (props.providerConnection && providerPending()) return
+              if (props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings && licensesPending()) return
+              queueMicrotask(() => {
+                if (!scrolled && owner === generation && element.isConnected) {
+                  scrolled = true
+                  element.scrollIntoView({ block: 'start' })
+                }
+              })
+            })
           }}>
             <h4>{message('modelVisibility.title')}</h4>
             <p>{message('modelVisibility.description')}</p>
@@ -331,13 +345,14 @@ export function ModelSettings(props: {
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>
                       {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
                         onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void native.load(nativeRead()) } : undefined}
-                        retryDisabled={native.pending()} />}
+                        retryPending={native.pending()} />}
                     </Show>
                   }><ProductButton icon={ExternalLink} disabled={busy() || native.pending() || !!native.error()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></ProductReservedControl>
                   <ProductReservedControl visible={nativeChoice() && !!native.error()}>
                     <ProductInlineProblem message={native.error()?.message ?? message('folders.choiceFailed')} retryPresentation="text"
                       onRetry={() => { void native.load(nativeRead()) }}
-                      retryDisabled={native.pending() || native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
+                      retryPending={native.pending()}
+                      retryDisabled={native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
                   </ProductReservedControl>
                 </Show>
                 <Show when={props.onEditFolder}><ProductButton icon={Pencil} disabled={disabled()} onClick={() => props.onEditFolder?.(locationId)}>{message('modelSettings.edit')}</ProductButton></Show>

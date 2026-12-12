@@ -73,7 +73,7 @@ export function UploadDestination(props: {
     if (!failure) return undefined
     const retryable = !(failure instanceof PageLoadError) || failure.retryable
     return <ProductInlineProblem message={failure.message}
-      retryDisabled={page.pending() || paths.pending()} onRetry={retryable ? retry : undefined} />
+      retryPending={page.pending() || paths.pending()} onRetry={retryable ? retry : undefined} />
   }
   return <div class="upload-destination-load" data-picker={props.picker ? '' : undefined}>
   <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">

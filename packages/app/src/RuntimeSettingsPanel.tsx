@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onC
 import LockKeyhole from 'lucide-solid/icons/lock-keyhole'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Plus from 'lucide-solid/icons/plus'
+import { ProductRetryButton } from '@dinkster/ui'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
@@ -452,7 +453,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       <Show when={props.alwaysOpen !== true}><ProductButton icon={open() ? ChevronDown : ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
         <Show when={diagnosticFailure()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-          action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={loading()} onClick={() => void load()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
+          action={failure.retryable ? <ProductRetryButton pending={loading()} onClick={load} /> : undefined} />}</Show>
         <ProductPageLoad page={page} read={read} feedback={!diagnosticFailure()} loadingLabel={message('runtimeSettings.status.loading')}>
         <div class="runtime-settings-body">
           <Show when={data()}><div class="runtime-settings-toolbar">

@@ -10,6 +10,7 @@
  */
 
 import { createMemo, createSignal, onCleanup, Show, type Component, type JSX } from 'solid-js'
+import type { LocalEditRequest } from './button-presses.js'
 import {
   asNodeId,
   asPortId,
@@ -94,7 +95,7 @@ export type EditorTarget =
       readonly commit: (value: Json) => void
       readonly cancel: () => void
       /** A Pick's lookup list that is not ready; Try again asks the lookup again. */
-      readonly list?: { readonly state: 'stale' | 'failed' | 'paused'; readonly retry?: () => void }
+      readonly list?: LocalEditRequest['list']
     }
 
 /**
@@ -118,7 +119,7 @@ export interface RowLookups {
     readonly looked: Readonly<Partial<Record<LookedWidgetField, LookedState>>>
   } | undefined
   /** Refresh or Try again for one field: asks its call again. Nothing is stored. */
-  readonly refresh: (field: LookedWidgetField) => void
+  readonly refresh: (field: LookedWidgetField) => void | Promise<void>
 }
 
 export interface WidgetEditorState {
@@ -140,6 +141,8 @@ export interface WidgetEditorState {
   readonly viewId?: string
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
+  /** A source-backed draft checks its own inputs rather than unrelated document revisions. */
+  contentCurrent?: () => boolean
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
@@ -188,7 +191,7 @@ export interface WidgetEditorState {
      */
     readonly automatic?: () => AutomaticState
     /** Ask the current automatic lookup again without storing a value. */
-    readonly retryAutomatic?: () => void
+    readonly retryAutomatic?: () => void | Promise<void>
     /** Where a click opened a text row, in client coordinates. */
     readonly caret?: { readonly x: number; readonly y: number }
     /** Draw the row while its editor shows a popover; false restores the in-row editor. */
