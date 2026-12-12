@@ -571,6 +571,7 @@ describe('preview caption row', () => {
         graphId: open.scene.graphId, nodeId: open.node.id,
         size: { width: open.node.layout.width, height: open.node.layout.height + 30 },
         position: { x: open.node.x, y: open.node.y },
+        previewHeight: 102,
       },
     }])
     const pending = withRegion(false, false, 'pending')
@@ -597,7 +598,10 @@ describe('preview caption row', () => {
     expect(picture.dispatched).toEqual([])
     picture.fireWindow('keydown', { key: 'ArrowDown', code: 'ArrowDown' })
     picture.fireWindow('keydown', { key: 'ArrowUp', code: 'ArrowUp' })
-    expect(picture.dispatched).toEqual([size(140 + 10), size(140 - 10)])
+    expect(picture.dispatched).toEqual([
+      { ...size(150), params: { ...size(150).params, previewHeight: 82 } },
+      { ...size(130), params: { ...size(130).params, previewHeight: 62 } },
+    ])
     picture.fireWindow('keydown', { key: 'Escape', code: 'Escape' })
     picture.fireWindow('keydown', { key: 'ArrowDown', code: 'ArrowDown' })
     expect(picture.dispatched).toHaveLength(2)

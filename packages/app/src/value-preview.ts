@@ -348,5 +348,5 @@ async function backgroundPictures(values: DinksterValuesClient, query: ValueQuer
 
 /** The message shown before there is a value: nothing wired, or a run is needed. */
 export function waitingValuePreview(wired: boolean): NodePreview {
-  return { status: 'loading', statusMessage: t(wired ? 'preview.value.run' : 'preview.value.connect') }
+  return { statusMessage: t(wired ? 'preview.value.run' : 'preview.value.connect') }
 }

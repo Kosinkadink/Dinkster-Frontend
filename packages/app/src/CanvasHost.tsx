@@ -8393,19 +8393,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       if (finishedFirstFiles.size > 0) setReadingFirstFiles((items) => items.filter((item) => item.tab !== tab || !finishedFirstFiles.has(item.nodeId)))
       renderer.setNodePreviews(previews)
-      if (!tab.execution) {
-        for (const node of scene.nodes) {
-          const preview = previews[node.id]
-          if (node.frame !== undefined || node.layout.minimized === true || node.layout.sizeOverride !== undefined ||
-              preview?.status !== undefined || (preview?.width ?? 0) <= 0 || (preview?.height ?? 0) <= 0 ||
-              !(preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)) continue
-          const { previewFolded: _folded, ...open } = node
-          const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
-          props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
-            graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
-            size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
-          } }, undefined, 'automatic')
-        }
+      for (const node of scene.nodes) {
+        const preview = previews[node.id]
+        if (node.frame !== undefined || node.layout.minimized === true || node.layout.previewHeight !== undefined ||
+            preview?.status !== undefined || (preview?.width ?? 0) <= 0 || (preview?.height ?? 0) <= 0 ||
+            !(preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)) continue
+        const { previewFolded: _folded, ...open } = node
+        const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
+        if (measured.layout.preview === undefined) continue
+        props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
+          graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
+          size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
+          previewHeight: measured.layout.preview.height,
+        } }, undefined, 'automatic')
       }
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
@@ -8473,7 +8473,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
         const content = previews[node.id]
-        const media = node.audioPreview === true && (content === undefined || content.status === 'loading') && content?.src === undefined && content?.audio === undefined
+        const media = node.audioPreview === true && (content?.status === undefined || content.status === 'loading') && content?.src === undefined && content?.audio === undefined
           ? { ...content, kind: 'audio' as const } : content
         const loading = media?.status === 'loading' && media.image === undefined && media.src === undefined && media.audio === undefined
         const preview = node.layout.preview
