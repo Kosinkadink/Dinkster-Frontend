@@ -464,14 +464,13 @@ test('dragging NW commits position and size atomically; undo restores both', asy
     width: Math.round(corner.width + 60), height: Math.round(corner.height + 40),
   })
   expect(doc.view.graphs['g0']!.nodes['n0']!.position).toEqual({ x: corner.nodeX - 60, y: corner.nodeY - 40 })
-  const resized = await resizePoint(page, 'n0')
-  expect(resized.width).toBe(Math.round(corner.width + 60))
+  await expect.poll(async () => (await resizePoint(page, 'n0')).width).toBe(Math.round(corner.width + 60))
 
   await page.keyboard.press('Control+z')
   const undone = await activeDoc(page)
   expect(undone.view.graphs['g0']!.nodes['n0']!.size).toBeUndefined()
+  await expect.poll(async () => (await resizePoint(page, 'n0')).width).toBe(corner.width)
   const back = await resizePoint(page, 'n0')
-  expect(back.width).toBe(corner.width)
   expect(back.nodeX).toBe(corner.nodeX)
   expect(back.nodeY).toBe(corner.nodeY)
 })
@@ -678,6 +677,5 @@ test('selection toolbox keeps a 16px outline gap and clickable edge actions acro
 test('selection toolbox: delete button removes the selected node', async ({ page }) => {
   await page.mouse.click(...xy(await pointOn(page, 'n0', { kind: 'header' })))
   await page.mouse.click(...xy(await toolboxButtonPoint(page, 'core.delete')))
-  const doc = await activeDoc(page)
-  expect(doc.graphs['g0']!.nodes['n0']).toBeUndefined()
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['n0']).toBeUndefined()
 })
