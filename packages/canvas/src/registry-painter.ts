@@ -640,7 +640,8 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               : undefined
             // An empty text or opener cut to fewer than three letters
             // before its ellipsis is not drawn at all.
-            const text = items === undefined && (style['placeholder'] === true || labelFirst) && fitted !== line
+            const text = automaticLayout !== undefined && marked && fitted !== line ? ''
+              : items === undefined && (style['placeholder'] === true || labelFirst) && fitted !== line
               && fitted.slice(0, -'...'.length).replace(/\s/g, '').length < 3 ? '' : fitted
             // A folded curve's count sits beside its square, in the middle of the row.
             const centered = sketch !== undefined && style['role'] === 'widgetValue'
