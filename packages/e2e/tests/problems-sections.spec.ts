@@ -80,7 +80,7 @@ test('removed pack parts open with a notice for the replaced option, anchored ro
     choice: { mode: { selected: 'current' }, old: { selected: 'previous' } } })
 })
 
-test('Problems lists error blocks first and draws whole messages without codes', async ({ page }) => {
+test('Problems groups run errors and draws whole messages without codes', async ({ page }) => {
   await page.route('/system_stats', (route) => route.fulfill({ json: { system: { os: 'e2e' }, devices: [] } }))
   await page.goto('/')
   await waitForWorkspaceReady(page)
@@ -100,7 +100,6 @@ test('Problems lists error blocks first and draws whole messages without codes',
     }, 'Problems')
     app.reportProblems(app.activeTab()!.id, [
       { severity: 'warning', origin: 'collab', code: 'collab.disconnected', message: 'Shared session: connection lost' },
-      { severity: 'warning', origin: 'schema', code: 'schema.unresolvedType', message: 'EmptyImage: not available on backend Local' },
       { severity: 'info', origin: 'import', code: 'import.fixture', message: 'Sampler: saved seed format is upgraded' },
       { severity: 'warning', origin: 'compile', code: 'compile.input.missing', message: 'Sampler model: required input has no connection' },
       {
@@ -111,12 +110,12 @@ test('Problems lists error blocks first and draws whole messages without codes',
   })
   await openRailPanel(page, 'Problems')
   const panel = page.getByTestId('problems-panel')
-  const blocks = panel.locator('.dinkster-problem-block')
-  // The node's own block, with its error, comes before the problems no node owns.
-  await expect(blocks.first().getByTestId('problem-box-line').getByText('Sampler', { exact: true })).toBeVisible()
-  await expect(blocks.first().getByTestId('problem-box-line')).toHaveAttribute('data-kind', 'error')
+  await panel.locator('summary').filter({ hasText: 'From the last run' }).click()
+  const run = panel.locator('[data-group="run"]').getByRole('group', { name: 'Sampler', exact: true })
+  await expect(run.getByTestId('problem-box-line').getByText('Sampler', { exact: true })).toBeVisible()
+  await expect(run.getByTestId('problem-box-line')).toHaveAttribute('data-kind', 'error')
   const lines = panel.getByTestId('problem-box-line')
-  await expect(lines).toHaveCount(5)
+  await expect(lines).toHaveCount(4)
   await panel.screenshot({ path: evidencePath('problems-sections', 'node-blocks.png'), animations: 'disabled' })
   await expect(panel).not.toContainText(/\[(error|warning|info)\]|(?:runtime|schema|compile|import|collab)\.|\.\.\.|\u2026/)
   for (const line of await lines.all()) {
@@ -124,6 +123,6 @@ test('Problems lists error blocks first and draws whole messages without codes',
     expect(await line.locator('.problem-box-text').evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true)
   }
   await expect(panel.getByText('model memory is exhausted', { exact: false })).toHaveCount(1)
-  await blocks.first().click()
+  await run.click()
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
 })

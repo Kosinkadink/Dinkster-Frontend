@@ -253,6 +253,7 @@ test('the whole-document list navigates to a problem\'s owning context', async (
   await widenRail(page)
   await railTab(page, 'problems').click()
   const problemsPanel = page.getByTestId('problems-panel')
+  await problemsPanel.locator('summary').filter({ hasText: 'From the last run' }).click()
   await expect(problemsPanel.locator('.dinkster-problem-block')).toHaveCount(2)
   await capture(page, 'problems-tab-whole-document')
 
