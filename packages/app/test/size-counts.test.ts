@@ -24,7 +24,7 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * The picture reads wiring from three graphs it derives (the shown wires, the
  * wires as an occurrence sees them and the solver's) and the scan from a fourth.
  */
-const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, scenes: 1, nodeLayouts: 20 }
+const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, fedFieldWalks: 1, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
@@ -96,7 +96,7 @@ describe.each([
   ['generated, 2,000 nodes', () => generated(2000), true, 0, OVER_LIMIT],
   ['imported MiniMax H3 animation workflow', imported, false, 10, OVER_LIMIT_WITH_SUBGRAPHS],
 ] as const)('work after an edit to one node: %s', (name, make, few, undeclared, over) => {
-  let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts } | undefined
+  let rows: { readonly drawn: number; readonly unknown: number; readonly nodes: number; readonly worst: WorkCounts; readonly viewWalks: number } | undefined
   const measured = async (): Promise<NonNullable<typeof rows>> => {
     if (rows !== undefined) return rows
     const document = make()
@@ -105,7 +105,8 @@ describe.each([
     // The store keeps its own copy, and what is kept between pictures goes by the objects of one copy.
     const store = new DocumentStore(document, coreCommandRegistry())
     const open = serve(store.doc, memory, kept)
-    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, scenes: 0, nodeLayouts: 0 }
+    const worst: WorkCounts = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+    let viewWalks = 0
     for (const [label, invocation] of edits(document, few)) {
       // Let the test worker deliver pending reports between complete measurements.
       await setImmediate()
@@ -113,8 +114,9 @@ describe.each([
       if (!outcome.ok) throw new Error(`${label} was refused: ${JSON.stringify(outcome.diagnostics)}`)
       const { counts } = serve(store.doc, memory, kept)
       for (const kind of Object.keys(worst) as (keyof WorkCounts)[]) worst[kind] = Math.max(worst[kind], counts[kind])
+      if (invocation.command.startsWith('view.')) viewWalks = Math.max(viewWalks, counts.fedFieldWalks)
     }
-    return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst }
+    return rows = { drawn: open.drawn, unknown: open.unknown, nodes: Object.keys(document.graphs[document.root]!.nodes).length, worst, viewWalks }
   }
 
   it('draws every node', { timeout: 120_000 }, async () => {
@@ -128,6 +130,10 @@ describe.each([
       expect((await measured()).worst[kind]).toBeLessThanOrEqual(LIMITS[kind])
     })
   }
+
+  it('does not look again for the fields primitives feed after folding, resizing or colouring a node', { timeout: 120_000 }, async () => {
+    expect((await measured()).viewWalks).toBe(0)
+  })
 
   it('reports the counts', { timeout: 120_000 }, async () => {
     console.log(`work after one edit, ${name}: ${JSON.stringify((await measured()).worst)}`)
