@@ -922,6 +922,8 @@
   "modelVisibility.title": "Hidden models",
   "modelVisibility.description": "Hidden from this project's pickers, Browse and suggestions.",
   "modelVisibility.empty": "No individual models are hidden in this project.",
+  "modelVisibility.noneShownOne": "No models shown. 1 is hidden in this project.",
+  "modelVisibility.noneShown": "No models shown. {count} are hidden in this project.",
   "modelVisibility.show": "Show in this project",
   "modelVisibility.hide": "Hide in this project",
   "modelVisibility.hidden": "Hidden in this project: {name}",

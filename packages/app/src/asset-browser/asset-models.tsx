@@ -100,6 +100,14 @@ export function AssetModels(props: {
   const places = () => [{ id: '', label: message('assets.models.all') },
     ...models.locations().map((location) => ({ id: location.id, label: location.id }))]
   const failure = () => models.loadFailed() ?? models.partialError()
+  const emptyTitle = () => {
+    if (query() !== '' || type() !== '') return message('library.models.noMatch')
+    const count = models.settings()?.hiddenModels.filter((model) => model.identities.length > 0).length ?? 0
+    if (!showHidden() && folder() === '' && count > 0) {
+      return message(count === 1 ? 'modelVisibility.noneShownOne' : 'modelVisibility.noneShown', { count })
+    }
+    return message(models.locations().length === 0 ? 'library.models.empty' : 'assets.picker.empty.model')
+  }
 
   /** Runs one change of what this project hides, then reads the models again. */
   const change = async (work: (connection: DinksterConnection) => Promise<void>): Promise<boolean> => {
@@ -190,8 +198,7 @@ export function AssetModels(props: {
         <Show when={rows().length > 0} fallback={
           <Show when={failure()} keyed fallback={<Show when={!models.reading()}>
             <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
-              <ProductEmptyState title={message(query() !== '' || type() !== '' ? 'library.models.noMatch'
-                : models.locations().length === 0 ? 'library.models.empty' : 'assets.picker.empty.model')} />
+              <ProductEmptyState title={emptyTitle()} />
             }>{(add) => <ProductEmptyState title={message('library.models.empty')}
               action={<ProductButton density="panel" icon={Folder} onClick={() => add()()}>{message('library.models.addFolder')}</ProductButton>} />}</Show>
           </Show>}>

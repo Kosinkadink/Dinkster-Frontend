@@ -940,6 +940,8 @@
   "modelVisibility.title": "已隐藏的模型",
   "modelVisibility.description": "在此项目的选择器、浏览和建议中隐藏。",
   "modelVisibility.empty": "此项目没有单独隐藏的模型。",
+  "modelVisibility.noneShownOne": "未显示模型。此项目中隐藏了 1 个模型。",
+  "modelVisibility.noneShown": "未显示模型。此项目中隐藏了 {count} 个模型。",
   "modelVisibility.show": "在此项目中显示",
   "modelVisibility.hide": "在此项目中隐藏",
   "modelVisibility.hidden": "已在此项目中隐藏：{name}",
