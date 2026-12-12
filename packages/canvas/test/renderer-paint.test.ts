@@ -3249,9 +3249,9 @@ describe('node chrome paint on the live renderer', () => {
     for (const folded of [false, true]) {
       const narrow = paint(100, folded)
       expect(narrow.texts).toContain('from earlier')
-      expect(narrow.texts).not.toContain('from earlier | 720 x 1800')
+      expect(narrow.texts).not.toContain('from earlier 720 x 1800')
       const wide = paint(400, folded)
-      expect(wide.texts).toContain('from earlier | 720 x 1800')
+      expect(wide.texts).toContain('from earlier 720 x 1800')
       expect(wide.layout.minWidth).toBe(narrow.layout.minWidth)
     }
   })
@@ -3326,7 +3326,7 @@ describe('node chrome paint on the live renderer', () => {
       // A page of a list output keeps its panel, so its paging controls stay.
       const page = paintWith(scene, (renderer) => renderer.setNodePreviews({ [node.id]: { status, count: 3, index: 1 } }))
       expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], '2/3'))).toBe(true)
-      expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], word))).toBe(true)
+      expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], word))).toBe(status !== 'loading')
     }
     // A single executed output loading its picture keeps its panel too, so
     // its pager and an open output viewer stay; a bare loading preview folds.

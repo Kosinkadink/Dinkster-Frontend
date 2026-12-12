@@ -112,21 +112,6 @@
   justify-content: center;
 }
 
-.node-model3d-actions > [role="alert"],
-.node-model3d-viewport > [role="alert"] {
-  position: absolute;
-  top: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-12));
-  left: var(--dinkster-space-8);
-  right: var(--dinkster-space-8);
-  max-height: calc(100% - var(--dinkster-control-compact-height) - var(--dinkster-space-24));
-  overflow: auto;
-  overflow-wrap: anywhere;
-  pointer-events: auto;
-  z-index: 1;
-  color: var(--dinkster-danger-foreground);
-  background: var(--dinkster-surface-panel);
-}
-
 .node-output-pager {
   position: fixed;
   z-index: 4;
@@ -186,8 +171,8 @@
 /* Without room left of the count, the buttons take the size's place at the right. */
 .node-output-heading[data-actions-after] > :is(.node-output-heading-download, .node-output-open) { order: 1; }
 /* At rest, or without room, Download and Open image are not drawn and take no room, but keep keyboard focus. */
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open),
-:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-download-without-room] > .node-output-heading-download,
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-actions-at-rest] > :is(.node-output-heading-download, .node-output-open):not([data-download-error]),
+:is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-download-without-room] > .node-output-heading-download:not([data-download-error]),
 :is(.node-output-pager[data-heading], .node-media-overlay) .node-output-heading[data-open-without-room] > .node-output-open {
   position: absolute;
   width: 1px;
@@ -196,16 +181,6 @@
   clip-path: inset(50%);
   pointer-events: none;
 }
-.node-output-heading > [role="alert"] {
-  position: absolute;
-  top: var(--node-output-caption-height);
-  right: 0;
-  padding: var(--dinkster-space-4);
-  color: var(--dinkster-danger-foreground);
-  background: var(--dinkster-surface-panel);
-  white-space: normal;
-}
-
 .node-output-pager-controls {
   display: flex;
   align-items: center;

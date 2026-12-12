@@ -267,7 +267,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
   const recoveryProblems = () => props.diagnostics().filter((entry) => entry.code.startsWith('workspace.recovery.'))
   const recoveryBlock = (): ProductProblemBlock[] => recoveryProblems().length === 0 ? [] : [{
     key: 'workflow-recovery', group: 'dinkster', title: '', notice: true, lines: recoveryProblems().map((entry) => ({
-      key: entry.code, kind: 'warning', message: entry.message,
+      key: entry.data?.['recoveredTabId'] === undefined ? entry.code : `${entry.code}:${entry.data['recoveredTabId']}`,
+      kind: 'warning', message: entry.message,
       actions: entry.code === 'workspace.recovery.storageFailed' ? [{ id: 'save-recovery', label: message('command.workflow.save') }] : [],
     })),
   }]
@@ -453,13 +454,14 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             <p role="status">{install()?.phase === 'applying' ? message('problems.importedPacks.applying') : <PackPreparationStatus progress={progress()} />}</p>
           </Show>
           <Show when={install()?.prepared}>{(prepared) => <>
-            <p>{prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
-              : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
-                names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}</p>
-            <div class="dinkster-actions">
+            <ProductNotice tone="status" action={<>
               <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
               <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
-            </div>
+            </>}>
+              {prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
+                : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
+                  names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}
+            </ProductNotice>
             <p>{message('projectNeeds.environmentSeparate')}</p>
           </>}</Show>
         </div></Show>}

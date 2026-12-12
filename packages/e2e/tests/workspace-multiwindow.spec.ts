@@ -17,12 +17,126 @@ async function waitForWorkspaceReady(page: Page): Promise<void> {
 const tabIds = (page: Page): Promise<string[]> => page.evaluate(() =>
   window.__dinksterTest!.app.tabs.get().map((tab) => tab.id))
 
+for (const otherWindow of ['changed', 'identical', 'untouched', 'single window'] as const) {
+  test(`recovered work opens separately only for a differing edited peer: ${otherWindow}`, async ({ page, context }, testInfo) => {
+    await page.goto('/')
+    await waitForWorkspaceReady(page)
+    const source = await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      const moduleUrl = '/src/projects.ts'
+      const { scopedStorageKey } = await import(moduleUrl)
+      const doc = structuredClone(tab.store.doc)
+      const node = Object.values(doc.graphs[doc.root]!.nodes)[0]!
+      node.title = 'Recovered edit'
+      return { doc, nodeId: node.id, title: tab.title, scope: scopedStorageKey('dinkster.openTabs') }
+    })
+    const peer = otherWindow === 'single window' ? undefined : await context.newPage()
+    if (peer) {
+      await peer.goto('/')
+      await waitForWorkspaceReady(peer)
+      if (otherWindow !== 'untouched') {
+        await peer.evaluate(async ({ source, otherWindow }) => {
+          const app = window.__dinksterTest!.app
+          const tab = app.tabs.get().find((tab) => tab.id === source.doc.lineage)!
+          const result = await app.dispatchTo(tab, { command: 'node.setTitle', params: {
+            graphId: tab.store.doc.root, nodeId: source.nodeId,
+            title: otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit',
+          } })
+          if (!result.ok) throw new Error(JSON.stringify(result))
+        }, { source, otherWindow })
+        await expect.poll(() => page.evaluate((source) => {
+          const tab = window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === source.doc.lineage)!
+          return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
+        }, source)).toBe(otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit')
+      }
+    }
+    // Stage the durable local snapshot left by an interrupted refresh. The
+    // surviving browser tab supplies the real SharedWorker authority.
+    await page.addInitScript((source) => {
+      const marker = 'recovered-work-fixture-applied'
+      if (sessionStorage.getItem(marker)) return
+      sessionStorage.setItem(marker, 'true')
+      sessionStorage.setItem(`${source.scope}.refresh`, JSON.stringify({
+        key: `${source.scope}DocumentCandidate.${encodeURIComponent(source.doc.lineage)}`,
+        value: JSON.stringify({ v: 1, stageId: 'interrupted-refresh', tab: {
+          title: source.title, doc: source.doc, documentRevision: 999, documentDirty: true,
+        } }),
+      }))
+    }, source)
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    const expectedCopies = otherWindow === 'changed' ? 1 : 0
+    const recoveredTabs = () => page.evaluate(() => window.__dinksterTest!.app.tabs.get()
+      .filter((tab) => tab.title.endsWith(' (recovered)')).map((tab) => tab.id))
+    await expect.poll(recoveredTabs).toHaveLength(expectedCopies)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
+      .filter((problem) => problem.code === 'workspace.recovery.differingWindow').length)).toBe(expectedCopies)
+    expect(await page.evaluate((source) => {
+      const tab = window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === source.doc.lineage)!
+      return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
+    }, source)).toBe(otherWindow === 'changed' ? 'Other window edit' : 'Recovered edit')
+    if (otherWindow === 'changed') {
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()?.title)).toBe(`${source.title} (recovered)`)
+      expect(await page.evaluate((source) => {
+        const tab = window.__dinksterTest!.app.activeTab()!
+        return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
+      }, source)).toBe('Recovered edit')
+      await page.getByTestId('status-problems').click()
+      await expect(page.getByText(`${source.title} was changed in another window. Your unsaved version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
+    }
+    await page.screenshot({ path: testInfo.outputPath('recovery.png') })
+    if (otherWindow === 'changed') {
+      await page.getByRole('button', { name: /Toggle right rail/ }).click()
+      await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), source.doc.lineage)
+    }
+    for (let refresh = 0; refresh < 2; refresh += 1) {
+      await page.reload()
+      await waitForWorkspaceReady(page)
+      await expect.poll(recoveredTabs).toHaveLength(expectedCopies)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
+        .filter((problem) => problem.code === 'workspace.recovery.differingWindow').length)).toBe(expectedCopies)
+      if (otherWindow === 'changed') {
+        expect(await page.evaluate(() => window.__dinksterTest!.app.activeTabId.get())).toBe(source.doc.lineage)
+        await expect(page.getByText('Problems with Dinkster', { exact: true })).not.toBeVisible()
+        await expect(page.getByTestId('status-problems')).toBeVisible()
+      }
+    }
+    await page.screenshot({ path: testInfo.outputPath('refreshed.png') })
+  })
+}
+
+// Read durable records independently of the app's in-memory recovery cache.
+async function recoveryRecords(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => new Promise<Record<string, string>>((resolve, reject) => {
+    const request = indexedDB.open('dinkster-workflow-recovery', 1)
+    request.onerror = () => reject(request.error)
+    request.onsuccess = () => {
+      const database = request.result
+      const transaction = database.transaction('records', 'readonly')
+      const records: Record<string, string> = {}
+      const cursor = transaction.objectStore('records').openCursor()
+      cursor.onsuccess = () => {
+        const entry = cursor.result
+        if (!entry) return
+        const [scope, key] = entry.key as string[]
+        if (scope === 'dinkster.openTabs') records[key!] = entry.value as string
+        entry.continue()
+      }
+      transaction.oncomplete = () => { database.close(); resolve(records) }
+      transaction.onabort = () => { database.close(); reject(transaction.error) }
+    }
+  }))
+}
+
 test('worker saves retain concurrent edits and merge more than sixteen recovery sources without parsing workflows on the page', async ({ page, context }) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
   const peer = await context.newPage()
   await peer.goto('/')
   await waitForWorkspaceReady(peer)
+  await expect.poll(() => recoveryRecords(peer)).toHaveProperty(['dinkster.openTabs'])
+  const saved = JSON.parse((await recoveryRecords(peer))['dinkster.openTabs']!)
   await page.evaluate(() => {
     const parse = JSON.parse
     const counts = { workflowParses: 0 }
@@ -32,14 +146,21 @@ test('worker saves retain concurrent edits and merge more than sixteen recovery 
       return parse(...args)
     }
   })
-  await peer.evaluate(() => {
-    const saved = JSON.parse(localStorage.getItem('dinkster.openTabs')!)
-    for (let index = 0; index < 24; index += 1) {
-      localStorage.setItem(`dinkster.openTabsCandidate.recovery-${index}`, JSON.stringify({ ...saved, source: index }))
-    }
-  })
-  await expect.poll(() => page.evaluate(() => Object.keys(localStorage)
-    .filter((key) => key.startsWith('dinkster.openTabsCandidate.recovery-')).length)).toBe(0)
+  const staged = await peer.evaluate(async (saved) => {
+    const moduleUrl = '/src/workflow-recovery-storage.ts'
+    const { recoveryStorage, writeRecoveryStorage } = await import(moduleUrl)
+    const storage = recoveryStorage('dinkster.openTabs')
+    return navigator.locks.request('dinkster.openTabs.commit', async () => {
+      for (let index = 0; index < 24; index += 1) {
+        await writeRecoveryStorage(storage, `dinkster.openTabsCandidate.recovery-${index}`, JSON.stringify({ ...saved, source: index }))
+      }
+      return Array.from({ length: storage.length }, (_, index) => storage.key(index) as string)
+        .filter((key) => key.startsWith('dinkster.openTabsCandidate.recovery-')).length
+    })
+  }, saved)
+  expect(staged).toBe(24)
+  await expect.poll(async () => Object.keys(await recoveryRecords(page))
+    .filter((key) => key.startsWith('dinkster.openTabsCandidate.recovery-')).length).toBe(0)
   expect(await page.evaluate(() => (window as unknown as {
     persistenceCounts: { workflowParses: number }
   }).persistenceCounts.workflowParses)).toBe(0)
@@ -53,7 +174,7 @@ test('worker saves retain concurrent edits and merge more than sixteen recovery 
     app.flushPersistTabs()
     update('Newer worker snapshot')
   })
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('dinkster.openTabs'))).toContain('Newer worker snapshot')
+  await expect.poll(async () => (await recoveryRecords(page))['dinkster.openTabs']).toContain('Newer worker snapshot')
   await peer.reload()
   await waitForWorkspaceReady(peer)
   expect(await peer.evaluate(() => {
@@ -181,18 +302,17 @@ test('pagehide stages the latest document while another window holds the persist
     return tab.id
   })
   await page.goto('about:blank')
-  await expect.poll(() => blocker.evaluate((id) => {
-    for (let index = 0; index < localStorage.length; index += 1) {
-      const key = localStorage.key(index)
-      if (!key?.startsWith('dinkster.openTabsCandidate.')) continue
-      const candidate = JSON.parse(localStorage.getItem(key)!) as {
+  await expect.poll(async () => {
+    for (const [key, raw] of Object.entries(await recoveryRecords(blocker))) {
+      if (!key.startsWith('dinkster.openTabsCandidate.')) continue
+      const candidate = JSON.parse(raw) as {
         tabs: ReadonlyArray<{ doc: { lineage: string; root: string; graphs: Record<string, { nodes: Record<string, unknown> }> } }>
       }
-      const tab = candidate.tabs.find((entry) => entry.doc.lineage === id)
+      const tab = candidate.tabs.find((entry) => entry.doc.lineage === edited)
       if (tab && Object.keys(tab.doc.graphs[tab.doc.root]!.nodes).length === 1) return true
     }
     return false
-  }, edited)).toBe(true)
+  }).toBe(true)
   await blocker.evaluate(() => {
     const state = globalThis as typeof globalThis & { releasePersistenceLock?: () => void }
     state.releasePersistenceLock?.()
@@ -224,12 +344,11 @@ test('concurrent dirty pagehide candidates are all reconciled before restart', a
   await waitForWorkspaceReady(earlier)
   await expect.poll(() => tabIds(earlier)).toEqual(await tabIds(later))
   const lineage = (await tabIds(later))[0]!
-  const initialRevision = await later.evaluate((id) => {
-    const persisted = JSON.parse(localStorage.getItem('dinkster.openTabs')!) as {
-      tabs: Array<{ doc: { lineage: string }; documentRevision?: number }>
-    }
-    return persisted.tabs.find((tab) => tab.doc.lineage === id)!.documentRevision ?? 0
-  }, lineage)
+  await expect.poll(() => recoveryRecords(later)).toHaveProperty(['dinkster.openTabs'])
+  const initial = JSON.parse((await recoveryRecords(later))['dinkster.openTabs']!) as {
+    tabs: Array<{ doc: { lineage: string }; documentRevision?: number }>
+  }
+  const initialRevision = initial.tabs.find((tab) => tab.doc.lineage === lineage)!.documentRevision ?? 0
 
   const blocker = await context.newPage()
   await disableSupervisorDiscovery(blocker)
@@ -251,11 +370,16 @@ test('concurrent dirty pagehide candidates are all reconciled before restart', a
       poll()
     })
   })
-  await blocker.evaluate(() => {
-    for (let index = localStorage.length - 1; index >= 0; index -= 1) {
-      const key = localStorage.key(index)
-      if (key?.startsWith('dinkster.openTabsCandidate.')) localStorage.removeItem(key)
+  await blocker.evaluate(async () => {
+    const moduleUrl = '/src/workflow-recovery-storage.ts'
+    const { recoveryStorage, refreshRecoveryStorage } = await import(moduleUrl)
+    const storage = recoveryStorage('dinkster.openTabs')
+    await refreshRecoveryStorage(storage)
+    for (let index = storage.length - 1; index >= 0; index -= 1) {
+      const key = storage.key(index)
+      if (key?.startsWith('dinkster.openTabsCandidate.')) storage.removeItem(key)
     }
+    await refreshRecoveryStorage(storage)
   })
 
   const edits = [
@@ -285,51 +409,47 @@ test('concurrent dirty pagehide candidates are all reconciled before restart', a
 
   // pagehide must preserve both edits even when locked document staging cannot run.
   for (const edit of edits) {
-    await expect.poll(() => blocker.evaluate(({ id, graphName }) => {
-      for (let index = 0; index < localStorage.length; index += 1) {
-        const key = localStorage.key(index)
-        if (!key?.startsWith('dinkster.openTabsCandidate.')) continue
-        const candidate = JSON.parse(localStorage.getItem(key)!) as {
+    await expect.poll(async () => {
+      for (const [key, raw] of Object.entries(await recoveryRecords(blocker))) {
+        if (!key.startsWith('dinkster.openTabsCandidate.')) continue
+        const candidate = JSON.parse(raw) as {
           tabs: ReadonlyArray<{
             doc: { lineage: string; root: string; graphs: Record<string, { name: string }> }
             documentDirty?: true
           }>
         }
-        const tab = candidate.tabs.find((entry) => entry.doc.lineage === id)
-        if (tab?.documentDirty === true && tab.doc.graphs[tab.doc.root]!.name === graphName) return true
+        const tab = candidate.tabs.find((entry) => entry.doc.lineage === edit.id)
+        if (tab?.documentDirty === true && tab.doc.graphs[tab.doc.root]!.name === edit.graphName) return true
       }
       return false
-    }, edit)).toBe(true)
+    }).toBe(true)
   }
 
   await blocker.evaluate(() => {
     const state = globalThis as typeof globalThis & { releasePersistenceLock?: () => void }
     state.releasePersistenceLock?.()
   })
-  await expect.poll(() => blocker.evaluate(({ id, revision }) => {
-    const persisted = JSON.parse(localStorage.getItem('dinkster.openTabs')!) as {
+  await expect.poll(async () => {
+    const records = await recoveryRecords(blocker)
+    const persisted = JSON.parse(records['dinkster.openTabs']!) as {
       tabs: Array<{
         doc: { lineage: string; root: string; graphs: Record<string, { name: string }> }
         documentRevision?: number
       }>
     }
-    const tab = persisted.tabs.find((entry) => entry.doc.lineage === id)!
+    const tab = persisted.tabs.find((entry) => entry.doc.lineage === lineage)!
     return {
       name: tab.doc.graphs[tab.doc.root]!.name,
-      advanced: (tab.documentRevision ?? 0) > revision,
-      candidates: [...Array(localStorage.length).keys()]
-        .map((index) => localStorage.key(index))
-        .filter((key) => key?.startsWith('dinkster.openTabsCandidate.')).length,
+      advanced: (tab.documentRevision ?? 0) > initialRevision,
+      candidates: Object.keys(records).filter((key) => key.startsWith('dinkster.openTabsCandidate.')).length,
     }
-  }, { id: lineage, revision: initialRevision })).toEqual({
+  }).toEqual({
     name: 'actual-later-A', advanced: true, candidates: 0,
   })
-  const committedRevision = await blocker.evaluate((id) => {
-    const persisted = JSON.parse(localStorage.getItem('dinkster.openTabs')!) as {
-      tabs: Array<{ doc: { lineage: string }; documentRevision?: number }>
-    }
-    return persisted.tabs.find((tab) => tab.doc.lineage === id)!.documentRevision ?? 0
-  }, lineage)
+  const committed = JSON.parse((await recoveryRecords(blocker))['dinkster.openTabs']!) as {
+    tabs: Array<{ doc: { lineage: string }; documentRevision?: number }>
+  }
+  const committedRevision = committed.tabs.find((tab) => tab.doc.lineage === lineage)!.documentRevision ?? 0
 
   await Promise.all([earlier.close(), later.close(), blocker.close()])
   const reopened = await context.newPage()
@@ -343,12 +463,12 @@ test('concurrent dirty pagehide candidates are all reconciled before restart', a
     const tab = app.tabs.get().find((entry) => entry.id === id)!
     return tab.store.doc.graphs[tab.store.doc.root]!.name
   }, lineage)).toBe('actual-later-A')
-  await expect.poll(() => reopened.evaluate((id) => {
-    const persisted = JSON.parse(localStorage.getItem('dinkster.openTabs')!) as {
+  await expect.poll(async () => {
+    const persisted = JSON.parse((await recoveryRecords(reopened))['dinkster.openTabs']!) as {
       tabs: Array<{ doc: { lineage: string }; documentRevision?: number }>
     }
-    return persisted.tabs.find((tab) => tab.doc.lineage === id)!.documentRevision ?? 0
-  }, lineage)).toBe(committedRevision)
+    return persisted.tabs.find((tab) => tab.doc.lineage === lineage)!.documentRevision ?? 0
+  }).toBe(committedRevision)
 })
 
 test('a reconnect fallback cannot overwrite a fresher document at the same workspace revision', async ({ page, context }) => {
@@ -399,13 +519,13 @@ test('a reconnect fallback cannot overwrite a fresher document at the same works
     app.activeTabId.set(app.activeTabId.get())
   })
   await stale.waitForTimeout(500)
-  await expect.poll(() => page.evaluate((id) => {
-    const persisted = JSON.parse(localStorage.getItem('dinkster.openTabs')!) as {
+  await expect.poll(async () => {
+    const persisted = JSON.parse((await recoveryRecords(page))['dinkster.openTabs']!) as {
       tabs: ReadonlyArray<{ doc: { lineage: string; root: string; graphs: Record<string, { nodes: Record<string, unknown> }> } }>
     }
-    const tab = persisted.tabs.find((entry) => entry.doc.lineage === id)!
+    const tab = persisted.tabs.find((entry) => entry.doc.lineage === edited)!
     return Object.keys(tab.doc.graphs[tab.doc.root]!.nodes).length
-  }, edited)).toBe(1)
+  }).toBe(1)
 
   await stale.evaluate(async (id) => {
     const app = window.__dinksterTest!.app as unknown as {

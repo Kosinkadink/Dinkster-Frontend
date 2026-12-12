@@ -1510,6 +1510,8 @@ export interface InteractionHost {
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
   /** Which linked number the person edited last in this session. */
   lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
+  /** Last positive number typed before this field was set to auto. */
+  lastTypedNumberValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): number | undefined
   /** Accepted section overrides can be newer than the displayed geometry. */
   sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   onSelectionChange?(
@@ -4573,7 +4575,19 @@ export class InteractionController {
     const chain = first.spec.chain!
     const members = chain.members.map(id => node.layout.rows.find(row => row.kind === 'widget' && row.inputId === id))
       .filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row?.kind === 'widget')
-    if (members.length !== chain.members.length || members.some(row => row.readOnly || row.disabled || row.inert)) return
+    const editable = first.shapeChain.unwired === undefined ? members : members.filter(row => row.inputId === first.shapeChain!.unwired)
+    if (members.length !== chain.members.length || editable.some(row => row.readOnly || row.disabled || row.inert)) return
+    if (first.shapeChain.unwired !== undefined) {
+      const row = editable[0]!
+      const current = this.numberRowValue({ node, row })
+      const value = current === 0 ? row.spec.options['autoValue'] ?? this.host.lastTypedNumberValue?.(node, row)
+        ?? row.spec.default ?? this.host.resolveWidgetDefault?.(row.spec) : 0
+      if (typeof value !== 'number' || !Number.isFinite(value)) return
+      const p = rowValueCommand(row, scene.graphId, node.id, value).params as JsonObject
+      this.host.dispatch({ command: 'node.setValues', params: { graphId: p.graphId!, nodeId: p.nodeId!,
+        values: { [p.inputId as string]: p.value! } } })
+      return
+    }
     const last = this.host.lastEditedNumberField?.(node, members)
     if (chain.behavior !== 'follow_picture') {
       const p = rowValueCommand(first, scene.graphId, node.id, 0).params as JsonObject
@@ -5385,7 +5399,8 @@ export class InteractionController {
           && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
           const constraints = numericStepConstraints(row.spec)
           if (!constraints.integer && Number.isFinite(constraints.min) && Number.isFinite(constraints.max) && constraints.max > constraints.min) {
-            g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+            const rounded = precision === 0 ? Math.round(g.value) : Number(g.value.toFixed(precision))
+            g.value = Math.min(constraints.max, Math.max(constraints.min, rounded))
           }
         }
         if (String(g.value) === String(g.start)) return

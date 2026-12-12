@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, type Component, type JSX } from 'solid-js'
-import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
+import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
 import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
@@ -441,6 +441,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         subgraphMark={inRow.subgraphMark === true}
         value={draft()}
         initialValue={formatWidgetValue(unfixed ? automatic!().value : ed.initial, spec)}
+        {...(numeric ? { unit: numberWidgetUnit(inRow.lookups?.current()?.spec ?? spec) } : {})}
         onInput={(value) => {
           setDraft(value)
           setInvalid(undefined)

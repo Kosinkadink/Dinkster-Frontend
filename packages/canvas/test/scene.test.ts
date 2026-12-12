@@ -64,6 +64,30 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
+it('starts picture-editor previews folded and preserves an explicitly opened preview after reload', () => {
+  const kinds = ['trim', 'crop', 'webcam', 'audioRecord']
+  const document = loadDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'picture-editor-fold', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 4, links: {}, nets: {}, reroutes: {},
+      nodes: Object.fromEntries(kinds.map((kind) => [kind, { id: kind, type: kind, values: {} }])) } },
+    view: { graphs: {} },
+  } as never).document as WorkflowDocument
+  const resolve = (type: string): NodeSchema | undefined => kinds.includes(type) ? {
+    type, displayName: type, category: 'test', outputNode: false,
+    body: [{ kind: 'editor', id: 'edit', widget: { widgetType: type, options: { unfolded: true } } }],
+  } as unknown as NodeSchema : undefined
+  const scene = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve,
+    tokens: defaultTokens, measure, widgetMeasure: (spec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }) })
+  expect(scene(document).nodes.map((node) => [node.id, node.previewFolded])).toEqual([
+    ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
+  ])
+  const store = new DocumentStore(document, coreCommandRegistry())
+  expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'trim', folded: false } }).ok).toBe(true)
+  const loaded = loadDocument(JSON.parse(JSON.stringify(store.doc))).document as WorkflowDocument
+  expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBeUndefined()
+  expect(scene(loaded).nodes.find((node) => node.id === 'crop')!.previewFolded).toBe(true)
+})
+
 it('draws open-frame bindings only between visible sockets while retaining construct ownership', () => {
   const sample = boundarySample(1)
   const document: WorkflowDocument = { ...sample, view: { graphs: {
@@ -110,6 +134,32 @@ it('draws open-frame bindings only between visible sockets while retaining const
     expect(scene.links.find((link) => link.source?.frameId === frame.id && link.boundaryBinding?.kind === 'construct' &&
       link.boundaryBinding.port === port)).toMatchObject({ hidden: true, boundaryBinding: { node: 'sample', port } })
   }
+})
+
+it('sizes a frame opened in place to its body wherever the body sits', () => {
+  const sample = boundarySample(1)
+  const detail = sample.graphs.detail!
+  // A kept unconnected pin keeps its saved height in the body, here well above the node.
+  const kept = { kind: 'input', id: 'kept', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } }
+  const frameAt = (body: { x: number; y: number }) => {
+    const document = { ...sample, graphs: { ...sample.graphs, detail: { ...detail,
+      boundary: { ...detail.boundary, body: [...detail.boundary!.body, kept] } } },
+    view: { graphs: {
+      root: { nodes: { first: { position: { x: 460, y: 170 }, frame: { open: true } } } },
+      detail: { nodes: { sample: { position: body } }, boundaryPinHeights: { inputs: { kept: body.y - 400 } } },
+    } } } as WorkflowDocument
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolveBoundarySample),
+      tokens: defaultTokens, measure, widgetMeasure })
+    const frame = scene.nodes.find((node) => node.id === 'first')!
+    const inner = scene.nodes.find((node) => node.source?.frameId === frame.id)!
+    const pin = frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'kept')!.y
+    expect(pin).toBeGreaterThan(frame.layout.headerHeight)
+    expect(pin).toBeLessThan(inner.y - frame.y)
+    return { width: frame.layout.width, height: frame.layout.height, x: inner.x - frame.x, y: inner.y - frame.y, pin }
+  }
+  // Imported bodies keep their authored coordinates, often thousands of units from zero.
+  expect(frameAt({ x: 4200, y: 4160 })).toEqual(frameAt({ x: 200, y: 160 }))
+  expect(frameAt({ x: -3800, y: -3840 })).toEqual(frameAt({ x: 200, y: 160 }))
 })
 
 it('draws supplied growing frame bindings without connecting the hollow spare', () => {

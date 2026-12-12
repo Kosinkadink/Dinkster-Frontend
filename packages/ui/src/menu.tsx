@@ -8,6 +8,7 @@ import {
   createSignal,
   createUniqueId,
   onCleanup,
+  onMount,
   untrack,
   type JSX,
 } from 'solid-js'
@@ -810,6 +811,25 @@ export function ProductProjectMenu(props: {
   onNewProject: () => void
 }) {
   const strings = useProductStrings()
+  let nameElement!: HTMLSpanElement
+  const [readableName, setReadableName] = createSignal(true)
+  const measureName = () => {
+    const name = props.name
+    const width = nameElement.clientWidth
+    const context = document.createElement('canvas').getContext('2d')
+    if (!context) return
+    context.font = getComputedStyle(nameElement).font
+    setReadableName(context.measureText(name).width <= width ||
+      context.measureText(Array.from(name).slice(0, 3).join('') + '...').width <= width)
+  }
+  createEffect(() => { props.name; queueMicrotask(measureName) })
+  onMount(() => {
+    let live = true
+    const observer = new ResizeObserver(measureName)
+    observer.observe(nameElement)
+    void document.fonts?.ready.then(() => { if (live) measureName() })
+    onCleanup(() => { live = false; observer.disconnect() })
+  })
   const others = (): MenuEntry[] =>
     props.failed
       ? [{ note: strings.projectsUnavailable }, 'separator']
@@ -855,7 +875,7 @@ export function ProductProjectMenu(props: {
       ]}
     >
       <ProductIcon icon={FolderOpen} />
-      <span class="dinkster-menu-label dinkster-project-name" data-tooltip-visible-label>
+      <span ref={nameElement} class="dinkster-menu-label dinkster-project-name" data-readable={readableName()} data-tooltip-visible-label>
         {props.name}
       </span>
     </Menu>

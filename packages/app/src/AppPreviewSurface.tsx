@@ -1,4 +1,4 @@
-import { ProductScrollbar } from '@dinkster/ui'
+import { ProductLoading, ProductScrollbar } from '@dinkster/ui'
 import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
@@ -168,7 +168,11 @@ export function AppPreviewSurface(props: {
               />
             </Show>
             <Show when={preview().image === undefined && (preview().src === undefined || preview().kind === 'model3d')}>
-              <p class="app-preview-status" data-testid="app-preview-status" role="status">{loadingLabel()}</p>
+              <Show when={preview().status === 'loading'} fallback={
+                <p class="app-preview-status" data-testid="app-preview-status" role="status">{loadingLabel()}</p>
+              }>
+                <div class="app-preview-status" data-testid="app-preview-status"><ProductLoading label={loadingLabel()} /></div>
+              </Show>
             </Show>
             <Show when={dimensionsLabel() !== undefined || countLabel() !== undefined || preview().colorTransform !== undefined}>
               <div class="app-preview-caption" data-testid="app-preview-caption">

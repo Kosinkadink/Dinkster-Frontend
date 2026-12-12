@@ -1070,6 +1070,21 @@ test('A reopened workflow draws from the kept node definitions until the real on
 
   answer = undefined
   held = new Promise<void>((resolve) => { release = resolve })
+  // Hold the first reload's real worker open until Rename contains a draft.
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem('rename-promotion-held')) return
+    sessionStorage.setItem('rename-promotion-held', 'true')
+    const host = window as unknown as { releaseRenamePromotion?: () => void }
+    const send = MessagePort.prototype.postMessage
+    MessagePort.prototype.postMessage = function (message: unknown, options?: StructuredSerializeOptions | Transferable[]) {
+      const request = message as { kind?: string; sessionId?: string } | null
+      const forward = () => { Reflect.apply(send, this, [message, options]) }
+      if (request?.kind === 'open' && request.sessionId === 'kept-definitions') {
+        MessagePort.prototype.postMessage = send
+        host.releaseRenamePromotion = forward
+      } else forward()
+    }
+  })
   await page.reload()
   await page.waitForFunction(() => window.__dinksterTest?.app.activeTab() !== undefined)
   const drawn = () => page.evaluate(() => {
@@ -1115,7 +1130,30 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await page.mouse.click(title.x, title.y, { button: 'right' })
   await page.getByRole('menuitem', { name: /^Rename/ }).click()
   await expect.poll(() => page.evaluate(() => (document.activeElement as HTMLInputElement | null)?.value)).toBe('Sink')
-  await page.keyboard.press('Escape')
+  const rename = page.getByTestId('node-prompt-input')
+  await rename.fill('Retained draft')
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const tabs = app.tabs as unknown as { set(tabs: readonly unknown[]): void }
+    tabs.set([...app.tabs.get()])
+  })
+  await expect(rename).toBeFocused()
+  await expect(rename).toHaveValue('Retained draft')
+  const localTab = await page.evaluateHandle(() => window.__dinksterTest!.app.activeTab()!)
+  await page.evaluate(() => {
+    const host = window as unknown as { releaseRenamePromotion: () => void }
+    host.releaseRenamePromotion()
+  })
+  await expect.poll(() => page.evaluate((previous) => window.__dinksterTest!.app.activeTab() !== previous, localTab)).toBe(true)
+  await localTab.dispose()
+  await expect(rename).toBeFocused()
+  await expect(rename).toHaveValue('Retained draft')
+  await rename.press('Enter')
+  await expect(rename).toHaveCount(0)
+  const sinkTitle = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs['g0']!.nodes['sink']!.title)
+  await expect.poll(sinkTitle).toBe('Retained draft')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect.poll(async () => (await drawn()).nodes.sink).toBe('Sink')
   // What waits for the engine says why on a plain hover.
   const tooltip = page.getByTestId('app-tooltip')
   await page.getByTestId('queue-button').hover()

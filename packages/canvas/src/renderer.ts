@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -2252,8 +2252,8 @@ export class CanvasRenderer {
     let detail = caption.detail
     if (caption.detailParts !== undefined) {
       const parts = [...caption.detailParts]
-      while (parts.length > 0 && measureWidth(ctx, parts.join(' | ')) > detailRoom) parts.pop()
-      detail = parts.join(' | ')
+      while (parts.length > 0 && measureWidth(ctx, parts.join(' ')) > detailRoom) parts.pop()
+      detail = parts.join(' ')
     } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
@@ -5854,8 +5854,8 @@ export class CanvasRenderer {
           if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
           ctx.restore()
-        } else if (preview.status !== undefined && contentDetail && !(node.audioPreview === true && preview.status === 'loading')) {
-          // A page of a list output that is loading or failed.
+        } else if (preview.status !== undefined && preview.status !== 'loading' && contentDetail) {
+          // Loading uses the shared DOM indicator; failures stay readable without a player.
           ctx.fillStyle = t.colors.label
           ctx.font = `${t.fontSize}px ${t.fontFamily}`
           ctx.textAlign = 'center'
@@ -5887,7 +5887,7 @@ export class CanvasRenderer {
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
-            ? detailParts!.join(' | ')
+            ? detailParts!.join(' ')
             : rowText ?? statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts,
@@ -7073,7 +7073,7 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     marks(labelLeft)
     return
   }
-  const text = formatWidgetValue(value, row.spec).split('\n')[0] ?? ''
+  const text = formatWidgetDisplayValue(value, row.spec).split('\n')[0] ?? ''
   const controller = row.controllerMode !== undefined
     ? controllerChipRect(width, rowHeight, tokens.rowGeometry)
     : undefined
@@ -7366,7 +7366,7 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   const prevAlpha = ctx.globalAlpha
   const words = companionWords(companion)
   const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-  const text = words ?? (numeric ? formatWidgetValue(companion.value, row.spec)
+  const text = words ?? (numeric ? formatWidgetDisplayValue(companion.value, row.spec)
     : summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap

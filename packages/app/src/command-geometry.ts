@@ -119,6 +119,8 @@ export function importedHelperGeometry(document: WorkflowDocument,
   return tx.current
 }
 
+let measuringCanvas: HTMLCanvasElement | undefined
+
 /** Frame navigation and boundary edits carry their complete geometry together. */
 export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocument,
   invocation: CommandInvocation, input: (document: WorkflowDocument, graphId: string) => BuildSceneInput,
@@ -152,7 +154,10 @@ export function frameEditGeometry(before: WorkflowDocument, after: WorkflowDocum
   const commands = coreCommandRegistry()
   const sceneOf = (document: WorkflowDocument, graphId: string) => {
     const sceneInput = input(document, graphId)
-    return CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput), undefined, sceneInput.tokens)
+    // Measure with text, as the painted scene does, so cleared neighbours stay clear of preview captions.
+    measuringCanvas ??= globalThis.document?.createElement('canvas') ??
+      (typeof OffscreenCanvas === 'undefined' ? undefined : new OffscreenCanvas(1, 1) as unknown as HTMLCanvasElement)
+    return CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput), measuringCanvas, sceneInput.tokens)
   }
   let working = after
   const append = (command: CommandInvocation): void => {

@@ -66,7 +66,7 @@ test('a pack-declared custom widget is left out until its extension kind registe
   await openRailPanel(page, 'Problems')
   await expect(page.getByTestId('problems-panel')).toContainText('Blob Out')
   const line = page.getByTestId('problems-panel').getByTestId('problem-box-line')
-  await expect(line).toHaveText([/^size Not available in this version of Dinkster\.$/])
+  await expect(line).toHaveText([/^Blob Out size Not available in this version of Dinkster\.$/])
   await expect(page.getByTestId('problems-panel').getByRole('button', { name: 'Edit field' })).toHaveCount(0)
   await page.evaluate(() => {
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })

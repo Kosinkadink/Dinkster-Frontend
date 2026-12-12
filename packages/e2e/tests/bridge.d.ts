@@ -23,6 +23,7 @@ interface DinksterBridgeSceneNode {
     headerHeight: number
     minimized?: true
     preview?: { x: number; y: number; width: number; height: number; compact?: true }
+    textOutput?: { x: number; y: number; width: number; height: number; folded?: true }
     advancedGroup?: { y: number; height: number }
     boxes?: ReadonlyArray<{ id: string; y: number; height: number; closed?: true }>
     rows: ReadonlyArray<{
@@ -698,6 +699,7 @@ interface DinksterTestBridge {
         x: number
         y: number
         typeName?: string
+        source?: { frameId: string }
       }>
       netStubs: ReadonlyArray<{
         id: string
@@ -724,6 +726,7 @@ interface DinksterTestBridge {
         width: number
         height: number
         color?: string
+        source?: { frameId: string }
       }>
       boundaryNodes: ReadonlyArray<{
         side: 'inputs' | 'outputs'

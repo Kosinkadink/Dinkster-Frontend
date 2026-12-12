@@ -1076,6 +1076,24 @@ describe('groups of outputs', () => {
 // ---------------------------------------------------------------------------
 
 describe('formulas', () => {
+  it('works out number presentation from another field without changing stored numbers', () => {
+    const decoded = parseDinksterSchema('Precision', { body: [
+      { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['STRING'] }, default: 'pixels' },
+      { kind: 'input', id: 'size', type: { kind: 'concrete', types: ['FLOAT'] }, widget: {
+        type: 'NUMBER', precision: { formula: "0 if unit == 'pixels' else 1" },
+        step: { formula: "1 if unit == 'pixels' else 0.1" },
+        unit: { formula: "'%' if unit == 'percent' else ''" },
+      } },
+    ] } as never)
+    expect(decoded.diagnostics).toEqual([])
+    for (const [unit, precision, step] of [['pixels', 0, 1], ['percent', 1, 0.1]] as const) {
+      const values = { unit, size: 640 }
+      const row = elabInputsOf(elaborateInterface(decoded.schema!, { values })).find((input) => input.spec.id === 'size')!
+      expect(row.spec.widget!.options).toEqual({ precision, step, unit: unit === 'percent' ? '%' : '' })
+      expect(values.size).toBe(640)
+    }
+  })
+
   const int = { kind: 'concrete', types: ['INT'] }
   const outputsUnder = (body: unknown[], values: Record<string, unknown> = {}, dynamic: Record<string, unknown> = {}) => {
     const { schema, diagnostics } = parseDinksterSchema('Formulas', { body } as never)

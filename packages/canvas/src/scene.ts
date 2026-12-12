@@ -126,7 +126,7 @@ import {
   type TextMeasurer,
   type WidgetMeasure,
 } from './layout.js'
-import { canvasPaintTokens, type DesignTokens } from './tokens.js'
+import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 import { boundaryItems } from '@dinkster/core'
 import { subgraphOccurrenceCounts, titleBadgeWidth } from './badges.js'
 
@@ -811,6 +811,14 @@ export interface BuildSceneInput {
   readonly lookupAnswers?: ElaborateOptions['lookupAnswers']
   readonly fileFacts?: ElaborateOptions['fileFacts']
   readonly listCountEstimateOf?: OccurrenceSolveOptions['estimateOf']
+  /**
+   * Solvers made from this input's document and resolver: `types` with no
+   * facts, `projection` with this input's `fileFacts` and
+   * `listCountEstimateOf`. A caller that draws several graphs of one
+   * workflow passes the same pair to each, so between them they solve each
+   * occurrence, and find the fields primitives feed, once.
+   */
+  readonly solvers?: { readonly types: ReturnType<typeof occurrenceTypeSolver>; readonly projection: ReturnType<typeof occurrenceTypeSolver> }
   readonly listCountFallback?: OccurrenceSolveOptions['fallbackCounts']
   readonly listCountChoices?: import('@dinkster/core').ListCountChoices
   readonly inputFacts?: (graphId: string, nodeId: string, path: string) => ReturnType<NonNullable<ElaborateOptions['fileFacts']>>
@@ -1054,12 +1062,12 @@ export function boundaryPositions(input: BuildSceneInput): ReturnType<BoundaryPo
 
 export function buildScene(input: BuildSceneInput, projectFrames = true): Scene {
   noteWork('scenes')
-  const typeSolver = occurrenceTypeSolver(input.document, input.resolve)
-  const projectionSolver = input.fileFacts === undefined && input.listCountEstimateOf === undefined
+  const typeSolver = input.solvers?.types ?? occurrenceTypeSolver(input.document, input.resolve)
+  const projectionSolver = input.solvers?.projection ?? (input.fileFacts === undefined && input.listCountEstimateOf === undefined
     ? typeSolver : occurrenceTypeSolver(input.document, input.resolve, {
       ...(input.fileFacts === undefined ? {} : { fileFacts: input.fileFacts }),
       ...(input.listCountEstimateOf === undefined ? {} : { estimateOf: input.listCountEstimateOf }),
-    })
+    }))
   return buildSceneWithPrimitives(input,
     documentPrimitiveResolver(input.document, input.resolve, typeSolver), projectionSolver, projectFrames)
 }
@@ -1731,7 +1739,8 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
+      ...((view?.previewFolded ?? layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined))
+        ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
@@ -3095,10 +3104,20 @@ function projectSubgraphFrames(
     const edgePad = wallPadding()
     const geometry = [...body.nodes.map((child) => ({ x: child.x, y: child.y, width: child.layout.width, height: child.layout.height })),
       ...body.groups, ...body.reroutes.map((r) => ({ ...r, width: REROUTE_RADIUS * 2, height: REROUTE_RADIUS * 2 }))]
-    const left = Math.min(0, ...geometry.map((item) => item.x))
-    const top = Math.min(0, ...geometry.map((item) => item.y))
-    const right = Math.max(0, ...geometry.map((item) => item.x + item.width))
-    const bottom = Math.max(0, ...geometry.map((item) => item.y + item.height))
+    // A kept unconnected wall pin stays at its saved body height.
+    const keptHeights = input.document.view.graphs[graphId]?.boundaryPinHeights
+    const keptPins = (['inputs', 'outputs'] as const).flatMap((side) =>
+      boundaryItems(input.document.graphs[graphId]!.boundary, side).flatMap((item) => {
+        const y = keptHeights?.[side]?.[item.id]
+        return item.binds.kind === 'unbound' && y !== undefined ? [{ side, id: item.id, y }] : []
+      }))
+    // The frame wraps the body where it sits; an imported body keeps its authored
+    // coordinates, which can be thousands of units from zero.
+    const heights = [...geometry.flatMap((item) => [item.y, item.y + item.height]), ...keptPins.map((pin) => pin.y)]
+    const left = geometry.length === 0 ? 0 : Math.min(...geometry.map((item) => item.x))
+    const top = heights.length === 0 ? 0 : Math.min(...heights)
+    const right = geometry.length === 0 ? 0 : Math.max(...geometry.map((item) => item.x + item.width))
+    const bottom = heights.length === 0 ? 0 : Math.max(...heights)
     const verticalPad = input.tokens.padX * 2
     const stripRow = node.layout.rows.find((row) => row.kind === 'widget' && (row.inputId === countPort || row.repeatBinding === true))
     const stripHeight = stripRow?.kind === 'widget'
@@ -3114,8 +3133,8 @@ function projectSubgraphFrames(
         + canvasPaintTokens.widget.textPadding * 2 + input.tokens.rowGeometry.stepperZone
       : node.layout.minWidth - stripRow.inset * 2)
     const origin = {
-      x: Math.max(view?.origin?.x ?? 0, (view?.header === undefined ? edgePad : leftPad) - left),
-      y: Math.max(view?.origin?.y ?? 0, node.layout.headerHeight + verticalPad - top),
+      x: Math.max(view?.origin?.x ?? -Infinity, (view?.header === undefined ? edgePad : leftPad) - left),
+      y: Math.max(view?.origin?.y ?? -Infinity, node.layout.headerHeight + verticalPad - top),
     }
     const offsetX = node.x + origin.x
     const offsetY = node.y + origin.y
@@ -3183,14 +3202,7 @@ function projectSubgraphFrames(
         : row === undefined ? undefined : source.y + row.y + row.height / 2)
       if (y !== undefined) pinY.set(key, y + offsetY - node.y)
     }
-    const keptHeights = input.document.view.graphs[graphId]?.boundaryPinHeights
-    for (const side of ['inputs', 'outputs'] as const) {
-      for (const item of boundaryItems(input.document.graphs[graphId]!.boundary, side)) {
-        const y = keptHeights?.[side]?.[item.id]
-        if (item.binds.kind === 'unbound' && y !== undefined)
-          pinY.set(`${side === 'inputs' ? 'in' : 'out'}:${item.id}`, y + offsetY - node.y)
-      }
-    }
+    for (const pin of keptPins) pinY.set(`${pin.side === 'inputs' ? 'in' : 'out'}:${pin.id}`, pin.y + offsetY - node.y)
     const carriedInputs = new Set(node.node.region?.kind === 'repeat'
       ? node.node.region.statePorts ?? [] : [])
     const wireless = new Set(boundaryItems(input.document.graphs[graphId]!.boundary, 'inputs')

@@ -608,7 +608,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       }
       return
     case 'NUMBER':
-      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'chain', 'autoValue'], where, diags)
+      checkWidgetFields(descriptor, ['type', 'min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'chain', 'autoValue', 'unit', 'unitSpace'], where, diags)
       if (descriptor['chain'] !== undefined) {
         const chain = descriptor['chain'] as Record<string, unknown>
         if (chain === null || typeof chain !== 'object' || Array.isArray(chain)
@@ -646,11 +646,21 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       ) {
         throw new Error(`${where}.step must be positive`)
       }
-      if (
+      if (isLookedWire(descriptor['precision'])) {
+        wireFormula(descriptor['precision'], `${where}.precision`)
+      } else if (
         descriptor['precision'] !== undefined &&
         (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
         throw new Error(`${where}.precision must be a whole number from 0 to 100`)
+      }
+      if (isLookedWire(descriptor['unit'])) {
+        wireFormula(descriptor['unit'], `${where}.unit`)
+      } else if (descriptor['unit'] !== undefined && typeof descriptor['unit'] !== 'string') {
+        throw new Error(`${where}.unit must be text or a formula`)
+      }
+      if (descriptor['unitSpace'] !== undefined && typeof descriptor['unitSpace'] !== 'boolean') {
+        throw new Error(`${where}.unitSpace must be a boolean`)
       }
       if (
         descriptor['multiple'] !== undefined &&
@@ -675,7 +685,7 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       if (descriptor['reason'] !== undefined && (typeof descriptor['reason'] !== 'string' || descriptor['reason'] === '')) {
         throw new Error(`${where}.reason must be non-empty text`)
       }
-      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason'].every((key) => descriptor[key] === undefined)) {
+      if (['min', 'max', 'step', 'display', 'precision', 'multiple', 'offset', 'special', 'reason', 'unit'].every((key) => descriptor[key] === undefined)) {
         throw new Error(`${where} requires a constraint`)
       }
       return
@@ -909,6 +919,8 @@ function widgetFor(
       step?: unknown
       display?: unknown
       precision?: unknown
+      unit?: unknown
+      unitSpace?: unknown
       multiple?: unknown
       multiline?: unknown
       placeholder?: unknown
@@ -1212,7 +1224,13 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.precision)) {
+          looked.precision = wireFormula(descriptor.precision, `${nodeType}.${id} widget.precision`)
+        } else if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.unit)) {
+          looked.unit = wireFormula(descriptor.unit, `${nodeType}.${id} widget.unit`)
+        } else if (descriptor.unit !== undefined) options['unit'] = descriptor.unit
+        if (descriptor.unitSpace !== undefined) options['unitSpace'] = descriptor.unitSpace
         if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)

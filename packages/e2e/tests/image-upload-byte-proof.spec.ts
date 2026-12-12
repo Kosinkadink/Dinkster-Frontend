@@ -110,7 +110,7 @@ async function openDocument(page: Page, lineage: string, includeOutput: boolean,
         id: 'g0', name: 'root',
         nodes: {
           ...(includeLoad ? { load: { id: 'load', type: 'dinkster.image.load_image', values: { image: null } } } : {}),
-          ...(includeOutput ? { output: { id: 'output', type: 'dinkster.image.save_image', values: {} } } : {}),
+          ...(includeOutput ? { output: { id: 'output', type: 'dinkster.image.save_image', values: {}, dynamic: { format: { selected: 'png' } } } } : {}),
         },
         links: includeOutput && includeLoad
           ? { image: { id: 'image', from: { node: 'load', port: 'images' }, to: { node: 'output', port: 'images' } } }
@@ -185,7 +185,7 @@ async function connectOutputAndRun(page: Page): Promise<void> {
     const graph = reopened.graphs[reopened.root]
     const load = (Object.values(graph.nodes) as Array<{ id: string; type: string }>)
       .find((node) => node.type === 'dinkster.image.load_image')!
-    graph.nodes.output = { id: 'output', type: 'dinkster.image.save_image', values: {} }
+    graph.nodes.output = { id: 'output', type: 'dinkster.image.save_image', values: {}, dynamic: { format: { selected: 'png' } } }
     graph.links.image = { id: 'image', from: { node: load.id, port: 'images' }, to: { node: 'output', port: 'images' } }
     graph.nextOrdinal += 1
     reopened.view.graphs[reopened.root].nodes.output = { position: { x: 500, y: 100 } }
@@ -212,7 +212,7 @@ test.beforeEach(async ({ page }) => {
   expect(missing, `same-origin live catalog lacks required nodes: ${missing.join(', ')}`).toEqual([])
 })
 
-test('real ASSET Upload preserves a greater-than-256-KiB PNG through graph, vault, reopen, and execution', async ({ page }) => {
+test('real ASSET Upload preserves a greater-than-256-KiB PNG through graph, vault, reopen, and execution', async ({ page }, info) => {
   const png = largePng()
   const sha256 = createHash('sha256').update(png).digest('hex')
   const pageRecord = await recordOriginalInPage(page, png)
@@ -237,9 +237,14 @@ test('real ASSET Upload preserves a greater-than-256-KiB PNG through graph, vaul
   expect(await assetRef(page)).toEqual(payload.asset)
   await assertExportReopen(page)
   await connectOutputAndRun(page)
+  await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.renderer!.getNodePreviews())
+    .filter((preview) => preview.image !== undefined).length)).toBe(2)
+  await page.getByRole('button', { name: 'Hide minimap', exact: true }).click()
+  await page.getByRole('button', { name: 'Fit to view (.)', exact: true }).click()
+  await page.screenshot({ path: info.outputPath('uploaded-image-completed.png') })
 })
 
-test('real canvas image drop preserves a greater-than-256-KiB PNG and its canonical reference through reopen', async ({ page }) => {
+test('real canvas image drop preserves a greater-than-256-KiB PNG and its canonical reference through reopen', async ({ page }, info) => {
   const png = largePng()
   const sha256 = createHash('sha256').update(png).digest('hex')
   const pageRecord = await recordOriginalInPage(page, png)
@@ -257,12 +262,17 @@ test('real canvas image drop preserves a greater-than-256-KiB PNG and its canoni
   const query = new URL(request.url()).searchParams
   expect(query.get('scope')).toBe('local')
   expect(query.get('kind')).toBe('media/image')
-  expect(query.get('mount')).toBe('imports')
+  expect(query.get('mount')).toBeNull()
   expect(query.get('name')).toBe('private-canvas-name.png')
   const digest = await assertUploadAndVault(page, request, png, pageRecord)
   const payload = await (await request.response())!.json() as { asset: AssetRef }
   expect(payload.asset).toMatchObject({ digest, size: png.length, mediaType: 'image/png' })
-  expect(payload.asset.virtualPath).not.toBe('')
+  expect(payload.asset.virtualPath).toMatch(/^mounts\/imports\//)
   await expect.poll(() => assetRef(page)).toEqual(payload.asset)
   await assertExportReopen(page)
+  await expect.poll(() => page.evaluate(() => Object.values(window.__dinksterTest!.renderer!.getNodePreviews())
+    .filter((preview) => preview.image !== undefined).length)).toBe(1)
+  await page.getByRole('button', { name: 'Hide minimap', exact: true }).click()
+  await page.getByRole('button', { name: 'Fit to view (.)', exact: true }).click()
+  await page.screenshot({ path: info.outputPath('dropped-image-reopened.png') })
 })

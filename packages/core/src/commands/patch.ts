@@ -81,50 +81,44 @@ export function getAtPath(root: Json, path: DocPath): Json | undefined {
 const isIndex = (seg: number): boolean => Number.isSafeInteger(seg) && seg >= 0
 
 /**
- * Apply one op immutably. Containers along the path are shallow-copied;
- * everything else keeps reference identity.
+ * Apply one op without changing anything that existed before the run.
+ * Containers along the path are shallow-copied; everything else keeps
+ * reference identity. A container in `fresh` is a copy this run of ops
+ * already made and nobody else has seen, so it is changed in place
+ * instead of copied again.
  */
-function applyOp(root: Json, op: PatchOp): Json {
-  return applyAt(root, op.path, op)
+function applyOp(root: Json, op: PatchOp, fresh: Set<object>): Json {
+  return applyAt(root, op.path, 0, op, fresh)
 }
 
-function applyAt(node: Json, path: DocPath, op: PatchOp): Json {
-  if (path.length === 0) {
+function applyAt(node: Json, path: DocPath, depth: number, op: PatchOp, fresh: Set<object>): Json {
+  if (depth === path.length) {
     // Op targets this node itself (only 'replace' makes sense at the root).
     if (op.op !== 'replace') throw new PatchError(op, `${op.op} cannot target the root`)
     return op.value
   }
-  const [seg, ...rest] = path as [string | number, ...(string | number)[]]
+  const seg = path[depth]!
+  const last = depth === path.length - 1
 
   if (typeof seg === 'number') {
     if (!Array.isArray(node)) throw new PatchError(op, `expected an array at segment ${seg}`)
     if (!isIndex(seg)) throw new PatchError(op, `index ${seg} is not a safe non-negative integer`)
-    if (rest.length > 0) {
+    let next: Json | undefined
+    if (!last) {
       // Own elements only: a hole must never traverse into Array.prototype.
       if (!Object.hasOwn(node, seg)) throw new PatchError(op, `index ${seg} out of bounds`)
       const child = node[seg]
       if (child === undefined) throw new PatchError(op, `index ${seg} out of bounds`)
-      const next = applyAt(child, rest, op)
-      const copy = node.slice()
-      copy[seg] = next
-      return Object.freeze(copy)
-    }
-    switch (op.op) {
-      case 'add': {
-        if (seg > node.length) throw new PatchError(op, `insert index ${seg} out of bounds`)
-        return Object.freeze([...node.slice(0, seg), op.value, ...node.slice(seg)])
-      }
-      case 'remove': {
-        if (seg >= node.length) throw new PatchError(op, `remove index ${seg} out of bounds`)
-        return Object.freeze([...node.slice(0, seg), ...node.slice(seg + 1)])
-      }
-      case 'replace': {
-        if (seg >= node.length) throw new PatchError(op, `replace index ${seg} out of bounds`)
-        const copy = node.slice()
-        copy[seg] = op.value
-        return Object.freeze(copy)
-      }
-    }
+      next = applyAt(child, path, depth + 1, op, fresh)
+    } else if (op.op === 'add') {
+      if (seg > node.length) throw new PatchError(op, `insert index ${seg} out of bounds`)
+    } else if (seg >= node.length) throw new PatchError(op, `${op.op} index ${seg} out of bounds`)
+    const copy = fresh.has(node) ? node : node.slice()
+    if (!last) copy[seg] = next!
+    else if (op.op === 'add') copy.splice(seg, 0, op.value)
+    else if (op.op === 'remove') copy.splice(seg, 1)
+    else copy[seg] = op.value
+    return own(copy, node, fresh)
   }
 
   if (!isObject(node)) throw new PatchError(op, `expected an object at segment '${seg}'`)
@@ -133,26 +127,60 @@ function applyAt(node: Json, path: DocPath, op: PatchOp): Json {
   // directly): a '__proto__' segment would create a key the document's own
   // JSON ownership boundary rejects, so it never addresses anything.
   if (seg === '__proto__') throw new PatchError(op, `forbidden segment '__proto__'`)
-  if (rest.length > 0) {
+  let next: Json | undefined
+  if (!last) {
     // Own-property membership: `in` would walk the prototype chain.
     if (!Object.hasOwn(node, seg) || node[seg] === undefined)
       throw new PatchError(op, `key '${seg}' not found`)
-    return Object.freeze({ ...node, [seg]: applyAt(node[seg]!, rest, op) })
+    next = applyAt(node[seg]!, path, depth + 1, op, fresh)
+  } else if (op.op === 'add') {
+    if (Object.hasOwn(node, seg)) throw new PatchError(op, `key '${seg}' already exists`)
+  } else if (!Object.hasOwn(node, seg)) throw new PatchError(op, `key '${seg}' not found`)
+  const copy: Record<string, Json> = fresh.has(node) ? node as Record<string, Json> : { ...node }
+  if (!last) copy[seg] = next!
+  else if (op.op === 'remove') delete copy[seg]
+  else copy[seg] = op.value
+  return own(copy, node, fresh)
+}
+
+function own<T extends object>(copy: T, node: object, fresh: Set<object>): T {
+  if (copy !== node) fresh.add(copy)
+  return copy
+}
+
+/**
+ * A run of owned ops applied one at a time to one document. It gives the
+ * same documents as `applyOwnedOps` after every op, but copies a container
+ * once for the run instead of once for every op that reaches into it: a
+ * map of 2,000 nodes made each op cost as much as 2,000 small ones
+ * (comfy-vibe-station#2398). Copies stay unfrozen and private until
+ * something outside can see them: `document` and `read` freeze first.
+ */
+export function patchRun(root: Json): {
+  /** Apply one owned op. A refused op throws and leaves the document as it was. */
+  apply(op: PatchOp): void
+  /** The value at `path` now, as `getAtPath` reads it. */
+  read(path: DocPath): Json | undefined
+  /** The document now. */
+  document(): Json
+} {
+  let current = root
+  const fresh = new Set<object>()
+  const settle = (): void => {
+    for (const copy of fresh) Object.freeze(copy)
+    fresh.clear()
   }
-  switch (op.op) {
-    case 'add': {
-      if (Object.hasOwn(node, seg)) throw new PatchError(op, `key '${seg}' already exists`)
-      return Object.freeze({ ...node, [seg]: op.value })
-    }
-    case 'remove': {
-      if (!Object.hasOwn(node, seg)) throw new PatchError(op, `key '${seg}' not found`)
-      const { [seg]: _removed, ...restObj } = node
-      return Object.freeze(restObj)
-    }
-    case 'replace': {
-      if (!Object.hasOwn(node, seg)) throw new PatchError(op, `key '${seg}' not found`)
-      return Object.freeze({ ...node, [seg]: op.value })
-    }
+  return {
+    apply(op) { current = applyOp(current, op, fresh) },
+    read(path) {
+      const value = getAtPath(current, path)
+      if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) settle()
+      return value
+    },
+    document() {
+      settle()
+      return current
+    },
   }
 }
 
@@ -165,9 +193,9 @@ function applyAt(node: Json, path: DocPath, op: PatchOp): Json {
  * `applyOps`, which owns each value first.
  */
 export function applyOwnedOps(root: Json, ops: readonly PatchOp[]): Json {
-  let cur = root
-  for (const op of ops) cur = applyOp(cur, op)
-  return cur
+  const run = patchRun(root)
+  for (const op of ops) run.apply(op)
+  return run.document()
 }
 
 /**
@@ -190,9 +218,9 @@ export function applyOps(root: Json, ops: unknown): Json {
   if (!owned.ok) throw new PatchError(undefined, `ops are not JSON: ${owned.reason}`)
   const batch = owned.value
   if (!Array.isArray(batch)) throw new PatchError(undefined, 'ops must be an array')
-  let cur = root
-  for (let i = 0; i < batch.length; i++) cur = applyOp(cur, decodeOwnedOp(batch[i]!, i))
-  return cur
+  const run = patchRun(root)
+  for (let i = 0; i < batch.length; i++) run.apply(decodeOwnedOp(batch[i]!, i))
+  return run.document()
 }
 
 /**

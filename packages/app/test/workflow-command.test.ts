@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { applyOps, documentResolver, loadDocument, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { applyOps, documentResolver, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 
@@ -55,6 +55,42 @@ it('preserves saved ratio anchors and shared-side edits through replay and undo'
     }
     await run({ command: 'node.setNumberChain', params: { ...target, inputId: members[0]!, state: null } })
     expect(document.graphs['root']!.nodes['node']!.numberChains).toBeUndefined()
+  }
+})
+
+it('lets node steps rewrite a closed pair and recaptures its ratio in the same undo step', async () => {
+  const decoded = parseDinksterSchema('converted', { body: [
+    { kind: 'input', id: 'unit', type: { kind: 'concrete', types: ['STRING'] }, default: 'pixels', onEdit: [
+      { step: 'set', field: 'wide', value: { formula: "50 if unit == 'percent' else 640" } },
+      { step: 'set', field: 'tall', value: { formula: "33.3 if unit == 'percent' else 360" } },
+    ] },
+    ...['wide', 'tall'].map(id => ({ kind: 'input', id, type: { kind: 'concrete', types: ['FLOAT'] },
+      widget: { type: 'NUMBER', step: 0.1, chain: { members: ['wide', 'tall'], behavior: 'keep_ratio' } } })),
+  ] } as never)
+  expect(decoded.diagnostics).toEqual([])
+  const schema = decoded.schema!
+  let document = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'converted-chain', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { node: { id: 'node', type: 'converted',
+      values: { unit: 'pixels', wide: 640, tall: 360 }, numberChains: { wide: { ratio: [640, 360] } },
+    } }, links: {}, nets: {}, reroutes: {} } }, view: { graphs: {} },
+  }).document!
+  const input = { schemas: new Map([[schema.type, schema]]), typeDisplayNames: undefined,
+    typeAcceptance: { atoms: {}, assetDecoders: [], batchMerges: [] }, locale: 'en', seedControllerEnabled: false,
+    graphId: 'root', path: [] }
+  for (const [unit, pair] of [['percent', [50, 33.3]], ['pixels', [640, 360]]] as const) {
+    const before = document
+    const invocation: CommandInvocation = { command: 'node.setValue', params: { graphId: 'root', nodeId: 'node', inputId: 'unit', value: unit } }
+    const leading = await workflowCommand({ ...input, document, invocation })
+    if (!leading.ok) throw new Error('Unit edit refused')
+    document = applyOps(document as unknown as Json, leading.forward) as unknown as WorkflowDocument
+    const completion = await workflowCommand({ ...input, document, beforeEdit: before, invocation })
+    expect(completion.ok).toBe(true)
+    if (!completion.ok) throw new Error('Conversion refused')
+    const after = applyOps(document as unknown as Json, completion.forward) as unknown as WorkflowDocument
+    expect(after.graphs.root!.nodes.node!.values).toEqual({ unit, wide: pair[0], tall: pair[1] })
+    expect(after.graphs.root!.nodes.node!.numberChains).toEqual({ wide: { ratio: pair } })
+    expect(applyOps(applyOps(after as unknown as Json, completion.inverse), leading.inverse)).toEqual(before)
+    document = after
   }
 })
 
