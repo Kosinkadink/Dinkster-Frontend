@@ -873,12 +873,12 @@ export interface BuildSceneInput {
 
 /** One answer a node's interface asked for from outside the node. */
 interface KeptRead {
-  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type'
+  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
   readonly args: readonly unknown[]
   readonly answer: unknown
 }
 
-/** `far` marks a node that asked something only a full rebuild can answer again. */
+/** `far` marks a node that asked something only a full rebuild can answer again: facts about what feeds an input, or another occurrence's list. */
 interface KeptReads {
   readonly reads: KeptRead[]
   far: boolean
@@ -949,6 +949,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
       const type = live.solved.portTypeOf(asNodeId(nodeId), 'input', args[0] as string)
       return type === undefined ? undefined : canonicalTypeIdOf(type)
     }
+    case 'upstream': return findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, args[0] as string, args[1] as UpstreamSetting)
   }
 }
 
@@ -985,7 +986,7 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
     incomingCardinality: (path: string, source?: OuterSource) => source === undefined
       ? held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
       : far(live.cardinalityFrom(nodeId, path, source)),
-    upstream: (port: string, setting: UpstreamSetting) => far(findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, port, setting)),
+    upstream: (port: string, setting: UpstreamSetting) => held('upstream', [port, setting]) as ReturnType<typeof findUpstreamSetting>,
     // A row's formula may ask the kind wired into an input (linked_type).
     incomingType: (path: string) => held('type', [path]) as string | undefined } }
 }
