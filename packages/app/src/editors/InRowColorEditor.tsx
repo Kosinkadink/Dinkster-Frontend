@@ -195,10 +195,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       input?.focus()
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      const target = ed.target
-      void commit().then((closed) => {
-        if (closed && target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-      })
+      void commit()
     } else if (event.key === 'Escape') {
       event.preventDefault()
       props.close()
