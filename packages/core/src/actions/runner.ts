@@ -313,13 +313,24 @@ const kindOfValue = (value: unknown): FormulaNameKind =>
   typeof value === 'bigint' ? 'int' : typeof value === 'number' ? 'float' : typeof value === 'boolean' ? 'bool' : 'text'
 
 /** The stored value of `value` in `field`, or why it does not fit. Invalid values fail; nothing is clamped. */
-export function fieldValue(field: ElaboratedInput, value: unknown, name: string, validateLimits = true): Json {
+export function fieldValue(field: ElaboratedInput, value: unknown, name: string, validation: 'all' | 'type' | 'limits' = 'all'): Json {
   const widget = field.spec.widget
   if (widget === undefined) return refuse(`${name} has no field a button can set.`)
+  if (validation === 'limits') {
+    switch (widget.widgetType) {
+      case 'INT':
+        if (isIntegerWidgetValue(value)) value = BigInt(value)
+        break
+      case 'FLOAT':
+        break
+      default:
+        return value as Json
+    }
+  }
   switch (widget.widgetType) {
     case 'INT': {
       if (typeof value !== 'bigint') return refuse(`${name} takes a whole number; the button gave ${display(value)}.`)
-      if (!validateLimits) return integerWidgetValue(value)
+      if (validation === 'type') return integerWidgetValue(value)
       const limits = numericStepConstraints(widget)
       if (!limits.integer) return refuse(`${name} takes a whole number.`)
       if (limits.special.includes(value)) return integerWidgetValue(value)
@@ -333,7 +344,7 @@ export function fieldValue(field: ElaboratedInput, value: unknown, name: string,
     case 'FLOAT': {
       const number = typeof value === 'bigint' ? Number(value) : value
       if (typeof number !== 'number' || !Number.isFinite(number)) return refuse(`${name} takes a number; the button gave ${display(value)}.`)
-      if (!validateLimits) return number
+      if (validation === 'type') return number
       const limits = numericStepConstraints(widget)
       if (limits.integer) return refuse(`${name} takes a whole number.`)
       if (limits.special.includes(number)) return number
@@ -1376,7 +1387,7 @@ class Press {
       this.skip(path)
       return []
     }
-    return [...this.materialize(field), { kind: 'value', path, value: fieldValue(field, value, path, this.options.onEdit !== true) }]
+    return [...this.materialize(field), { kind: 'value', path, value: fieldValue(field, value, path, this.options.onEdit === true ? 'type' : 'all') }]
   }
 
   materialize(field: ElaboratedInput): Action[] {
@@ -2215,8 +2226,7 @@ async function run(session: ActionSession, parts: readonly StepPart[], host: Act
       const view = viewOf(live.doc, press.target, host) ?? refuse('The node is gone.')
       for (const [path, value] of values) {
         const field = inputAt(view, path)
-        if (field?.spec.widget?.widgetType === 'FLOAT') fieldValue(field, value, path)
-        else if (field?.spec.widget?.widgetType === 'INT' && isIntegerWidgetValue(value)) fieldValue(field, BigInt(value), path)
+        if (field !== undefined) fieldValue(field, value, path, 'limits')
       }
     }
     if (invocations.length > 0) {
