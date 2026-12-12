@@ -135,7 +135,7 @@ export function InstallationSandbox(props: {
     </Show></>}>
     <div class="dinkster-stack">
       <Show when={error()}>{(failure) => <ProductErrorBanner onDismiss={() => setError(undefined)}>{failure()}</ProductErrorBanner>}</Show>
-      <ProductPanel fill="quiet">
+      <ProductPanel fill="quiet" fit={readiness.value() && !readiness.value()!.available ? 'message' : undefined}>
         <ProductPageLoad page={readiness} read={readReadiness} presentation="inline" feedback={readiness.value() === undefined} loadingLabel={message('installations.sandbox.loading')}>
           {(status) => {
             const detail = status.detail.trim()

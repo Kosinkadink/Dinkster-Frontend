@@ -237,7 +237,7 @@ export function SetupForm(props: {
           }</ProductField></Show>
           <folderChooser.Content when={!isWsl() && canChange()}>
           <div class="setup-facts">
-          <ProductPanel fill="quiet">
+          <ProductPanel fill="quiet" fit={host() === 'wsl' ? 'message' : undefined}>
           <div class="dinkster-stack">
           <Show when={host() === 'wsl'}>
             <Show when={hostChanging()}><span role="status">{message('wsl.checking')}</span></Show>

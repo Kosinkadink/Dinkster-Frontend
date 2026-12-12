@@ -1501,6 +1501,16 @@ function Gallery() {
                 </div>
                 <p class="dinkster-description">{rules.messages.layout.exceptions}</p>
               </Section>
+              <Section title="Fitted message panel" components="ProductPanel, ProductNotice, ProductButton">
+                <ProductPanel fill="quiet" fit="message">
+                  <div class="dinkster-stack">
+                    <p class="dinkster-description">This explanation wraps within the message panel instead of stretching its background across the page.</p>
+                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
+                      The engine is not ready
+                    </ProductNotice>
+                  </div>
+                </ProductPanel>
+              </Section>
             </Match>
             <Match when={route() === '#message-names'}>
               <Section
