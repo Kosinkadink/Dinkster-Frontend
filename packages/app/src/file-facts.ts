@@ -22,6 +22,7 @@ export class FileFacts {
   private readonly entries = new Map<string, Entry>()
   private active = false
   private availabilityRead: AbortController | undefined
+  private availabilityRequested = false
 
   constructor(private readonly fetchMetadata: (digest: string, signal: AbortSignal) => Promise<unknown>) {}
 
@@ -119,7 +120,12 @@ export class FileFacts {
 
   /** Scan progress only retries metadata after the engine confirms local bytes. */
   async retryAvailable(check: (digests: readonly string[], signal: AbortSignal) => Promise<readonly string[]>): Promise<void> {
-    if (!this.active || this.availabilityRead !== undefined) return
+    if (!this.active) return
+    if (this.availabilityRead !== undefined) {
+      this.availabilityRequested = true
+      return
+    }
+    this.availabilityRequested = false
     const candidates = new Map([...this.entries].filter(([, entry]) => entry.facts === undefined && !entry.reading))
     if (candidates.size === 0) return
     const controller = new AbortController()
@@ -131,7 +137,10 @@ export class FileFacts {
     } catch {
       // An unanswered availability check does not replace the last metadata answer.
     } finally {
-      if (this.availabilityRead === controller) this.availabilityRead = undefined
+      if (this.availabilityRead === controller) {
+        this.availabilityRead = undefined
+        if (this.availabilityRequested) await this.retryAvailable(check)
+      }
     }
   }
 

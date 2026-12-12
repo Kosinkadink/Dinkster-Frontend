@@ -162,7 +162,17 @@ it('keeps missing metadata answers through progress and retries only newly avail
   expect(provider.reason(digest)).toBe('asset not held here')
   expect([...reads.values()]).toEqual([1, 1, 1])
   available.add(digest)
-  await provider.retryAvailable(async () => [digest, known])
+  let firstAnswer!: (digests: readonly string[]) => void
+  let checks = 0
+  const check = async (): Promise<readonly string[]> => {
+    checks += 1
+    if (checks === 1) return new Promise((resolve) => { firstAnswer = resolve })
+    return [digest, known]
+  }
+  const overlapping = provider.retryAvailable(check)
+  await provider.retryAvailable(check)
+  firstAnswer([])
+  await overlapping
   await ensureAll()
   expect(provider.read(digest)).toEqual({ width: 127 })
   expect(provider.read(known)).toEqual({ width: 91 })
