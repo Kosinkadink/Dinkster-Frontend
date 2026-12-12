@@ -48,6 +48,7 @@ async function openLists(page: Page, values: Record<string, unknown> = {}, width
         widget('enabled', 'BOOLEAN', true),
         widget('many', 'COMBO', 0, { options: many }),
         widget('sampler', 'COMBO', 'missing-default', { options: ['euler', 'dpmpp_2m', 'res_multistep_ancestral_cfg_pp_long_name'] }),
+        widget('caption', 'STRING', 'Initial caption'),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -61,6 +62,7 @@ async function openLists(page: Page, values: Record<string, unknown> = {}, width
   }, { styles: STYLES, many: MANY, values, width })
   await waitForWorkspaceReady(page)
   if (width === 390) {
+    await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n1'))
     await page.evaluate(async () => {
       await document.fonts.ready
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -81,7 +83,8 @@ const options = (page: Page) => page.locator('[data-editor-surface="in-row-list"
 const active = (page: Page) => page.locator('[data-editor-surface="in-row-list"] [role=option][data-active="true"]')
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 
-test('a choice opens one list in its row; a pick stores the option value once and keeps the row', async ({ page }) => {
+test('leaving an editor removes inspection while open number steps retain the editor', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openLists(page)
   const style = await rowPoint(page, 'style')
   await page.mouse.click(style.x, style.y)
@@ -93,6 +96,7 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await expect(options(page)).toHaveCount(4)
   await expect(active(page)).toContainText('Portrait')
   await expect(active(page).getByRole('img', { name: 'Saved', exact: true })).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-open.png') })
   // The two Portraits are told apart by their information.
   await expect(options(page).nth(3)).toContainText('sdxl')
   await page.keyboard.type('LINE')
@@ -101,7 +105,8 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'style')).toBe('style-line')
   await expect(filter(page)).toHaveCount(0)
-  await expect(page.getByTestId('row-focus')).toBeVisible()
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-enter-closed.png') })
   // One undo restores the old value.
   await undo(page)
   expect(await value(page, 'style')).toBe('style-portrait-a')
@@ -110,10 +115,58 @@ test('a choice opens one list in its row; a pick stores the option value once an
   await page.mouse.click(style.x, style.y)
   await options(page).nth(3).click()
   await expect.poll(() => value(page, 'style')).toBe('style-portrait-b')
+  await expect(filter(page)).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-click-closed.png') })
   // One click on the number opens it.
   const steps = await rowPoint(page, 'steps')
   await page.mouse.click(steps.x, steps.y)
   await expect.poll(() => openLabel(page)).toBe('steps')
+  const number = page.locator('.widget-in-row-field input')
+  await page.screenshot({ path: testInfo.outputPath('number-open.png') })
+  for (const expected of ['21', '22', '23']) {
+    await page.getByRole('button', { name: 'Increase', exact: true }).click()
+    await expect(number).toHaveValue(expected)
+    await expect(number).toBeFocused()
+    await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(1)
+  }
+  for (const expected of ['22', '21']) {
+    await page.getByRole('button', { name: 'Decrease', exact: true }).click()
+    await expect(number).toHaveValue(expected)
+    await expect(number).toBeFocused()
+    await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(1)
+  }
+  await page.screenshot({ path: testInfo.outputPath('number-stepped-open.png') })
+  await number.fill('37')
+  await number.press('Enter')
+  await expect.poll(() => value(page, 'steps')).toBe(37)
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('number-enter-closed.png') })
+  await page.mouse.click(steps.x, steps.y)
+  await page.locator('.dinkster-canvas-field-side').getByRole('button', { name: '20', exact: true }).click()
+  await expect.poll(() => value(page, 'steps')).toBe(20)
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('number-click-closed.png') })
+  const caption = await rowPoint(page, 'caption')
+  await page.mouse.click(caption.x, caption.y)
+  await expect(number).toHaveValue('Initial caption')
+  await page.screenshot({ path: testInfo.outputPath('text-open.png') })
+  await number.fill('Changed caption')
+  await number.press('Enter')
+  await expect.poll(() => value(page, 'caption')).toBe('Changed caption')
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('text-closed.png') })
+  // A direct toggle neither opens an editor nor leaves inspection behind.
+  const enabled = await rowPoint(page, 'enabled')
+  await page.mouse.click(enabled.x, enabled.y)
+  await expect.poll(() => value(page, 'enabled')).toBe(false)
+  await expect(number).toHaveCount(0)
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
 })
 
 test('without field-sizing, as in Firefox, an open list keeps its name and filter on one line', async ({ page }) => {
@@ -170,7 +223,7 @@ test('a saved value missing from the options is kept and marked, never offered a
   await expect(options(page)).toHaveCount(4)
   await expect(page.locator('[data-editor-surface="in-row-list"]').getByRole('img', { name: 'Saved', exact: true })).toHaveCount(0)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts')).toContainText('style-retired')
+  await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts').filter({ has: page.locator('dt', { hasText: 'Saved' }) })).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
   await expect(active(page)).toContainText('Portrait')
   await page.keyboard.press('Escape')
@@ -283,10 +336,10 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await openLists(page)
   // Hold the next store so its pending and refused states can be seen.
   await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditTo: (...args: unknown[]) => unknown }
+    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditInBackground: (...args: unknown[]) => unknown }
     const state = window as unknown as { heldCalls: number; refuseHeld?: () => void }
     state.heldCalls = 0
-    app.dispatchEditTo = () => {
+    app.dispatchEditInBackground = () => {
       state.heldCalls += 1
       return new Promise((resolve) => { state.refuseHeld = () => resolve({ ok: false, diagnostics: [{ severity: 'error', message: 'Refused for this test' }] }) })
     }
@@ -295,7 +348,9 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await page.mouse.click(sampler.x, sampler.y)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(page.locator('[data-editor-surface="in-row-list"] [role=status]')).toContainText('Storing dpmpp_2m')
+  await expect(page.locator('.widget-commit-content')).toHaveAttribute('aria-busy', 'true')
+  await expect(page.locator('.widget-commit-content')).toHaveAttribute('inert', '')
+  expect(await value(page, 'sampler')).toBe('euler')
   // Nothing reaches a second store while the first is pending: not Enter, Tab or a click on another option.
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
@@ -306,7 +361,7 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(1)
   expect(await value(page, 'sampler')).toBe('euler')
   expect(await canUndo(page)).toBe(false)
-  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditTo })
+  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditInBackground })
   // Alt+Down reaches the default link; Enter stores the declared default although no option holds it.
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-link[data-focused="true"]')).toHaveCount(1)

@@ -596,7 +596,8 @@ test('a kept promoted disabled row restores its boundary by undo and by choosing
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 150, scale: 0.9 }))
   const snapshot = () => page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
-    const node = scene.nodes.find((node) => node.id === 'radius')!
+    const node = scene.nodes.find((node) => node.id === 'radius')
+    if (node === undefined) return undefined
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     return {
       row: node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'mode.radius'),
@@ -614,7 +615,8 @@ test('a kept promoted disabled row restores its boundary by undo and by choosing
     await page.getByRole('option', { name: option, exact: true }).click()
     await page.keyboard.press('Escape')
   }
-  const before = await snapshot()
+  await expect.poll(snapshot).toMatchObject({ row: { subgraphMark: { item: 'radius' }, disabled: true } })
+  const before = (await snapshot())!
   expect(before.row).toMatchObject({ subgraphMark: { item: 'radius' }, disabled: true })
   expect(before.fields).toEqual(['radius'])
   expect(before.links).toHaveLength(2)
@@ -627,7 +629,8 @@ test('a kept promoted disabled row restores its boundary by undo and by choosing
   expect(before.projected).toEqual({ 'mode.radius': 12 })
   for (const restore of ['undo', 'choose']) {
     await choose('Fast')
-    const after = await snapshot()
+    await expect.poll(snapshot).toMatchObject({ row: { inactive: true, kept: 'Not used while Mode is Fast. Its wire gives nothing.' } })
+    const after = (await snapshot())!
     expect(after.row).toMatchObject({ subgraphMark: { item: 'radius' }, disabled: true,
       inactive: true, kept: 'Not used while Mode is Fast. Its wire gives nothing.' })
     expect(after.links).toMatchObject([{ id: 'l1', dimmed: true }])
@@ -1853,7 +1856,7 @@ test('Buttons keep their row-cycle stops, disabled reason and atomic keyboard ca
   await expect.poll(() => value(page, 'steps')).toBe(20)
 })
 
-test('the keyboard on a row: toggle and choice stops, Enter and Escape keep the row', async ({ page }) => {
+test('keyboard navigation keeps inspection available while accepted edits close the row', async ({ page }) => {
   await openMixed(page)
   const canUndo = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)
   const focus = page.getByTestId('row-focus')
@@ -1872,31 +1875,30 @@ test('the keyboard on a row: toggle and choice stops, Enter and Escape keep the 
   await expect.poll(() => openLabel(page)).toBe('steps')
   await page.keyboard.press('Escape')
   expect(await canUndo()).toBe(false)
-  // Escape left the keyboard on steps; Enter opens it again.
-  await expect(focus).toBeVisible()
-  await page.keyboard.press('Enter')
+  // Escape leaves no inspection card; a click opens the field again.
+  await expect(focus).toHaveCount(0)
+  await page.mouse.click(steps.x, steps.y)
   await expect.poll(() => openLabel(page)).toBe('steps')
   await page.keyboard.press('Control+a')
   await page.keyboard.type('30')
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'steps')).toBe(30)
-  await expect(focus).toBeVisible()
-  // Tab to the toggle; Space flips it and the focus stays.
+  await expect(focus).toHaveCount(0)
+  // Direct toggles keep their existing keyboard focus and can be repeated.
+  await page.mouse.click(steps.x, steps.y)
   await page.keyboard.press('Tab')
   await page.keyboard.press(' ')
   await expect.poll(() => value(page, 'enabled')).toBe(false)
   await expect(focus).toBeVisible()
-  // Tab to the choice opens its list; Escape closes it and keeps the row.
+  // Tab to the choice opens its list; Escape leaves no leftover row.
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('sampler')
   await expect(focus).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await expect(focus).toBeVisible()
+  await expect(focus).toHaveCount(0)
   expect(await value(page, 'sampler')).toBe('euler')
-  // A second Escape gives the keyboard back to the canvas.
+  // A number dismissed with Escape also returns directly to the canvas.
   await page.mouse.click(steps.x, steps.y)
-  await page.keyboard.press('Escape')
-  await expect(focus).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(focus).toHaveCount(0)
   // A click never leaves an outline: clicking the toggle flips it, no focus.
