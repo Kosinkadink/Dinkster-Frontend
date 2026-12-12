@@ -23,7 +23,16 @@ export function pictureDescriptorFacts(descriptor: unknown): ReturnType<NonNulla
       !shape.every((part): part is number => typeof part === 'number' && Number.isSafeInteger(part) && part >= 0)) return undefined
   if (latent) {
     const height = shape.at(-2) as number, width = shape.at(-1) as number
-    return height > 0 && width > 0 ? { kind: 'latent', width, height, sizes: [`${width} x ${height}`] } : undefined
+    const description = (meta as Record<string, unknown>)['description']
+    const temporal = typeof description === 'object' && description !== null &&
+      (description as Record<string, unknown>)['kind'] === 'video'
+      ? (description as Record<string, unknown>)['temporal'] : undefined
+    const axis = typeof temporal === 'object' && temporal !== null
+      ? (temporal as Record<string, unknown>)['axis'] : undefined
+    const clipCount = typeof axis === 'number' && Number.isSafeInteger(axis) && axis >= 0 && axis < shape.length
+      ? axis === 0 ? Number(shape[0]! > 0) : shape[0] : undefined
+    return height > 0 && width > 0 ? { kind: 'latent', width, height, sizes: [`${width} x ${height}`],
+      ...(clipCount === undefined ? {} : { clipCount }) } : undefined
   }
   const [frames, height, width] = shape as [number, number, number]
   if (height === 0 || width === 0) return undefined

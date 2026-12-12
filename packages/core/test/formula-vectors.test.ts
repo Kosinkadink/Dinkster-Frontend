@@ -241,6 +241,23 @@ describe('formula vector file', () => {
     expect(() => Formula.parse("'\u{1f600}' +\u00e91", scope)).toThrow(/U\+00E9 at position 6/)
   })
 
+  it('uses whole clip counts without accepting invalid or missing counts', () => {
+    const scope: FormulaScope = { names: new Map([['latent', 'opaque']]), inputs: new Set(['latent']) }
+    const second = Formula.parse('max(0, clip_count(latent) - 2)', scope)
+    const known = Formula.parse('known(clip_count(latent))', scope)
+    for (const [count, remaining] of [[0n, 0n], [1n, 0n], [5n, 3n]] as const) {
+      const facts = new Map<string, FormulaValue>([['clip_count(latent)', count]])
+      expect(second.evaluate({ facts })).toEqual({ kind: 'value', value: remaining })
+      expect(known.evaluate({ facts })).toEqual({ kind: 'value', value: true })
+    }
+    for (const count of [null, true, -1n, 2.5, '5', [5n]] as const) {
+      const facts = new Map<string, FormulaValue>([['clip_count(latent)', count]])
+      expect(second.evaluate({ facts })).toEqual({ kind: 'unknown' })
+      expect(known.evaluate({ facts })).toEqual({ kind: 'value', value: false })
+    }
+    expect(second.evaluate({})).toEqual({ kind: 'unknown' })
+  })
+
   it('gives every answer the engine gives', () => {
     const cases = (JSON.parse(vectorBytes.toString('ascii')) as { cases: VectorCase[] }).cases
     expect(cases.length).toBeGreaterThan(5000)

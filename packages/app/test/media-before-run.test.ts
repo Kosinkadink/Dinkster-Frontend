@@ -266,6 +266,28 @@ describe('media before a run', () => {
       .toEqual({ kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] })
     expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: {} })).toBeUndefined()
     expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 64, 96] } })).toBeUndefined()
+    const held = (kind: string | undefined, axis: number, shape: number[]) => pictureDescriptorFacts({
+      typeId: 'LATENT', meta: { shape, description: { kind, temporal: { axis, first: 1, stride: 4 } } },
+    })
+    const clips = held('video', 2, [5, 16, 3, 64, 96])
+    expect(clips).toMatchObject({ clipCount: 5, kind: 'latent', sizes: ['96 x 64'] })
+    expect(held('video', 0, [5, 16, 64, 96])).toMatchObject({ clipCount: 1 })
+    expect(held('video', 0, [0, 16, 64, 96])).toMatchObject({ clipCount: 0 })
+    expect(held('video', 2, [0, 16, 3, 64, 96])).toMatchObject({ clipCount: 0 })
+    for (const kind of ['picture', 'audio', 'layers', undefined]) {
+      expect(held(kind, 2, [5, 16, 3, 64, 96])).not.toHaveProperty('clipCount')
+    }
+    for (const axis of [-1, 5, 1.5]) expect(held('video', axis, [5, 16, 3, 64, 96])).not.toHaveProperty('clipCount')
+    const { schemas, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      Clips: { nodeType: 'Clips', body: [
+        { kind: 'input', id: 'latent', type: { kind: 'concrete', types: ['LATENT'] } },
+        { kind: 'note', id: 'second', text: { formula: 'str(max(0, clip_count(latent) - 2)) + " clips in second"' } },
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const elab = elaborateInterface(schemas.get('Clips')!, { id: asNodeId('clips'), type: 'Clips', values: {} },
+      { isInputConnected: () => true, isOutputConnected: () => false }, { inputFacts: () => clips })
+    expect(elab.items.find(item => item.kind === 'note')).toMatchObject({ kind: 'note', text: '3 clips in second' })
   })
 
   it('keeps the frames and the part of each frame that a run keeps', () => {
