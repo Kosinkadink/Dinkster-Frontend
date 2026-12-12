@@ -2,6 +2,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, 
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import MemoryStick from 'lucide-solid/icons/memory-stick'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 import type { DinksterConnection, MemoryGovernorDevice, MemoryStatus, RuntimeSettings } from '@dinkster/client'
 import { formatByteProgress, formatByteSize } from '@dinkster/core'
 import { createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, ProductButton, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductIcon, ProductPageLoad, ProductPageRefreshProblem, ProductPanelMessage, ProductReservedControl, ProductResourceUsage, type ProductResourceSample, type ProductResourceSegment, ProductScrollbar } from '@dinkster/ui'
@@ -243,7 +244,7 @@ function BackendResources(props: { readonly backend: ResourceBackend; readonly m
       <span class="dinkster-metadata">{connectionState() !== 'connected' ? message('resources.disconnected') : props.multiple ? aggregate() : null}</span>
     </ProductButton><ProductPageRefreshProblem page={page} read={read} message={message('request.refreshFailed')} /></div>
     <Show when={connectionState() !== 'connected' && page.value() === undefined}><ProductPanelMessage tone="warning" message={message('panel.engineNotConnected')}
-      action={<ProductButton density="panel" icon={RotateCcw} onClick={() => connection().connect()}>{message('common.tryAgain')}</ProductButton>} /></Show>
+      action={<ProductRetryButton pending={connectionState() === 'connecting'} onClick={() => connection().connect()} />} /></Show>
     <Show when={showReadings()}>
       <ProductPageLoad page={page} read={read} reserve={reserveCards() ? 'list' : undefined} reserveKey={{ owner: connection(), key: JSON.stringify(['resource-cards', principalGeneration()]) }} initialReservation={reserveCards() ? <ResourceCards sizing /> : undefined} feedback={page.value() === undefined} presentation="inline" arrival="none" loadingLabel={message('resources.loading')}>
       <div class="dinkster-stack">

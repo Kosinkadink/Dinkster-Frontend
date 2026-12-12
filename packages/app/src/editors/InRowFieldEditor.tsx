@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMo
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
-import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
+import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductRetryButton, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
@@ -28,7 +28,19 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // in use as its hint; emptying a fixed one makes it automatic again. The
   // value in use follows lookup answers that arrive while the field is open.
   const automaticNow = inRow.automatic
-  const automatic = automaticNow === undefined ? undefined : createMemo(automaticNow)
+  const [retryValue, setRetryValue] = createSignal<ReturnType<NonNullable<typeof automaticNow>>>()
+  const automatic = automaticNow === undefined ? undefined : createMemo(() => {
+    const current = automaticNow()
+    const held = retryValue()
+    return held && (current.state === 'loading' || current.state === 'worked-out') &&
+      JSON.stringify(current.call) === JSON.stringify(held.call) ? held : current
+  })
+  const retryAutomatic = async () => {
+    if (retryValue() || !automatic) return
+    setRetryValue(automatic())
+    try { await inRow.retryAutomatic?.() }
+    finally { setRetryValue(undefined) }
+  }
   const unfixed = automatic !== undefined && inRow.storedAtOpen === null
   const optionalNumber = numeric && inRow.optional === true && spec.default === undefined
   // Typing and stepping start from the stored value, or from the value in use
@@ -369,7 +381,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ...(inRow.retryAutomatic === undefined ? [] : [{
             key: '',
             hidden: !emptied() || automatic?.().kept !== 'stale' || automatic()?.call === undefined,
-            value: <CanvasSideLink onClick={() => inRow.retryAutomatic!()}>{message('common.tryAgain')}</CanvasSideLink>,
+            value: <ProductRetryButton iconOnly pending={retryValue() !== undefined} onClick={retryAutomatic} />,
           }]),
         ]}
         {...(result === undefined ? {} : { result })}
