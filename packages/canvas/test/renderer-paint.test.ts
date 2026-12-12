@@ -3539,6 +3539,39 @@ describe('node chrome paint on the live renderer', () => {
     }
   })
 
+  it('keeps a file field and its saved choice painted with or without a wire', () => {
+    const schema = parseDinksterSchema('LoadVideo', { body: [
+      { kind: 'input', id: 'file', label: 'File', type: { kind: 'union', types: ['ASSET', 'VIDEO'] },
+        widget: { type: 'ASSET', kind: 'media/video', accept: ['video/*'], allowUpload: true },
+        sourceFilename: { kind: 'media/video', category: 'input' },
+        fileReader: { nodeType: 'LoadVideo', input: 'file', output: 'video' } },
+      { kind: 'output', id: 'video', type: { kind: 'concrete', types: ['VIDEO'] } },
+    ] }).schema!
+    const file = { digest: 'a'.repeat(64), name: 'clip.mp4', size: 123, mediaType: 'video/mp4' }
+    for (const wired of [true, false]) {
+      const document = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'wired-file', root: 'g0',
+        graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 2,
+          nodes: { source: { id: 'source', type: 'LoadVideo', values: { file } },
+            target: { id: 'target', type: 'LoadVideo', values: { file } } },
+          links: wired ? { file: { id: 'file', from: { node: 'source', port: 'video' }, to: { node: 'target', port: 'file' } } } : {},
+          nets: {}, reroutes: {} } },
+        view: { graphs: { g0: { nodes: { target: { position: { x: 400, y: 100 } } } } } },
+      }).document!
+      const scene = buildScene({ document, graphId: 'g0', resolve: () => schema, tokens: defaultTokens, measure, widgetMeasure })
+      const target = nodeOf(scene, 'target')
+      const row = target.layout.rows.find((candidate) => candidate.kind === 'widget')!
+      const calls = paint(scene)
+      const label = calls.find((call) => call.method === 'fillText' && call.args[0] === 'File' &&
+        (call.args[1] as number) > target.x && (call.args[2] as number) > target.y + row.y)
+      expect(label?.globalAlpha).toBeCloseTo(wired ? 0.45 : 1)
+      expect(calls.some((call) => call.method === 'roundRect' && call.fillStyle === defaultTokens.colors.widgetBackground &&
+        call.args[0] === target.x + row.inset && call.args[1] === target.y + row.y + defaultTokens.rowGeometry.fieldInsetY)).toBe(true)
+      expect(target.layout.pins.some((pin) => pin.direction === 'out' && pin.portId === 'video')).toBe(true)
+      expect(document.graphs['g0']!.nodes['target']!.values['file']).toEqual(file)
+    }
+  })
+
   it('keeps an unknown wired value in its own widget look with the stored value struck through', () => {
     const scene = constructsScene((json) => {
       json.graphs.g0.nodes.fs.values = { f: 3.5 }
