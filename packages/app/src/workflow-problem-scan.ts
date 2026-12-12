@@ -1,5 +1,5 @@
 import {
-  activeLocale, asNodeId, companionSourcesOf, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  activeLocale, asNodeId, companionSourcesOf, effectiveOccurrenceTopology, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type GraphDef, type NodeData, type StoredSaveTargetFix, type WorkflowDocument,
@@ -65,7 +65,19 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       }
   const lookupAnswers = noting(reads.lookupAnswers)
   const fileFacts = noting(reads.fileFacts)
+  const topologies = new Map<string, ReturnType<typeof effectiveOccurrenceTopology>>()
   const host: ActionViewHost = {
+    // One occurrence's wires serve every node looked at inside it.
+    occurrenceTopologyFor: (_, path) => {
+      const key = JSON.stringify(path)
+      const owner = { instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!) }
+      let topology = topologies.get(key)
+      if (topology === undefined) topologies.set(key, topology = effectiveOccurrenceTopology(document, resolve, owner))
+      else if (comparing && JSON.stringify(effectiveOccurrenceTopology(document, resolve, owner)) !== JSON.stringify(topology)) {
+        throw new Error(`The kept wires of occurrence '${key}' differ from fresh ones`)
+      }
+      return topology
+    },
     ...(lookupAnswers === undefined ? {} : { lookupAnswers }),
     ...(fileFacts === undefined ? {} : { fileFacts }),
     onOutsideRead: () => { outside = true },

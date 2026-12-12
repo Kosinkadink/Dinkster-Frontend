@@ -386,6 +386,8 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 
 export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'> & {
   readonly occurrenceViewFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof occurrenceDynamicView>
+  /** The wires of the occurrence at `path`, when the host works them out once for all the nodes it looks at there. */
+  readonly occurrenceTopologyFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof effectiveOccurrenceTopology>
   /** Told when looking at a node reads another node, a wire's far end, the type solve or the whole workflow. */
   readonly onOutsideRead?: () => void
 }
@@ -428,7 +430,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   const schema = node && host.schemaOf(doc, target.graphId, node, path)
   if (graph === undefined || node === undefined || schema === undefined) return undefined
   const base = buildGraphConnectivity(graph)(node.id)
-  const topology = path.length === 0 ? undefined : effectiveOccurrenceTopology(doc, resolve, {
+  const topology = path.length === 0 ? undefined : host.occurrenceTopologyFor?.(doc, path) ?? effectiveOccurrenceTopology(doc, resolve, {
     instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!),
   })
   const inputs = new Set<string>()
