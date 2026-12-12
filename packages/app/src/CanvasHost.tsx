@@ -95,7 +95,7 @@ import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type 
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
 import { VideoPreview } from './VideoPreview.js'
-import { videoInspectionOf, type VideoPreferences } from './video-preview.js'
+import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
@@ -1170,6 +1170,7 @@ export function NodeMediaOverlay(props: {
   readonly canvas: HTMLCanvasElement
   readonly covers?: readonly EditorWorldRect[]
   readonly onActiveChange?: (active: boolean) => void
+  readonly videoPlayback?: VideoPlaybackState | undefined
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
   /** Whether a video starts by itself, from Settings. */
@@ -1266,7 +1267,7 @@ export function NodeMediaOverlay(props: {
           <Show when={props.media.kind === 'video'} fallback={
             <AudioTransport media={props.media} row interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
-            <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
+            <VideoPreview media={props.media} playback={props.videoPlayback} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload} strip={props.strip}
               onActiveChange={props.onActiveChange} />
           </Show>
@@ -10860,6 +10861,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
                 covers={covers()}
+                videoPlayback={props.app.videoPlayback.for(JSON.stringify(['node', activeTabId(), activeTab() && currentGraphId(activeTab()!), id, currentItem().media.src]))}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()
@@ -11701,6 +11703,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={mediaViewerItem()}>
         {(viewer) => <ExecutedImageViewer
           images={[viewer().item]}
+          videoPlayback={props.app.videoPlayback}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
           tabs={props.app.pages}
@@ -11712,6 +11715,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         {(_outputKey) => <Show when={outputViewer()}>
           {(viewer) => <ExecutedImageViewer
             images={viewer().preview.output.images}
+            videoPlayback={props.app.videoPlayback}
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}

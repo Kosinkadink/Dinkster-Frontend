@@ -1832,7 +1832,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         if (tab) props.app.dispatchTo(tab, moveExposedInvocation(row().entry, controlProps.flow.registryIndex + delta))
       }
     }
-    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId} videoPlayback={props.app.videoPlayback}
       disabled={!editable(liveRow())}
       captureCurrent={() => {
         const tab = activeTab()!
@@ -2182,6 +2182,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
+              videoPlayback={props.app.videoPlayback.for(JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId, live().surface.source?.key]))}
               actionsInHeading={picture() !== undefined || output() !== undefined || playable() !== undefined}
               autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
               onMediaDownload={setMediaDownload}
@@ -2197,6 +2198,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </>}
         </Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
+          videoPlayback={props.app.videoPlayback}
           initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>

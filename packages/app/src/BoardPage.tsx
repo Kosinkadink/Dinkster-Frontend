@@ -518,14 +518,14 @@ function BoardPage(props: { app: AppState; entry: BoardEntry; saveError: string 
         backendAvailable: !!boardBackend(), showBackend: false, workflowName: props.entry.title,
         nodeTitle: () => 'Board',
       }}
-      backendUrl={props.entry.baseUrl} tabs={props.app.pages} onRequestClose={() => setCompare(undefined)}
+      backendUrl={props.entry.baseUrl} tabs={props.app.pages} videoPlayback={props.app.videoPlayback} onRequestClose={() => setCompare(undefined)}
     />}</Show>
     <Show when={mediaPicker()} keyed>{(request) => {
       const authority = request.backend.scopedClient.remoteChoiceAuthority()
       const current = () => live && mediaPicker() === request && props.entry === request.entry &&
         props.app.activeTabId.get() === `page:board:${request.entry.id}` && activeProjectId() === request.project &&
         props.app.backends.get().includes(request.backend) && request.backend.scopedClient.remoteChoiceAuthority() === authority
-      return <AssetPicker title={t('board.addMedia.title')}
+      return <AssetPicker title={t('board.addMedia.title')} videoPlayback={props.app.videoPlayback}
         state={{ label: 'Media', initial: [], declaredType: { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } },
           spec: { widgetType: 'ASSET', allowUpload: true, options: { accept: ['image/*', 'video/*', 'audio/*'] } } }}
         backend={() => request.backend} current={current} unchanged={current}

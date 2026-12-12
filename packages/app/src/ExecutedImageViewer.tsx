@@ -21,7 +21,7 @@ import { ModalSurface } from './ModalSurface.js'
 import { executedImageLabel, isPlayableMedia, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
 import { VideoPreview } from './VideoPreview.js'
 import { AudioTransport } from './AudioTransport.js'
-import { fileVideoInspection, type VideoNodePreview } from './video-preview.js'
+import { VideoPlaybackMemory, fileVideoInspection, type VideoNodePreview } from './video-preview.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -152,6 +152,7 @@ export function ViewerImage(props: {
  */
 function ViewerMedia(props: {
   readonly item: ExecutedImage
+  readonly videoPlayback: VideoPlaybackMemory
   readonly onDimensions: (dimensions: { width: number; height: number }) => void
   readonly onDuration: (seconds: number) => void
   readonly onFrameRate: (fps: number) => void
@@ -194,7 +195,7 @@ function ViewerMedia(props: {
   })
   return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
     {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
-      <VideoPreview media={current} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} />
+      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} />
     </Show>}
   </Show>
 }
@@ -217,6 +218,7 @@ const format = (mediaType: string): string => mediaType.split('/').at(-1)?.toUpp
 /** What a viewer shows: the results it was opened with and where they came from. */
 export interface ViewerResults {
   readonly images: readonly ExecutedImage[]
+  readonly videoPlayback?: VideoPlaybackMemory | undefined
   readonly batch?: ExecutedImageBatch | undefined
   readonly provenance: ExecutionOutputProvenance
   readonly backendUrl?: string | undefined
@@ -302,6 +304,7 @@ function savedViewerTab(pageId: string, results: ViewerResults, index: number): 
 }
 
 function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerResults, index: number, saved: boolean): void {
+  const videoPlayback = results.videoPlayback ?? new VideoPlaybackMemory()
   const count = results.batch?.count ?? results.images.length
   const imageAt = (at: number) => results.batch?.imageAt(at) ?? results.images[at]
   let shownIndex = clamp(index, count)
@@ -313,7 +316,7 @@ function registerViewerTab(host: ViewerTabHost, pageId: string, results: ViewerR
     title: shown.name ?? results.provenance.nodeTitle(shown.runtimeId) ?? UNNAMED_OUTPUT,
     icon: kindIcon(kindOf(shown.mediaType)),
     component: () => <ViewerBody images={results.images} batch={results.batch} provenance={results.provenance}
-      backendUrl={results.backendUrl} videoFacts={results.videoFacts}
+      backendUrl={results.backendUrl} videoFacts={results.videoFacts} videoPlayback={videoPlayback}
       initialIndex={shownIndex} onIndexChange={(next) => {
         shownIndex = next
         // Saved results leave out pictures held only in memory, so the position is found by key.
@@ -616,6 +619,7 @@ export function ViewerBody(props: ViewerResults & {
   readonly onOpenAsTab?: ((index: number) => void) | undefined
 }) {
   const message = useAppMessage()
+  const videoPlayback = props.videoPlayback ?? new VideoPlaybackMemory()
   const count = () => props.batch?.count ?? props.images.length
   const imageAt = (index: number): ExecutedImage | undefined => props.batch?.imageAt(index) ?? props.images[index]
   const [index, setIndex] = createSolidSignal(clamp(props.initialIndex, count()))
@@ -869,7 +873,7 @@ export function ViewerBody(props: ViewerResults & {
             onWheel={onWheel} onPointerDown={onPointerDown}>
             <Show when={kind() === 'picture'} fallback={
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
-                <ViewerMedia item={image}
+                <ViewerMedia item={image} videoPlayback={videoPlayback}
                   onDimensions={(size) => { if (size.width > 0 && size.height > 0) remember(setSizes, image.key, size) }}
                   onDuration={(seconds) => remember(setLengths, image.key, seconds)}
                   onFrameRate={(fps) => remember(setRates, image.key, fps)}
@@ -955,11 +959,11 @@ export function ExecutedImageViewer(props: ViewerResults & {
       }}
       onRequestClose={props.onRequestClose}
     >
-      <ViewerBody images={props.images} batch={props.batch} provenance={props.provenance} backendUrl={props.backendUrl} videoFacts={props.videoFacts}
+      <ViewerBody images={props.images} batch={props.batch} provenance={props.provenance} backendUrl={props.backendUrl} videoFacts={props.videoFacts} videoPlayback={props.videoPlayback}
         initialIndex={props.initialIndex} initialSideBySide={props.initialMode === 'side-by-side'}
         onClose={props.onRequestClose}
         onOpenAsTab={props.tabs === undefined ? undefined : (index) => {
-          openViewerTab(props.tabs!, { images: props.images, batch: props.batch, provenance: props.provenance, backendUrl: props.backendUrl, videoFacts: props.videoFacts }, index)
+          openViewerTab(props.tabs!, { images: props.images, batch: props.batch, provenance: props.provenance, backendUrl: props.backendUrl, videoFacts: props.videoFacts, videoPlayback: props.videoPlayback }, index)
           props.onRequestClose()
         }} />
     </ModalSurface>
