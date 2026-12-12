@@ -37,6 +37,7 @@ import {
   materializeFramesOf,
   numberWidgetUnit,
   normalizedComboOptions,
+  numericStepConstraints,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
   selectedMember,
@@ -2449,10 +2450,10 @@ export function layoutNode(
     (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
   const numericFieldWidth = (label: string, spec: WidgetSpec, value: unknown): number => {
-    let valueWidth = canvasPaintTokens.node.widgetValueMinWidth
+    let valueWidth: number = canvasPaintTokens.node.widgetValueMinWidth
     const maximum = spec.options['max']
     if (typeof maximum === 'number' && Number.isFinite(maximum)) {
-      const precision = spec.widgetType === 'INT' ? 0 : spec.options['precision']
+      const precision = numericStepConstraints(spec).integer ? 0 : spec.options['precision']
       const decimals = typeof precision === 'number' ? precision : 1
       const minimum = spec.options['min']
       const bounds = typeof minimum === 'number' && Number.isFinite(minimum) ? [minimum, maximum] : [maximum]
