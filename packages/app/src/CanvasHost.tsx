@@ -8595,7 +8595,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
     // Selection toolbox: mode toggles + actions floating above the selected
     // nodes (the Nodes 2.0 above-node control strip). Host-derived like
-    // badges: recomputed on selection/document changes, placed by the canvas.
+    // badges: recomputed on selection/document/scene changes, placed by the canvas.
     // Read-only views grow no toolbox.
     // The row selected in the Boundary panel, marked where it is on screen:
     // its boundary row and every inner pin or field it goes to.
@@ -8630,6 +8630,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     createEffect(() => {
       selVersion()
       docTick()
+      sceneVersion()
       selectionScopesChanged()
       const tab = activeTab()
       const selected = renderer.getScene().nodes.filter((node) => controller.getSelection().has(node.id))
