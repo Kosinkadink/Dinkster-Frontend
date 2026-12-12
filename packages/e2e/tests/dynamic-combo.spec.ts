@@ -38,6 +38,11 @@ async function selectOption(page: Page, option: string): Promise<void> {
   const dropdown = page.locator('[data-editor-surface="in-row-list"]')
   await expect(dropdown.locator('input')).toBeVisible()
   await dropdown.getByRole('option', { name: option, exact: true }).click()
+  await expect.poll(() => page.evaluate(() => {
+    const bridge = window.__dinksterTest!
+    const node = bridge.renderer!.getScene().nodes.find((item) => item.id === 'sizer')
+    return node?.node.dynamic?.size?.selected
+  })).toBe(option)
 }
 
 const selectedOf = (page: Page): Promise<string | undefined> =>
