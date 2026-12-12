@@ -13,6 +13,7 @@ it('separates a failure summary from its reason without doubling punctuation or 
   expect(failureMessage(error, 'Files unavailable!')).toBe('Files unavailable! The engine reported an error.')
   expect(failureMessage(error, 'Files unavailable?')).toBe('Files unavailable? The engine reported an error.')
   expect(failureMessage(error)).toBe('The engine reported an error.')
+  expect(failureMessage(error, '')).toBe('The engine reported an error.')
   expect(failureMessage(new Error('Unreadable'), 'Could not count images')).toBe('Could not count images')
   expect(failureMessage(new RequestFailure('GET', '/api/mounts', 503, 'The library is still in use'), 'Could not load files'))
     .toBe('The library is still in use')
