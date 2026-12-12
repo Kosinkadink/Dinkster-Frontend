@@ -470,6 +470,15 @@ describe('canvas tooltip provider', () => {
     expect(resolveCanvasTooltip({ ...target, keptNumberNote: undefined }, { detailed: false })?.lines).toEqual(['Value: 14'])
   })
 
+  it('reads the whole automatic number instead of the declared default, while preserving a stored value', () => {
+    const row = { inputId: 'fps', valueKey: 'fps', label: 'fps',
+      spec: { widgetType: 'FLOAT', options: {}, default: 24 }, automatic: { value: 1234567, state: 'worked-out' } }
+    for (const [values, expected] of [[{}, '1234567'], [{ fps: 99 }, '99']] as const) {
+      const target = { kind: 'widget', hit: { node: { node: { type: 'Source', values } }, row } }
+      expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([`Value: ${expected}`])
+    }
+  })
+
   it('titles a row inside its member box with its full name, as for a kept row', () => {
     const row = { inputId: 'loras.lora0.name', valueKey: 'loras.lora0.name', label: 'name', name: 'lora 1 name', spec: { widgetType: 'STRING', options: {} } }
     const node = { node: { type: 'Stack', values: {} } }

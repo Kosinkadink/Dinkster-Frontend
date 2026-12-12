@@ -56,7 +56,7 @@ test('lookup scenes cross the worker boundary, refresh and retain validation', a
   await page.screenshot({ path: info.outputPath('lookup-invalid.png') })
 })
 
-test('automatic numbers keep their value and default dot at minimum width', async ({ page }, info) => {
+test('automatic numbers keep their label and marking with a whole value or none at minimum width', async ({ page }, info) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502, body: 'isolated test' }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {},
@@ -69,7 +69,7 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
     const app = window.__dinksterTest!.app
     app.registerSchemas([{
       type: 'AutomaticNumber', displayName: 'Source', category: 'test', source: 'v3', body: [
-        { kind: 'input', id: 'rate', type: { kind: 'concrete', name: 'FLOAT' }, default: 48,
+        { kind: 'input', id: 'rate', displayName: 'r', type: { kind: 'concrete', name: 'FLOAT' }, default: 48,
           widget: { widgetType: 'FLOAT', options: {}, default: 48 } },
         { kind: 'input', id: 'fps', type: { kind: 'concrete', name: 'FLOAT' }, default: 24,
           automatic: { formula: 'rate / 4' }, widget: { widgetType: 'FLOAT', options: {}, default: 24 } },
@@ -102,9 +102,9 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
       }, width)
       await expect.poll(() => page.evaluate(() => {
         const renderer = window.__dinksterTest!.renderer!
-        const node = renderer.getScene().nodes.find((node) => node.id === 'source')!
-        const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'fps')!
-        return { width: node.layout.width, automatic: (row as typeof row & { automatic?: unknown }).automatic }
+        const node = renderer.getScene().nodes.find((node) => node.id === 'source')
+        const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'fps')
+        return { width: node?.layout.width, automatic: (row as typeof row & { automatic?: unknown })?.automatic }
       })).toEqual({ width, automatic: expect.objectContaining({ value, state }) })
       const painted = await page.evaluate(() => {
         const bridge = window.__dinksterTest!
@@ -140,25 +140,40 @@ test('automatic numbers keep their value and default dot at minimum width', asyn
         return { texts, dots, fieldLeft: node.x + row.inset, fieldRight: node.x + row.inset + (row.width ?? node.layout.width - row.inset * 2) }
       })
       const number = painted.texts.find((call) => call.text === `${value}.0`)
-      expect(number).toBeDefined()
+      if (width === 140 && value === 1234567) {
+        expect(number).toBeUndefined()
+        expect(painted.texts.filter((call) => /\d/.test(call.text))).toEqual([])
+      } else expect(number).toBeDefined()
       const auto = painted.texts.find((call) => call.text === 'auto')!
       expect(auto).toBeDefined()
+      const label = painted.texts.find((call) => call.text === 'fps')
+      expect(label).toBeDefined()
       if (width === 140) {
-        const label = painted.texts.find((call) => call.text === 'fps')
-        if (value === 1234567) expect(label).toBeUndefined()
-        else {
-          expect(label).toBeDefined()
-          expect(label!.left - painted.fieldLeft).toBeCloseTo(6)
-        }
-        expect(painted.fieldRight - number!.right).toBeCloseTo(6)
+        expect(label!.left - painted.fieldLeft).toBeCloseTo(6)
+        if (number !== undefined) expect(painted.fieldRight - number.right).toBeCloseTo(6)
       }
-      for (const text of [number!, auto]) {
+      for (const text of number === undefined ? [auto] : [number, auto]) {
         expect(text.left).toBeGreaterThanOrEqual(text.clipLeft)
         expect(text.right).toBeLessThanOrEqual(text.clipRight)
       }
       expect(painted.dots.length > 0).toBe(state === 'default')
       if (state === 'default') expect(painted.dots.every((x) => x < auto.left)).toBe(true)
       await page.screenshot({ path: info.outputPath(`automatic-${state}-${value}-${width}.png`) })
+      if (value === 1234567) {
+        const point = await page.evaluate(() => {
+          const renderer = window.__dinksterTest!.renderer!
+          const node = renderer.getScene().nodes.find((node) => node.id === 'source')!
+          const row = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'fps')!
+          const viewport = renderer.getViewport()
+          const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+          return { x: rect.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+            y: rect.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y }
+        })
+        await page.mouse.move(point.x, point.y)
+        await expect(page.getByRole('tooltip')).toContainText('Value: 1234567')
+        await page.screenshot({ path: info.outputPath(`automatic-tooltip-${width}.png`) })
+        await page.mouse.move(0, 0)
+      }
     }
   }
 })

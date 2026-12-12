@@ -1007,6 +1007,20 @@ describe('an automatic value', () => {
     expect(value.fill).toBe(defaultTokens.colors.value)
     expect(arcs).toEqual([])
   })
+
+  it('keeps the name and auto marking while showing the number whole or not at all', () => {
+    for (const state of ['default', 'worked-out'] as const) {
+      for (const width of [140, 280]) {
+        const { ctx, texts, arcs } = fakeCtx()
+        createRegistryPainter(registry)({
+          ctx, row: { ...rowWith(24), label: 'fps', automatic: { value: 1234567890123, state } },
+          value: undefined, x: 0, y: 0, width, rowHeight: 24, connected: false, tokens: defaultTokens,
+        })
+        expect(new Set(texts.filter(Boolean))).toEqual(new Set(width === 140 ? ['auto', 'fps'] : ['1234567890123', 'auto', 'fps']))
+        expect(arcs).toHaveLength(state === 'default' ? 1 : 0)
+      }
+    }
+  })
 })
 
 describe('a row of items shows as many as fit and counts the rest', () => {
