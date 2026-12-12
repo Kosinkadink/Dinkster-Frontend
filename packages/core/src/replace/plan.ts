@@ -1706,9 +1706,10 @@ function planReplacementForCase(
   const dropLinks: string[] = []
   if (rule.migration !== undefined) dropLinks.push(...migrationInvalidTapLinks)
   const droppedSinkPorts = new Set<string>()
+  const describedDiscards = new Set(matched.warning?.trim() ? matched.discardInputs : [])
   for (const [input, linkIds] of state.linksIn) {
     if (consumedConnections.has(input)) continue
-    if (!migrationHistoricalInputs.has(input))
+    if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))
       warnings.push(
         diag('warning', 'replace.link.dropped', `replace: connection into '${input}' has no mapping and will be removed`),
       )
@@ -1716,7 +1717,7 @@ function planReplacementForCase(
   }
   for (const [input] of state.netsIn) {
     if (consumedConnections.has(input)) continue
-    if (!migrationHistoricalInputs.has(input))
+    if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))
       warnings.push(
         diag('warning', 'replace.net.sinkDropped', `replace: net sink on '${input}' has no mapping and will be removed`),
       )

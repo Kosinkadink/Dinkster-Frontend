@@ -811,6 +811,35 @@ describe('planReplacement rewires', () => {
     expect(out.diagnostics.every((d) => d.severity === 'warning')).toBe(true)
   })
 
+  it('reviews an explicitly discarded wire through its sentence without duplicating developer diagnostics', () => {
+    for (const discardInputs of [[], ['in_image']]) {
+      for (const warning of ['', '   ', 'The unused image wire is not kept.']) {
+        const before = wiredDoc()
+        const graph = before.graphs.g0!
+        const withNet = { ...before, graphs: { ...before.graphs, g0: { ...graph,
+          nets: { incoming: net('incoming', port('src', 'out'), [port('old', 'in_image'), port('dst', 'in')]) },
+        } } }
+        const rule: ReplacementRule = { from: 'OldNode', cases: [{ to: 'NewNode', discardInputs, warning }] }
+        const out = planReplacement(withNet, 'g0', 'old', rule, resolve)
+        const described = discardInputs.length > 0 && warning.trim().length > 0
+        expect(out.diagnostics.some((d) => d.code === 'replace.link.dropped')).toBe(!described)
+        expect(out.diagnostics.some((d) => d.code === 'replace.net.sinkDropped')).toBe(!described)
+        expect(out.diagnostics.some((d) => d.code === 'replace.output.dropped')).toBe(true)
+        if (described) expect(out.diagnostics).toContainEqual(expect.objectContaining({
+          code: 'replace.case.warning', message: warning,
+        }))
+        const store = new DocumentStore(withNet, coreCommandRegistry())
+        expect(store.dispatch({ command: 'node.replace', params: { plan: out.plan! } as unknown as Record<string, Json> }).ok).toBe(true)
+        expect(store.doc.graphs.g0!.links).toEqual({})
+        expect(store.doc.graphs.g0!.nets.incoming!.sinks).toEqual([port('dst', 'in')])
+        expect(store.undo()).toBe(true)
+        expect(store.doc).toEqual(withNet)
+        expect(store.redo()).toBe(true)
+        expect(store.doc.graphs.g0!.nets.incoming!.sinks).toEqual([port('dst', 'in')])
+      }
+    }
+  })
+
   it('reroute/selector/value-source feeds rewire by endpoint, untouched upstream', () => {
     // A link whose `from` is not a port endpoint (reroute ref) still rewires
     // its `to` side - the plan addresses link endpoints, not producers.
