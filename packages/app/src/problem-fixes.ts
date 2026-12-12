@@ -44,17 +44,21 @@ export function problemFixLabel(fix: ProblemFix, message: typeof t = t): string 
     : fix.state === 'stale' ? message('problemFix.checkAgain')
     : fix.offered.kind === 'save-targets' ? message(fix.offered.defaultReady ? 'problemFix.useProjectDefaultForAll' : 'problems.action.modelStorage')
     : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
-    : fix.offered.kind === 'rule' ? fix.offered.label
+    : fix.offered.kind === 'rule' ? [...fix.offered.label].length <= 24 ? fix.offered.label : message('problemFix.fix')
     : message('problemFix.useNumber', { value: String(fix.offered.after) })
 }
 
 export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readonly string[] {
   return [fix.offered.kind === 'save-targets' ? message('problemFix.useProjectDefaultForAll')
     : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
-    : fix.offered.kind === 'rule' ? fix.offered.label : message('problemFix.useNumber', { value: String(fix.offered.after) }),
+    : fix.offered.kind === 'rule' ? [...fix.offered.label].length <= 24 ? fix.offered.label : message('problemFix.fix')
+    : message('problemFix.useNumber', { value: String(fix.offered.after) }),
     message('problemFix.storing'), message('problemFix.checkAgain'),
     ...(fix.offered.kind === 'save-targets' ? [message('problems.action.modelStorage')] : [])]
 }
+
+export const problemFixDescription = (fix: ProblemFix): string | undefined =>
+  fix.offered.kind === 'rule' && [...fix.offered.label].length > 24 ? fix.offered.label : undefined
 
 export const problemFixIcon = (fix: ProblemFix) => fix.state === 'stale' ? RotateCw
   : fix.offered.kind === 'save-targets' && !fix.offered.defaultReady ? FolderOpen

@@ -20,7 +20,7 @@ import { ProductActionFooter, ProductNotice } from './ProductForm.js'
 import { useSignal } from './solid-adapter.js'
 import { isNativeProjectBackend, isProjectBackend } from './desktop-bridge.js'
 import { activeProjectId } from './projects.js'
-import { copyText, ProductButton as SharedButton, ProductCommandBlock, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
+import { copyText, ProductActionInfo, ProductButton as SharedButton, ProductCommandBlock, ProductLoading, ProductProblems, type ProductProblemBlock, type ProductRole } from '@dinkster/ui'
 import { packDisplayName } from './pack-display.js'
 
 export function activateProblem(app: AppState, diagnostic: Diagnostic,
@@ -44,6 +44,7 @@ export interface ProblemFixAction {
   readonly icon?: LucideIcon | undefined
   readonly labels?: readonly string[]
   readonly message?: string | undefined
+  readonly description?: string | undefined
   readonly intent?: ProductRole | undefined
   readonly disabled?: boolean
   readonly run: () => void | Promise<void>
@@ -166,6 +167,12 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     }
   }
   const planInstall = async (selectedPack?: string) => {
+    if (install()?.managed && install()?.phase === 'review' && install()?.pack === selectedPack) {
+      preparationController?.abort()
+      clearTimeout(expiry)
+      setInstall(undefined)
+      return
+    }
     const tab = props.app.activeTab()
     if (!tab) return
     const backend = props.app.backendForTab(tab)
@@ -383,7 +390,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             label: message(source === undefined ? 'problems.action.choose' : 'problems.action.download') }] }
         }
         return fix === undefined ? { ...line, kind: diagnostic.severity === 'info' ? 'info' as const : line.kind }
-          : { ...line, message: fix.message ?? line.message, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon, intent: fix.intent,
+          : { ...line, message: fix.message ?? line.message, actions: fix.disabled ? [] : [{ id: 'apply-problem-fix', label: fix.label, icon: fix.icon, intent: fix.intent, description: fix.description,
             ...(fix.labels === undefined ? {} : { labels: fix.labels }) }] }
       })
       const groupId = group.nodeId === undefined ? undefined : doc.view.graphs[group.graphId]?.groupMembership?.nodes[group.nodeId]
@@ -425,12 +432,34 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
       key: `pack:${pack}`, group: 'packs', title: packDisplayName(pack),
       lines: [{ key: pack, kind: 'warning', message: nodes.length === 0 ? message('projectNeeds.title')
         : message(nodes.length === 1 ? 'problems.packNode' : 'problems.packNodes', { count: nodes.length }),
-        actions: install()?.managed && install()?.pack === pack && install()?.phase === 'review' ? [] : [{ id: 'plan-pack', label: message(nativeProject()
-          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? Check : Eye,
+        actions: [{ id: 'plan-pack', label: message(nativeProject()
+          ? 'problems.action.install' : 'problems.importedPacks.planOne'), icon: nativeProject() ? undefined : Eye,
+          pressed: install()?.managed && install()?.pack === pack && install()?.phase === 'review',
           disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
             props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
+  const installationDetails = () => <div class="dinkster-problem-details">
+    <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
+    <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
+      <p role="status">{install()?.phase === 'applying' ? message('problems.importedPacks.applying') : <PackPreparationStatus progress={progress()} />}</p>
+    </Show>
+    <Show when={install()?.phase === 'review' && install()?.prepared}>{(prepared) =>
+      <div class="dinkster-problem-choice">
+        <p>{prepared().affectedProjects === null ? message('projectNeeds.environmentUnknownPacks', {
+          subject: install()?.pack === undefined ? message('problems.packSubject', { count: missingPacks().length }) : packDisplayName(install()!.pack!),
+        }) : message('projectNeeds.environmentSharedPacks', {
+          subject: install()?.pack === undefined ? message('problems.packSubject', { count: missingPacks().length }) : packDisplayName(install()!.pack!),
+          count: prepared().affectedProjects!.length, names: prepared().affectedProjects!.map((project) => project.name).join(', '),
+        })}</p>
+        <div class="dinkster-actions">
+          <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
+          <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
+          <ProductActionInfo description={message('projectNeeds.environmentSeparate')} />
+        </div>
+      </div>
+    }</Show>
+  </div>
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
@@ -444,27 +473,17 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           ...(recoveryProblems().length === 0 ? [{ key: 'dinkster', title: message('problems.group.dinkster'), kind: 'info' as const }] : []),
           { key: 'files', title: message('problems.group.files') },
           { key: 'models', title: message('problems.group.models') },
-          { key: 'packs', title: message('problems.group.packs') },
+          { key: 'packs', title: message('problems.group.packs'), ...(missingPacks().length > 0 && nativeProject() ? { action: {
+            label: message('problems.action.installAll'), run: () => void planInstall(),
+            pressed: install()?.managed === true && install()?.pack === undefined && install()?.phase === 'review',
+            disabled: install()?.phase === 'planning' || install()?.phase === 'applying' ||
+              props.app.projectPackInstallations.has(props.app.backendForTab(props.app.activeTab()!)),
+          } } : {}) },
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
         blocks={[...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()]} fixAll={fixAll()}
-        details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}><div class="dinkster-problem-details">
-          <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
-          <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
-            <p role="status">{install()?.phase === 'applying' ? message('problems.importedPacks.applying') : <PackPreparationStatus progress={progress()} />}</p>
-          </Show>
-          <Show when={install()?.prepared}>{(prepared) => <>
-            <ProductNotice tone="status" action={<>
-              <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
-              <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
-            </>}>
-              {prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
-                : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
-                  names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}
-            </ProductNotice>
-            <p>{message('projectNeeds.environmentSeparate')}</p>
-          </>}</Show>
-        </div></Show>}
+        groupDetails={(group) => <Show when={group.key === 'packs' && install()?.managed && install()?.pack === undefined}>{installationDetails()}</Show>}
+        details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}>{installationDetails()}</Show>}
         reveal={reveal()} onReveal={() => props.app.problemReveal.set(undefined)}
         onActivate={(block) => {
           const group = groups().find((candidate) => candidate.key === block.key)

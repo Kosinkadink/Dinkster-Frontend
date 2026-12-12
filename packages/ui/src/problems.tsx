@@ -25,6 +25,14 @@ export interface ProductProblemBlock {
   readonly lines: readonly ProblemBoxViewLine[]
 }
 
+export interface ProductProblemGroup {
+  readonly key: string
+  readonly title: string
+  readonly kind?: 'error' | 'warning' | 'info'
+  readonly open?: boolean
+  readonly action?: { readonly label: string; readonly run: () => void; readonly disabled?: boolean; readonly pressed?: boolean }
+}
+
 /** A node keeps its attribution and actions when its lines fold into a problem group. */
 export function ProductProblems(props: {
   readonly label: string
@@ -33,7 +41,8 @@ export function ProductProblems(props: {
   readonly copyDetailsLabel: string
   readonly blocks: readonly ProductProblemBlock[]
   readonly details?: (block: ProductProblemBlock) => JSX.Element
-  readonly groups?: readonly { readonly key: string; readonly title: string; readonly kind?: 'error' | 'warning' | 'info'; readonly open?: boolean }[]
+  readonly groups?: readonly ProductProblemGroup[]
+  readonly groupDetails?: (group: ProductProblemGroup) => JSX.Element
   readonly reveal?: { readonly key: string; readonly lineKey: string } | undefined
   readonly onReveal?: (() => void) | undefined
   readonly fixAll?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly run: () => void } | undefined
@@ -127,7 +136,7 @@ export function ProductProblems(props: {
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <ProblemLines lines={block().lines} leading={() => <>
+            <ProblemLines lines={block().lines} compact={block().group === 'packs'} leading={() => <>
               <strong><Show when={block().group === 'packs'}><Box class="dinkster-problem-pack-icon" aria-hidden="true" /></Show><ProductMessageText parts={block().title} /></strong>{' '}
               <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>
@@ -138,13 +147,11 @@ export function ProductProblems(props: {
         </div>
       }}</For>
   return <div ref={panel} class="dinkster-problems" aria-label={props.label}>
-    <Show when={props.fixAll}>{(action) => <div class="dinkster-problems-toolbar">
-      <ProductButton icon={action().icon} fill="outline" onClick={action().run}>{action().label}</ProductButton>
-    </div>}</Show>
     <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
       <For each={[...groups().keys()]}>{(key) => {
         const group = () => groups().get(key)!
         const members = () => props.blocks.filter((block) => block.group === key)
+        const action = (): ProductProblemGroup['action'] => group().action ?? (key === 'stops' ? props.fixAll : undefined)
         let scroll!: HTMLDivElement
         return <Show when={members().length > 0}>
           <div class="dinkster-problem-group" data-kind={group().kind} data-group={key}>
@@ -153,7 +160,21 @@ export function ProductProblems(props: {
               if (open) setOpened((previous) => new Set([...previous, key]))
             }} title={<><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
               <Server class="dinkster-problem-group-icon" aria-hidden="true" />
-            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span></>}>
+            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span>
+              <Show when={action()}>{(action) =>
+                <span class="dinkster-problem-group-action"><ProductButton density="panel" fill="outline"
+                  disabled={action().disabled}
+                  aria-pressed={action().pressed}
+                  onClick={(event) => {
+                    event.preventDefault()
+                    event.stopPropagation()
+                    setClosed((previous) => { const next = new Set(previous); next.delete(key); return next })
+                    setOpened((previous) => new Set([...previous, key]))
+                    action().run()
+                  }}>{action().label}</ProductButton></span>
+              }</Show>
+            </>}>
+              {props.groupDetails?.(group())}
               <div ref={scroll} class="dinkster-problem-group-list">{rows(() => members().map((block) => block.key))}</div>
               <ProductScrollbar target={() => scroll} />
             </ProductDisclosure>
