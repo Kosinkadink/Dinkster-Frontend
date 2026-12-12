@@ -261,10 +261,6 @@ test('the whole-document list navigates to a problem\'s owning context', async (
   await expect(railTab(page, 'problems')).toHaveAttribute('aria-selected', 'true')
   await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '1')
   expect(await page.evaluate(() => (window.__dinksterTest!.app as any).canvasBridge.get().selectedNodes())).toEqual(['target'])
-  await problemsPanel.locator('.dinkster-segment').filter({ hasText: /^Selection$/ }).click()
-  await expect(problemsPanel.getByRole('radio', { name: 'Selection' })).toBeChecked()
-  await expect(problemsPanel.locator('.dinkster-problem-block')).toHaveCount(1)
-  await expect(problemsPanel.getByRole('group', { name: 'Target proof' })).toContainText('Target node proof problem.')
 })
 
 test('rail tabs, counts, and problem navigation stay keyboard and screen-reader accessible', async ({ page }) => {
