@@ -411,6 +411,12 @@ documentTest(`remote COMBO keeps choice stepping labels for ${trigger}`, async (
 }
 
 test('a completed backend run increments by step and leaves a fixed widget alone', async ({ page }) => {
+  await expect.poll(() => page.evaluate(() => {
+    const row = window.__dinksterTest!.renderer!.getScene().nodes
+      .find((node) => node.id === 'n0')?.layout.rows
+      .find((row) => row.kind === 'widget' && row.inputId === 'width')
+    return row && 'controllerMode' in row ? row.controllerMode : undefined
+  })).toBe('fixed')
   const point = await widgetPoint(page, 'width')
   await page.mouse.click(point.x, point.y)
   await page.getByRole('group', { name: 'After each run' }).getByRole('button', { name: 'increment' }).click()

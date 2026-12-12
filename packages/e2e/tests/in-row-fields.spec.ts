@@ -1298,6 +1298,9 @@ test('seed: the mode box sets the after-run mode; new seed fills the field', asy
 test('seed mode controls stay still and accept the first pointer click on either side', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openSampler(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'n1')?.layout.rows
+    .some((row) => row.kind === 'widget' && row.inputId === 'seed'))).toBe(true)
   for (const place of ['left', 'right'] as const) {
     await page.evaluate((place) => {
       const renderer = window.__dinksterTest!.renderer!
