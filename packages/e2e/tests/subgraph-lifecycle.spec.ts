@@ -1,6 +1,66 @@
 
 import { expect, nativeTest, openRailPanel, test, waitForWorkspaceReady, subgraphMarkPoint, type Page } from './fixtures.js'
 
+nativeTest('a converted Repeat keeps its times field and right-wall until socket usable', async ({ page }) => {
+  await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'repeat-frame-fixture', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await page.goto('/')
+  await waitForWorkspaceReady(page)
+  expect(await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    app.registerSchemas([{ type: 'Condition', displayName: 'Condition', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'done', type: { kind: 'concrete', name: 'BOOLEAN' } }] }])
+    return app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'converted-repeat', root: 'root', graphs: {
+      root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, nodes: {
+        loop: { id: 'loop', type: '#body', values: { $times: 2 }, region: { kind: 'repeat', countPort: '$times' } },
+      } },
+      body: { id: 'body', name: 'Converted frame', nextOrdinal: 1, links: {}, nets: {}, reroutes: {}, boundary: { body: [] }, nodes: {
+        condition: { id: 'condition', type: 'Condition', values: {} },
+      } },
+    }, view: { graphs: {
+      root: { nodes: { loop: { position: { x: 100, y: 100 }, frame: { open: true, width: 450, height: 300,
+        origin: { x: 50, y: 80 }, header: { x: 0, width: 200, stripWidth: 0 } } } } },
+      body: { nodes: { condition: { position: { x: 0, y: 40 } } } },
+    } } }, 'Converted Repeat')
+  })).toEqual([])
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.source?.nodeId === 'condition'))).toBe(true)
+  await page.getByTestId('canvas-fit-view').click()
+  const points = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!, scene = renderer.getScene(), viewport = renderer.getViewport()
+    const frame = scene.nodes.find((node) => node.id === 'loop')!
+    const condition = scene.nodes.find((node) => node.source?.nodeId === 'condition')!
+    const output = condition.layout.pins.find((pin) => pin.direction === 'out')!
+    const controlPins = frame.layout.pins as readonly { repeatControl?: string; x?: number; y: number }[]
+    const until = controlPins.find((pin) => pin.repeatControl === 'until')!
+    const counter = controlPins.find((pin) => pin.repeatControl === 'round')!
+    const times = frame.layout.rows.find((row) => row.kind === 'widget' && row.inputId === '$times')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
+    const screen = (x: number, y: number) => ({ x: canvas.left + viewport.x + x * viewport.scale,
+      y: canvas.top + viewport.y + y * viewport.scale })
+    return {
+      output: screen(condition.x + condition.layout.width, condition.y + output.y),
+      until: screen(frame.x + frame.layout.width - counter.x!, frame.y + until.y),
+      times: screen(frame.x + (times.inset ?? 0) + (times.width ?? 0) - 8, frame.y + times.y + times.height / 2),
+    }
+  })
+  await page.mouse.click(points.times.x, points.times.y)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.loop!.values.$times)).toBe(3)
+  await page.mouse.move(points.output.x, points.output.y)
+  await page.mouse.down()
+  await page.mouse.move(points.until.x, points.until.y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return Object.values(doc.occurrenceTopologies ?? {}).flatMap((topology) => Object.values(topology.links))
+      .map((link) => ({ from: link.from, to: link.to }))
+  })).toEqual([{ from: { kind: 'body', endpoint: { node: 'condition', port: 'done' } },
+    to: { kind: 'body', endpoint: { node: '$region', port: 'until' } } }])
+})
+
 nativeTest('entered Repeat input choices edit only the enclosing use and undo in one step', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.route(/\/api\/(?!library\/retention(?:s\/|-clients(?:\?|$))).*/, (route) => route.fulfill({ status: 503, json: {} }))

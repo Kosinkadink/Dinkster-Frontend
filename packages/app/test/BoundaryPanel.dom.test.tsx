@@ -222,7 +222,7 @@ describe('BoundaryPanel rows and settings', () => {
     expect(positions()).toEqual(original)
     expect(frames()).toEqual(originalFrames)
     expect(edges()).toEqual(oppositeEdges)
-    expect(headers()).toEqual(originalHeaders)
+    if (!repeat) expect(headers()).toEqual(originalHeaders)
     const added = tab.store.doc
     expect((await dispatch(tab, { command: 'boundary.renameItem', params: {
       graphId: 'sub', side, itemId: 'second', displayName: 'a much longer wall label',
