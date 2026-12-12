@@ -568,7 +568,7 @@ test('canvas pin and widget tooltips use scene coordinates and hide on mouse-dow
   await page.keyboard.down('Alt')
   await page.mouse.move(points.widget.x, points.widget.y)
   await expect(tooltip).toBeVisible({ timeout: 250 })
-  await expect(tooltip).toContainText(/min:|max:|step:|sampling|seed|value/i)
+  await expect(tooltip).toContainText('Value: 1.5', { timeout: 250 })
   await page.mouse.down()
   await expect(tooltip).toBeHidden()
   await page.mouse.up()
