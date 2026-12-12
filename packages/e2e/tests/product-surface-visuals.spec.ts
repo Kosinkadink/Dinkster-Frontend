@@ -1119,7 +1119,8 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await rename.fill('Retained draft')
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
-    app.tabs.set([...app.tabs.get()])
+    const tabs = app.tabs as unknown as { set(tabs: readonly unknown[]): void }
+    tabs.set([...app.tabs.get()])
   })
   await expect(rename).toBeFocused()
   await expect(rename).toHaveValue('Retained draft')
