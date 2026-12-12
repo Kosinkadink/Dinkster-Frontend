@@ -286,7 +286,7 @@ const memberOutputAddress = (key: string): { family: string; suffix: string } =>
   return { family, suffix }
 }
 
-export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
+export const sourceStateOf = (def: GraphDef, node: NodeData, mappedOutputs?: ReadonlySet<string>): SourceState => {
   const boundaryInputs = new Set((boundaryItems(def.boundary, 'inputs') ?? [])
     .flatMap((item) => [item.binds, ...(item.alsoBinds ?? [])])
     .flatMap((binding) => binding.kind === 'port' && binding.node === node.id ? [binding.port] : []))
@@ -316,7 +316,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
     }
     if (isPortEndpoint(link.from) && link.from.node === node.id) {
       connectedOutputs.add(link.from.port)
-      const flat = flatMemberOutput(link.from.port)
+      const flat = mappedOutputs?.has(link.from.port) ? undefined : flatMemberOutput(link.from.port)
       if (flat !== undefined) {
         memberLinks.push(link.id)
         if (flat !== 'nested') push(memberLinksOut, memberOutputKey(flat.family, flat.suffix), link.id)
@@ -330,7 +330,7 @@ export const sourceStateOf = (def: GraphDef, node: NodeData): SourceState => {
   for (const net of Object.values(def.nets)) {
     if (net.source.node === node.id) {
       if (net.sinks.length > 0) connectedOutputs.add(net.source.port)
-      const flat = flatMemberOutput(net.source.port)
+      const flat = mappedOutputs?.has(net.source.port) ? undefined : flatMemberOutput(net.source.port)
       if (flat !== undefined) {
         memberNets.push(net.id)
         if (flat !== 'nested') push(memberNetsOut, memberOutputKey(flat.family, flat.suffix), net.id)
@@ -692,7 +692,8 @@ function planReplacementForCase(
     return { diagnostics: [] }
   }
 
-  const state = sourceStateOf(def, node)
+  // Explicit output mappings can name conditional ports, whose dots are not family addresses.
+  const state = sourceStateOf(def, node, new Set(rule.cases.flatMap((candidate) => Object.values(candidate.outputs ?? {}))))
   const sourceSchema = rule.migration === undefined ? resolve(node.type, 'source') : undefined
   const migrationHistoricalInputs = new Set(rule.migration?.historicalInputs ?? [])
   const migrationHistoricalFamilies = new Set<string>()
