@@ -285,7 +285,15 @@ describe('media before a run', () => {
       { kind: 'crop', setBy: 'edges', unit: 'percent', numbers: [10, 25, 20, 0], multipleOf: 4 },
       { kind: 'crop', setBy: 'rectangle', unit: 'pixels', numbers: [2, 0, 2, 4], multipleOf: 1 },
     ])
-    expect(edited).toEqual({ width: 2, height: 4, box: { x: 4, y: 2, width: 2, height: 4 }, frames: [3, 5, 6], fps: 3 })
+    expect(edited).toEqual({ width: 2, height: 4, box: { x: 4, y: 2, width: 2, height: 4 }, frames: [3, 5, 6], fps: 3,
+      videoEdits: [
+        { trim: { start_time: 0.5, duration: 2 } },
+        { trim: { start_time: 0.25, duration: 1 } },
+        { frames: { start_frame: 0, frame_count: 0, pick: { kind: 'evenly-spaced', count: 3 }, fps: 0 } },
+        { crop: { x: 2, y: 2, width: 4, height: 4 } },
+        { crop: { x: 2, y: 0, width: 2, height: 4 } },
+      ],
+    })
     // Python round(i * 7 / 3) and length // 2, as ComfyUI's Sample Video Frame picks.
     expect(pickFrames(8, { kind: 'evenly-spaced', count: 4 })).toEqual([0, 2, 5, 7])
     expect(pickFrames(8, { kind: 'evenly-spaced', count: 1 })).toEqual([4])
