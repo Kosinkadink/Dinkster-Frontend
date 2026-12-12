@@ -21,7 +21,7 @@ import { productFieldIds } from './ProductForm.js'
 import { ProductNumberInput } from './ProductNumberInput.js'
 import { LibraryStorageSettings } from './LibraryStorageSettings.js'
 import { MachineTrustSettings } from './MachineTrustSettings.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductErrorBanner, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
+import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductPageLoad, ProductButton, ProductShortcutBindings, ProductShortcutText, productShortcutKeys, ProductSwitch, ProductSelect, ProductTextInput, ProductSettingRow, ProductSettingsPage, ProductSettingsSection, ProductToast, ProductSearchText, productSearchMarks, type ProductSearchGroup } from '@dinkster/ui'
 import { AgentPermissionsPanel } from './AgentPermissionsPanel.js'
 import { RuntimeSettingsPanel } from './RuntimeSettingsPanel.js'
 import type { Backend } from './app-state.js'
@@ -414,13 +414,9 @@ export function SettingsDialog(props: {
   const [focusMachine, setFocusMachine] = createSignal<string>()
   const [capture, setCapture] = createSignal<{ readonly command: string; readonly index: number; readonly pending: string }>()
   const [toast, setToast] = createSignal<{ message: string }>()
-  const [copyError, setCopyError] = createSignal('')
   const copyId = async (id: string) => {
-    try {
-      await copyText(id)
-      setCopyError('')
-      setToast({ message: message('settingsPage.copiedId', { id }) })
-    } catch { setCopyError(message('settingsPage.copyFailed')) }
+    await copyText(id)
+    setToast({ message: message('settingsPage.copiedId', { id }) })
   }
   const focus = (id: string) => queueMicrotask(() => {
     const control = root.querySelector<HTMLElement>([id === 'shell.dock.layout' || id === 'editor.splitLayout' ? 'settings-reset-layout' : `setting-${id}`, `keybinding-${id}`, id].map((candidate) => `#${CSS.escape(candidate)}`).join(', '))
@@ -490,8 +486,8 @@ export function SettingsDialog(props: {
   }
   const settingRow = (d: SettingDefinition, markQuery?: string) => {
     const kind = automaticFixKinds.find((kind) => kind.setting === d.id)
-    return kind ? <AutomaticFixField kind={kind} settings={props.settings} changed={changed} markQuery={markQuery} onCopyId={(id) => { void copyId(id) }} />
-      : <SettingField definition={d} settings={props.settings} changed={changed} locale={locale} markQuery={markQuery} onCopyId={(id) => { void copyId(id) }} />
+    return kind ? <AutomaticFixField kind={kind} settings={props.settings} changed={changed} markQuery={markQuery} onCopyId={copyId} />
+      : <SettingField definition={d} settings={props.settings} changed={changed} locale={locale} markQuery={markQuery} onCopyId={copyId} />
   }
   const keybindingRow = (command: AppCommand, markQuery?: string) => {
     const controlId = `keybinding-${command.id}`
@@ -515,7 +511,7 @@ export function SettingsDialog(props: {
         combos={combos()} recordingIndex={capture()?.command === command.id ? capture()?.index : undefined} pendingKeys={capture()?.pending}
         noneLabel={message('settingsPage.noneShortcut')} recordingLabel={message('settingsPage.pressKeys')} cancelLabel={message('settingsPage.escapeCancels')}
         addLabel={message('settingsPage.addShortcut')} removeLabel={message('settingsPage.removeShortcut')}
-        copyIdLabel={message('settingsPage.copyCommandId')} onCopyId={() => { void copyId(command.id) }}
+        copyIdLabel={message('settingsPage.copyCommandId')} onCopyId={() => copyId(command.id)}
         onRecord={(index) => setCapture({ command: command.id, index, pending: '' })}
         onRemove={(index) => { setCapture(undefined); props.keybindings.set(command.id, combos().filter((_, at) => at !== index)) }}
       />
@@ -523,13 +519,13 @@ export function SettingsDialog(props: {
       { label: message('settingsPage.addShortcut'), onSelect: () => setCapture({ command: command.id, index: combos().length, pending: '' }) },
       ...combos().map((combo, index) => ({ label: combos().length === 1 ? message('settingsPage.removeShortcut') : message('settingsPage.removeKeys', { shortcut: productShortcutKeys(combo).join('+') }), intent: 'remove' as const,
         onSelect: () => { setCapture(undefined); props.keybindings.set(command.id, combos().filter((_, at) => at !== index)) } })),
-      { label: message('settingsPage.copyCommandId'), description: command.id, onSelect: () => { void copyId(command.id) } },
+      { label: message('settingsPage.copyCommandId'), description: command.id, copy: true, onSelect: () => copyId(command.id) },
     ]
     return <div data-command-id={command.id}>
       <ProductSettingRow id={command.id} controlId={controlId} label={commandLabel()} markQuery={markQuery} modified={modified()} warning={conflictMessage()}
         resetLabel={message('settingsDialog.action.reset')} menuLabel={message('settingsPage.actions', { name: commandLabel() })} copyIdLabel={message('settingsPage.copyCommandId')}
         menuItems={menuItems()}
-        onReset={() => { setCapture(undefined); props.keybindings.reset(command.id) }} onCopyId={() => { void copyId(command.id) }}>{control()}</ProductSettingRow>
+        onReset={() => { setCapture(undefined); props.keybindings.reset(command.id) }} onCopyId={() => copyId(command.id)}>{control()}</ProductSettingRow>
     </div>
   }
   const searchGroups = createMemo<readonly ProductSearchGroup[]>(() => {
@@ -585,7 +581,6 @@ export function SettingsDialog(props: {
     <div class="dinkster-settings-host" ref={root} onKeyDown={(e) => {
       if (e.key === 'Escape' && !e.defaultPrevented && searching()) { e.preventDefault(); e.stopPropagation(); clearSearch() }
     }}>
-      <Show when={copyError()}><ProductErrorBanner onDismiss={() => setCopyError('')}>{copyError()}</ProductErrorBanner></Show>
       <ProductSettingsPage title={message('settingsDialog.search.regionAria')} groupsLabel={message('settingsDialog.category.regionAria')} groups={groups()} group={group()} onGroup={selectGroup}
         search={{ autofocus: props.autofocusSearch === true, label: message('settingsDialog.search.label'), placeholder: message('settingsDialog.search.placeholder'), get query() { return query() }, onQuery: (next) => { setQuery(next); setCurrent(''); setCapture(undefined) }, get groups() { return searchGroups() }, get current() { return current() }, onCurrent: setCurrent, onActivate: activate, onClose: closeSearch, inputRef: (input) => { searchInput = input }, empty: { title: message('settingsDialog.search.emptyTitle'), detail: message('settingsDialog.search.emptyBody') } }}>
         <For each={sections()}>{(section) => <ProductSettingsSection title={sectionLabel(group(), section)}>
@@ -595,14 +590,14 @@ export function SettingsDialog(props: {
         <Show when={group() === 'shortcuts'}><For each={shortcutGroups()}>{(area) => <ProductSettingsSection title={sectionLabel('shortcuts', area.id)}><For each={area.commands}>{(command) => keybindingRow(command)}</For></ProductSettingsSection>}</For></Show>
         <Show when={group() === 'storage'}>
           <Show when={props.onOpenStorage}><p class="dinkster-settings-note">{message('storageSettings.mounts')} <ProductButton density="panel" icon={FolderOpen} onClick={() => props.onOpenStorage?.()}>{message('storageSettings.openStorage')}</ProductButton></p></Show>
-          <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={(id) => { void copyId(id) }} />}</Show>
+          <Show when={props.storageConnection} keyed>{(connection) => <LibraryStorageSettings connection={connection} onCopyId={copyId} />}</Show>
         </Show>
-        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={(id) => { void copyId(id) }} />}</Show>
-        <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={(id) => { void copyId(id) }} /></Show>
+        <Show when={group() === 'packs' && props.packSettings}>{(packSettings) => <PackSettingsPage client={packSettings().client} packs={packSettings().packs} onCopyId={copyId} />}</Show>
+        <Show when={group() === 'engine'}><EngineSettingsPage backends={props.backends ?? []} onCopyId={copyId} /></Show>
         <Show when={group() === 'machines' ? props.machines?.connection : undefined} keyed>{(connection) => <MachineTrustSettings connection={connection}
           accountMachinesUrl={props.accountMachinesUrl}
           focusMachine={focusMachine()} onFocused={() => setFocusMachine(undefined)} onTrusted={(machine) => props.machines?.onTrusted(machine)}
-          onCopyId={(id) => { void copyId(id) }} />}</Show>
+          onCopyId={copyId} />}</Show>
       </ProductSettingsPage>
       <ProductToast notification={toast()} onDismiss={() => setToast(undefined)} />
     </div>

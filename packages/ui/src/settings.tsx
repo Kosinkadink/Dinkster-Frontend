@@ -69,7 +69,7 @@ export function ProductShortcutBindings(props: {
       items={[
         { label: props.removeLabel, intent: 'remove', onSelect: () => props.onRemove(index) },
         { label: props.addLabel, onSelect: () => props.onRecord(props.combos.length) },
-        { label: props.copyIdLabel, description: props.commandId, onSelect: props.onCopyId },
+        { label: props.copyIdLabel, description: props.commandId, copy: true, onSelect: props.onCopyId },
       ]}>
       {capture(index, keys)}
     </ProductContextMenu>}</Index>
@@ -166,7 +166,7 @@ export function ProductSettingRow(props: {
   const controlId = () => props.controlId ?? props.id
   const content = children(() => props.children)
   return <ProductContextMenu label={props.menuLabel} items={props.menuItems ?? [
-    { label: props.copyIdLabel, description: props.id, onSelect: props.onCopyId },
+    { label: props.copyIdLabel, description: props.id, copy: true, onSelect: props.onCopyId },
   ]}><div class="dinkster-setting-row" data-setting-id={props.id} data-modified={props.modified} data-full-width={props.fullWidth} data-control-kind={props.controlKind} aria-disabled={props.disabled || undefined}>
     <div class="dinkster-setting-copy">
       <label for={controlId()} id={`${controlId()}-label`}><span><ProductSearchText text={props.label} query={props.markQuery ?? ''} /></span></label>

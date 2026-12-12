@@ -124,7 +124,7 @@ export function ProductProblems(props: {
           onActivate={() => props.onActivate(block())}
           items={[
             { label: props.showOnCanvasLabel, onSelect: () => props.onActivate(block()) },
-            { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
+            { label: props.copyDetailsLabel, copy: true, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
             <ProblemLines lines={block().lines} leading={() => <>

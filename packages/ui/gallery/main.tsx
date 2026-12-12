@@ -49,6 +49,7 @@ import {
   ProductBrandMark,
   ProductCodeBlock,
   ProductCommandBlock,
+  ProductContextMenu,
   ProductCopyButton,
   ProductCopyValue,
   ProductCountStrip,
@@ -1702,6 +1703,17 @@ function Gallery() {
                 <ProductCommandBlock value="sudo apt install apparmor-profiles" />
                 <ProductCommandBlock value="sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap" />
                 <ProductCommandBlock value="sudo apparmor_parser -r /etc/apparmor.d/bwrap" />
+              </Section>
+              <Section title="Copy menus" components="ProductMenu, ProductContextMenu">
+                <p>Menus close immediately. Refusal labels stay by a surviving trigger; right-click menus use a short toast.</p>
+                <div class="dinkster-actions">
+                  <ProductMenu label="Copy menu" icon={Ellipsis} iconOnly items={[
+                    { label: 'Copy details', copy: true, onSelect: () => Promise.reject(new Error('Clipboard refused')) },
+                  ]} />
+                  <ProductContextMenu label="Copy context menu" items={[
+                    { label: 'Copy details', copy: true, onSelect: () => Promise.reject(new Error('Clipboard refused')) },
+                  ]}><span>Right-click for Copy details</span></ProductContextMenu>
+                </div>
               </Section>
               <Section title="Copy feedback" components="ProductCopyButton">
                 <p>A refused copy changes only its own label for two seconds. Icon-only controls keep the copy icon and show their label without hover.</p>

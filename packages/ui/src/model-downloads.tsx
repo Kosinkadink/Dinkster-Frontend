@@ -14,7 +14,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { LucideIcon } from 'lucide-solid'
-import { ProductFacts } from './account.js'
+import { ProductCopyButton, ProductFacts } from './account.js'
 import {
   ProductButton,
   ProductCheckbox,
@@ -44,7 +44,7 @@ export type ProductModelDownloadRow = {
       readonly onSelect: (selected: boolean) => void
       readonly detailsLabel: string
       readonly facts: readonly { label: string; value: JSX.Element }[]
-      readonly factsAction?: RowAction
+      readonly factsAction?: { readonly label: string; readonly copy: () => Promise<void>; readonly disabled?: boolean }
       readonly initiallyExpanded?: boolean
     }
   | {
@@ -206,14 +206,13 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
             <ProductFacts label={props.row.name} items={entry().facts} />
             <Show when={entry().factsAction}>
               {(action) => (
-                <ProductButton
-                  density="panel"
-                  icon={action().icon}
+                <ProductCopyButton
+                  data-density="panel"
+                  fill="outline"
                   disabled={action().disabled === true}
-                  onClick={action().onClick}
-                >
-                  {action().label}
-                </ProductButton>
+                  label={action().label}
+                  copy={action().copy}
+                />
               )}
             </Show>
           </div>

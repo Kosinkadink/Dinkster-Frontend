@@ -262,7 +262,10 @@ every core tab once.
   the button reads Copy failed for two seconds, then returns to its normal
   label; its copy icon stays. Icon-only copy controls show that label without
   hover and use a check for two seconds on success. No failure banner is added.
-  Worded controls reserve their widest state label. Its caller owns success feedback
+  Worded controls reserve their widest state label. Copy menu items close before
+  the clipboard result; refusal shows the same small label by a surviving trigger
+  for two seconds, or an ordinary short error toast if there is no visible trigger.
+  Its caller owns success feedback
   through `onCopied` and must discard show-once secrets when the page leaves;
   the component stores nothing. `ProductDisclosure` uses native details/summary
   keyboard behavior for inactive history, initially closed unless `open`.
