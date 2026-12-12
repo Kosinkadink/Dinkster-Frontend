@@ -2169,7 +2169,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block .problem-box-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-top: calc((1lh - var(--dinkster-icon-size)) / 2); }
 .dinkster-problem-block .problem-box-icon .dinkster-spinner { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); }
 .dinkster-problem-block .problem-box-line:not([data-working='true']) > .problem-box-icon { display: none; }
-.dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-secondary); }
+.dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problem-block .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow-wrap: anywhere; white-space: normal; }
 .dinkster-problem-block[data-notice] .problem-box-line[data-actions-below='true'] > .problem-box-text,
 .dinkster-problem-block .problem-box-line[data-working='true'][data-actions-below='true'] > .problem-box-text { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-4)); }
@@ -2177,7 +2177,6 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block[data-notice] .problem-box-line { align-items: flex-start; padding-block: var(--dinkster-space-8); }
 .dinkster-problem-block[data-notice] .problem-box-line > .problem-box-icon { display: inline-flex; }
 .dinkster-problem-block[data-notice] .problem-box-text { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-.dinkster-problem-block[data-notice] .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problems-gallery { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--dinkster-space-16); width: 300px; max-width: 100%; }
 .dinkster-problems-gallery[data-width='wide'] { width: 520px; }
 .dinkster-problems-gallery[data-state='many'] { max-height: 480px; overflow: auto; }
