@@ -107,3 +107,26 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   expect(start()).toBe(0)
   expect(element.textContent).toContain('36 frames')
 })
+
+it('fits pasted crop and trim ranges to shorter media without writing until dragged', () => {
+  const crop = root(), trim = root()
+  let cropWritten: unknown, trimWritten: unknown
+  const cropValues = { x: 900, y: 450, width: 200, height: 100, multiple_of: 1 }
+  const trimValues = { start_time: 30, duration: 2 }
+  const stopCrop = render(() => <CropSpace source={source} field={(part) => cropValues[part as keyof typeof cropValues]}
+    choice={() => 'rectangle'} fixed={() => false} commit={(value) => { cropWritten = value }} />, crop)
+  const stopTrim = render(() => <TrimSpace source={source} field={(part) => trimValues[part as keyof typeof trimValues]}
+    choice={() => 'time'} fixed={() => false} commit={(value) => { trimWritten = value }} />, trim)
+  dispose = () => { stopCrop(); stopTrim() }
+  expect(cropWritten).toBeUndefined()
+  expect(trimWritten).toBeUndefined()
+  expect(crop.textContent).toContain('keeps 200 x 100')
+  expect(trim.querySelector('[data-handle="start"]')!.getAttribute('aria-valuenow')).toBe('4')
+  expect(trim.querySelector('[data-handle="end"]')!.getAttribute('aria-valuenow')).toBe('6')
+  drag(crop, '[data-edge="move"]', [800, 800], [700, 700])
+  expect(cropWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  drag(trim, '[data-handle="move"]', [700, 10], [200, 10])
+  expect(trimWritten).toEqual({ start_time: 1, duration: 2 })
+  expect(cropValues.x).toBe(900)
+  expect(trimValues.start_time).toBe(30)
+})

@@ -71,14 +71,25 @@ export function CropSpace(props: MediaSpaceProps) {
   })
   const normalized = (): CanvasCropBox | undefined => {
     const box = kept(), dimensions = size()
-    return typeof box !== 'object' ? undefined : { x: box.x / dimensions.width, y: box.y / dimensions.height,
+    if (typeof box === 'object') return { x: box.x / dimensions.width, y: box.y / dimensions.height,
       width: box.width / dimensions.width, height: box.height / dimensions.height }
+    const current = edit()
+    if (!current || dimensions.width <= 0 || dimensions.height <= 0) return undefined
+    const [first, second, third, fourth] = current.numbers
+    const across = current.unit === 'percent' ? 100 : dimensions.width
+    const down = current.unit === 'percent' ? 100 : dimensions.height
+    const width = Math.max(1 / dimensions.width, Math.min(1, current.setBy === 'rectangle' ? third / across : 1 - (first + third) / across))
+    const height = Math.max(1 / dimensions.height, Math.min(1, current.setBy === 'rectangle' ? fourth / down : 1 - (second + fourth) / down))
+    return { x: Math.max(0, Math.min(1 - width, first / across)), y: Math.max(0, Math.min(1 - height, second / down)), width, height }
   }
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
   const note = () => {
     const box = kept()
-    if (typeof box === 'string') return box
+    if (typeof box === 'string') {
+      const fitted = normalized(), dimensions = size()
+      return fitted ? message('inNodeCrop.kept', { width: Math.round(fitted.width * dimensions.width), height: Math.round(fitted.height * dimensions.height) }) : box
+    }
     if (!props.source || !box) return message('inNodeMedia.notKnown')
     const text = message('inNodeCrop.kept', { width: box.width, height: box.height })
     return !known() ? message('inNodeCrop.lastRun', { size: text }) : text
@@ -127,11 +138,15 @@ export function TrimSpace(props: MediaSpaceProps) {
   const lengthPart = () => frames() ? 'frame_count' : 'duration'
   const start = () => {
     const value = number(props.field(startPart()))
-    return value === undefined ? undefined : Math.max(0, Math.min(total() ?? Infinity, value < 0 ? (total() ?? 0) + value : value))
+    const length = number(props.field(lengthPart())), count = total()
+    const gap = frames() ? 1 : 1 / (fps() ?? 100)
+    const span = length === undefined || length === 0 ? gap : Math.max(gap, Math.min(count ?? Infinity, length))
+    return value === undefined ? undefined : Math.max(0, Math.min((count ?? Infinity) - span, value < 0 ? (count ?? 0) + value : value))
   }
   const end = () => {
     const length = number(props.field(lengthPart())), from = start(), count = total()
-    return length === undefined || from === undefined || count === undefined ? undefined : Math.min(count, length === 0 ? count : from + length)
+    return length === undefined || from === undefined || count === undefined ? undefined
+      : Math.min(count, length === 0 ? count : from + Math.max(frames() ? 1 : 1 / (fps() ?? 100), length))
   }
   const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
   const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
