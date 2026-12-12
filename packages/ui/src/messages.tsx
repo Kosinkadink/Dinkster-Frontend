@@ -20,6 +20,7 @@ import { ProductScrollbar } from './scroll.js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import ListX from 'lucide-solid/icons/list-x'
+import { createMessageLayout } from './message-layout.js'
 
 /** A document-free editor surface; document controls belong to the mounted editor, not this view. */
 export function ProductNoDocument(props: {
@@ -129,14 +130,17 @@ export function ProductPanelMessage(props: {
   action?: JSX.Element
   testId?: string | undefined
 }) {
-  return <div class="dinkster-panel-message"
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
+  return <div ref={element} class="dinkster-panel-message"
     data-kind={props.tone} data-testid={props.testId}
     aria-live={props.tone === 'loading' ? 'polite' : undefined}
     role={props.tone === 'error' ? 'alert' : 'status'}>
     <Show when={props.tone === 'info' || props.tone === 'warning' || props.tone === 'error'}>
       <ProductIcon icon={props.tone === 'info' ? Info : props.tone === 'error' ? CircleAlert : TriangleAlert} />
     </Show>
-    <span class="dinkster-panel-message-copy">{props.message}<Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
+    <span class="dinkster-panel-message-copy" data-message-copy>{props.message}</span>
+    <Show when={props.action}>{' '}<span class="dinkster-message-actions" data-message-actions>{props.action}</span></Show>
   </div>
 }
 
@@ -181,15 +185,20 @@ export function ProductNotice(props: {
   dismissLabel?: string
 }) {
   const strings = useProductStrings()
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
   return (
-    <div class="dinkster-message" data-kind={props.tone ?? 'info'} data-action={props.action || props.onDismiss ? '' : undefined}
+    <div ref={element} class="dinkster-message" data-kind={props.tone ?? 'info'} data-action={props.action || props.onDismiss ? '' : undefined}
       data-testid={props.testId} role={props.tone === 'error' ? 'alert' : props.tone === 'status' ? 'status' : 'note'}
       aria-live={props.tone === 'status' ? 'polite' : undefined}>
       <Show when={props.tone !== 'status'}>
         <ProductIcon icon={props.tone === 'error' ? CircleAlert : props.tone === 'warning' ? TriangleAlert : Info} />
       </Show>
-      <span class="dinkster-message-copy">{props.children}<Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show><Show when={props.action}>{' '}<span class="dinkster-message-actions">{props.action}</span></Show></span>
-      <Show when={props.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label={props.dismissLabel ?? strings.dismissError} onClick={dismiss()} />}</Show>
+      <span class="dinkster-message-copy" data-message-copy><span data-message-heading={props.detail ? '' : undefined}>{props.children}</span><Show when={props.detail}><span class="dinkster-message-detail">{props.detail}</span></Show></span>
+      <Show when={props.action || props.onDismiss}>{' '}<span class="dinkster-message-actions" data-message-actions>
+        {props.action}
+        <Show when={props.onDismiss}>{(dismiss) => <ProductIconButton icon={X} label={props.dismissLabel ?? strings.dismissError} onClick={dismiss()} />}</Show>
+      </span></Show>
     </div>
   )
 }

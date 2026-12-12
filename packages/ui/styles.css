@@ -675,6 +675,22 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-field-slot { display: flex; align-items: center; min-height: var(--dinkster-input-primary-height); min-width: 0; }
 .dinkster-field > .dinkster-description { min-height: var(--dinkster-type-body-line); }
 .dinkster-message-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--dinkster-space-4); margin-top: var(--dinkster-space-8); }
+.dinkster-message:has(> [data-message-actions]), .dinkster-panel-message:has(> [data-message-actions]) { flex-wrap: wrap; }
+:is(.dinkster-message, .dinkster-panel-message):not([data-message-row]) > [data-message-actions] { flex-basis: 100%; }
+[data-message-row] { align-items: center; }
+[data-message-row] > [data-message-copy] { flex: 1; min-width: 0; text-wrap: balance; }
+[data-message-row] > .dinkster-icon { align-self: start; }
+[data-message-row] > [data-message-actions] { flex: none; align-items: center; max-width: 100%; margin: 0; }
+[data-message-row] > [data-message-actions] > .dinkster-button { flex: none; white-space: nowrap; }
+[data-message-row] > [data-message-actions] > .dinkster-button[data-icon-only] { color: var(--dinkster-text-secondary); }
+[data-message-row][data-message-wrapped='true'], [data-message-row][data-actions-below='true'] { width: 100%; }
+[data-message-row][data-actions-below='true'] > [data-message-copy] { flex-basis: 100%; }
+[data-message-row][data-actions-below='true']:has(> .dinkster-icon) > [data-message-copy] { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-8)); }
+[data-message-row][data-actions-below='true'] > [data-message-actions] { flex-basis: 100%; }
+[data-message-measuring] { position: fixed; left: -10000px; top: 0; visibility: hidden; pointer-events: none; flex-wrap: nowrap !important; max-width: none; }
+[data-message-measuring] > [data-message-copy] { flex: 1 !important; text-wrap: wrap; }
+[data-message-measuring] > [data-message-actions] { flex: none !important; flex-wrap: nowrap; width: max-content; max-width: none; }
+.dinkster-gallery-message-host { width: var(--dinkster-sidebar-width); max-width: 100%; }
 /* Toasts use a neutral raised surface; only the meaning icon carries color. */
 .dinkster-toast { position: fixed; inset: auto auto var(--dinkster-space-12) var(--dinkster-space-12); max-width: calc(100vw - var(--dinkster-space-24)); z-index: 2; border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-raised); }
 .dinkster-toast-stack { position: fixed; bottom: var(--dinkster-space-12); left: var(--dinkster-space-12); z-index: 2; display: flex; flex-direction: column; align-items: start; gap: var(--dinkster-space-4); max-width: calc(100% - var(--dinkster-space-24)); max-height: calc(100% - var(--dinkster-space-24)); pointer-events: none; }

@@ -14,6 +14,7 @@ import { render } from 'solid-js/web'
 import { canvasPaintTokens, canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { semanticTokensForTheme } from '@dinkster/core'
 import components from '@dinkster/branding/components' with { type: 'json' }
+import rules from '@dinkster/branding/rules' with { type: 'json' }
 import {
   Bell,
   CircleAlert,
@@ -1486,6 +1487,19 @@ function Gallery() {
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
+              </Section>
+              <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
+                <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
+                <div class="dinkster-gallery-message-host">
+                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                </div>
+                <div class="dinkster-gallery-message-host">
+                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
+                    The engine is not ready
+                  </ProductNotice>
+                </div>
+                <p class="dinkster-description">{rules.messages.layout.exceptions}</p>
               </Section>
             </Match>
             <Match when={route() === '#message-names'}>

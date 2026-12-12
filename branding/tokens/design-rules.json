@@ -10,6 +10,13 @@
     "quiet": "Icon, toolbar and transient resource-release controls. Resource release is neutral at rest and coral on hover or keyboard focus, without confirmation."
   },
   "messages": {
+    "layout": {
+      "placement": "In a panel, page or host-width card, place all message actions, including dismiss, at the right of the message's row and center them against the complete message. Drop the complete action group below only when the heading would exceed one line or the rest of the message would exceed two lines beside it.",
+      "maximumHeadingLinesBesideActions": 1,
+      "maximumMessageLinesBesideActions": 2,
+      "width": "Measure against the available host width, not the fitted card width. Fit the background to unwrapped content; fill the host when the message wraps or actions drop. Balance the sentence without truncating it. Keep button labels on one line and wrap whole buttons when needed.",
+      "exceptions": "Popover text and buttons stack. Entry tools, disabled-button captions and full form/review footers keep their own layout; only buttons that answer the message belong to its action group. A fitted box's buttons follow its text; a host-width box's buttons sit at its right edge."
+    },
     "fieldError": {
       "icon": "circle-alert",
       "foreground": "--dinkster-danger-foreground",
