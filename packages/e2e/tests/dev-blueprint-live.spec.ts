@@ -193,7 +193,7 @@ test('imports independent project-owned blueprints without exposing foreign reco
 test('served dev blueprint copies its graph independently and undoes as one insertion', async ({ page }, testInfo) => {
   await page.goto('/')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest?.app.backends.get()
-    .some((backend) => backend.registry.get()?.schemas.has('dev.features.slot')))).toBe(true)
+    .some((backend) => backend.registry.get()?.schemas.has('dev.features.slot') && backend.templatesEnabled.get()))).toBe(true)
   const openTemplate = () => page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const backend = app.backends.get().find((item) => item.registry.get()?.schemas.has('dev.features.slot'))!
