@@ -3,7 +3,10 @@ import { expect, focusByTab, nativeTest as test, test as seededTest, waitForWork
 test.beforeEach(async ({ page }) => { await page.goto('/') })
 
 test('workflow tab help previews that document without activating it and preserves title rules', async ({ page }, info) => {
-  await page.route('/api/**', (route) => route.fulfill({ status: 503, json: {} }))
+  await page.route('/api/**', (route) => {
+    if (route.request().method() === 'GET' && new URL(route.request().url()).pathname === '/api/library') return route.fallback()
+    return route.fulfill({ status: 503, json: {} })
+  })
   await page.route('/supervisor/**', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'tab-preview', schemaWire: 2 }, nodes: {},
