@@ -1599,7 +1599,7 @@ export function App(props: {
     />
     )
   }
-  const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
+  const [storageFocus, setStorageFocus] = createSolidSignal<{ readonly id: string; readonly modelLocationId?: string; readonly addModelFolder?: boolean }>()
   const openStorage = (backend = activeBackend()): void => {
     setStorageFocus({ id: backend.id })
     app.modalPanel.set('')
@@ -1611,8 +1611,16 @@ export function App(props: {
     if (request === undefined) return
     const backend = backends().find((backend) => backend.id === request.id)
     if (backend !== undefined) {
-      openStorage(backend)
-      setStorageFocus(request)
+      if (request.hiddenModels) {
+        setAssetsBackendId(backend.id)
+        setAssetsMountFocus(undefined)
+        setAssetsModelsFocus({ showHidden: true })
+        app.modalPanel.set('')
+        setPanelOpen(app.panels, app.dock, 'assets', 'left', true)
+      } else {
+        openStorage(backend)
+        setStorageFocus(request)
+      }
     }
     app.storageOpenRequest.set(undefined)
   })
@@ -1626,7 +1634,7 @@ export function App(props: {
   onCleanup(unregisterStorageCommand)
   const [assetsBackendId, setAssetsBackendId] = createSolidSignal<string>()
   const [assetsMountFocus, setAssetsMountFocus] = createSolidSignal<{ readonly mountId: string }>()
-  const [assetsModelsFocus, setAssetsModelsFocus] = createSolidSignal<{ readonly modelLocationId: string }>()
+  const [assetsModelsFocus, setAssetsModelsFocus] = createSolidSignal<{ readonly modelLocationId?: string; readonly showHidden?: boolean }>()
   const activeAssetsBackendId = createMemo(() => activeBackend().id)
   createEffect(() => { activeAssetsBackendId(); setAssetsBackendId(undefined); setAssetsMountFocus(undefined); setAssetsModelsFocus(undefined) })
   let assetsKindId: string | undefined

@@ -48,7 +48,7 @@ const placePalette = ['CONTROL_NET', 'IMAGE', 'CONDITIONING', 'MODEL', 'LATENT',
 export function StoragePanel(props: {
   readonly app: AppState
   readonly visible?: boolean
-  readonly focusBackend: { readonly id: string; readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
+  readonly focusBackend: { readonly id: string; readonly modelManagement?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly activeBackend: () => Backend
   readonly onOpenAssets: (backend: Backend, mountId?: string) => void
   readonly onOpenModels?: (backend: Backend, modelLocationId: string) => void
@@ -91,7 +91,7 @@ export function StorageFolders(props: {
   readonly restartFailed?: boolean | undefined
   readonly connected?: boolean | undefined
   readonly onFailure?: ((detail: string) => void) | undefined
-  readonly focus?: { readonly hiddenModels?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
+  readonly focus?: { readonly modelManagement?: boolean; readonly modelLocationId?: string; readonly addModelFolder?: boolean } | undefined
   readonly onOpenModels?: ((modelLocationId: string) => void) | undefined
 }) {
   const message = useAppMessage()
@@ -235,7 +235,7 @@ export function StorageFolders(props: {
     const request = props.focus
     if (request === undefined) return
     setFromModels(false)
-    setEditing(request.hiddenModels ? 'models' : request.addModelFolder ? 'add-model' : undefined)
+    setEditing(request.modelManagement ? 'models' : request.addModelFolder ? 'add-model' : undefined)
   })
   const nested = () => fromModels() && (editing() === 'model' || editing() === 'add-model')
   const close = (page: NonNullable<ReturnType<typeof editing>>) => {
@@ -899,7 +899,7 @@ export function StorageFolders(props: {
           <Show when={editor() === 'order'}>{orderPage()}</Show>
           <Show when={editor() === 'model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} editLocation={editModel()} onFailure={props.onFailure} onCancel={() => close('model')} onChanged={() => close('model')} /></Show>
           <Show when={editor() === 'add-model'}><ModelSettings variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onChanged={() => close('add-model')} /></Show>
-          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} visibilityConnection={props.connection} backendUrl={props.backendUrl} focusHiddenModels={props.focus?.hiddenModels === true} onChanged={() => { void load() }}
+          <Show when={editor() === 'models'}><ModelSettings connection={props.connection} providerConnection={props.connection} backendUrl={props.backendUrl} onChanged={() => { void load() }}
             onAddFolder={() => { setFromModels(true); setEditing('add-model') }} onEditFolder={(id) => { setFromModels(true); setEditModel(id); setEditing('model') }} /></Show>
           <Show when={editor() === 'folders'}><MountFolderForm variant="storage" connection={props.connection} backendUrl={props.backendUrl} onFailure={props.onFailure} onCancel={() => setEditing(undefined)} onGranted={() => { setEditing(undefined); void load() }} /></Show>
         </PanelPage>}

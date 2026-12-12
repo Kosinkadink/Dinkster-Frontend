@@ -64,8 +64,8 @@ function assetState(state: CollectionPanelState, message: AssetMessage, widen?: 
 export function AssetsBody(props: {
   readonly connection: DinksterConnection; readonly backendId: string; readonly baseUrl?: string; readonly backendLabel?: string
   readonly onOpenStorage?: () => void; readonly mountFocus?: { readonly mountId: string } | undefined
-  /** Opens the kind Models at one model folder. */
-  readonly modelsFocus?: { readonly modelLocationId: string } | undefined
+  /** Opens Models at one model folder or with hidden models shown. */
+  readonly modelsFocus?: { readonly modelLocationId?: string; readonly showHidden?: boolean } | undefined
   readonly onAddModelFolder?: () => void
   readonly modelDownloads?: ReadonlySignal<readonly ModelDownloadJob[]>
   readonly onModelDownload?: (job: ModelDownloadJob) => void

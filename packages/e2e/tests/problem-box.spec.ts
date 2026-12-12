@@ -477,6 +477,12 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
     page.on('request', (request) => {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(new URL(request.url()).pathname)
     })
+    if (status === 'model-hidden') {
+      await page.route('**/api/models/inventory?*', (route) => route.fulfill({ json: {
+        project: 'default', locations: [], hiddenModels: [{ name: 'checkpoint.safetensors', kind: 'model/checkpoint', identities: ['hidden-checkpoint'] }],
+      } }))
+      await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [] } }))
+    }
     await page.route('**/api/models/presence', async (route) => {
       const { models } = route.request().postDataJSON() as { models: { name: string; kind: string }[] }
       await route.fulfill({ json: { models: models.map((model) => ({ ...model, status,
@@ -511,13 +517,18 @@ for (const status of ['model-hidden', 'folder-disabled'] as const) {
       : 'checkpoint.safetensors is in a folder this project does not use: Archive and 1 more.')
     await expect(box.getByRole('button', { name: 'Review download', exact: true })).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath(`${status}-box.png`) })
-    await box.getByRole('button', { name: status === 'model-hidden' ? 'Open model management' : 'Open Storage', exact: true }).click()
-    const storage = page.getByTestId('storage-panel')
-    await expect(storage).toBeVisible()
-    await expect(storage.getByTestId('storage-folders')).not.toContainText('Loading')
+    await box.getByRole('button', { name: status === 'model-hidden' ? 'Show hidden models' : 'Open Storage', exact: true }).click()
     if (status === 'model-hidden') {
-      await expect(storage.getByTestId('hidden-models')).toBeInViewport()
+      const models = page.getByTestId('asset-models')
+      await expect(models).toBeVisible()
+      await expect(models.locator('.dinkster-model-name')).toHaveText('checkpoint.safetensors')
+      await models.getByRole('button', { name: 'Options', exact: true }).click()
+      await expect(page.getByRole('menuitemcheckbox', { name: 'Show hidden', exact: true })).toHaveAttribute('aria-checked', 'true')
+      await page.keyboard.press('Escape')
     } else {
+      const storage = page.getByTestId('storage-panel')
+      await expect(storage).toBeVisible()
+      await expect(storage.getByTestId('storage-folders')).not.toContainText('Loading')
       await expect(storage.getByTestId('model-settings')).toHaveCount(0)
       await expect(storage.locator('.storage-places-heading')).toBeVisible()
     }

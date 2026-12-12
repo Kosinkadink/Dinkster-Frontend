@@ -35,8 +35,8 @@ export function AssetModels(props: {
   readonly downloadJobs?: ReadonlySignal<readonly ModelDownloadJob[]> | undefined
   /** Starts a failed or cancelled download again. */
   readonly onDownload?: ((job: ModelDownloadJob) => void) | undefined
-  /** Opens one model folder, as Storage's "Show models" does. */
-  readonly focus?: { readonly modelLocationId: string } | undefined
+  /** Opens one model folder or the project's hidden models. */
+  readonly focus?: { readonly modelLocationId?: string; readonly showHidden?: boolean } | undefined
 }) {
   const message = useAppMessage()
   const typeLabel = useModelKindLabel()
@@ -68,7 +68,8 @@ export function AssetModels(props: {
     appliedFocus = focus
     setQuery('')
     setType('')
-    setFolder(models.locations().some((location) => location.id === focus.modelLocationId) ? focus.modelLocationId : '')
+    setShowHidden(focus.showHidden === true)
+    setFolder(models.locations().find((location) => location.id === focus.modelLocationId)?.id ?? '')
   })
   const matching = createMemo(() => models.visible('', query()))
   const hidden = createMemo(() => {
@@ -189,7 +190,8 @@ export function AssetModels(props: {
         <Show when={rows().length > 0} fallback={
           <Show when={failure()} keyed fallback={<Show when={!models.reading()}>
             <Show when={models.locations().length === 0 && props.onAddModelFolder} fallback={
-              <ProductEmptyState title={message(query() === '' && type() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
+              <ProductEmptyState title={message(query() !== '' || type() !== '' ? 'library.models.noMatch'
+                : models.locations().length === 0 ? 'library.models.empty' : 'assets.picker.empty.model')} />
             }>{(add) => <ProductEmptyState title={message('library.models.empty')}
               action={<ProductButton density="panel" icon={Folder} onClick={() => add()()}>{message('library.models.addFolder')}</ProductButton>} />}</Show>
           </Show>}>

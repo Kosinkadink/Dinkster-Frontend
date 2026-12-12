@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
-import Eye from 'lucide-solid/icons/eye'
 import Copy from 'lucide-solid/icons/copy'
 import Folder from 'lucide-solid/icons/folder'
 import ExternalLink from 'lucide-solid/icons/external-link'
@@ -27,11 +26,9 @@ import { engineRead } from './engine-reads.js'
 export function ModelSettings(props: {
   readonly connection: Pick<DinksterConnection, 'fetchModelSettings' | 'updateModelSettings' | 'setModelLocationEnabled' | 'onMountsChanged' | 'principalGeneration'> & Partial<Pick<DinksterConnection, 'inspectModelFolder' | 'fetchModelLicenseSettings' | 'updateModelLicenseSettings'>>
   readonly providerConnection?: ModelProviderConnection
-  readonly visibilityConnection?: Pick<DinksterConnection, 'unhideModel'>
   readonly backendUrl?: string
   readonly onChanged?: () => void
   readonly editLocation?: string | undefined
-  readonly focusHiddenModels?: boolean
   readonly variant?: 'storage'
   readonly onCancel?: () => void
   readonly onFailure?: ((detail: string) => void) | undefined
@@ -296,23 +293,6 @@ export function ModelSettings(props: {
         <p>{message('modelSettings.project')}</p>
         <Show when={props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings}>
           <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} />
-        </Show>
-        <Show when={props.visibilityConnection}>
-          <section data-testid="hidden-models" ref={(element) => {
-            if (props.focusHiddenModels) queueMicrotask(() => { if (element.isConnected) element.scrollIntoView({ block: 'start' }) })
-          }}>
-            <h4>{message('modelVisibility.title')}</h4>
-            <p>{message('modelVisibility.description')}</p>
-            <Show when={current().hiddenModels?.length} fallback={<p>{message('modelVisibility.empty')}</p>}>
-              <ol class="project-folder-list"><For each={current().hiddenModels}>{(model) => <li>
-                <div class="project-folder-facts"><strong>{model.name}</strong><span>{model.kind}</span></div>
-                <ProductButton icon={Eye} disabled={disabled()} onClick={() => void perform(async () => {
-                  const visibility = await props.visibilityConnection!.unhideModel(model.identities[0]!)
-                  return { ...current(), ...visibility }
-                })}>{message('modelVisibility.show')}</ProductButton>
-              </li>}</For></ol>
-            </Show>
-          </section>
         </Show>
         <Show when={!current().changesAllowed}><ProductNotice tone="warning">{message('projectFolders.disabled')}</ProductNotice></Show>
         <Show when={current().restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>

@@ -699,7 +699,7 @@ it.each([true, false])('adds a model folder from Model management with download 
     },
   } as unknown as DinksterConnection
   const root = document.createElement('div'); document.body.append(root)
-  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ hiddenModels: true }} />, root))
+  disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} focus={{ modelManagement: true }} />, root))
   const button = (text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent === text)
   await vi.waitFor(() => expect(button('Add a model folder')).toBeDefined())
   expect(root.querySelector('h2')?.textContent).toBe('Model management')

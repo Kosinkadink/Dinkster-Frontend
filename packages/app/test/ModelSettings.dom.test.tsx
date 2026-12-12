@@ -149,46 +149,6 @@ it('keeps an open visibility choice across a refresh and refuses a stale edit wi
   } finally { disposePage() }
 })
 
-it('shows unavailable hidden selections and restores visibility only on explicit action', async () => {
-  const hidden = { name: 'offline.safetensors', kind: 'model/checkpoint', identities: ['local-revision:opaque'] }
-  let state = { ...initial, hiddenModels: [hidden] }
-  const connection = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state, onMountsChanged: () => () => {},
-    updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(),
-    unhideModel: async (identity: string) => { expect(identity).toBe(hidden.identities[0]); state = { ...state, hiddenModels: [] }; return state } }
-  const changed = vi.fn()
-  const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection} visibilityConnection={connection} onChanged={changed} />, root)
-  try {
-    await vi.waitFor(() => expect(root.textContent).toContain(hidden.name))
-    expect(changed).not.toHaveBeenCalled()
-    root.querySelector<HTMLButtonElement>('[data-testid="hidden-models"] button')!.click()
-    await vi.waitFor(() => expect(root.textContent).toContain('No individual models are hidden'))
-    expect(root.textContent).not.toContain(hidden.name)
-    expect(changed).toHaveBeenCalledTimes(1)
-  } finally { dispose() }
-})
-
-it('discards pending unhide completion after changing engines', async () => {
-  let finish!: (state: { hiddenModels: [] }) => void
-  const hidden = { name: 'first.safetensors', kind: 'model/checkpoint', identities: ['opaque'] }
-  const first = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => ({ ...initial, hiddenModels: [hidden] }), onMountsChanged: () => () => {},
-    updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(), unhideModel: () => new Promise<{ hiddenModels: [] }>((resolve) => { finish = resolve }) }
-  const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'other', hiddenModels: [{ ...hidden, name: 'second.safetensors' }] }) }
-  const [connection, setConnection] = createSignal(first)
-  const changed = vi.fn()
-  const root = document.createElement('div'); document.body.append(root)
-  const dispose = render(() => <ModelSettings connection={connection()} visibilityConnection={connection()} onChanged={changed} />, root)
-  try {
-    await vi.waitFor(() => expect(root.textContent).toContain(hidden.name))
-    root.querySelector<HTMLButtonElement>('[data-testid="hidden-models"] button')!.click()
-    setConnection(second)
-    await vi.waitFor(() => expect(root.textContent).toContain('second.safetensors'))
-    finish({ hiddenModels: [] }); await Promise.resolve(); await Promise.resolve()
-    expect(root.textContent).toContain('second.safetensors')
-    expect(changed).not.toHaveBeenCalled()
-  } finally { dispose() }
-})
-
 it('edits a Storage model folder with the Add form and keeps the stored name, kind and download folder', async () => {
   const stored: ModelSettingsState = { ...structuredClone(initial), settings: { version: 1, downloadLocation: 'downloads', locations: [
     { id: 'studio', path: '/existing/checkpoints', mode: 'readwrite', kind: 'model/checkpoint', visibility: 'opt-in' },

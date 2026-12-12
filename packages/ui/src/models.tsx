@@ -247,6 +247,7 @@ export function ProductModelList(props: ProductModelListProps) {
           iconOnly
           fill="quiet"
           align="end"
+          anchor={(trigger) => trigger.closest('.dinkster-row-heading')}
           items={items()}
         />
       </Show>

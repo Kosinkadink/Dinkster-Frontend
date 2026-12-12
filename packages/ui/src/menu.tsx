@@ -101,6 +101,7 @@ function Menu(props: {
   fill?: 'quiet' | undefined
   intent?: ProductRole | undefined
   align?: 'start' | 'end' | undefined
+  anchor?: ((trigger: HTMLElement) => Element | null) | undefined
   /** Match this container's width without extending below it. */
   fitTo?: (() => HTMLElement | undefined) | undefined
   busy?: boolean
@@ -203,7 +204,7 @@ function Menu(props: {
       if (!open()) return
       // Measure in the top layer so dock stacking and clipping cannot hide actions.
       menu.showPopover()
-      const anchor = contextPoint ?? trigger.getBoundingClientRect()
+      const anchor = contextPoint ?? (props.anchor?.(trigger) ?? trigger).getBoundingClientRect()
       const container = props.fitTo?.()?.getBoundingClientRect()
       if (container) {
         menu.style.width = `${container.width}px`
@@ -625,6 +626,8 @@ export function ProductMenu(props: {
   intent?: ProductRole
   /** The preferred trigger edge, before viewport clamping. */
   align?: 'start' | 'end'
+  /** Keep the menu outside its containing row rather than only its trigger. */
+  anchor?: (trigger: HTMLElement) => Element | null
   /** Match this container's width without extending below it. */
   fitTo?: () => HTMLElement | undefined
   /** Shown on the trigger's corner and read after its name. */
@@ -645,6 +648,7 @@ export function ProductMenu(props: {
       fill={props.fill}
       intent={props.intent}
       align={props.align}
+      anchor={props.anchor}
       fitTo={props.fitTo}
       attention={props.attention}
       title={props.title}

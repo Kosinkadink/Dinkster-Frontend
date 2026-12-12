@@ -2188,7 +2188,7 @@
   "problems.packNodes": "{count} 个节点需要它",
   "problems.modelsMissing": "此计算机上没有 {count} 个模型",
   "problems.modelsMissingOne": "此计算机上没有 1 个模型",
-  "problems.action.modelManagement": "打开模型管理",
+  "problems.action.modelManagement": "显示隐藏的模型",
   "problems.action.modelStorage": "打开存储",
   "modelPresence.missing": "此项目在 {backend} 上使用的模型文件夹中没有 {name}。",
   "modelPresence.model-hidden": "{name} 在此项目中已隐藏。",

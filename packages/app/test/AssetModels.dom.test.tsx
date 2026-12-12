@@ -34,6 +34,12 @@ const openType = (root: Element, label: string) => [...root.querySelectorAll<HTM
 const row = (root: Element, name: string) => [...root.querySelectorAll<HTMLButtonElement>('.dinkster-row-main')].find((button) => button.textContent?.includes(name))!
 const names = (root: Element) => [...root.querySelectorAll('.dinkster-model-name')].map((name) => name.textContent)
 
+const inventory = (locations: readonly { id: string; enabled: boolean; mounts: readonly string[] }[], project = 'studio') => ({
+  project,
+  hiddenModels: [],
+  locations: locations.map(({ id, enabled, mounts }) => ({ id, enabled, mounts, mountPaths: Object.fromEntries(mounts.map((mount) => [mount, ''])) })),
+})
+
 describe('Models in the Assets panel', () => {
   it('sums filtered readers in one status and keeps progress while all readers wait for a run', async () => {
     const locations = [
@@ -45,7 +51,7 @@ describe('Models in the Assets panel', () => {
     let changed = () => {}
     const connection = new DinksterConnection({ id: asConnectionId('reading'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/inventory') return Response.json(inventory(locations))
       if (path === '/api/mounts') return Response.json({ mounts: ['checkpoints', 'loras', 'archive'].map((id) => ({
         id, mode: 'read', state: ready ? 'ready' : 'scanning', kind: 'model/checkpoint',
         ...(!ready ? { scanProgress: {
@@ -92,14 +98,14 @@ describe('Models in the Assets panel', () => {
       ready = true
       changed()
       await vi.waitFor(() => expect(status()).toHaveLength(0))
-      expect(root.textContent).toContain('No model folders')
+      expect(root.textContent).toContain('No models found')
     } finally { dispose(); root.remove() }
   })
 
   it('offers Add a model folder when no model folder is set', async () => {
     const connection = new DinksterConnection({ id: asConnectionId('none'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations: [] }, locations: [], revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/inventory') return Response.json(inventory([]))
       if (path === '/api/mounts') return Response.json({ mounts: [] })
       throw new Error(`Unexpected route ${path}`)
     } })
@@ -123,8 +129,8 @@ describe('Models in the Assets panel', () => {
     const locations = ['studio', 'archive'].map((id) => ({ id, path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: [id], enabled: true, active: true }))
     const connection = new DinksterConnection({ id: asConnectionId('jobs'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
-      if (path === '/api/models/settings' && settingsDenied) return new Response('Private access diagnostic', { status: 403 })
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/inventory' && settingsDenied) return new Response('Private access diagnostic', { status: 403 })
+      if (path === '/api/models/inventory') return Response.json(inventory(locations))
       if (path === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: 'ready', kind: 'model/checkpoint' })) })
       if (path.includes('/archive/') && archiveUnavailable) return new Response('Private folder diagnostic', { status: 503 })
       if (path === '/api/mounts/entries') {
@@ -252,7 +258,7 @@ describe('Models in the Assets panel', () => {
         return jobsUnavailable ? new Response('Unavailable', { status: 503 }) : Response.json({ instance: 'engine', jobs: [job(principal)] })
       }
       const locations = [{ id: principal, path: `/${principal}`, mode: 'read', visibility: 'default-on', mounts: [principal], enabled: true, active: true }]
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: principal, project: 'default', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/inventory') return Response.json(inventory(locations, 'default'))
       if (path === '/api/mounts') return Response.json({ mounts: [{ id: principal, mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
       if (path.endsWith('/entries')) return Response.json({ entries: [{ name: `${principal}.safetensors`, virtualPath: `folder/${principal}.safetensors`, digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] })
       return Response.json({})
@@ -307,9 +313,9 @@ describe('Models in the Assets panel', () => {
             writes.push(path)
             return new Promise<Response>((resolve) => replies.push(resolve))
           }
-          if (path === '/api/models/settings') {
+          if (path === '/api/models/inventory') {
             const locations = [{ id: 'models', path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: ['models'], enabled: true, active: true }]
-            const state = { settings: { version: 1, downloadLocation: null, locations }, locations, revision: id, project: id, changesAllowed: true, restartRequired: false, pendingRemovals: [] }
+            const state = inventory(locations, id)
             settings.set(id, state)
             return Response.json(state)
           }
@@ -356,9 +362,9 @@ describe('Models in the Assets panel', () => {
         id: asConnectionId(id), baseUrl: '', clientId: 'human', project: id,
         fetchFn: async (input) => {
           const path = new URL(String(input), 'http://example.test').pathname
-          if (path === '/api/models/settings') {
+          if (path === '/api/models/inventory') {
             const locations = [{ id: 'models', path: `/${id}`, mode: 'read', visibility: 'default-on', mounts: ['models'], enabled: true, active: true }]
-            return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: id, project: id, changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+            return Response.json(inventory(locations, id))
           }
           if (path === '/api/mounts') return Response.json({ mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
           if (path.endsWith('/entries')) return delayed ? pending : Response.json({ entries: [{ name: `${id}.safetensors`, virtualPath: `${id}.safetensors`, digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' }] })
@@ -409,8 +415,8 @@ describe('Models in the Assets panel', () => {
         hidden = true
         return Response.json(state())
       }
-      if (url.pathname === '/api/models/settings') return Response.json(state())
-      if (url.pathname === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: location.id === 'archive' ? 'scanning' : 'ready', kind: 'model/checkpoint' })) })
+      if (url.pathname === '/api/models/inventory') return Response.json({ ...inventory(locations, 'commercial'), hiddenModels: state().hiddenModels })
+      if (url.pathname === '/api/mounts') return Response.json({ mounts: locations.map((location) => ({ id: location.id, mode: 'read', state: !hidden && location.id === 'archive' ? 'scanning' : 'ready', kind: 'model/checkpoint' })) })
       if (url.pathname === '/api/mounts/entries') {
         const entries = hidden ? [] : [
           { name: 'alpha.safetensors', virtualPath: 'mounts/studio/alpha.safetensors', digest, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
@@ -464,6 +470,8 @@ describe('Models in the Assets panel', () => {
       rejectHide = false
       chooseRowAction(root, 'alpha.safetensors', 'Hide in this project')
       await vi.waitFor(() => expect(root.querySelector('.dinkster-models')).toBeNull())
+      await vi.waitFor(() => expect(root.textContent).toContain('No models found'))
+      expect(root.textContent).not.toContain('No model folders')
       expect(writes).toEqual(Array.from({ length: 2 }, () => ({ asset: { digest, name: 'zeta.safetensors', size: 1024, mediaType: 'application/x-safetensors', virtualPath: 'mounts/archive/renamed/zeta.safetensors' }, kind: 'model/checkpoint' })))
       await vi.waitFor(() => expect(root.querySelector('.dinkster-toast')?.textContent).toContain('Hidden in this project: alpha.safetensors'))
       chooseOption(root, 'Show hidden')
@@ -480,7 +488,7 @@ describe('Models in the Assets panel', () => {
     const locations = [{ id: 'models', path: '/models', mode: 'read', visibility: 'default-on', mounts: ['models'], enabled: true, active: true }]
     const connection = new DinksterConnection({ id: asConnectionId('copy'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/inventory') return Response.json(inventory(locations))
       if (path === '/api/mounts') return Response.json({ mounts: [{ id: 'models', mode: 'read', state: 'ready', kind: 'model/checkpoint' }] })
       if (path.endsWith('/entries')) return Response.json({ entries: [
         { name: 'solo.safetensors', virtualPath: 'sdxl/solo.safetensors', digest: `blake3:${'a'.repeat(64)}`, size: 1024, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' },
@@ -515,7 +523,7 @@ describe('Models in the Assets panel', () => {
     let emitMounts!: () => void
     const connection = new DinksterConnection({ id: asConnectionId('progressive-models'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const path = new URL(String(input), 'http://example.test').pathname
-      if (path === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (path === '/api/models/inventory') return Response.json(inventory(locations))
       if (path === '/api/mounts') return Response.json({ mounts: [
         { id: 'm-fast', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
         { id: 'm-slow', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
@@ -565,7 +573,7 @@ describe('Models in the Assets panel', () => {
     ]
     const connection = new DinksterConnection({ id: asConnectionId('combined-paginated-models'), baseUrl: '', clientId: 'human', project: 'studio', fetchFn: async (input) => {
       const url = new URL(String(input), 'http://example.test')
-      if (url.pathname === '/api/models/settings') return Response.json({ settings: { version: 1, downloadLocation: null, locations }, locations, revision: 'one', project: 'studio', changesAllowed: true, restartRequired: false, pendingRemovals: [] })
+      if (url.pathname === '/api/models/inventory') return Response.json(inventory(locations))
       if (url.pathname === '/api/mounts') return Response.json({ mounts: [
         { id: 'm-fast', mode: 'read', state: 'ready', kind: 'model/checkpoint' },
         { id: 'm-slow', mode: 'read', state: 'ready', kind: 'model/checkpoint' },

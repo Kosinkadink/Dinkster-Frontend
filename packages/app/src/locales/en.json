@@ -2165,7 +2165,7 @@
   "problems.packNodes": "{count} nodes need it",
   "problems.modelsMissing": "{count} models are not on this computer",
   "problems.modelsMissingOne": "1 model is not on this computer",
-  "problems.action.modelManagement": "Open model management",
+  "problems.action.modelManagement": "Show hidden models",
   "problems.action.modelStorage": "Open Storage",
   "modelPresence.missing": "{name} is not in a model folder this project uses on {backend}.",
   "modelPresence.model-hidden": "{name} is hidden in this project.",
