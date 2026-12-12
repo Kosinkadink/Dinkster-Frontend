@@ -2,7 +2,7 @@
 import { registerCatalog, setLocale, type WidgetKind, type WidgetRegistry, type WidgetView } from '@dinkster/core'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { createRegistryPainter, subgraphMarkRect } from '../src/registry-painter.js'
-import { fitItems, fitSummary } from '../src/renderer.js'
+import { defaultWidgetPainter, fitItems, fitSummary } from '../src/renderer.js'
 import type { WidgetPaintArgs } from '../src/renderer.js'
 import { canvasPaintTokens, defaultTokens } from '../src/tokens.js'
 import { widgetChromeRect, type LayoutRow } from '../src/layout.js'
@@ -390,18 +390,22 @@ describe('registry painter label/value split', () => {
     expect(painted.transforms[at + 1]).toEqual({ method: 'scale', x: 14 / 24, y: 14 / 24 })
   })
 
-  it('keeps the lock and promoted mark separate before a read-only field name', () => {
-    const painted = fakeCtx()
-    const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
-    createRegistryPainter(registry)({
-      ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
-    })
-    const icons = painted.transforms.filter((call) => call.method === 'translate')
-    const name = painted.textCalls.find((call) => call.text === 'Radius')!
-    expect(icons).toHaveLength(2)
-    expect(icons[1]!.x - icons[0]!.x).toBe(18)
-    expect(name.x - icons[1]!.x).toBe(18)
-    expect(painted.texts).toContain('5')
+  it('aligns read-only number locks at the left edge before the promoted mark and name', () => {
+    for (const painter of [createRegistryPainter(registry), defaultWidgetPainter]) for (const wired of [false, true]) {
+      const painted = fakeCtx()
+      const row = { ...rowWith(5), label: 'Radius', readOnly: true as const, subgraphMark: { item: 'radius', label: 'Radius' } }
+      painter({
+        ctx: painted.ctx, row, value: 5, x: 10, y: 20, width: 200, rowHeight: 24, connected: false, tokens: defaultTokens,
+        ...(wired ? { companion: { state: 'expected' as const, value: 5 } } : {}),
+      })
+      const icons = painted.transforms.filter((call) => call.method === 'translate')
+      const name = painted.textCalls.find((call) => call.text === 'Radius')!
+      expect(icons).toHaveLength(2)
+      expect(icons[0]!.x).toBe(16)
+      expect(icons[1]!.x - icons[0]!.x).toBe(18)
+      expect(name.x - icons[1]!.x).toBe(18)
+      expect(painted.texts).toContain('5')
+    }
   })
 
   it('keeps a wired file icon, lock and promoted mark separate before its name', () => {
