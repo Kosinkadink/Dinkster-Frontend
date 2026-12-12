@@ -111,8 +111,8 @@ it('renders plan answers, selected filesystem capacity, and independent download
     settingsFailed = false
     settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
     button('Try again').click()
-    await vi.waitFor(() => expect(destination().textContent).toContain('Reading'))
-    expect(destination().querySelector('button')).toBeNull()
+    expect(destination().textContent).toContain('Could not read destination')
+    expect(destination().querySelector('button')?.getAttribute('aria-busy')).toBe('true')
     releaseSettings()
     await vi.waitFor(() => expect(root.textContent).toContain('Already in /models/disabled'))
     await vi.waitFor(() => expect(button('Download 2 models')).toBeDefined())

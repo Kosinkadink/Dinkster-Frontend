@@ -277,7 +277,7 @@ export function ModelSettings(props: {
     <div class="runtime-settings-body">
       <div class="runtime-settings-toolbar">
         <div><p>{message('modelSettings.description')}</p></div>
-        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('projectFolders.refresh')}</ProductButton>
+        <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('common.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
       <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
@@ -331,13 +331,14 @@ export function ModelSettings(props: {
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>
                       {(error) => <ProductInlineProblem message={error().message} retryPresentation="text"
                         onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void native.load(nativeRead()) } : undefined}
-                        retryDisabled={native.pending()} />}
+                        retryPending={native.pending()} />}
                     </Show>
                   }><ProductButton icon={ExternalLink} disabled={busy() || native.pending() || !!native.error()} onClick={() => void reveal(locationId)}>{message('modelSettings.reveal')}</ProductButton></ProductReservedControl>
                   <ProductReservedControl visible={nativeChoice() && !!native.error()}>
                     <ProductInlineProblem message={native.error()?.message ?? message('folders.choiceFailed')} retryPresentation="text"
                       onRetry={() => { void native.load(nativeRead()) }}
-                      retryDisabled={native.pending() || native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
+                      retryPending={native.pending()}
+                      retryDisabled={native.error() instanceof PageLoadError && !(native.error() as PageLoadError).retryable} />
                   </ProductReservedControl>
                 </Show>
                 <Show when={props.onEditFolder}><ProductButton icon={Pencil} disabled={disabled()} onClick={() => props.onEditFolder?.(locationId)}>{message('modelSettings.edit')}</ProductButton></Show>

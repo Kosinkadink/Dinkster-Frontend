@@ -2221,11 +2221,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const diagnosticsKey = (tab: Tab) => {
     const backend = props.app.backendForTab(tab)
     return { owner: tab.store, key: JSON.stringify(['scene-diagnostics', backend.id,
-      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0, locale().tag]) }
+      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0]) }
   }
   let diagnosticsScope: ReturnType<typeof diagnosticsKey> | undefined
   createEffect(() => {
-    backendsTick(); tabTargets(); locale()
+    backendsTick(); tabTargets()
     const tab = activeTab()
     const key = tab === undefined ? undefined : diagnosticsKey(tab)
     if (key?.owner === diagnosticsScope?.owner && key?.key === diagnosticsScope?.key) return
@@ -4081,15 +4081,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           event.preventDefault()
           event.stopImmediatePropagation()
         } else dismiss(event, () => {
-          // A field left with Escape keeps the keyboard on its row.
-          const closing = editor()
           setEditor(undefined)
-          queueMicrotask(() => {
-            canvasEl.focus()
-            if (closing?.inRow !== undefined && closing.target.kind === 'input') {
-              focusEditorRow({ nodeId: closing.target.nodeId, valueKey: closing.target.valueKey })
-            }
-          })
+          queueMicrotask(() => canvasEl.focus())
         })
       }
       else if (cornerOpen) dismiss(event, closeCornerMenu)
@@ -5119,7 +5112,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const state = found?.item.looked![field]
           if (found === undefined || state === undefined || !('call' in state) || state.call === undefined || isReadOnlyTab(tab)) return
           const site = lookupSitesOf([found.item]).find((candidate) => candidate.call === state.call)
-          lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
+          return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
             site === undefined ? undefined : (answer) => lookupAnswerFits(site, answer))
         },
       }
@@ -8967,7 +8960,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(automatic === undefined ? {} : { automatic, retryAutomatic: () => {
             const call = automatic().call
             if (call === undefined || isReadOnlyTab(tab)) return
-            lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
+            return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
           } }),
           ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         } } : {}),
@@ -12272,7 +12265,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             bindClickAway={(handler) => { editorClickAway = handler }}
             {...(editsRowsInPlace() ? {
               moveRow: (from: { readonly nodeId: string; readonly valueKey: string }, direction: 1 | -1) => moveEditorRow(from, direction),
-              focusRow: (from: { readonly nodeId: string; readonly valueKey: string }) => focusEditorRow(from),
             } : {})}
             onAssetBackdropPointerDown={(event) => openAssetWidgetAt(event.clientX, event.clientY)}
             onAssetFileImport={(file) => { void assetFieldImports.start(ed, file) }}
