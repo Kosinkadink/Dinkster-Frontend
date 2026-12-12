@@ -410,7 +410,7 @@ test('copying and extracting an expanded frame keep its containing group on root
     view: { graphs: {
       g0: { nodes: { outer: { position: { x: 80, y: 140 }, frame: { open: true } } },
         groups: { outerGroup: { id: 'outerGroup', title: 'Outer group', bounds: { x: 60, y: 100, width: 320, height: 180 } } } },
-      body: { nodes: { inner: { position: { x: 40, y: 140 }, frame: { open: true } } },
+      body: { nodes: { inner: { position: { x: 40, y: 140 }, frame: { open: true, width: 600 } } },
         groups: { innerGroup: { id: 'innerGroup', title: 'Inner group', bounds: { x: 20, y: 100, width: 320, height: 180 } } } },
       atom: { nodes: { text: { position: { x: 600, y: 100 } } } },
     } },
@@ -419,6 +419,11 @@ test('copying and extracting an expanded frame keep its containing group on root
   for (const [nodeId, title, graphId, groupId] of [
     ['outer', 'Outer group', 'g0', 'outerGroup'], ['inner', 'Inner group', 'body', 'innerGroup'],
   ]) {
+    await expect.poll(() => page.evaluate(({ nodeId, title }) => {
+      const scene = window.__dinksterTest!.renderer!.getScene()
+      return scene.nodes.some((node) => node.id === nodeId || node.source?.nodeId === nodeId)
+        && scene.groups.some((group) => group.title === title)
+    }, { nodeId, title })).toBe(true)
     await page.evaluate(({ nodeId, title }) => {
       const bridge = window.__dinksterTest!
       const scene = bridge.renderer!.getScene()
@@ -435,6 +440,15 @@ test('copying and extracting an expanded frame keep its containing group on root
     await page.mouse.move(850, 500)
     await page.keyboard.press('Control+v')
     await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 2 })
+    await expect.poll(() => page.evaluate(() => {
+      const bridge = window.__dinksterTest!
+      const tab = bridge.app.activeTab()!
+      const id = [...bridge.controller!.getSelection()][0]!
+      const groupId = tab.store.doc.view.graphs.g0!.groupMembership!.nodes[id]!
+      const scene = bridge.renderer!.getScene()
+      return scene.nodes.some((node) => node.id === id)
+        && scene.groups.some((group) => group.id === groupId)
+    })).toBe(true)
     const pasted = await page.evaluate(() => {
       const bridge = window.__dinksterTest!
       const tab = bridge.app.activeTab()!
@@ -454,6 +468,12 @@ test('copying and extracting an expanded frame keep its containing group on root
     await page.keyboard.press('Control+z')
     await page.keyboard.press('Control+z')
     await expect.poll(() => graphCounts(page)).toMatchObject({ nodes: 1 })
+    await expect.poll(() => page.evaluate(({ id, nodeId, title }) => {
+      const scene = window.__dinksterTest!.renderer!.getScene()
+      return !scene.nodes.some((node) => node.id === id)
+        && scene.nodes.some((node) => node.id === nodeId || node.source?.nodeId === nodeId)
+        && scene.groups.some((group) => group.title === title)
+    }, { id: pasted.id, nodeId, title })).toBe(true)
     await page.evaluate((title) => {
       const bridge = window.__dinksterTest!
       const group = bridge.renderer!.getScene().groups.find((group) => group.title === title)!
