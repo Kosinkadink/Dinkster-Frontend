@@ -171,24 +171,25 @@ export function InstallationSandbox(props: {
             <Show when={windows && !status.available || switchAvailable && !status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.explanation')}</p></Show>
             <Show when={windows && status.available && status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.windowsLimits')}</p></Show>
             <Show when={windows && !status.available}>
-              <p class="dinkster-description">{message('installations.sandbox.windowsUnavailable')}</p>
-              <Show when={props.onSetupWsl && !changing() && !readiness.pending()}><div class="dinkster-actions">
+              <ProductNotice tone="status" action={<Show when={props.onSetupWsl && !changing() && !readiness.pending()}>
                 <ProductButton icon={Wrench} onClick={() => props.onSetupWsl?.()}>{message('installations.sandbox.setupWsl')}</ProductButton>
-              </div></Show>
+              </Show>}>{message('installations.sandbox.windowsUnavailable')}</ProductNotice>
             </Show>
             <Show when={optionalUnavailable}>
               <ProductDisclosure title={message('installations.sandbox.makeAvailable')}>
                 <div class="dinkster-stack">
-                  {help()}
-                  <Show when={!changing() && !readiness.pending()}><div class="dinkster-actions"><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></div></Show>
+                  <ProductNotice tone="status" detail={!commands.length ? <SandboxRemediation detail={detail} /> : undefined} action={
+                    <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
+                  }>{message(`installations.sandbox.cause.${cause}`)}<Show when={commands.length}> {message('installations.sandbox.runCommands')}</Show></ProductNotice>
+                  <Show when={commands.length}><SandboxRemediation detail={detail} /></Show>
                 </div>
               </ProductDisclosure>
             </Show>
             <Show when={!status.available && !windows && status.sandboxPacks}>
-              <ProductNotice tone="warning">{message(`installations.sandbox.cause.${cause}`)}</ProductNotice>
-              <Show when={status.sandboxPacks}><p class="dinkster-description">{message('installations.sandbox.blocked')}</p></Show>
+              <ProductNotice tone="warning" detail={message('installations.sandbox.blocked')} action={
+                <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
+              }>{message(`installations.sandbox.cause.${cause}`)}</ProductNotice>
               <Show when={detail}><ProductDisclosure title={message('setup.details')}>{help()}</ProductDisclosure></Show>
-              <Show when={!changing() && !readiness.pending()}><ProductButton icon={RotateCw} onClick={() => { void refresh() }}>{message('setup.retry')}</ProductButton></Show>
             </Show>
             <Show when={status.sandboxPacks && !(windows && !status.available)}>
               <ProductPageLoad page={packs} read={readPacks} reserve="list" presentation="inline" feedback={packs.value() === undefined} loadingLabel={message('installations.sandbox.packsLoading')}

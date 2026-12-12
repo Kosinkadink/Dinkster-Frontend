@@ -87,7 +87,7 @@ export function createMessageLayout(target: () => HTMLElement, availableWidth?: 
     if (element.parentElement) resized.observe(element.parentElement)
     const mutated = new MutationObserver(schedule)
     mutated.observe(element, { childList: true, characterData: true, subtree: true })
-    void document.fonts.ready.then(schedule)
+    void document.fonts?.ready.then(schedule)
     schedule()
     onCleanup(() => {
       disposed = true

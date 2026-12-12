@@ -655,8 +655,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-message[data-kind='error'] > .dinkster-icon { color: var(--dinkster-danger-foreground); }
 .dinkster-message[data-kind='success'] > .dinkster-icon { color: var(--dinkster-success-foreground); }
 .dinkster-message[data-kind='warning'] > .dinkster-icon { color: var(--dinkster-warning-foreground); }
-.dinkster-message[data-kind='status'] { color: var(--dinkster-text-secondary); }
-.dinkster-message[data-kind='status']:not([data-action]) { padding: 0; background: transparent; }
+.dinkster-message[data-kind='status'] { color: var(--dinkster-text-secondary); padding: 0; background: transparent; }
 .dinkster-message .dinkster-link { color: var(--dinkster-text-primary); }
 .dinkster-message > .dinkster-button[data-icon-only] { color: var(--dinkster-text-secondary); }
 .dinkster-message[data-recovery] { flex-wrap: wrap; align-items: center; }
