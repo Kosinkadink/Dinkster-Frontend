@@ -41,7 +41,9 @@ export function failureMessage(error: unknown, sentence = t('request.failure')):
     reason.startsWith('Lost the library connection.') ||
     reason.startsWith('The library is still in use')
   )) return reason
-  return reason === undefined ? sentence : sentence === t('request.failure') ? reason : `${sentence} ${reason}`
+  if (reason === undefined) return sentence
+  if (sentence === t('request.failure')) return reason
+  return `${sentence}${/[.!?\u3002\uff01\uff1f]$/.test(sentence.trimEnd()) ? ' ' : '. '}${reason}`
 }
 
 export function failureReason(error: unknown): string | undefined {

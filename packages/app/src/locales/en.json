@@ -3097,7 +3097,7 @@
   "installations.version": "Version",
   "installations.host": "Engine host",
   "installations.usedBy": "used by {count, plural, one {# project} other {# projects}}",
-  "installations.usageFailed": "Could not read usage.",
+  "installations.usageFailed": "Could not read usage",
   "installations.stop.action": "Stop",
   "installations.stop.completed": "Engine stopped",
   "installations.stop.failed": "Could not confirm that the engine stopped.",
