@@ -108,6 +108,8 @@ test('branch-local widget values persist across selector round trips', async ({ 
   await clickRow(page, widthRow)
   const int = page.getByTestId('widget-editor').locator('input')
   await int.fill('777'); await int.press('Enter')
+  await expect.poll(() => page.evaluate((inputId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sizer')?.node.values[inputId], widthRow)).toBe(777)
 
   // Switch to crop and edit ratio.
   await selectOption(page, 'crop')
@@ -115,6 +117,8 @@ test('branch-local widget values persist across selector round trips', async ({ 
   await clickRow(page, ratioRow)
   const float = page.getByTestId('widget-editor').locator('input')
   await float.fill('2.5'); await float.press('Enter')
+  await expect.poll(() => page.evaluate((inputId) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'sizer')?.node.values[inputId], ratioRow)).toBe(2.5)
 
   // Both branches' values coexist in node.values under their elaborated
   // keys - the inactive branch's value is dormant, not destroyed.
