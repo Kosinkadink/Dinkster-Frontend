@@ -66,11 +66,12 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     for (const [key, answer] of data.answers ?? []) {
       task.answers.set(key, answer)
       if (key.startsWith('["measure",')) {
-        if (measureAnswers.size >= 16384) measureAnswers.clear()
+        // A kept node no longer asks for its sizes, so a cleared answer could not be given to a from-nothing build of it.
+        if (measureAnswers.size >= 16384) { measureAnswers.clear(); kept = new Map() }
         measureAnswers.set(key, answer)
       } else if (task.input.widgetMeasureKey !== undefined &&
         (key.startsWith('["widgetMeasure",') || key.startsWith('["representations",') || key.startsWith('["unavailable",'))) {
-        if (widgetMeasureAnswers.size >= 4096) widgetMeasureAnswers.clear()
+        if (widgetMeasureAnswers.size >= 4096) { widgetMeasureAnswers.clear(); kept = new Map() }
         widgetMeasureAnswers.set(key, answer)
       }
     }

@@ -880,12 +880,16 @@ interface KeptRead {
 interface KeptReads {
   readonly reads: KeptRead[]
   far: boolean
+  /** `reads` by name and first argument, so recording a read does not scan them all. */
+  index?: Map<string, KeptRead[]>
 }
 
 /** The picture now being built. A kept node's unread formula values ask it, never the picture that first built them. */
 interface SceneLive {
   input: BuildSceneInput
   solved: ReturnType<typeof solveGraphTypes>
+  connectivityOf: (nodeId: NodeId) => Connectivity
+  cardinalityFrom: (nodeId: string, path: string, source: OuterSource) => 'list' | 'scalar' | 'unknown'
 }
 
 interface KeptNode {
@@ -944,6 +948,54 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
     }
   }
 }
+
+/**
+ * What a node's interface may ask from outside the node. Made here, outside the build, so the interface
+ * holds only `live`: a kept node must not keep the picture that first built it in memory.
+ */
+const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefined, listCountValues: Readonly<Record<string, number>> | undefined) => {
+  const held = (name: KeptRead['name'], args: readonly unknown[]): unknown => {
+    const answer = heldAnswer(live, nodeId, name, args)
+    if (asked !== undefined) {
+      const key = `${name} ${typeof args[0] === 'string' ? args[0] : ''}`
+      const index = asked.index ??= new Map()
+      let known = index.get(key)
+      if (known === undefined) index.set(key, known = [])
+      if (!known.some((read) => structuralEqual(read.args, args))) {
+        const read = { name, args, answer }
+        known.push(read)
+        asked.reads.push(read)
+      }
+    }
+    return answer
+  }
+  const far = <T>(answer: T): T => {
+    if (asked !== undefined) asked.far = true
+    return answer
+  }
+  return { held, lookups: { ...(live.input.lookupAnswers === undefined ? {} : {
+      lookupAnswers: ((...args: unknown[]) => held('lookup', args)) as NonNullable<BuildSceneInput['lookupAnswers']> }),
+    ...(live.input.fileFacts === undefined ? {} : { fileFacts: ((...args: unknown[]) => held('file', args)) as NonNullable<BuildSceneInput['fileFacts']> }),
+    listCountOf: (port: string) => held('listCount', [port]) as ReturnType<SceneLive['solved']['listCountOf']>,
+    ...(listCountValues === undefined ? {} : { listCountValues }),
+    ...(live.input.inputFacts === undefined ? {} : { inputFacts: (path: string) => far(live.input.inputFacts!(live.input.graphId, nodeId, path)) }),
+    incomingCardinality: (path: string, source?: OuterSource) => source === undefined
+      ? held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
+      : far(live.cardinalityFrom(nodeId, path, source)),
+    upstream: (port: string, setting: UpstreamSetting) => far(findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, port, setting)),
+    // A row's formula may ask the kind wired into an input (linked_type).
+    incomingType: (path: string) => held('type', [path]) as string | undefined } }
+}
+
+/** A node's wiring as the picture now being built has it. */
+const liveConnectivity = (live: SceneLive, nodeId: NodeId): Connectivity => ({
+  isWidgetTapConnected: (port) => live.connectivityOf(nodeId).isWidgetTapConnected?.(port) ?? false,
+  isInputBound: (port) => live.connectivityOf(nodeId).isInputBound?.(port) ?? false,
+  isInputConnected: (port) => live.connectivityOf(nodeId).isInputConnected(port),
+  isOutputConnected: (port) => live.connectivityOf(nodeId).isOutputConnected(port),
+  inputPorts: () => live.connectivityOf(nodeId).inputPorts?.() ?? [],
+  outputPorts: () => live.connectivityOf(nodeId).outputPorts?.() ?? [],
+})
 
 const sameMembers = (left: ReadonlySet<string> | undefined, right: ReadonlySet<string> | undefined): boolean =>
   left === right || ((left?.size ?? 0) === (right?.size ?? 0) && [...left ?? []].every((member) => right!.has(member)))
@@ -1206,30 +1258,7 @@ function buildSceneWithPrimitives(
   ): ElaboratedInterface => {
     const problemRows = new Set(solverProblems)
     // Formula values are read late, so these ask whichever picture is current then.
-    const holder = live
-    const held = (name: KeptRead['name'], args: readonly unknown[]): unknown => {
-      const answer = heldAnswer(holder, nodeId, name, args)
-      if (asked !== undefined && !asked.reads.some((read) => read.name === name && structuralEqual(read.args, args))) asked.reads.push({ name, args, answer })
-      return answer
-    }
-    const far = <T>(answer: T): T => {
-      if (asked !== undefined) asked.far = true
-      return answer
-    }
-    const lookups = { ...(input.lookupAnswers === undefined ? {} : {
-        lookupAnswers: ((...args: unknown[]) => held('lookup', args)) as NonNullable<BuildSceneInput['lookupAnswers']> }),
-      ...(input.fileFacts === undefined ? {} : { fileFacts: ((...args: unknown[]) => held('file', args)) as NonNullable<BuildSceneInput['fileFacts']> }),
-      listCountOf: (port: string) => held('listCount', [port]) as ReturnType<SceneLive['solved']['listCountOf']>,
-      ...(countValues.get(nodeId) === undefined ? {} : { listCountValues: countValues.get(nodeId)! }),
-      ...(input.inputFacts === undefined ? {} : { inputFacts: (path: string) => far(input.inputFacts!(input.graphId, nodeId, path)) }),
-      incomingCardinality: (path: string, source?: OuterSource) => {
-        if (source === undefined) return held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
-        typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
-        return far(typeSolver.incomingCardinalityOf(input.graphId, sourcePath ?? [], node.id, path, source))
-      },
-      upstream: (port: string, setting: UpstreamSetting) => far(findUpstreamSetting(input.document, input.resolve, input.graphId, nodeId, port, setting)),
-      // A row's formula may ask the kind wired into an input (linked_type).
-      incomingType: (path: string) => held('type', [path]) as string | undefined }
+    const { held, lookups } = nodeLookups(live, nodeId, asked, countValues.get(nodeId))
     const elaborated = elaborateInterface(schema, node, connectivity, problemRows.size > 0 ? { problemRows, ...lookups } : lookups)
     const check = input.storedValueProblem
     for (const item of elabInputsOf(elaborated)) {
@@ -1597,9 +1626,15 @@ function buildSceneWithPrimitives(
     candidate.document.occurrenceListCounts === input.document.occurrenceListCounts &&
     candidate.def.nets === def.nets && candidate.def.boundary === def.boundary && candidate.def.reroutes === def.reroutes
     ? candidate : undefined
-  live = prior?.live ?? { input, solved: solvedTypes }
+  const cardinalityFrom: SceneLive['cardinalityFrom'] = (nodeId, path, source) => {
+    typeSolver ??= occurrenceTypeSolver(input.document, input.resolve)
+    return typeSolver.incomingCardinalityOf(input.graphId, sourcePath ?? [], asNodeId(nodeId), path, source)
+  }
+  live = prior?.live ?? { input, solved: solvedTypes, connectivityOf, cardinalityFrom }
   live.input = input
   live.solved = solvedTypes
+  live.connectivityOf = connectivityOf
+  live.cardinalityFrom = cardinalityFrom
   // Nodes at either end of a wire that changed. A changed wire that runs through a reroute point rebuilds every node.
   const rewired = new Set<string>()
   let rewiredAll = false
@@ -1741,7 +1776,7 @@ function buildSceneWithPrimitives(
         + (node.region?.kind === 'repeat' ? mark.size + canvasPaintTokens.badge.tab.gap : 0)
     const missingTitle = node.title ?? definitionName ?? input.missingNodeTitles?.get(node.type)
     const elaborated = schema
-      ? elaborateShown(schema, occurrenceNode, connectivityOf(node.id), node.id, problemPorts.get(node.id), view?.views,
+      ? elaborateShown(schema, occurrenceNode, liveConnectivity(live, node.id), node.id, problemPorts.get(node.id), view?.views,
           enclosingRuns && (node.mode ?? 'active') === 'active', asked)
       : undefined
     for (const diagnostic of elaborated?.diagnostics ?? []) {
