@@ -76,7 +76,6 @@ test.beforeEach(async ({ page }, testInfo) => {
     protocol: 1,
     state: 'ready',
     detail: 'Engine healthy',
-    progress: { done: 8, total: 8, phase: 'Engine healthy' },
   } }))
   // The direct engine has no supervisor cache; seed it from the live catalog.
   await page.route('/api/nodes/provisional*', (route) => route.fulfill({ json: table }))
