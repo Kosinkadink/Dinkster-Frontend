@@ -580,7 +580,7 @@ button.dinkster-row-main { cursor: pointer; }
   top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-16)) / 2);
   width: var(--dinkster-space-16);
   height: var(--dinkster-space-16);
-  color: var(--dinkster-warning-foreground);
+  color: var(--dinkster-text-secondary);
 }
 .dinkster-refusal[data-compact] {
   align-items: center;
