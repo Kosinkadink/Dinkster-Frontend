@@ -34,3 +34,14 @@ export function countWork<T>(work: () => T): { readonly result: T; readonly coun
     active = previous
   }
 }
+
+/** Run a test build's own re-check of a reused result without counting it as work. */
+export function uncounted<T>(check: () => T): T {
+  const previous = active
+  active = undefined
+  try {
+    return check()
+  } finally {
+    active = previous
+  }
+}

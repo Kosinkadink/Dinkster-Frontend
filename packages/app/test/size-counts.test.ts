@@ -28,7 +28,7 @@ const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNoth
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
- * Only a workflow with subgraphs still solves types and builds wiring tables once per reader of each definition.
+ * A workflow with primitive nodes still compiles every graph to find the fields they feed, which solves types and builds wiring tables for each subgraph it enters.
  */
 const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'nodeLayouts']
 const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = [...OVER_LIMIT, 'typeSolves', 'wiringIndexes']
