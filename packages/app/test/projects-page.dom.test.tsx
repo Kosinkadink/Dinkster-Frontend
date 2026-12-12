@@ -636,7 +636,8 @@ it('shows sandbox repair commands separately and copies only the chosen command'
   const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
   secondCopy.click()
   await settle()
-  expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not copy')
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy failed')
+  expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.querySelector('button[aria-label="Copied"]')).toBeNull()
   secondCopy.click()
   await settle()

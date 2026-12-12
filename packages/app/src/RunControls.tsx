@@ -2,7 +2,7 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, formatNumber, formatRelativeTime, t } from '@dinkster/core'
-import { createMessageLayout, ProductCancelButton, ProductMenu, ProductProgress, ProductRunActivity, ProductButton as SharedButton } from '@dinkster/ui'
+import { createMessageLayout, ProductCancelButton, ProductCopyButton, ProductMenu, ProductProgress, ProductRunActivity } from '@dinkster/ui'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Clock from 'lucide-solid/icons/clock'
@@ -15,7 +15,6 @@ import { ExecutionOpenButton, executionProgress, executionStatusLabel, type Exec
 import { Icon } from './Icon.js'
 import { useAppMessage } from './locale.js'
 import { ProductButton } from './ProductControls.js'
-import Copy from 'lucide-solid/icons/copy'
 
 /** Names a node of a run by its runtime id, as the canvas does. */
 export type RunNodeTitle = (entry: ExecutionState, runtimeId: string) => string
@@ -255,7 +254,7 @@ export function RunDetails(props: {
   readonly facts: readonly ChosenRunFact[]
   readonly pinned?: boolean | undefined
   readonly onPin?: (() => void) | undefined
-  readonly onCopyDetails?: (() => void) | undefined
+  readonly onCopyDetails?: (() => void | Promise<void>) | undefined
 }) {
   const message = useAppMessage()
   return <div class="run-details" data-testid="run-details">
@@ -264,7 +263,7 @@ export function RunDetails(props: {
     </dl>
     <Show when={props.onCopyDetails || props.onPin}>
       <div class="run-details-actions">
-        <Show when={props.onCopyDetails}>{(copy) => <SharedButton density="panel" icon={Copy} onClick={() => copy()()}>{message('library.detail.copy')}</SharedButton>}</Show>
+        <Show when={props.onCopyDetails}>{(copy) => <ProductCopyButton data-density="panel" fill="outline" label={message('library.detail.copy')} copy={async () => { await copy()() }} />}</Show>
         <Show when={props.onPin}>{(pin) => <ProductButton icon={Pin} size="compact" data-testid="execution-pin" aria-pressed={props.pinned === true} onClick={() => pin()()}>{message('runs.pin')}</ProductButton>}</Show>
       </div>
     </Show>
@@ -289,7 +288,7 @@ export function ChosenRun(props: {
   readonly onPin?: (() => void) | undefined
   readonly onRunAgain?: (() => void) | undefined
   readonly onOpenWorkflow?: (() => void) | undefined
-  readonly onCopyDetails: () => void
+  readonly onCopyDetails: () => void | Promise<void>
   readonly onDelete?: (() => void) | undefined
   /** The end of the record's title line, independent of message actions. */
   readonly menuMount?: HTMLElement | undefined
@@ -301,7 +300,7 @@ export function ChosenRun(props: {
   const menu = () => (
     <ProductMenu icon={Ellipsis} iconOnly label={message('runs.chosen.actions', { name: props.name })} items={[
       { label: message(props.detailsOpen ? 'runs.chosen.hideDetails' : 'runs.details'), onSelect: () => props.onDetails(!props.detailsOpen) },
-      { label: message('library.detail.copy'), onSelect: () => props.onCopyDetails() },
+      { label: message('library.detail.copy'), copy: true, onSelect: () => props.onCopyDetails() },
       ...(props.onDelete === undefined ? [] : [
         'separator' as const,
         { label: message('runs.chosen.delete'), intent: 'remove' as const, onSelect: () => props.onDelete?.() },

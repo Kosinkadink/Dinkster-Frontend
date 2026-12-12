@@ -221,7 +221,7 @@ export function LibraryStorageSettings(props: {
         description={message('storageSettings.readingDescription')} error={readingError() || undefined}
         modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: message('storageSettings.readFoldersWhileRunning') })}
         copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.('library-storage-reading')}
-        menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
+        menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', copy: true, onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
         <ProductReservedControl visible={false} fallback={<ProductPageAnswer page={load().readingPage} arrival="none" fallback={
           <Show when={!load().readingPage.error()}><span class="dinkster-setting-locked" role="status">{strings.loading}</span></Show>
         }>
@@ -266,7 +266,7 @@ export function LibraryStorageSettings(props: {
             return <ProductSettingRow id={id} label={label()} modified={false} resetLabel=""
               error={id === 'library-storage-limited' && saveError()?.id === id ? saveError()?.text : undefined}
               menuLabel={message('settingsPage.actions', { name: label() })} copyIdLabel={message('runtimeSettings.page.copyId')}
-              onReset={() => {}} onCopyId={() => props.onCopyId?.(id)} menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: id, onSelect: () => props.onCopyId?.(id) }] : []}>
+              onReset={() => {}} onCopyId={() => props.onCopyId?.(id)} menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: id, copy: true, onSelect: () => props.onCopyId?.(id) }] : []}>
               <Show when={loaded().policyAvailable}>
               <Show when={id === 'library-storage-limited'} fallback={<ProductByteSizeInput id={id} aria-label={label()} value={limit()!}
                 minimum={1} error={saveError()?.id === id ? saveError()?.text : undefined}

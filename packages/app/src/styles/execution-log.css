@@ -27,8 +27,8 @@
 .execution-log-level-toggle[aria-pressed='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
 .execution-log-level-toggle > span { color: var(--dinkster-text-muted); font-variant-numeric: tabular-nums; }
 .log-clear:hover { color: var(--dinkster-danger-foreground); }
-.log-copy { margin-inline-start: auto; }
-.execution-log-controls:has(.execution-log-levels) .log-copy { margin-inline-start: 0; }
+[data-log-copy] { margin-inline-start: auto; }
+.execution-log-controls:has(.execution-log-levels) [data-log-copy] { margin-inline-start: 0; }
 .execution-log .dinkster-log-source,
 .activity-log .dinkster-log-source { white-space: normal; overflow-wrap: anywhere; }
 
