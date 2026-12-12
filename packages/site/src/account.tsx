@@ -280,6 +280,7 @@ export function accountView(options: AccountViewOptions) {
       <For each={items()}>
         {(row) => (
           <ProductListRow
+            dataAttributes={{ 'data-account-row': '' }}
             title={row.label}
             description={row.detail}
             action={
