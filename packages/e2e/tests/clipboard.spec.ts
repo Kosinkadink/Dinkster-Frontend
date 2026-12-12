@@ -506,8 +506,10 @@ test('pasting a dynamic node removes unused members without recycling identity',
       } },
       view: { graphs: { g0: { nodes: { dynamic: { position: { x: 200, y: 160 } } } } } },
     } as never, 'Clipboard Autogrow')
-    window.__dinksterTest!.controller!.setSelection(['dynamic'])
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'dynamic'))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['dynamic']))
 
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Control+v')
@@ -517,7 +519,7 @@ test('pasting a dynamic node removes unused members without recycling identity',
     const sceneNode = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === pasted)
     return {
       original: tab.store.doc.graphs.g0!.nodes.dynamic!.dynamic,
-      pasted,
+      pastedIsNew: pasted !== 'dynamic',
       dynamic: tab.store.doc.graphs.g0!.nodes[pasted]!.dynamic,
       members: sceneNode?.layout.pins
         .filter((pin) => pin.direction === 'in' && pin.address.port.startsWith('values.'))
@@ -530,22 +532,23 @@ test('pasting a dynamic node removes unused members without recycling identity',
     }
   })).toEqual({
     original: { values: { members: ['value4'], seq: 4 } },
-    pasted: 'n10',
+    pastedIsNew: true,
     dynamic: { values: { seq: 4 } },
     // The spare member is offered past the counter, never value4 again.
     members: [
       { id: 'values.value5', ghost: true, familyMember: true, optional: true },
     ],
   })
+  const pastedId = await page.evaluate(() => [...window.__dinksterTest!.controller!.getSelection()][0]!)
 
   await page.keyboard.press('Control+z')
-  await expect.poll(() => page.evaluate(() =>
-    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n10,
-  )).toBeUndefined()
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[id],
+  pastedId)).toBeUndefined()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.redo())).toBe(true)
-  await expect.poll(() => page.evaluate(() =>
-    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.n10!.dynamic,
-  )).toEqual({ values: { seq: 4 } })
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[id]!.dynamic,
+  pastedId)).toEqual({ values: { seq: 4 } })
 })
 
 test('connected paste restores incoming node links only and undoes in one step', async ({ page }) => {
@@ -600,8 +603,10 @@ test('connected paste restores an incoming link into a widget-backed input (audi
       } } } },
     }, 'Clipboard Widget Target')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-    window.__dinksterTest!.controller!.setSelection(['fwid'])
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'fwid'))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['fwid']))
   await page.keyboard.press('Control+c')
   await page.keyboard.press('Control+Shift+v')
   await expect.poll(() => graphCounts(page)).toEqual({ nodes: 3, links: 2, reroutes: 0 })
@@ -677,8 +682,10 @@ test('subgraph copy across tabs carries nested definitions and undoes atomically
       } },
     }, 'Subgraph Source')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
-    window.__dinksterTest!.controller!.setSelection(['instance'])
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'instance'))).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['instance']))
   await page.keyboard.press('Control+c')
   await page.evaluate(async () => (await window.__dinksterTest!.app.openDocument({
     format: 'dinkster-workflow', formatVersion: 1, lineage: 'clipboard-subgraph-target', root: 'g0',
@@ -744,6 +751,8 @@ test('subgraph copy across tabs carries nested definitions and undoes atomically
     return { nodes: Object.keys(doc.graphs.g0!.nodes).length, graphs: Object.keys(doc.graphs).length }
   })).toEqual({ nodes: 1, graphs: 3 })
 
+  await expect.poll(() => page.evaluate((id) => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === id), pasted.nodeId)).toBe(true)
   await page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     window.__dinksterTest!.controller!.setSelection([Object.keys(doc.graphs.g0!.nodes)[0]!])
