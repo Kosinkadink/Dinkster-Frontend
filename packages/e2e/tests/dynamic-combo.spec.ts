@@ -41,7 +41,7 @@ async function selectOption(page: Page, option: string): Promise<void> {
   await expect.poll(() => page.evaluate(() => {
     const bridge = window.__dinksterTest!
     const node = bridge.renderer!.getScene().nodes.find((item) => item.id === 'sizer')
-    return node?.node.dynamic?.size?.selected
+    return (node?.node as { dynamic?: Record<string, { selected?: string }> } | undefined)?.dynamic?.size?.selected
   })).toBe(option)
 }
 
