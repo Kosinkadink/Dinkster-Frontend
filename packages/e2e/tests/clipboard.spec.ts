@@ -59,6 +59,10 @@ test.beforeEach(async ({ context, page }) => {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.store.doc.lineage === 'clipboard-e2e' && 'status' in tab.store
   })
+  await expect.poll(() => page.evaluate(() => {
+    const nodes = window.__dinksterTest!.renderer!.getScene().nodes
+    return ['n0', 'n1', 'text'].every((id) => nodes.some((node) => node.id === id))
+  })).toBe(true)
 })
 
 test('keyboard copy/paste preserves topology and selection and undoes atomically', async ({ page }) => {
