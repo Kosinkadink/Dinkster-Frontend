@@ -5,7 +5,7 @@ import type { DinksterConnection, ModelLicenseAction, ModelLicenseCategory, Mode
 import { useAppMessage } from './locale.js'
 import { engineRead } from './engine-reads.js'
 
-export function ModelLicenseSettings(props: { readonly connection: Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'> }) {
+export function ModelLicenseSettings(props: { readonly connection: Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>; readonly onPendingChange?: (pending: boolean) => void }) {
   const message = useAppMessage()
   const [saved, setSaved] = createSignal<Settings>()
   const [draft, setDraft] = createSignal<Settings['rules']>()
@@ -18,9 +18,12 @@ export function ModelLicenseSettings(props: { readonly connection: Pick<Dinkster
     const load = () => {
       const owner = ++generation
       setSaved(undefined); setDraft(undefined); setBusy(false); setError(false); setToast(undefined)
+      props.onPendingChange?.(true)
       void engineRead(connection, 'fetchModelLicenseSettings')().then((value) => {
         if (owner === generation) { setSaved(value); setDraft(value.rules) }
-      }).catch(() => { if (owner === generation) setError(true) })
+      }).catch(() => { if (owner === generation) setError(true) }).finally(() => {
+        if (owner === generation) props.onPendingChange?.(false)
+      })
     }
     load()
     const clear = connection.principalGeneration.subscribe(load)
