@@ -11476,18 +11476,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               : ['node.setValue', 'node.setValues', 'dynamic.selectOption'].includes(invocation.command)
                 && params['graphId'] === graphId && params['nodeId'] === nodeId
           }
-          // What feeds the node's inputs: removing or replacing its wire is an edit of the node too.
-          const feeds = (document: WorkflowDocument): string => {
-            const graph = document.graphs[graphId]
-            return JSON.stringify([
-              Object.values(graph?.links ?? {}).filter((link) => isPortEndpoint(link.to) && link.to.node === nodeId).map((link) => [link.from, link.to]),
-              Object.values(graph?.nets ?? {}).filter((net) => net.sinks.some((sink) => sink.node === nodeId)).map((net) => [net.source, net.sinks.filter((sink) => sink.node === nodeId)]),
-            ])
-          }
           const companion = (tab: Tab, invocation: CommandInvocation, after: WorkflowDocument): CommandInvocation | undefined => {
             // A deleted node keeps nothing; writing to it would refuse the whole delete.
             if (tab !== at.tab || after.graphs[graphId]?.nodes[nodeId] === undefined
-              || !(edits(invocation) || feeds(after) !== feeds(tab.store.doc))) return undefined
+              || !edits(invocation)) return undefined
             const writes = at.current.field.parts?.writes ?? {}
             const values = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
               value !== undefined && writes[part] !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[writes[part]!, value]] : []))

@@ -20,6 +20,12 @@ export function CanvasMediaSummary(props: { incoming: string; kept: string; stac
 
 export interface CanvasCropBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
+/** Fit the editor's drawn box without changing the caller's stored numbers. */
+export function fitCanvasEditorBox(box: CanvasCropBox, frame: { readonly width: number; readonly height: number }): CanvasCropBox {
+  const width = Math.max(1, Math.min(frame.width, box.width)), height = Math.max(1, Math.min(frame.height, box.height))
+  return { x: Math.max(0, Math.min(frame.width - width, box.x)), y: Math.max(0, Math.min(frame.height - height, box.y)), width, height }
+}
+
 /** A crop in fractions of the picture. Edges and corners resize; the inside moves. */
 export function CanvasCropOverlay(props: {
   box: CanvasCropBox
@@ -110,8 +116,8 @@ export function CanvasCropOverlay(props: {
   </svg>
 }
 
-/** How far the crop box's handles reach past the picture, in layout px. */
-export const CANVAS_CROP_REACH = 3
+/** Clear space for the handles and the picture's resize bar, in layout px. */
+export const CANVAS_EDITOR_INSET = 12
 
 /** The full incoming timeline; the ruler seeks and the kept interval moves as a unit. */
 export function CanvasTrimStrip(props: {
@@ -280,7 +286,8 @@ export function CanvasMediaPicture(props: {
     const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
     frame.style.width = `${width}px`
     frame.style.height = `${width / ratio}px`
-    if (inset) frame.style.top = `${inset}px`
+    frame.style.top = `${inset}px`
+    frame.style.bottom = `${inset}px`
   }
   onMount(() => {
     const observer = new ResizeObserver(resize)

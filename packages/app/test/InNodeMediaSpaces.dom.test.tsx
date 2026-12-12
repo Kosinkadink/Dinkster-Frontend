@@ -1,7 +1,9 @@
+import { CanvasRegions } from '@dinkster/ui'
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CropSpace, TrimSpace, type MediaPictureSource } from '../src/InNodeMediaSpaces.js'
+import { ShapeSpace } from '../src/InNodeShapeSpace.js'
 
 let dispose: (() => void) | undefined
 afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.restoreAllMocks() })
@@ -108,7 +110,7 @@ it('keeps the released trim range until acceptance, including a cancelled follow
   expect(element.textContent).toContain('36 frames')
 })
 
-it('fits pasted crop and trim ranges to shorter media without writing until dragged', () => {
+it('fits pasted editor ranges to shorter media without writing until dragged', () => {
   const crop = root(), trim = root()
   let cropWritten: unknown, trimWritten: unknown
   const cropValues = { x: 900, y: 450, width: 200, height: 100, multiple_of: 1 }
@@ -129,4 +131,30 @@ it('fits pasted crop and trim ranges to shorter media without writing until drag
   expect(trimWritten).toEqual({ start_time: 1, duration: 2 })
   expect(cropValues.x).toBe(900)
   expect(trimValues.start_time).toBe(30)
+  for (const kind of ['rectangle', 'ellipse', 'gradient']) {
+    const element = root()
+    let written: unknown
+    const values = { x: 900, y: 450, shape_width: 200, shape_height: 100, origin: 'top left', start_x: 900, start_y: 450, end_x: 1100, end_y: 550 }
+    const stop = render(() => <ShapeSpace source={source} color="green" field={(part) => values[part as keyof typeof values]}
+      choice={(id) => id === 'shape' ? kind : 'image'} fixed={() => false} commit={(value) => { written = value }} />, element)
+    expect(written).toBeUndefined()
+    drag(element, kind === 'gradient' ? 'circle:last-child' : '[data-edge="move"]',
+      kind === 'gradient' ? [1000, 500] : [800, 400], [700, 300])
+    expect(written).toEqual(kind === 'gradient'
+      ? { start_x: 600, start_y: 300, end_x: 560, end_y: 240 }
+      : { x: 520, y: 220, shape_width: 200, shape_height: 100 })
+    expect(values.x).toBe(900)
+    stop()
+  }
+  const region = root()
+  let regionWritten: unknown
+  const stopRegions = render(() => <CanvasRegions frame={{ width: 800, height: 400 }} boxes={[{ x: 900, y: 450, width: 200, height: 100 }]}
+    color="green" selected={0} label="Regions" empty="Empty" bringToFront="Front" sendToBack="Back" removeLabel="Remove" resetLabel="Reset"
+    onSelect={() => {}} onAdd={() => {}} onRemove={() => {}} onOrder={() => {}} onChange={(_index, box) => { regionWritten = box }} />, region)
+  const svg = region.querySelector('svg')!
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1000, height: 500 } as DOMRect)
+  expect(regionWritten).toBeUndefined()
+  drag(region, '[data-edge="move"]', [800, 400], [700, 300])
+  expect(regionWritten).toEqual({ x: 520, y: 220, width: 200, height: 100 })
+  stopRegions()
 })

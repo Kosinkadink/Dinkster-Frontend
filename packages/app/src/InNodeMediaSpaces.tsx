@@ -1,5 +1,5 @@
 import type { Json } from '@dinkster/core'
-import { CANVAS_CROP_REACH, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, type CanvasCropBox } from '@dinkster/ui'
+import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEditorPicture, CanvasMediaPicture, CanvasMediaPlayback, CanvasMediaSummary, CanvasTrimStrip, fitCanvasEditorBox, type CanvasCropBox } from '@dinkster/ui'
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
@@ -78,9 +78,10 @@ export function CropSpace(props: MediaSpaceProps) {
     const [first, second, third, fourth] = current.numbers
     const across = current.unit === 'percent' ? 100 : dimensions.width
     const down = current.unit === 'percent' ? 100 : dimensions.height
-    const width = Math.max(1 / dimensions.width, Math.min(1, current.setBy === 'rectangle' ? third / across : 1 - (first + third) / across))
-    const height = Math.max(1 / dimensions.height, Math.min(1, current.setBy === 'rectangle' ? fourth / down : 1 - (second + fourth) / down))
-    return { x: Math.max(0, Math.min(1 - width, first / across)), y: Math.max(0, Math.min(1 - height, second / down)), width, height }
+    const fitted = fitCanvasEditorBox({ x: first / across * dimensions.width, y: second / down * dimensions.height,
+      width: (current.setBy === 'rectangle' ? third / across : 1 - (first + third) / across) * dimensions.width,
+      height: (current.setBy === 'rectangle' ? fourth / down : 1 - (second + fourth) / down) * dimensions.height }, dimensions)
+    return { x: fitted.x / dimensions.width, y: fitted.y / dimensions.height, width: fitted.width / dimensions.width, height: fitted.height / dimensions.height }
   }
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
@@ -97,7 +98,7 @@ export function CropSpace(props: MediaSpaceProps) {
   return <>
     <CanvasEditorPicture resizeLabel={message('inNodeEditor.pictureHeight')}
       {...(!props.source || failed() ? { message: message(failed() ? 'inNodeMedia.unavailable' : 'inNodeMedia.noPicture') } : {})}>
-      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} inset={CANVAS_CROP_REACH} checker
+      <Show when={props.source}>{(source) => <CanvasMediaPicture src={source().src} video={source().video && !source().still} inset={CANVAS_EDITOR_INSET} checker
         fallbackSrc={source().fallbackSrc}
         sourceBox={source().media.box} frames={source().media.frames} sourceFps={source().sourceFps} fps={source().media.fps}
         onError={() => setFailed(true)}>
