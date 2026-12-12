@@ -743,7 +743,7 @@ function routeCommandForScene(
               (binding.kind === 'port' && binding.node === end.node && binding.port === end.port ||
               binding.kind === 'construct' && binding.node === end.node && typeof end.port === 'string' && end.port.startsWith(`${binding.port}.`) ||
               binding.kind === 'widgetTap' && binding.node === end.node && binding.tap === end.tap) &&
-              (side === 'inputs' && end.viaReroute === undefined || binding.viaReroute === end.viaReroute))
+              (end.viaReroute === undefined || binding.viaReroute === end.viaReroute))
           let item = exposed?.item
           const inputKey = JSON.stringify([frameId, sourceKey])
           if (side === 'inputs' && sourceKey !== undefined && item === undefined) {
