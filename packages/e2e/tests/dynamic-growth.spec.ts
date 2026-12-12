@@ -39,6 +39,10 @@ const inputPins = (page: Page) =>
 
 /** Screen-space center of node 'p''s growth row for `construct`. */
 async function growthRowPoint(page: Page, construct: string): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate((construct) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'p')
+      ?.layout.rows.some((row) => row.kind === 'growth' && row.construct === construct) ?? false,
+  construct)).toBe(true)
   return page.evaluate((construct) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((n) => n.id === 'p')!
     const row = node.layout.rows.find((r) => r.kind === 'growth' && r.construct === construct)
@@ -119,24 +123,26 @@ test.beforeEach(async ({ page }) => {
   await page.goto('/')
   await waitForWorkspaceReady(page)
   await openGrowthWorkflow(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id),
+  )).toEqual(['p'])
 })
 
 test('clicking the growth row materializes the member through production hit + dispatch; undo restores', async ({ page }) => {
-  expect(await growthRows(page)).toEqual([
+  await expect.poll(() => growthRows(page)).toEqual([
     { construct: 'items', label: 'items', frames: [{ construct: 'items', members: ['item0'], seq: 1 }] },
   ])
   const point = await growthRowPoint(page, 'items')
   await page.mouse.click(point.x, point.y)
 
   // The outer member persisted through the REAL interaction path.
-  let doc = await activeDoc(page)
-  let dyn = doc.graphs.g0!.nodes.p!.dynamic
-  expect(dyn?.items).toEqual({ members: ['item0'], seq: 1 })
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.items)
+    .toEqual({ members: ['item0'], seq: 1 })
 
   // Rerender: the stored member's inner group offers ITS growth. The outer
   // group offers no spare member: a link-grown group offers one only once
   // every stored member is in use, and item0 holds no value or wire yet.
-  expect(await growthRows(page)).toEqual([
+  await expect.poll(() => growthRows(page)).toEqual([
     {
       construct: 'items.item0.sub',
       label: 'sub',
@@ -150,10 +156,8 @@ test('clicking the growth row materializes the member through production hit + d
   // Member keys are never reused (undo keeps the seq high-water mark, core
   // dynamic-commands.test.ts), so the re-offered member is item1.
   await page.keyboard.press('Control+z')
-  doc = await activeDoc(page)
-  dyn = doc.graphs.g0!.nodes.p!.dynamic
-  expect(dyn?.items?.members ?? []).toEqual([])
-  expect(await growthRows(page)).toEqual([
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.items?.members ?? []).toEqual([])
+  await expect.poll(() => growthRows(page)).toEqual([
     { construct: 'items', label: 'items', frames: [{ construct: 'items', members: ['item1'], seq: 2 }] },
   ])
   await expect(page.getByTestId('problems-panel')).not.toContainText(/solve\.|compile\.|elab\./)
@@ -166,15 +170,13 @@ test('inner growth rows click through the same path, and the leaf level finally 
   const inner = await growthRowPoint(page, 'items.item0.sub')
   await page.mouse.click(inner.x, inner.y)
 
-  const doc = await activeDoc(page)
-  const dynamic = doc.graphs.g0!.nodes.p!.dynamic
-  expect(dynamic?.items?.members).toEqual(['item0'])
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.items?.members).toEqual(['item0'])
   // A nested group's state is its own top-level entry under its flattened id.
-  expect(dynamic?.['items.item0.sub']?.members).toEqual(['sub0'])
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.['items.item0.sub']?.members).toEqual(['sub0'])
 
   // The stored sub member's leaf group ghosts normally now - the affordance
   // chain bottoms out in an ordinary connectable ghost pin.
-  expect(await inputPins(page)).toEqual([{ portId: 'items.item0.sub.sub0.leaf.leaf0', ghost: true }])
+  await expect.poll(() => inputPins(page)).toEqual([{ portId: 'items.item0.sub.sub0.leaf.leaf0', ghost: true }])
   // No growth row is left: the ghost pin is the leaf group's offer, and
   // neither outer group offers a spare member while its member is unused.
   expect(await growthRows(page)).toEqual([])
@@ -182,14 +184,12 @@ test('inner growth rows click through the same path, and the leaf level finally 
 
   // Two independent undo steps unwind inner then outer.
   await page.keyboard.press('Control+z')
-  let undone = (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic
-  expect(undone?.items?.members).toEqual(['item0'])
-  expect(undone?.['items.item0.sub']?.members ?? []).toEqual([])
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.items?.members).toEqual(['item0'])
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.['items.item0.sub']?.members ?? []).toEqual([])
   await page.keyboard.press('Control+z')
-  undone = (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic
-  expect(undone?.items?.members ?? []).toEqual([])
+  await expect.poll(async () => (await activeDoc(page)).graphs.g0!.nodes.p!.dynamic?.items?.members ?? []).toEqual([])
   // Seq high-water mark: item0 was made and undone, so the fresh offer is item1.
-  expect(await growthRows(page)).toEqual([
+  await expect.poll(() => growthRows(page)).toEqual([
     { construct: 'items', label: 'items', frames: [{ construct: 'items', members: ['item1'], seq: 2 }] },
   ])
 })
