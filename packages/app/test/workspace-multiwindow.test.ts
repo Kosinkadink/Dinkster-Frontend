@@ -847,6 +847,66 @@ describe('AppState multi-window workspace', () => {
     }
   })
 
+  it.each(['changed', 'identical', 'untouched', 'single window'] as const)(
+    'opens a recovered tab only for a differing edited shared workflow: %s', async (otherWindow) => {
+      const factories = authorityFactories()
+      const initial = workflow()
+      const recovered: WorkflowDocument = {
+        ...initial,
+        graphs: { ...initial.graphs, g0: {
+          ...initial.graphs.g0!, nodes: { n1: { ...initial.graphs.g0!.nodes.n1!, title: 'Recovered edit' } },
+        } },
+      }
+      const peer = otherWindow === 'single window' ? undefined : await connectSharedWorkerSession(
+        initial.lineage, initial, coreCommandRegistry(), { actorId: 'peer' }, factories.document,
+      )
+      if (peer && otherWindow !== 'untouched') {
+        expect(peer.dispatch({ command: 'node.setTitle', params: {
+          graphId: 'g0', nodeId: 'n1', title: otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit',
+        } }).ok).toBe(true)
+        const observer = await connectSharedWorkerSession(
+          initial.lineage, initial, coreCommandRegistry(), { actorId: 'observer' }, factories.document,
+        )
+        try {
+          await vi.waitFor(() => expect(observer.doc.graphs.g0!.nodes.n1!.title).toBe(
+            otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit',
+          ))
+        } finally { observer.close() }
+      }
+      localStorage.setItem('dinkster.openTabs', JSON.stringify({
+        v: 1, active: initial.lineage, tabs: [{ title: 'Workflow', doc: recovered }],
+      }))
+      const app = createEditableApp()
+      try {
+        await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+        const copies = app.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')
+        const notices = app.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow')
+        expect(copies).toHaveLength(otherWindow === 'changed' ? 1 : 0)
+        expect(notices).toHaveLength(otherWindow === 'changed' ? 1 : 0)
+        const shared = app.tabs.get().find((tab) => tab.id === initial.lineage)!
+        expect(shared.store.doc.graphs.g0!.nodes.n1!.title).toBe(
+          otherWindow === 'changed' ? 'Other window edit' : 'Recovered edit',
+        )
+        if (otherWindow === 'changed') {
+          expect(copies[0]!.id).not.toBe(initial.lineage)
+          expect(copies[0]!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+          expect(app.isTabDirty(copies[0]!.id)).toBe(true)
+          expect(peer!.doc.graphs.g0!.nodes.n1!.title).toBe('Other window edit')
+        }
+        app.flushPersistTabs()
+        await drainTasks()
+        app.dispose()
+        const refreshed = createEditableApp()
+        await refreshed.enableWorkspaceAuthority(factories.document, factories.workspace)
+        expect(refreshed.tabs.get().filter((tab) => tab.title === 'Workflow (recovered)')).toHaveLength(copies.length)
+        expect(refreshed.problems.get().filter((problem) => problem.code === 'workspace.recovery.differingWindow')).toEqual([])
+      } finally {
+        app.dispose()
+        peer?.close()
+      }
+    },
+  )
+
   it('reports missing nodes after workspace promotion interrupts schema processing', async () => {
     const app = createEditableApp()
     const backend = app.backends.get()[0]!
