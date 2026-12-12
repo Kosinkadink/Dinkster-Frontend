@@ -64,6 +64,30 @@ const measure: TextMeasurer = (text) => text.length * 6
 const widgetMeasure: WidgetMeasure = (spec) =>
   spec.options['multiline'] === true ? { viewId: 'core.text', rows: 2 } : { viewId: 'core.line', rows: 1 }
 
+it('starts picture-editor previews folded and preserves an explicitly opened preview after reload', () => {
+  const kinds = ['trim', 'crop', 'webcam', 'audioRecord']
+  const document = loadDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'picture-editor-fold', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'Root', nextOrdinal: 4, links: {}, nets: {}, reroutes: {},
+      nodes: Object.fromEntries(kinds.map((kind) => [kind, { id: kind, type: kind, values: {} }])) } },
+    view: { graphs: {} },
+  } as never).document as WorkflowDocument
+  const resolve = (type: string): NodeSchema | undefined => kinds.includes(type) ? {
+    type, displayName: type, category: 'test', outputNode: false,
+    body: [{ kind: 'editor', id: 'edit', widget: { widgetType: type, options: { unfolded: true } } }],
+  } as unknown as NodeSchema : undefined
+  const scene = (document: WorkflowDocument) => buildScene({ document, graphId: 'g0', resolve,
+    tokens: defaultTokens, measure, widgetMeasure: (spec) => ({ viewId: `core.${spec.widgetType}`, rows: 1 }) })
+  expect(scene(document).nodes.map((node) => [node.id, node.previewFolded])).toEqual([
+    ['trim', true], ['crop', true], ['webcam', true], ['audioRecord', undefined],
+  ])
+  const store = new DocumentStore(document, coreCommandRegistry())
+  expect(store.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'g0', nodeId: 'trim', folded: false } }).ok).toBe(true)
+  const loaded = loadDocument(JSON.parse(JSON.stringify(store.doc))).document as WorkflowDocument
+  expect(scene(loaded).nodes.find((node) => node.id === 'trim')!.previewFolded).toBeUndefined()
+  expect(scene(loaded).nodes.find((node) => node.id === 'crop')!.previewFolded).toBe(true)
+})
+
 it('draws open-frame bindings only between visible sockets while retaining construct ownership', () => {
   const sample = boundarySample(1)
   const document: WorkflowDocument = { ...sample, view: { graphs: {

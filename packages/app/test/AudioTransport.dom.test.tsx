@@ -8,6 +8,7 @@ import { NodeMediaOverlay } from '../src/CanvasHost.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import type { PreviewLoader } from '../src/node-previews.js'
 import { audioPreview } from '../src/audio-preview.js'
+import { MediaVolume } from '../src/MediaVolume.js'
 
 describe('shared audio transport lifecycle', () => {
   let root: HTMLDivElement
@@ -23,6 +24,22 @@ describe('shared audio transport lifecycle', () => {
     dispose = render(() => <AudioTransport media={{ kind: 'audio', src: '', audio: { identity: 'audio', canScrub: true, canSelectBatch: true, meta: { duration: 10, batch: 2, channels: 6, layout: '5.1', sample_rate: 48000 }, load } }} />, root)
   })
   afterEach(() => { dispose(); root.remove(); setLocale('en'); vi.restoreAllMocks() })
+  it('restores the chosen level after muting, including a level changed with the slider', () => {
+    dispose()
+    const [level, setLevel] = createSolidSignal(0.37)
+    dispose = render(() => <MediaVolume value={level()} onInput={setLevel} />, root)
+    const click = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!.click()
+    click('Volume')
+    click('Mute')
+    expect(level()).toBe(0)
+    click('Unmute')
+    expect(level()).toBe(0.37)
+    root.querySelector('[role="slider"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    expect(level()).toBe(0.38)
+    click('Mute')
+    click('Unmute')
+    expect(level()).toBe(0.38)
+  })
   it('shows known empty audio without a failure and still reports failed loads when length is positive or unknown', async () => {
     const values = { peek: vi.fn(), rendition: vi.fn(async () => { throw new Error('Audio request failed') }) }
     const renditions = [{ kind: 'window', mime: 'audio/wav', version: 'window-v1', parameters: ['window'], limits: { durationSeconds: 3, sampleValues: 48000 } }]

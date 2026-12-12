@@ -126,7 +126,7 @@ import {
   type TextMeasurer,
   type WidgetMeasure,
 } from './layout.js'
-import { canvasPaintTokens, type DesignTokens } from './tokens.js'
+import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.js'
 import { boundaryItems } from '@dinkster/core'
 import { subgraphOccurrenceCounts, titleBadgeWidth } from './badges.js'
 
@@ -1731,7 +1731,8 @@ function buildSceneWithPrimitives(
       ...(schema?.mirror?.kind === 'expression' && isMathExpressionGrammar(schema.mirror.grammarVersion)
         ? { textResultRow: true as const }
         : {}),
-      ...(view?.previewFolded === true ? { previewFolded: true as const } : {}),
+      ...((view?.previewFolded ?? layout.rows.some((row) => row.kind === 'widget' && IN_NODE_EDITORS[row.viewId]?.picture !== undefined))
+        ? { previewFolded: true as const } : {}),
       ...(view?.collapsed === true && view.minimizedPreviewOpen === true ? { minimizedPreviewOpen: true as const } : {}),
       ...(view?.color !== undefined ? { color: view.color } : {}),
       isSubgraph: subgraphDefIdOf(node.type) !== undefined,
