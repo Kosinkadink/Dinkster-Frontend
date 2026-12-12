@@ -1,4 +1,4 @@
-import { recoveryTransaction as transaction } from './workflow-recovery-database.js'
+import { recoveryTransaction as transaction, runRecoveryOperation, type RecoveryOperation, type RecoveryResult } from './workflow-recovery-database.js'
 
 export type RecoveryStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>
 export interface RecoveryCheckpoint { readonly key: string; readonly token: string }
@@ -6,6 +6,72 @@ export interface RecoveryDocument { readonly id: string; readonly title: string;
 
 const stores = new WeakMap<Storage, Map<string, BrowserRecoveryStorage>>()
 const preparations = new WeakMap<Storage, Map<string, Promise<void>>>()
+const changeListeners = new Set<(scope: string) => void>()
+
+export function subscribeRecoveryChanges(listener: (scope: string) => void): () => void {
+  changeListeners.add(listener)
+  return () => { changeListeners.delete(listener) }
+}
+
+class RecoveryWorkerConnection {
+  private readonly worker: SharedWorker
+  private readonly changes: BroadcastChannel
+  private nextId = 0
+  private failure: Error | undefined
+  private readonly pending = new Map<number, {
+    resolve: (value: RecoveryResult) => void; reject: (error: Error) => void; timeout: ReturnType<typeof setTimeout>
+  }>()
+
+  constructor(readonly scope: string) {
+    const name = `dinkster-recovery:${scope}`
+    this.worker = new SharedWorker(new URL('./workflow-recovery-worker-entry.ts', import.meta.url), { type: 'module', name })
+    this.changes = new BroadcastChannel(name)
+    this.changes.addEventListener('message', () => {
+      for (const listener of changeListeners) listener(scope)
+    })
+    this.worker.addEventListener('error', () => this.close(new Error('Workflow recovery worker failed')))
+    this.worker.port.addEventListener('messageerror', () => this.close(new Error('Workflow recovery response is unreadable')))
+    this.worker.port.addEventListener('message', (event: MessageEvent<{ id: number; value?: RecoveryResult; error?: string }>) => {
+      const { id, value, error } = event.data
+      const pending = this.pending.get(id)
+      if (!pending) return
+      this.pending.delete(id)
+      clearTimeout(pending.timeout)
+      if (error === undefined) pending.resolve(value)
+      else pending.reject(new Error(error))
+    })
+    this.worker.port.start()
+  }
+
+  request(operation: RecoveryOperation): Promise<RecoveryResult> {
+    if (this.failure) return Promise.reject(this.failure)
+    const id = ++this.nextId
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new Error('Workflow recovery admission timed out'))
+      }, 15_000)
+      this.pending.set(id, { resolve, reject, timeout })
+      // Submission cannot wait for a previous acknowledgement on a departing page.
+      try { this.worker.port.postMessage({ id, scope: this.scope, operation }) } catch (error) {
+        clearTimeout(timeout)
+        this.pending.delete(id)
+        reject(error)
+      }
+    })
+  }
+
+  close(error = new Error('Workflow recovery connection closed')): void {
+    this.failure = error
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timeout)
+      pending.reject(error)
+    }
+    this.pending.clear()
+    this.worker.port.close()
+    this.changes.close()
+  }
+}
 
 function recoveryKey(scope: string, key: string): boolean {
   const prefix = scope.slice(0, -'openTabs'.length)
@@ -20,8 +86,21 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   private notification = 0
   private checkpointSequence = 0
   private discarded = false
+  private readonly worker: RecoveryWorkerConnection | undefined
 
-  constructor(readonly local: Storage, readonly scope: string) {}
+  constructor(readonly local: Storage, readonly scope: string) {
+    if (typeof SharedWorker === 'function' && typeof BroadcastChannel === 'function') {
+      this.worker = new RecoveryWorkerConnection(scope)
+    }
+  }
+
+  private submit(operation: RecoveryOperation): Promise<RecoveryResult> {
+    const result = this.worker ? this.worker.request(operation)
+      : this.writes.catch(() => undefined).then(() => runRecoveryOperation(this.scope, operation))
+    // Cache completion remains ordered even when an earlier operation is slow.
+    void result.catch(() => undefined)
+    return result
+  }
 
   get length(): number { return this.records.size }
   key(index: number): string | null { return [...this.records.keys()][index] ?? null }
@@ -33,19 +112,11 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   }
 
   refresh(): Promise<void> {
+    if (this.discarded) return Promise.resolve()
+    const admitted = this.submit({ kind: 'read' })
     const refresh = this.writes.catch(() => undefined).then(async () => {
       if (this.discarded) return
-      this.records = await transaction('readonly', store => {
-        const records = new Map<string, string>()
-        const cursor = store.openCursor(IDBKeyRange.bound([this.scope, ''], [this.scope, '\uffff']))
-        cursor.onsuccess = () => {
-          const entry = cursor.result
-          if (entry === null) return
-          records.set((entry.key as string[])[1]!, entry.value as string)
-          entry.continue()
-        }
-        return () => records
-      })
+      this.records = await admitted as Map<string, string>
       for (const [key, value] of this.retained) this.records.set(key, value)
     })
     this.writes = refresh
@@ -59,19 +130,11 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   }
 
   write(key: string, value: string, legacy = false): Promise<string> {
+    if (this.discarded) return Promise.reject(new Error('Project recovery was discarded'))
+    const admission = this.submit({ kind: 'write', key, value, legacy })
     const write = this.writes.catch(() => undefined).then(async () => {
       if (this.discarded) throw new Error('Project recovery was discarded')
-      const admitted = await transaction('readwrite', store => {
-        let admitted = value
-        if (legacy) {
-          const read = store.get([this.scope, key])
-          read.onsuccess = () => {
-            if (read.result === undefined) store.put(value, [this.scope, key])
-            else admitted = read.result as string
-          }
-        } else store.put(value, [this.scope, key])
-        return () => admitted
-      })
+      const admitted = await admission as string
       this.records.set(key, admitted)
       this.retained.delete(key)
       // Session cleanup cannot turn an admitted durable write into a failure.
@@ -89,25 +152,24 @@ class BrowserRecoveryStorage implements RecoveryStorage {
   }
 
   removeItem(key: string): void {
+    if (this.discarded) return
     const value = this.records.get(key)
     this.records.delete(key)
     this.retained.delete(key)
-    this.writes = this.writes.catch(() => undefined).then(async () => {
-      await transaction('readwrite', store => {
-        const read = store.get([this.scope, key])
-        read.onsuccess = () => { if (read.result === value) store.delete([this.scope, key]) }
-        return () => undefined
-      })
-    })
+    const admission = this.submit({ kind: 'remove', key, expected: value })
+    this.writes = this.writes.catch(() => undefined).then(() => admission)
     // Cleanup is best effort; a failed deletion leaves a replayable source.
     void this.writes.catch(() => undefined)
   }
 
   async discard(): Promise<void> {
     this.discarded = true
+    const admission = this.submit({ kind: 'clear' })
     await this.writes.catch(() => undefined)
+    await admission
     this.records.clear()
     this.retained.clear()
+    this.worker?.close()
   }
 
   checkpoint(key: string, tabs: readonly RecoveryDocument[]): RecoveryCheckpoint | undefined {
@@ -152,22 +214,31 @@ export async function clearRecoveryStorage(matches: (key: string) => boolean, lo
   if (byScope) for (const [scope, storage] of byScope) {
     if (!matches(scope)) continue
     await storage.discard()
+    byScope.delete(scope)
   }
   const session = globalThis.sessionStorage
   if (session) for (const key of Array.from({ length: session.length }, (_, index) => session.key(index))) {
     if (key !== null && matches(key)) session.removeItem(key)
   }
   if (typeof indexedDB === 'undefined') return
-  await transaction('readwrite', store => {
+  const scopes = await transaction('readonly', store => {
+    const scopes = new Set<string>()
     const cursor = store.openCursor()
     cursor.onsuccess = () => {
       const entry = cursor.result
       if (entry === null) return
-      if (matches((entry.key as string[])[0]!)) entry.delete()
+      const scope = (entry.key as string[])[0]!
+      if (matches(scope)) scopes.add(scope)
       entry.continue()
     }
-    return () => undefined
+    return () => scopes
   })
+  for (const scope of scopes) {
+    if (typeof SharedWorker === 'function' && typeof BroadcastChannel === 'function') {
+      const worker = new RecoveryWorkerConnection(scope)
+      try { await worker.request({ kind: 'clear' }) } finally { worker.close() }
+    } else await runRecoveryOperation(scope, { kind: 'clear' })
+  }
 }
 
 /** Called before constructing a project's AppState, after its person is known. */
