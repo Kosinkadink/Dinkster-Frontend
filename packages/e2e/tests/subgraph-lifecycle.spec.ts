@@ -137,8 +137,8 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
       if (node === undefined || row?.kind !== 'widget' || row.derivedValue !== value) return undefined
       const viewport = renderer.getViewport()
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: rect.left + viewport.x + (node.x + row.inset! + (port.startsWith('grouped.') ? 1 : row.width! / 2)) * viewport.scale,
-        y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
+      return { x: Math.ceil(rect.left + viewport.x + (node.x + row.inset! + (port.startsWith('grouped.') ? 1 : row.width! / 2)) * viewport.scale),
+        y: Math.ceil(rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale) }
     }, { port, value })
     return (await point.jsonValue())!
   }
