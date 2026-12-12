@@ -822,7 +822,7 @@ function planReplacementForCase(
   if (!matched) return { diagnostics: [] }
 
   const sourceOutputSchema = rule.sourceBody === undefined
-    ? sourceSchema
+    ? sourceSchema ?? resolve(node.type, 'source')
     : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
   const sourceOutputFamilies = [
     ...(sourceOutputSchema === undefined ? [] : [...constructsOf(sourceOutputSchema, node.dynamic)]

@@ -1391,20 +1391,25 @@ describe('output family replacement', () => {
       { kind: 'typeChoice', id: 'mode', required: true, default: 'a', variants: [{ key: 'a', type: { kind: 'concrete', types: ['IMAGE'] }, rows: [count, family] }] },
       { kind: 'choice', id: 'mode', default: 'a', shared: [family], options: [{ key: 'a', rows: [count, { kind: 'use', id: 'results' }] }] },
     ] as Json[]) {
-      const parsed = parseDinksterSchema('FamilyOutputOld', { body: [conditional] })
+      const sourceBody: Json[] = [conditional, { kind: 'output', id: 'left', type: { kind: 'concrete', types: ['IMAGE'] } }]
+      const parsed = parseDinksterSchema('FamilyOutputOld', { body: sourceBody })
       const nestedSource = parsed.schema!
       expect(nestedSource, JSON.stringify(parsed.diagnostics)).toBeDefined()
       const nested = doc({ g0: graph({ id: 'g0', nodes: {
-        old: { ...node('old', 'FamilyOutputOld', { 'mode.count': 2 }), dynamic: { mode: { selected: 'a' } } },
+        old: { ...node('old', 'FamilyOutputOld', { 'mode.count': 2, legacy: 'old' }), dynamic: { mode: { selected: 'a' } } },
         dst: node('dst', 'Consumer'),
       }, links: { linked: link('linked', port('old', 'mode.results.0'), port('dst', 'image')) } }) })
-      const refused = planReplacement(nested, 'g0', 'old', {
-        from: 'FamilyOutputOld',
-        ...(!available ? { sourceBody: [conditional] } : {}),
-        cases: [{ to: 'StaticOutputOld', outputs: { left: 'mode.results.0' } }],
-      }, (type) => type === 'FamilyOutputOld' ? (available ? nestedSource : undefined) : outputResolve(type))
-      expect(refused.plan).toBeUndefined()
-      expect(refused.diagnostics.some((diagnostic) => diagnostic.code === 'replace.source.dynamicPath')).toBe(true)
+      for (const migration of [false, true]) {
+        const refused = planReplacement(nested, 'g0', 'old', {
+          from: 'FamilyOutputOld',
+          ...(migration ? { migration: { historicalInputs: ['legacy', 'mode'] } } : {}),
+          ...(!available ? { sourceBody } : {}),
+          cases: [{ to: migration ? 'FamilyOutputOld' : 'StaticOutputOld',
+            ...(migration ? { slotVariants: { mode: 'a' } } : {}), outputs: { left: 'mode.results.0' } }],
+        }, (type) => type === 'FamilyOutputOld' ? (available || migration ? nestedSource : undefined) : outputResolve(type))
+        expect(refused.plan, JSON.stringify(refused.diagnostics)).toBeUndefined()
+        expect(refused.diagnostics.some((diagnostic) => diagnostic.code === 'replace.source.dynamicPath'), JSON.stringify(refused.diagnostics)).toBe(true)
+      }
     }
   })
 
