@@ -560,6 +560,13 @@ test('a long declared fix keeps a short button and readable help inside a narrow
   for (const width of [400, 300]) {
     await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
     await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
+    const editField = panel.getByRole('button', { name: 'Edit field', exact: true })
+    await expect(editField).toBeEnabled()
+    expect(await action.evaluate((button) => button.getBoundingClientRect().width))
+      .toBeLessThan(await editField.evaluate((button) => button.getBoundingClientRect().width))
+    expect(await action.evaluate((button) => button.getBoundingClientRect().height))
+      .toBe(await editField.evaluate((button) => button.getBoundingClientRect().height))
+    await page.mouse.move(0, 0)
     await page.screenshot({ path: info.outputPath(`open-group-${width}.png`), animations: 'disabled' })
   }
   await expect.poll(() => panel.evaluate((root) => {
@@ -568,17 +575,18 @@ test('a long declared fix keeps a short button and readable help inside a narrow
       Array.from(root.querySelectorAll('.dinkster-problem-block, .problem-box-line, .problem-box-actions'))
         .every((element) => element.getBoundingClientRect().right <= right + 0.5)
   })).toBe(true)
-  const lines = await action.evaluate((button) => {
-    const range = document.createRange()
-    range.selectNodeContents(button)
-    return new Set(Array.from(range.getClientRects(), (rect) => Math.round(rect.top))).size
-  })
-  expect(lines).toBe(1)
   await expect(panel.getByRole('button', { name: 'Fix all', exact: true })).toHaveCount(0)
   await panel.getByRole('button', { name: 'Context help', exact: true }).click()
   const help = page.getByRole('tooltip')
   await expect(help).toContainText(label)
   await expect(help).toContainText(explanation)
+  expect(await panel.getByTestId('problem-box-line').evaluateAll((rows) => {
+    const hovered = rows.find((row) => row.matches(':hover'))!
+    const other = rows.find((row) => row !== hovered)!
+    const block = hovered.parentElement!
+    return getComputedStyle(hovered).backgroundColor !== getComputedStyle(other).backgroundColor &&
+      getComputedStyle(block).backgroundColor === getComputedStyle(other).backgroundColor
+  })).toBe(true)
   await page.screenshot({ path: info.outputPath('declared-help-300.png'), animations: 'disabled' })
   await page.keyboard.press('Escape')
   const values = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.r!.values)

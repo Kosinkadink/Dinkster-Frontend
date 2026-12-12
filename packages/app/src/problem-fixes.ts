@@ -49,9 +49,9 @@ export function problemFixLabel(fix: ProblemFix, message: typeof t = t): string 
 }
 
 export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readonly string[] {
+  if (fix.offered.kind === 'rule') return []
   return [fix.offered.kind === 'save-targets' ? message('problemFix.useProjectDefaultForAll')
     : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
-    : fix.offered.kind === 'rule' ? [...fix.offered.label].length <= 24 ? fix.offered.label : message('problemFix.fix')
     : message('problemFix.useNumber', { value: String(fix.offered.after) }),
     message('problemFix.storing'), message('problemFix.checkAgain'),
     ...(fix.offered.kind === 'save-targets' ? [message('problems.action.modelStorage')] : [])]

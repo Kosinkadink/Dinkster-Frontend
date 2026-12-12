@@ -2170,9 +2170,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-choice-separate { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .dinkster-problem-group > .dinkster-disclosure > .dinkster-stack > .dinkster-problem-details { padding-top: 0; }
 .dinkster-problem-block { min-width: 0; cursor: pointer; }
-.dinkster-context-menu:hover > .dinkster-problem-block, .dinkster-context-menu[aria-expanded='true'] > .dinkster-problem-block { background: var(--dinkster-interaction-hover); }
-/* The hovered block takes the chips' own surface, so they step back to the block's. */
-.dinkster-context-menu:is(:hover, [aria-expanded='true']) > .dinkster-problem-block .dinkster-name-chip { background: var(--dinkster-surface-quiet); }
+.dinkster-context-menu > .dinkster-problem-block .problem-box-line:hover { background: var(--dinkster-interaction-hover); }
+/* The hovered row takes the chips' own surface, so they step back to the group's. */
+.dinkster-context-menu > .dinkster-problem-block .problem-box-line:hover .dinkster-name-chip { background: var(--dinkster-surface-quiet); }
 .dinkster-problem-block .problem-box-line { flex-wrap: wrap; align-items: center; min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-4); border: none; }
 .dinkster-problem-block .problem-box-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-top: calc((1lh - var(--dinkster-icon-size)) / 2); }
 .dinkster-problem-block .problem-box-icon .dinkster-spinner { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); }
