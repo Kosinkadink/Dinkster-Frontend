@@ -59,7 +59,9 @@ export function PreviewDownload(props: {
     }
   }
   return <>
+    <Show when={error()}>{(reason) => <span role="alert">{reason()}</span>}</Show>
     <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
+      data-download-error={error() ? '' : undefined}
       data-icon-only={props.icon === undefined ? undefined : ''}
       aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}
       data-tooltip-label={props.icon === undefined ? undefined : props.label}
@@ -67,6 +69,5 @@ export function PreviewDownload(props: {
       aria-disabled={busy()} onClick={(event) => void save(event)}>
       <Show when={props.icon} fallback={busy() ? 'Downloading...' : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
     </a>
-    <Show when={error()}><span role="alert">{error()}</span></Show>
   </>
 }

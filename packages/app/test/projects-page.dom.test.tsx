@@ -630,7 +630,7 @@ it('shows sandbox repair commands separately and copies only the chosen command'
   await settle()
   document.querySelector('summary')!.click()
   expect([...document.querySelectorAll('pre code')].map((code) => code.textContent)).toEqual(commands)
-  expect(document.querySelector('details p')?.textContent).toBe('Ubuntu blocks what the sandbox needs. Run these in a terminal, then press Check again.')
+  expect(document.querySelector('details [role="status"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs. Run these in a terminal, then press Check again. Check again')
   expect(document.body.textContent).not.toContain('AppArmor restricts')
   const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
   secondCopy.click()
@@ -708,7 +708,7 @@ it('reads saved sandbox authority per installation and keeps unavailable prerequ
   expect(toggle().getAttribute('aria-checked')).toBe('true')
   expect(toggle().disabled).toBe(false)
   expect(document.body.textContent).toContain('This installation does not start until this is fixed or the sandbox is turned off.')
-  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.')
+  expect(document.querySelector('[role="note"]')?.textContent).toBe('Ubuntu blocks what the sandbox needs.This installation does not start until this is fixed or the sandbox is turned off. Check again')
   expect(document.querySelector('details')?.open).toBe(false)
   expect(document.querySelector('summary')?.textContent).toBe('Details')
   expect(document.querySelector('details p')?.textContent).toBe(detail)

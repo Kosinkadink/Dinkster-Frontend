@@ -3351,6 +3351,8 @@ button.dinkster-row-main { cursor: pointer; }
 .app-view-row.stale { border-color: var(--dinkster-warning-border); }
 .app-view-row.dragging { opacity: 0.55; }
 .app-view-row-head { display: flex; align-items: center; gap: 8px; }
+.app-view-row-head:has(.app-preview-actions > [role='alert']) { flex-wrap: wrap; }
+.app-view-row-head:has(.app-preview-actions > [role='alert']) > .app-view-label { flex: 1 1 auto; min-width: max-content; }
 .app-view-label { flex: 1; min-width: 0; font-weight: 600; display: flex; align-items: baseline; gap: 8px; }
 .app-view-control { width: 100%; }
 .app-view-control.product-checkbox { width: var(--dinkster-space-16); min-width: var(--dinkster-space-16); flex: none; padding: 0; }
