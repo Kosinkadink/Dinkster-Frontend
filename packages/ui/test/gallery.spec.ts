@@ -765,6 +765,11 @@ for (const width of [1280, 390]) {
       await page.goto(`/#${section}`)
       await page.evaluate(() => document.fonts.ready)
       await expect(page.getByRole('main')).toBeVisible()
+      if (section === 'controls') {
+        await page.locator('.dinkster-asset-field img').evaluateAll((images) =>
+          Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+        )
+      }
       if (section === 'confirmations') {
         expect(await page.evaluate(() => window.scrollY)).toBe(0)
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
