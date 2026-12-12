@@ -41,7 +41,7 @@ async function openSampler(page: Page, access?: 'readOnly' | 'disabled', preview
         widget('denoise', 'FLOAT', 1, { min: 0, max: 1, step: 0.01, display: 'slider' }),
         { ...widget('seed', 'INT', 42, { min: 0, max: 9007199254740991, step: 1 }), widget: { widgetType: 'INT', options: { min: 0, max: 9007199254740991, step: 1 }, default: 42, controller: 'after_generate', controllerInitial: 'randomize' } },
         widget('notes', 'STRING', 'first', { multiline: true }),
-        ...(preview ? [{ kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' } }] : []),
+        ...(preview ? [{ kind: 'output', id: 'text', type: { kind: 'concrete', name: 'STRING' }, preview: true }] : []),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -143,6 +143,7 @@ test('wired number rows and open editor facts keep the declared step without cha
 test('resize grips return to neutral rest after dragging away, without losing arrow-key sizing', async ({ page }, testInfo) => {
   await mockProjectPacks(page)
   await openSampler(page, undefined, true)
+  await rowPoint(page, 'n1', 'notes')
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1 }))
   const showPreview = () => page.evaluate(() => {
     const app = window.__dinksterTest!.app
@@ -153,7 +154,7 @@ test('resize grips return to neutral rest after dragging away, without losing ar
     app.store.apply({ kind: 'started', execution, timestamp: Date.now() })
     app.store.apply({
       kind: 'nodeStates', execution, timestamp: Date.now(),
-      nodes: { n1: { state: 'done', outputs: { text: { typeId: 'STRING', value: 'A preview result' } } } },
+      nodes: { n1: { state: 'done', outputs: { text: { typeId: 'STRING', value: 'A preview result\nwith another line' } } } },
     })
     app.store.apply({ kind: 'completed', execution, timestamp: Date.now() })
   })
@@ -181,7 +182,11 @@ test('resize grips return to neutral rest after dragging away, without losing ar
   }, preview)
 
   for (const preview of [false, true]) {
-    if (preview) await showPreview()
+    if (preview) {
+      await showPreview()
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+        .find((node) => node.id === 'n1')?.layout.textOutput)).toBeDefined()
+    }
     const start = await grip(preview)
     await page.mouse.move(start.x, start.y)
     await expect.poll(async () => (await grip(preview)).pixel).toEqual([164, 181, 183])
