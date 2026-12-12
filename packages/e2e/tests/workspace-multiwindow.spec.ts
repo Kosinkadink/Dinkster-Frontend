@@ -86,11 +86,23 @@ for (const otherWindow of ['changed', 'identical', 'untouched', 'single window']
       await expect(page.getByText(`${source.title} was changed in another window. Your unsaved version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
     }
     await page.screenshot({ path: testInfo.outputPath('recovery.png') })
-    await page.reload()
-    await waitForWorkspaceReady(page)
-    await expect.poll(recoveredTabs).toHaveLength(expectedCopies)
-    expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
-      .filter((problem) => problem.code === 'workspace.recovery.differingWindow'))).toEqual([])
+    if (otherWindow === 'changed') {
+      await page.getByRole('button', { name: /Toggle right rail/ }).click()
+      await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), source.doc.lineage)
+    }
+    for (let refresh = 0; refresh < 2; refresh += 1) {
+      await page.reload()
+      await waitForWorkspaceReady(page)
+      await expect.poll(recoveredTabs).toHaveLength(expectedCopies)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
+        .filter((problem) => problem.code === 'workspace.recovery.differingWindow').length)).toBe(expectedCopies)
+      if (otherWindow === 'changed') {
+        expect(await page.evaluate(() => window.__dinksterTest!.app.activeTabId.get())).toBe(source.doc.lineage)
+        await expect(page.getByText('Problems with Dinkster', { exact: true })).not.toBeVisible()
+        await expect(page.getByTestId('status-problems')).toBeVisible()
+      }
+    }
+    await page.screenshot({ path: testInfo.outputPath('refreshed.png') })
   })
 }
 
