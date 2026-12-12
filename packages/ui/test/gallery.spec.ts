@@ -1454,6 +1454,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Package viewed', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   const account = page
     .getByRole('banner')
     .getByRole('button', { name: 'Account menu: Alex Morgan' })
@@ -1476,6 +1478,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Signed out', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await trigger.click()
   const bounds = await page.getByRole('menu').boundingBox()
