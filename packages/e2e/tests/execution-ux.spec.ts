@@ -154,6 +154,8 @@ test('execution row opens a frozen view pinned to that execution', async ({ page
   // Frozen views never queue and never edit.
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await identityViewport(page)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n0'))).toBe(true)
   await page.mouse.click(...xy(await pointOn(page, 'n0', { kind: 'widget', inputId: 'width' })))
   await expect(page.getByTestId('widget-editor')).not.toBeVisible()
 
@@ -436,6 +438,11 @@ test('Results lens toggles via the lens menu and D hotkey; panels are presentati
   await expect(page.getByTestId('lens-toggle')).toHaveCount(0)
   await expect(page.getByTestId('lens-switcher')).toHaveAttribute('aria-label', 'Lens: Standard')
   expect(await panels()).toBeNull()
+  // Completed previews persist their initial sizes independently of lens changes.
+  await expect.poll(() => page.evaluate(() => {
+    const doc = window.__dinksterTest!.app.activeTab()!.store.doc
+    return ['n0', 'n1'].every((id) => doc.view.graphs[doc.root]?.nodes[id]?.size !== undefined)
+  })).toBe(true)
   const revisionBefore = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
 
   // Menu on: every non-subgraph scene node gets a panel.
