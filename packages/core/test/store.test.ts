@@ -1509,7 +1509,7 @@ describe('view.setPreviewFolded', () => {
     expect(store.dispatch(collapse(false)).ok).toBe(true)
     expect(store.dispatch(fold(false)).ok).toBe(true)
     expect(view()).toEqual({ position: { x: 10, y: 20 }, previewFolded: false })
-    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document.view.graphs.g0!.nodes.n1!.previewFolded).toBe(false)
+    expect(loadDocument(JSON.parse(JSON.stringify(store.doc))).document!.view.graphs.g0!.nodes.n1!.previewFolded).toBe(false)
     expect(store.dispatch({ ...fold(true), params: { ...fold(true).params, folded: 'yes' } }).ok).toBe(false)
   })
 })
