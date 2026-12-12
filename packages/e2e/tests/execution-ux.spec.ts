@@ -5,7 +5,7 @@
  * backend; the only synthetic piece is an injected runtime-error event,
  * pushed through the SAME ExecutionStore.apply path the connection uses.
  */
-import { executionDetails, expect, test, waitForWorkspaceReady, type Page } from './fixtures.js'
+import { executionDetails, expect, openRailPanel, test, waitForWorkspaceReady, type Page } from './fixtures.js'
 
 const xy = (p: { x: number; y: number }): [number, number] => [p.x, p.y]
 
@@ -298,6 +298,7 @@ test('runtime error opens the shared box and keeps its traceback in Log', async 
   await expect(page.getByTestId('execution-log-panel')).toContainText('images')
 
   // The same diagnostic is listed in Problems (execution-level view).
+  await openRailPanel(page, 'Problems')
   await page.getByTestId('problems-panel').locator('summary').filter({ hasText: 'From the last run' }).click()
   await expect(page.getByTestId('problems-panel')).toContainText('preview exploded')
 })
