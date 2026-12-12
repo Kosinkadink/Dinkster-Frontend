@@ -137,6 +137,11 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
           await report.locator('summary').click()
           await expect(report.locator('details')).not.toHaveAttribute('open')
           await expect(report.getByRole('button', { name: 'Install all', exact: true })).toHaveCount(0)
+          for (const width of [400, 300]) {
+            await page.evaluate((width) => window.__dinksterTest!.app.shell.rightWidth.set(width), width)
+            await expect(page.locator('aside.rail')).toHaveCSS('width', `${width}px`)
+            await page.getByTestId('problems-panel').screenshot({ path: info.outputPath(`folded-panel-${width}.png`) })
+          }
           await report.locator('summary').click()
           await expect(report.locator('details')).toHaveAttribute('open')
         }
@@ -210,6 +215,8 @@ for (const entry of ['search', 'import', 'import-all', 'import-unknown', 'import
         await page.keyboard.press('Escape')
       }
       const choice = needs.locator('.dinkster-problem-choice')
+      await expect(choice.getByRole('button', { name: 'Install', exact: true })).toBeEnabled()
+      await expect(choice.getByRole('button', { name: 'Install separately', exact: true })).toBeEnabled()
       await choice.getByRole('button', { name: scope === 'only-project' ? 'Install separately' : 'Install', exact: true }).click()
       await expect.poll(() => extras).toEqual(enabled)
       await expect(needs).toHaveCount(0)
