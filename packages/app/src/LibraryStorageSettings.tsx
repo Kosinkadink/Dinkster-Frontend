@@ -221,7 +221,7 @@ export function LibraryStorageSettings(props: {
         description={message('storageSettings.readingDescription')} error={readingError() || undefined}
         modified={false} resetLabel="" menuLabel={message('settingsPage.actions', { name: message('storageSettings.readFoldersWhileRunning') })}
         copyIdLabel={message('runtimeSettings.page.copyId')} onReset={() => {}} onCopyId={() => props.onCopyId?.('library-storage-reading')}
-        menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
+        menuItems={props.onCopyId ? [{ label: message('runtimeSettings.page.copyId'), description: 'library-storage-reading', copy: true, onSelect: () => props.onCopyId?.('library-storage-reading') }] : []}>
         <ProductReservedControl visible={false} fallback={<ProductPageAnswer page={load().readingPage} arrival="none" fallback={
           <Show when={!load().readingPage.error()}><span class="dinkster-setting-locked" role="status">{strings.loading}</span></Show>
         }>
