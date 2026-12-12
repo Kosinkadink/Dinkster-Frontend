@@ -97,6 +97,7 @@ import {
   type OccurrenceRef,
   type OccurrenceSolveOptions,
   oncePerGraph,
+  type DocumentPrimitiveResolver,
   type OuterSource,
   type SolveKeep,
   wireTouchedNodes,
@@ -901,6 +902,8 @@ interface KeptNode {
   readonly schema: NodeSchema | undefined
   /** The title given to a node without a declaration when it has none of its own. */
   readonly missingTitle: string | undefined
+  /** For a primitive, the value field the fields it feeds give it; `schema` is then its catalog declaration. */
+  readonly primitive: { readonly effective: ReturnType<DocumentPrimitiveResolver> } | undefined
   readonly scene: SceneNode
   /** Pins as laid out, before the type solve colours them. */
   readonly rawPins: NodeLayout['pins']
@@ -1721,6 +1724,7 @@ function buildSceneWithPrimitives(
     if (kept !== undefined && kept.node === node && !kept.asked.far && !rewired.has(node.id) &&
         (kept.view === view || sameReferencesExcept((kept.view ?? {}) as Readonly<Record<string, unknown>>, (view ?? {}) as Readonly<Record<string, unknown>>, 'position')) &&
         input.resolve(node.type) === kept.schema && sameMembers(kept.problemPorts, problemPorts.get(node.id)) &&
+        (kept.primitive === undefined || structuralEqual(kept.primitive.effective, resolvePrimitive(input.graphId, node, sourcePath))) &&
         sameMembers(kept.connected, connectedByNode.get(node.id)) && sameMembers(kept.wireless, wirelessByNode.get(node.id)) &&
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
@@ -1961,13 +1965,16 @@ function buildSceneWithPrimitives(
       ...(node.region !== undefined ? { regionKind: node.region.kind } : {}),
       ...(schema || failure.length > 0 ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
     }
-    // Only a plain node is kept: a subgraph, a region, a primitive or a host-drawn node reads other graphs or the host.
+    // Only a plain node is kept: a subgraph, a region or a host-drawn node reads other graphs or the host.
     // A node without a declaration is plain too: it is drawn from the node, its wires and the title the page gives it.
+    // A primitive is its catalog declaration with the value field the fields it feeds give it, and is kept while that field is the same.
+    const declared = input.resolve(node.type)
+    const primitive = declared !== undefined && primitiveOf(declared) !== undefined
     if (keptNodes !== undefined && occurrenceNode === node && definitionId === undefined && node.region === undefined && virtual === undefined && node.virtual !== true &&
-        (schema === undefined ? failure.length === 0 && input.resolve(node.type) === undefined
-          : elaborated !== undefined && primitiveOf(schema) === undefined && input.resolve(node.type) === schema)) {
+        (schema === undefined ? failure.length === 0 && declared === undefined : elaborated !== undefined && (primitive || declared === schema))) {
       keptNodes.set(node.id, {
-        node, view, schema, missingTitle: input.missingNodeTitles?.get(node.type), scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
+        node, view, schema: declared, missingTitle: input.missingNodeTitles?.get(node.type),
+        primitive: primitive ? { effective: resolvePrimitive(input.graphId, node, sourcePath) } : undefined, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
         previewOutput: previewOutput === undefined ? undefined : { id: previewOutput.id, type: previewOutput.type },
         problemPorts: problemPorts.get(node.id), countValues: countValues.get(node.id),
         connected: connectedByNode.get(node.id), wireless: wirelessByNode.get(node.id),
