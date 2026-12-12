@@ -312,6 +312,7 @@
   padding: 5px 10px;
   border-radius: 4px;
 }
+.app-preview-surface > .preview-download-error { align-self: stretch; margin: var(--dinkster-space-8); }
 .app-preview-text {
   box-sizing: border-box;
   width: 100%;

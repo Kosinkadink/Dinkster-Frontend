@@ -3,7 +3,7 @@ import type { NodePreview } from '@dinkster/canvas'
 import { desktopSaveBridge } from './desktop-bridge.js'
 import { requestFetch, requestFailure } from '@dinkster/client'
 import { failureMessage } from './request-failure.js'
-import { ProductIcon } from '@dinkster/ui'
+import { ProductIcon, ProductNotice } from '@dinkster/ui'
 import type { LucideIcon } from 'lucide-solid'
 
 export function PreviewDownload(props: {
@@ -11,6 +11,7 @@ export function PreviewDownload(props: {
   readonly class: string
   readonly label: string
   readonly testId?: string
+  readonly compactMessage?: boolean
   /** Draws only this icon; the label becomes the name and tooltip. */
   readonly icon?: LucideIcon
 }) {
@@ -58,9 +59,7 @@ export function PreviewDownload(props: {
       if (!controller.signal.aborted) setBusy(false)
     }
   }
-  return <>
-    <Show when={error()}>{(reason) => <span role="alert">{reason()}</span>}</Show>
-    <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
+  const link = () => <a class={`dinkster-button ${props.class}`} data-fill="outline" data-role="neutral" data-testid={props.testId} href={props.download.src} download={props.download.name}
       data-download-error={error() ? '' : undefined}
       data-icon-only={props.icon === undefined ? undefined : ''}
       aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}
@@ -69,5 +68,10 @@ export function PreviewDownload(props: {
       aria-disabled={busy()} onClick={(event) => void save(event)}>
       <Show when={props.icon} fallback={busy() ? 'Downloading...' : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
     </a>
-  </>
+  return <Show when={props.compactMessage && error()} fallback={<>
+    <Show when={error()}>{(reason) => <span role="alert">{reason()}</span>}</Show>
+    {link()}
+  </>}>{(reason) => <div class="preview-download-error">
+    <ProductNotice tone="error" action={link()}>{reason()}</ProductNotice>
+  </div>}</Show>
 }

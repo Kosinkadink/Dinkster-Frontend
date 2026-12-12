@@ -112,8 +112,8 @@
   justify-content: center;
 }
 
-.node-model3d-actions > [role="alert"],
-.node-model3d-viewport > [role="alert"] {
+.node-model3d-actions > .preview-download-error,
+.node-model3d-viewport > .preview-download-error {
   position: absolute;
   top: calc(var(--dinkster-control-compact-height) + var(--dinkster-space-12));
   left: var(--dinkster-space-8);
@@ -123,8 +123,6 @@
   overflow-wrap: anywhere;
   pointer-events: auto;
   z-index: 1;
-  color: var(--dinkster-danger-foreground);
-  background: var(--dinkster-surface-panel);
 }
 
 .node-output-pager {
@@ -197,14 +195,19 @@
   clip-path: inset(50%);
   pointer-events: none;
 }
-.node-output-heading > [role="alert"] {
+.node-output-heading:has(> .preview-download-error) { overflow: visible; }
+.node-output-heading > .preview-download-error {
   position: absolute;
   top: var(--node-output-caption-height);
+  left: 0;
   right: 0;
-  padding: var(--dinkster-space-4);
-  color: var(--dinkster-danger-foreground);
-  background: var(--dinkster-surface-panel);
+  z-index: 2;
+  pointer-events: auto;
   white-space: normal;
+}
+.preview-download-error .dinkster-message-actions > .dinkster-button {
+  position: static;
+  margin: 0;
 }
 
 .node-output-pager-controls {

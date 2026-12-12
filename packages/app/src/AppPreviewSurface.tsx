@@ -186,6 +186,7 @@ export function AppPreviewSurface(props: {
             <Show when={!videoPlayer() && preview().kind !== 'audio' && props.actionsInHeading !== true && preview().download}>
               {(download) => (
                 <PreviewDownload
+                  compactMessage
                   class="app-preview-download"
                   testId="app-preview-download"
                   download={download()}

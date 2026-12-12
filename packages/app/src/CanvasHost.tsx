@@ -1244,7 +1244,7 @@ export function NodeMediaOverlay(props: {
             <Show when={heading().count}>{(count) => <span class="node-output-count">{count()}</span>}</Show>
             <Show when={facts()}>{(text) => <span class="node-output-heading-detail" data-testid="media-heading-facts">{text()}</span>}</Show>
             <Show when={download()}>
-              {(target) => <PreviewDownload class="node-output-heading-download" download={target()} label={message('appView.images.download')} icon={Download} />}
+              {(target) => <PreviewDownload compactMessage class="node-output-heading-download" download={target()} label={message('appView.images.download')} icon={Download} />}
             </Show>
             <Show when={props.onOpen}>
               {(open) => <ProductButton icon={Maximize2} size="compact" type="button" class="node-output-open"
@@ -1522,7 +1522,7 @@ export function NodeModel3dOverlay(props: {
         <Show when={active()} fallback={
           <div class="node-model3d-actions">
             <Show when={props.media.download}>
-              {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
+              {(download) => <PreviewDownload compactMessage class="node-output-download" download={download()} label="Download" />}
             </Show>
             <ProductButton icon={Rotate3d} size="compact"
               type="button"
@@ -1543,7 +1543,7 @@ export function NodeModel3dOverlay(props: {
               onClick={close}
             >Close</ProductButton>
             <Show when={props.media.download}>
-              {(download) => <PreviewDownload class="node-output-download" download={download()} label="Download" />}
+              {(download) => <PreviewDownload compactMessage class="node-output-download" download={download()} label="Download" />}
             </Show>
           </div>
         </Show>
@@ -1745,7 +1745,7 @@ export function NodeOutputPager(props: {
           onFocusOut={() => setActionFocused(undefined)}>
           <Show when={heading().state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.download}>
-            {(download) => <PreviewDownload class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
+            {(download) => <PreviewDownload compactMessage class="node-output-heading-download" download={download()} label={message('appView.images.download')} icon={Download} />}
           </Show>
           <Show when={props.onOpen !== undefined}>
             <ProductButton icon={Images} size="compact" type="button" class="node-output-open" data-tooltip-label={message('appView.images.openImage')}
