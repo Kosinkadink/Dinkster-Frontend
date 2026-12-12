@@ -2152,7 +2152,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-details { display: grid; gap: var(--dinkster-space-8); padding: var(--dinkster-space-8); }
 .dinkster-problem-details > p { margin: 0; color: var(--dinkster-text-secondary); }
 .dinkster-problem-group { min-width: 0; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-panel); }
-.dinkster-problem-group > .dinkster-disclosure > summary { min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-8); color: var(--dinkster-text-primary); }
+.dinkster-problem-group > .dinkster-disclosure > summary { flex-wrap: wrap; min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-8); color: var(--dinkster-text-primary); }
+.dinkster-problem-group-title { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-8); white-space: nowrap; }
 .dinkster-problem-group-action { margin-inline-start: auto; }
 .dinkster-problem-group-icon { flex: none; width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); color: var(--dinkster-warning-foreground); }
 .dinkster-problem-group[data-kind='error'] .dinkster-problem-group-icon { color: var(--dinkster-danger-foreground); }
@@ -2161,10 +2162,11 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-group > .dinkster-disclosure > .dinkster-stack { position: relative; margin-top: 0; gap: 0; }
 .dinkster-problem-group-list { display: grid; gap: var(--dinkster-space-8); min-width: 0; max-height: calc(var(--dinkster-control-compact-height) * 8); overflow: auto; padding: 0 var(--dinkster-space-8) var(--dinkster-space-8); }
 .dinkster-problem-card .problem-box-line + .problem-box-line { margin-top: var(--dinkster-space-8); }
-.dinkster-problem-group .dinkster-button[aria-pressed='true'] { border-color: var(--dinkster-accent-border); color: var(--dinkster-accent-foreground); background: var(--dinkster-accent-background); }
+.dinkster-problem-group .dinkster-button[aria-pressed='true'] { border-color: var(--dinkster-accent-border); color: var(--dinkster-accent-foreground); background: var(--dinkster-surface-selected); }
 .dinkster-problem-choice { position: relative; display: grid; gap: var(--dinkster-space-8); margin: var(--dinkster-space-8) 0; padding: var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-accent-border); border-radius: var(--dinkster-radius-card); }
 .dinkster-problem-choice::before { content: ''; position: absolute; top: calc(-1 * var(--dinkster-space-4) - var(--dinkster-border-width)); right: var(--dinkster-space-16); width: var(--dinkster-space-8); height: var(--dinkster-space-8); transform: rotate(45deg); border-top: var(--dinkster-border-width) solid var(--dinkster-accent-border); border-left: var(--dinkster-border-width) solid var(--dinkster-accent-border); background: var(--dinkster-surface-panel); }
 .dinkster-problem-choice > p { margin: 0; }
+.dinkster-problem-choice-separate { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-4); }
 .dinkster-problem-group > .dinkster-disclosure > .dinkster-stack > .dinkster-problem-details { padding-top: 0; }
 .dinkster-problem-block { min-width: 0; cursor: pointer; }
 .dinkster-context-menu:hover > .dinkster-problem-block, .dinkster-context-menu[aria-expanded='true'] > .dinkster-problem-block { background: var(--dinkster-interaction-hover); }
@@ -2176,6 +2178,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-problem-block .problem-box-line:not([data-working='true']) > .problem-box-icon { display: none; }
 .dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-primary); }
 .dinkster-problem-block .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow-wrap: anywhere; white-space: normal; }
+.dinkster-problem-block:not([data-notice]) .problem-box-line:not([data-compact]) { align-items: flex-end; }
+.dinkster-problem-block:not([data-notice]) .problem-box-line:not([data-compact]) .problem-box-message { display: block; }
 .dinkster-problem-block .problem-box-line[data-compact] { flex-wrap: nowrap; }
 .dinkster-problem-block .problem-box-line[data-compact] .problem-box-text { display: flex; align-items: center; gap: var(--dinkster-space-8); }
 .dinkster-problem-block .problem-box-line[data-compact] .problem-box-leading { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

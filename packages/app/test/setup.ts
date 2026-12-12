@@ -20,6 +20,9 @@ beforeEach(() => {
 if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover !== 'function') {
   HTMLElement.prototype.showPopover = () => {}
 }
+if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.hidePopover !== 'function') {
+  HTMLElement.prototype.hidePopover = () => {}
+}
 
 // happy-dom decodes no video; browser tests check presented frames and seeking.
 if (typeof HTMLVideoElement !== 'undefined' && typeof HTMLVideoElement.prototype.requestVideoFrameCallback !== 'function') {

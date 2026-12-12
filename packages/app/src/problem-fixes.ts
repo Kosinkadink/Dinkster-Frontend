@@ -57,8 +57,10 @@ export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readon
     ...(fix.offered.kind === 'save-targets' ? [message('problems.action.modelStorage')] : [])]
 }
 
-export const problemFixDescription = (fix: ProblemFix): string | undefined =>
-  fix.offered.kind === 'rule' && [...fix.offered.label].length > 24 ? fix.offered.label : undefined
+export function problemFixDescription(fix: ProblemFix): string | undefined {
+  if (fix.offered.kind !== 'rule') return undefined
+  return [[...fix.offered.label].length > 24 ? fix.offered.label : '', fix.offered.description].filter(Boolean).join('\n') || undefined
+}
 
 export const problemFixIcon = (fix: ProblemFix) => fix.state === 'stale' ? RotateCw
   : fix.offered.kind === 'save-targets' && !fix.offered.defaultReady ? FolderOpen

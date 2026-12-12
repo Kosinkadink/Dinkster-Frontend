@@ -188,7 +188,7 @@ export function ProblemLines(props: {
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
             <p class="problem-box-text" data-message-copy>
-              <span class="problem-box-leading">{props.leading?.()}</span>
+              {props.compact ? <span class="problem-box-leading">{props.leading?.()}</span> : props.leading?.()}
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText
                   parts={[typeof name() === 'string' ? { kind: 'input', text: name() as string } : name() as MessageName]} /></span>{' '}</>}

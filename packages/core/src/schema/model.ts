@@ -571,6 +571,7 @@ export interface RuleSpec {
   readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
+  readonly fixDescription?: string
   readonly severity?: 'error' | 'warning'
   readonly automaticFix?: 'itemOutsideList'
 }

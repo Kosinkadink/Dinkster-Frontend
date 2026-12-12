@@ -158,11 +158,11 @@ export function ProductProblems(props: {
             <ProductDisclosure open={groupOpen(group())} onToggle={(open) => {
               setClosed((previous) => { const next = new Set(previous); if (open) next.delete(key); else next.add(key); return next })
               if (open) setOpened((previous) => new Set([...previous, key]))
-            }} title={<><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
+            }} title={<><span class="dinkster-problem-group-title"><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
               <Server class="dinkster-problem-group-icon" aria-hidden="true" />
             </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span>
-              <Show when={action()}>{(action) =>
-                <span class="dinkster-problem-group-action"><ProductButton density="panel" fill="outline"
+              </span><Show when={groupOpen(group()) && members().flatMap((block) => block.lines).filter((line) => line.actions.length > 0).length > 1 && action()}>{(action) =>
+                <span class="dinkster-problem-group-action"><ProductButton density="panel" fill="solid"
                   disabled={action().disabled}
                   aria-pressed={action().pressed}
                   onClick={(event) => {

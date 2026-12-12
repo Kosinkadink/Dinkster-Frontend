@@ -294,6 +294,7 @@ interface DinksterTestBridge {
   app: {
     shell: {
       activityBarVisible: { set(visible: boolean): void }
+      rightWidth: { set(width: number): void }
     }
     store: {
       executions: {

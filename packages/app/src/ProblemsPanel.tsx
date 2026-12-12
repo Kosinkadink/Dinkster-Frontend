@@ -454,8 +454,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
         })}</p>
         <div class="dinkster-actions">
           <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
-          <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
-          <ProductActionInfo description={message('projectNeeds.environmentSeparate')} />
+          <span class="dinkster-problem-choice-separate">
+            <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>
+            <ProductActionInfo description={message('projectNeeds.environmentSeparate')} />
+          </span>
         </div>
       </div>
     }</Show>
