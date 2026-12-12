@@ -133,6 +133,7 @@ test('selected log, problem and failure text keeps its normal color on neutral f
         connection.status.set('connected')
       })
       await openRailPanel(page, surface.name === 'problem' ? 'Problems' : 'Runs')
+      if (surface.name === 'problem') await page.getByTestId('problems-panel').locator('[data-group="run"] summary').click()
       if (surface.name === 'failure') await chooseRunScope(page, 'all')
     }
     const text = page.locator(surface.selector).filter({ hasText: surface.word }).first()
