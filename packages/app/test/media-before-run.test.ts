@@ -285,7 +285,7 @@ describe('media before a run', () => {
       ] },
     } })
     expect(diagnostics).toEqual([])
-    const elab = elaborateInterface(schemas.get('Clips')!, { id: asNodeId('clips'), type: 'Clips', values: {} },
+    const elab = elaborateInterface(schemas.get('Clips')!, { id: asNodeId('clips'), values: {} },
       { isInputConnected: () => true, isOutputConnected: () => false }, { inputFacts: () => clips })
     expect(elab.items.find(item => item.kind === 'note')).toMatchObject({ kind: 'note', text: '3 clips in second' })
   })
