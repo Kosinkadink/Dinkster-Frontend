@@ -296,6 +296,7 @@ import {
 import {
   importAssetBasenamesForNames,
   importAssetDigestHintsForNames,
+  isAbsoluteImportAssetPath,
   planImportAssetAutoresolution,
   type ImportAssetDigestHint,
 } from './import-asset-autoresolve.js'
@@ -10125,7 +10126,12 @@ export class AppState {
       candidate.instancePath === tab.instancePath)
     const basenameNames = importAssetBasenamesForNames(names)
     try {
-      const matches = await backend.connection.guessAssets(names, importAssetDigestHintsForNames(names, digestHints))
+      const relativeNames = names.filter((name) => !isAbsoluteImportAssetPath(name))
+      const matches = [...await backend.connection.guessAssets(relativeNames, importAssetDigestHintsForNames(relativeNames, digestHints))]
+      for (const name of names.filter(isAbsoluteImportAssetPath)) {
+        const asset = await backend.connection.resolveAssetPath(name, LIBRARY_SCOPE)
+        matches.push({ query: name, candidates: asset === undefined ? [] : [{ ...asset, confidence: 'path', held: true }] })
+      }
       const basenameMatches = basenameNames.length > 0 ? await backend.connection.guessAssets(basenameNames) : []
       await this.workspacePromotions.get(tab.id)?.promise
       const current = liveTab()
