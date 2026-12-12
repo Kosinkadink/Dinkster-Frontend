@@ -398,6 +398,29 @@ export interface SolveKeep {
   readonly nodes: ReadonlyMap<NodeId, PreparedNode>
 }
 
+/**
+ * The nodes whose wiring may differ between two versions of a graph: both
+ * ends of every wire that was added, removed or replaced. `all` when a
+ * changed wire runs through a reroute point, or the nets, boundary or
+ * reroute points are not the same objects.
+ */
+export function wireTouchedNodes(before: GraphDef, after: GraphDef): { readonly all: boolean; readonly nodes: ReadonlySet<string> } {
+  const nodes = new Set<string>()
+  let all = before.nets !== after.nets || before.boundary !== after.boundary || before.reroutes !== after.reroutes
+  if (!all && before.links !== after.links) {
+    for (const id of new Set([...Object.keys(before.links), ...Object.keys(after.links)])) {
+      const was = before.links[id]
+      const is = after.links[id]
+      if (was === is) continue
+      for (const link of [was, is]) for (const end of link === undefined ? [] : [link.from, link.to]) {
+        if ('node' in end) nodes.add(end.node)
+        else all = true
+      }
+    }
+  }
+  return { all, nodes }
+}
+
 declare const __DINKSTER_COMPARE_INTERFACES__: boolean
 const comparingPrepared = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
 // These options steer the solve itself and never reach a node's interface.

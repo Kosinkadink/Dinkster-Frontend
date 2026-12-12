@@ -98,6 +98,7 @@ import {
   type OccurrenceSolveOptions,
   type OuterSource,
   type SolveKeep,
+  wireTouchedNodes,
   type PortRef,
   type RegionContract,
   type RerouteTrace,
@@ -1508,19 +1509,7 @@ function buildSceneWithPrimitives(
     candidate.def.nets === def.nets && candidate.def.boundary === def.boundary && candidate.def.reroutes === def.reroutes
     ? candidate : undefined
   // Nodes at either end of a wire that changed. A changed wire that runs through a reroute point rebuilds every node.
-  const rewired = new Set<string>()
-  let rewiredAll = false
-  if (prior !== undefined && prior.def.links !== def.links) {
-    for (const id of new Set([...Object.keys(prior.def.links), ...Object.keys(def.links)])) {
-      const before = prior.def.links[id]
-      const after = def.links[id]
-      if (before === after) continue
-      for (const link of [before, after]) for (const end of link === undefined ? [] : [link.from, link.to]) {
-        if ('node' in end) rewired.add(end.node)
-        else rewiredAll = true
-      }
-    }
-  }
+  const { all: rewiredAll, nodes: rewired } = prior === undefined ? { all: false, nodes: new Set<string>() } : wireTouchedNodes(prior.def, def)
   let solveKeep: SolveKeep | undefined
   const solveOptions = {
     resolveNode: (node: NodeData) => resolveNode(input.graphId, node, sourcePath),
