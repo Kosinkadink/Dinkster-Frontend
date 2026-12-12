@@ -1,6 +1,7 @@
 import {
   allRowsOf, asNodeId, buildGraphConnectivity, coreCommandRegistry, createTransactionBuilder,
   documentResolver, effectiveWidgetDefault, elaborateInterface, elabInputsOf, executeCommand,
+  correctNumericValue, numericStepConstraints,
   type CommandInvocation, type Json, type JsonObject, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 
@@ -24,16 +25,47 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
     return { ...edit, params: { ...params, invocations } }
   }
   if (edit.command !== 'node.setValue' || typeof params?.graphId !== 'string' || typeof params.nodeId !== 'string'
-    || typeof params.inputId !== 'string' || typeof params.value !== 'number' || params.value <= 0) return edit
+    || typeof params.inputId !== 'string' || typeof params.value !== 'number' || !Number.isFinite(params.value)) return edit
   const graph = document.graphs[params.graphId]
   const node = graph?.nodes[params.nodeId]
   const schema = node === undefined ? undefined : resolve(node.type)
   if (graph === undefined || node === undefined || schema === undefined) return edit
-  if (!allRowsOf(schema.body).some(row => row.kind === 'input' && row.widget?.chain?.behavior === 'follow_picture')) return edit
+  if (!allRowsOf(schema.body).some(row => row.kind === 'input' && row.widget?.chain !== undefined)) return edit
   const connections = buildGraphConnectivity(graph)(asNodeId(node.id))
   const rows = elabInputsOf(elaborateInterface(schema, node, connections))
   const row = rows.find(row => row.spec.id === params.inputId)
   const chain = row?.spec.widget?.chain
+  if (chain === undefined || !chain.members.includes(params.inputId) ||
+    chain.members.some(member => connections.isInputConnected(member))) return edit
+  if (chain.behavior !== 'follow_picture') {
+    const key = chain.members[0]!
+    const state = node.numberChains?.[key]
+    if (state === undefined) return edit
+    const members = chain.members.map(id => rows.find(member => member.spec.id === id))
+    if (members.some(member => member?.spec.widget === undefined)) return edit
+    const values: Record<string, Json> = { [params.inputId]: params.value }
+    if (chain.behavior === 'keep_ratio' && state.ratio === undefined) {
+      const pair = members.map(member => member!.spec.id === params.inputId ? params.value
+        : node.values[member!.spec.id] ?? effectiveWidgetDefault(member!.spec.widget!))
+      if (!pair.every(value => typeof value === 'number' && value > 0)) return edit
+      return { ...edit, command: 'batch', params: { invocations: [
+        { command: 'node.setNumberChain', params: { graphId: params.graphId, nodeId: params.nodeId,
+          inputId: key, state: { ratio: pair as Json[] } } },
+        edit as unknown as Json,
+      ] } }
+    }
+    const changedIndex = chain.members.indexOf(params.inputId)
+    for (const [index, member] of members.entries()) {
+      if (index === changedIndex) continue
+      const raw = chain.behavior === 'share_number' ? params.value
+        : params.value * state.ratio![index]! / state.ratio![changedIndex]!
+      const corrected = correctNumericValue(Math.round(raw), numericStepConstraints(member!.spec.widget!))
+      if (corrected === undefined) return edit
+      values[member!.spec.id] = corrected
+    }
+    return { ...edit, command: 'node.setValues', params: { graphId: params.graphId, nodeId: params.nodeId, values } }
+  }
+  if (params.value <= 0) return edit
   const pair = chain?.behavior === 'follow_picture' && chain.members.includes(params.inputId)
     ? chain.members.find(member => member !== params.inputId) : undefined
   if (pair === undefined || connections.isInputConnected(params.inputId) || connections.isInputConnected(pair)) return edit

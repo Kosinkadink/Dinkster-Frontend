@@ -1313,6 +1313,37 @@ const textSplice: CommandDefinition = {
 
 const CONTROLLER_MODES = new Set<ControllerMode>(['fixed', 'increment', 'decrement', 'randomize'])
 
+/** Chain state affects subsequent edits, not execution or the stored input values. */
+const nodeSetNumberChain: CommandDefinition = {
+  id: 'node.setNumberChain',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.nodeId !== 'string' ||
+      typeof params.inputId !== 'string' || params.inputId.length === 0 ||
+      (params.state !== null && !isObj(params.state))) {
+      return [err('params.invalid', 'node.setNumberChain: expected {graphId, nodeId, inputId, state: object|null}')]
+    }
+    const graph = graphOf(doc, params.graphId)
+    if (!graph) return [err('graph.missing', 'node.setNumberChain: unknown graph')]
+    const node = graph.nodes[params.nodeId]
+    if (!node) return [err('node.missing', 'node.setNumberChain: unknown node')]
+    const ratio = params.state?.ratio
+    if (ratio !== undefined && (!Array.isArray(ratio) || ratio.length !== 2 ||
+      !ratio.every(value => typeof value === 'number' && Number.isFinite(value) && value > 0))) {
+      return [err('params.invalid', 'node.setNumberChain: ratio requires two finite positive numbers')]
+    }
+    const path = ['graphs', graph.id, 'nodes', params.nodeId, 'numberChains']
+    if (params.state === null) {
+      if (node.numberChains?.[params.inputId] === undefined) return []
+      if (Object.keys(node.numberChains).length === 1) tx.remove(path)
+      else tx.remove([...path, params.inputId])
+    } else {
+      if (node.numberChains === undefined) tx.set(path, {})
+      tx.set([...path, params.inputId], ratio === undefined ? {} : { ratio })
+    }
+    return []
+  },
+}
+
 /** Schema-aware node controller command over the active elaborated interface. */
 function nodeSetControllerOf(resolve?: (type: string) => NodeSchema | undefined): CommandDefinition {
   return {
@@ -3312,6 +3343,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   ...registeredExtensionCommands(),
   textSplice,
   nodeSetControllerOf(),
+  nodeSetNumberChain,
   nodeSetValuesOf(),
   nodeSetMode,
   nodeSetPreviews,
