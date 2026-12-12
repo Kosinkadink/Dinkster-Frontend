@@ -166,6 +166,7 @@ test.beforeEach(async ({ page }) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await installMockBackend(page, requests)
   await page.goto('/')
+  await waitForWorkspaceReady(page)
   await page.evaluate(() => localStorage.setItem('dinkster.assetBrowser.view.v1', 'list'))
   await page.getByTestId('status-connection').click()
   await page.getByRole('button', { name: 'Add backend', exact: true }).click()
@@ -228,7 +229,7 @@ test('server search resets query-bound paging and paging appends page two', asyn
   await expect.poll(() => entryRequests.filter((url) => !new URL(url).searchParams.has('q') && !new URL(url).searchParams.has('cursor')).length).toBeGreaterThanOrEqual(2)
 })
 
-test('click and keyboard Enter stage the pick; Apply commits the complete AssetRef', async ({ page }) => {
+test('click and keyboard Enter stage the pick; Apply commits the complete AssetRef', async ({ page }, testInfo) => {
   const writes: string[] = []
   page.on('request', (request) => {
     if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/assets')) writes.push(request.url())
@@ -249,10 +250,15 @@ test('click and keyboard Enter stage the pick; Apply commits the complete AssetR
   await expect(page.getByRole('option', { name: /style\.safetensors/ })).toBeFocused()
   await page.keyboard.press('Enter')
   await expect(page.getByTestId('asset-selection-summary')).toContainText('style.safetensors')
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'view.setNodeSize', params: { graphId: 'g0', nodeId: 'asset', size: { width: 260, height: 220 } },
+  }).ok)).toBe(true)
+  await page.screenshot({ path: testInfo.outputPath('staged-pick-after-node-resize.png') })
   await page.getByTestId('asset-apply').click()
   await expect(page.getByTestId('asset-editor')).not.toBeVisible()
   const model = { digest: MODEL_DIGEST, name: 'style.safetensors', size: 4096, mediaType: 'application/x-safetensors', virtualPath: 'photos/style.safetensors' }
   expect(await value(page)).toEqual(model)
+  await page.screenshot({ path: testInfo.outputPath('accepted-pick-after-node-resize.png') })
 
   await openAsset(page)
   await page.getByRole('option', { name: /sunset\.png/ }).click()
@@ -260,6 +266,16 @@ test('click and keyboard Enter stage the pick; Apply commits the complete AssetR
   await closeAsset(page)
   expect(await value(page)).toEqual(model)
   expect(writes).toEqual([])
+
+  await openAsset(page)
+  await page.getByRole('option', { name: /sunset\.png/ }).click()
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'asset', title: 'Changed node' },
+  }).ok)).toBe(true)
+  await page.getByTestId('asset-apply').click()
+  await expect(page.getByTestId('asset-error')).toContainText('The edit was not accepted')
+  expect(await value(page)).toEqual(model)
+  await page.screenshot({ path: testInfo.outputPath('refused-pick-after-node-change.png') })
 })
 
 test('native picker references stage exact identity and never copy on errors or after cancellation', async ({ page }, testInfo) => {
@@ -407,6 +423,7 @@ test('selected image assets preview immediately inside the node and follow impor
     const store = window.__dinksterTest!.app.activeTab()!.store
     return 'status' in store && (store.status as { get(): string }).get() === 'live'
   })).toBe(true)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'imported'))).toBe(true)
   await expect.poll(async () => (await previewState()).preview?.width).toBe(320)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.imported!.values.image)).toEqual(imported)
   const accessiblePreview = page.getByTestId('canvas-preview-a11y')
@@ -461,6 +478,7 @@ test('selected image assets preview immediately inside the node and follow impor
       widget: { widgetType: 'ASSET', options: { accept: ['image/png', 'application/x-safetensors'] }, default: null } }],
   }]))
   await selectProductOption(page, page.getByTestId('tab-target'), MOCK)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'imported'))).toBe(true)
   await expect.poll(async () => (await previewState()).preview?.width).toBe(320)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.imported!.values.image)).toEqual(imported)
   await expect(accessiblePreview).toHaveAccessibleName('Asset Browser, selected input sunset.png, 2 selected images: 320 by 180 pixels')
