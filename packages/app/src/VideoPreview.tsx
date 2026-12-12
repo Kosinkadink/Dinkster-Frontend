@@ -422,10 +422,12 @@ export function VideoPreview(props: {
       }}>
       <Show when={!unavailable()} fallback={<ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>}>
       <div class="video-preview-picture">
-          <video ref={video} src={src()} poster={props.poster} data-testid={props.appView ? 'app-preview-video' : undefined}
-            aria-label={props.ariaLabel ?? message('videoPreview.preview')} playsinline preload="metadata" loop={preferences().loop}
-            muted={muted()}
-            onLoadedMetadata={(event) => {
+          <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
+            testId={props.appView ? 'app-preview-video' : undefined}
+            video={{ ref: (element) => { video = element; element.volume = level() }, poster: props.poster,
+              preload: 'metadata',
+              loop: preferences().loop, muted: muted(),
+              onLoadedMetadata: (event) => {
               if (event.currentTarget.videoWidth === 0 && useFallback()) return
               if (fallbackTime !== undefined) {
                 event.currentTarget.currentTime = fallbackTime
@@ -437,7 +439,7 @@ export function VideoPreview(props: {
               setRendered({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               if (autoplay()) void play()
-            }} onTimeUpdate={sync} onPlay={sync} onPause={sync}
+            }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={() => {
               if (useFallback()) return
               video?.pause()

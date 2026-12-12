@@ -1703,7 +1703,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-color-checker-light { fill: var(--dinkster-checker-light); }
 .dinkster-canvas-color-checker-dark { fill: var(--dinkster-checker-dark); }
 /* The transparency checker behind a picture. It goes on the picture element itself, so its squares start at the picture's top-left corner and move and scale with it. */
-.dinkster-transparency-checker, :is(.collection-image, .dinkster-result-picture) > img[data-checker='true'], .dinkster-media-picture canvas[data-checker='true'] { background-color: var(--dinkster-transparency-base); background-image: conic-gradient(var(--dinkster-transparency-square) 25%, transparent 0 50%, var(--dinkster-transparency-square) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
+.dinkster-transparency-checker, :is(.collection-image, .dinkster-result-picture) > :is(img, canvas)[data-checker='true'] { background-color: var(--dinkster-transparency-base); background-image: conic-gradient(var(--dinkster-transparency-square) 25%, transparent 0 50%, var(--dinkster-transparency-square) 0 75%, transparent 0); background-position: 0 0; background-size: var(--dinkster-space-16) var(--dinkster-space-16); }
 .dinkster-canvas-color-code { display: inline-flex; align-items: center; gap: calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); white-space: nowrap; vertical-align: top; font-family: var(--dinkster-font-mono); }
 .dinkster-canvas-side-facts:has(.dinkster-canvas-color-code) { display: flex; flex-direction: column; }
 .dinkster-canvas-side-fact:has(.dinkster-canvas-color-code) { display: flex; flex-wrap: wrap; column-gap: var(--dinkster-space-12); }
@@ -2917,6 +2917,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-board-item .dinkster-result-picture > .dinkster-image-unavailable { background: var(--dinkster-surface-panel); border-radius: inherit; }
 .dinkster-result-picture > img { display: block; width: 100%; height: 100%; border-radius: inherit; }
 .collection-image { display: contents; }
+/* The canvas is exactly the picture, so its checker never covers a letterbox. */
+.app-preview-image { display: block; width: 100%; height: auto; }
 .collection-image > [data-pending="true"] { background: var(--dinkster-surface-raised); }
 .collection-thumb, .collection-initials { flex: none; width: 28px; height: 28px; border-radius: 5px; }
 .asset-preview { width: 100%; min-height: 64px; max-height: 140px; box-sizing: border-box; object-fit: contain; background: var(--dinkster-surface-canvas); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
@@ -2925,6 +2927,7 @@ button.dinkster-row-main { cursor: pointer; }
 
 /* File pictures keep their whole content inside each host's unchanged frame. */
 .dinkster-result-picture > img,
+.collection-image > :is(img, video),
 .dinkster-tile-picture > :is(img, canvas, video),
 .dinkster-template-picture > canvas,
 .run-thumbnail,
