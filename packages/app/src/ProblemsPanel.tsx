@@ -431,10 +431,11 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
             props.app.projectPackInstallations.has(props.app.backendForTab(tab)) }] }],
     }))
   }
+  const allBlocks = createMemo(() => [...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()])
 
   return (
     <section ref={panel} class="rail-section" aria-label={message('shell.panel.problems.title')} tabIndex={-1} data-testid="problems-panel" data-native-text-scope>
-      <Show when={!diagnosticsLoading()} fallback={<ProductLoading label={message('problems.loading')} />}>
+      <Show when={!diagnosticsLoading() || allBlocks().length > 0} fallback={<ProductLoading label={message('problems.loading')} />}>
       <ProductProblems label={message('shell.panel.problems.title')}
         emptyLabel={message('problems.emptyWorkflow')}
         showOnCanvasLabel={message('problems.action.showOnCanvas')} copyDetailsLabel={message('problems.action.copyDetails')}
@@ -447,7 +448,7 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           { key: 'packs', title: message('problems.group.packs') },
           { key: 'run', title: message('problems.group.run'), open: false },
         ]}
-        blocks={[...recoveryBlock(), ...blocks(), ...packBlocks(), ...projectBlock()]} fixAll={fixAll()}
+        blocks={allBlocks()} fixAll={fixAll()}
         details={(block) => <Show when={install()?.managed && block.key === `pack:${install()?.pack}`}><div class="dinkster-problem-details">
           <Show when={install()?.error}>{(error) => <ProductNotice tone="error">{error()}</ProductNotice>}</Show>
           <Show when={install()?.phase === 'planning' || install()?.phase === 'applying'}>
