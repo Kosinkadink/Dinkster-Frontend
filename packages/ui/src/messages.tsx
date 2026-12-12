@@ -440,7 +440,7 @@ export interface ProductConfirmationProps {
   onCancel: () => void
 }
 
-function ConfirmationBody(props: ProductConfirmationProps) {
+function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean }) {
   const strings = useProductStrings()
   let cancel!: HTMLButtonElement
   onMount(() => queueMicrotask(() => {
@@ -448,6 +448,8 @@ function ConfirmationBody(props: ProductConfirmationProps) {
   }))
   return (
     <>
+      <div class="dinkster-confirmation-copy" data-message-copy>
+      <Show when={props.inPlace && props.title}><h2 class="dinkster-heading" data-message-heading>{props.title}</h2></Show>
       <Show when={props.consequence}><p class="dinkster-description">{props.consequence}</p></Show>
       <Show when={props.items?.length}>
         <ul class="dinkster-confirmation-items">
@@ -460,7 +462,9 @@ function ConfirmationBody(props: ProductConfirmationProps) {
       </Show>
       {props.children}
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
-      <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}>
+      </div>
+      <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}
+        data-message-actions={props.inPlace && !props.items?.length && !props.children && !(props.pending && props.pendingMessage) ? '' : undefined}>
         <Show when={props.pending && props.pendingMessage} fallback={<>
         <ProductButton icon={X} ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
@@ -484,16 +488,17 @@ function ConfirmationBody(props: ProductConfirmationProps) {
 }
 
 export function ProductConfirmation(props: ProductConfirmationProps & { surface?: 'filled' | 'inherit' }) {
+  let element!: HTMLElement
+  createMessageLayout(() => element)
   return (
-    <section class="dinkster-confirmation" data-surface={props.surface ?? 'filled'} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
+    <section ref={element} class="dinkster-confirmation" data-surface={props.surface ?? 'filled'} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
         if (!props.pending) props.onCancel()
       }
     }}>
-      <Show when={props.title}><h2 class="dinkster-heading">{props.title}</h2></Show>
-      <ConfirmationBody {...props} />
+      <ConfirmationBody {...props} inPlace />
     </section>
   )
 }

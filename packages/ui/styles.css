@@ -680,7 +680,7 @@ button.dinkster-row-main { cursor: pointer; }
 [data-message-row] { align-items: center; }
 [data-message-row] > [data-message-copy] { flex: 1; min-width: 0; text-wrap: balance; }
 [data-message-row] > .dinkster-icon { align-self: start; }
-[data-message-row] > [data-message-actions] { flex: none; align-items: center; max-width: 100%; margin: 0; }
+[data-message-row] > [data-message-actions] { flex: none; flex-wrap: wrap; align-items: center; max-width: 100%; margin: 0; }
 [data-message-row] > [data-message-actions] > .dinkster-button { flex: none; white-space: nowrap; }
 [data-message-row] > [data-message-actions] > .dinkster-button[data-icon-only] { color: var(--dinkster-text-secondary); }
 [data-message-row][data-message-wrapped='true'], [data-message-row][data-actions-below='true'] { width: 100%; }
@@ -758,6 +758,9 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-button[data-remove-on-hover]:not(:disabled, [aria-disabled='true']):is(:hover, :focus-visible)::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: var(--dinkster-danger-foreground); opacity: .12; pointer-events: none; }
 .dinkster-confirmation { display: grid; gap: var(--dinkster-space-8); min-width: 0; }
 .dinkster-confirmation[data-surface='filled'] { padding: var(--dinkster-space-12); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
+.dinkster-confirmation-copy { display: contents; }
+.dinkster-confirmation[data-message-row] { display: flex; flex-wrap: wrap; box-sizing: border-box; width: 100%; }
+.dinkster-confirmation[data-message-row] > .dinkster-confirmation-copy { display: grid; gap: var(--dinkster-space-8); overflow-wrap: anywhere; }
 .dinkster-confirmation-actions { display: flex; justify-content: flex-end; gap: var(--dinkster-space-8); margin-top: var(--dinkster-space-8); }
 .dinkster-confirmation-actions[data-progress-message] { align-items: center; min-height: var(--dinkster-control-compact-height); }
 .dinkster-confirmation-items { margin: 0; padding: 0 var(--dinkster-space-12); list-style: none; border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-quiet); }
