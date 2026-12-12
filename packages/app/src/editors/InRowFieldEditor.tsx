@@ -216,11 +216,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
       void commit().then((closed) => { if (closed && queue?.enabled?.() !== false) queue?.run() })
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      // Stored with Enter, the keyboard stays on the row.
-      const target = ed.target
-      void commit().then((closed) => {
-        if (closed && target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-      })
+      void commit()
     }
     else if (event.key === 'Escape') { event.preventDefault(); props.close() }
     else if (event.key === 'Tab') {

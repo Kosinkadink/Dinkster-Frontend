@@ -8852,7 +8852,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // first toggle materializes its member in the SAME batch (one undo step).
       // An off/on choice's switch picks the other option.
       if (spec.widgetType === 'BOOLEAN' && widgetView?.editorUi === undefined) {
-        dispatchGesture(
+        void dispatchGesture(
           tab,
           hit.row.selector !== undefined
             ? widgetInputValueCommand(graphId, {
@@ -8864,7 +8864,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 command: 'node.setValue',
                 params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: value !== true },
               }),
-        )
+        ).then((outcome) => {
+          const focus = rowFocus()
+          if (outcome.ok && focus?.tabId === tab.id && focus.graphId === graphId &&
+              focus.nodeId === nodeId && focus.valueKey === hit.row.valueKey) setRowFocus(undefined)
+        })
         return
       }
 
@@ -9248,7 +9252,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
       if (node === undefined || row?.kind !== 'widget') { setRowFocus(undefined); return }
-      // A toggle and an editor's fold keep the focus, so another press turns them back.
+      // A toggle keeps focus until accepted; an editor's fold is not a value commit.
       if (row.viewId !== 'core.toggle' && IN_NODE_EDITORS[row.viewId] === undefined) setRowFocus(undefined)
       openWidgetEditor(rowHit(node, row))
     }

@@ -278,10 +278,8 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       })
       return
     }
-    if (value === stored) { props.close(); focusRow(); return }
-    void props.commitValue(mount && value === '' ? null : value).then((closed) => {
-      if (closed || !live) focusRow()
-    })
+    if (value === stored) { props.close(); return }
+    void props.commitValue(mount && value === '' ? null : value)
   }
   const openFolder = (path: readonly string[]): void => {
     setFolder(path)
@@ -420,6 +418,10 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       if (queue?.enabled?.() !== false) queue?.run()
     } else if (event.key === 'Enter') {
       event.preventDefault()
+      if (multi) {
+        if (!props.commitPending()) props.close()
+        return
+      }
       if (zone().kind !== 'list') { runZone(); return }
       const index = highlight()
       if (index !== undefined) activate(index)
