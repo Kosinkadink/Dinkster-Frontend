@@ -2,7 +2,7 @@ import { lookupArgsJson } from '@dinkster/client'
 import { registerCatalog, setLocale, type ActionViewHost } from '@dinkster/core'
 import { workflowCommand } from './workflow-command.js'
 import type { WorkflowEvaluationInput } from './workflow-command-worker.js'
-import { scanWorkflowProblems } from './workflow-problem-scan.js'
+import { scanWorkflowProblems, type ProblemScanKeep } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
 import english from './locales/en.json'
@@ -14,12 +14,15 @@ registerCatalog('zh', chinese)
 const pending = new Map<number, { readonly input: WorkflowEvaluationInput; readonly answers: Map<string, unknown> }>()
 const measureAnswers = new Map<string, unknown>()
 const snapshots = new WorkflowWorkerReceiver()
+// What the last complete scan of each workflow remembered, apart for the numbers-only scan.
+const scanKeeps = new Map<string, ProblemScanKeep>()
 let running = Promise.resolve()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown> } & Partial<WorkflowWorkerSnapshot<WorkflowEvaluationInput>>>) => {
   running = running.then(async () => {
     try {
       if (data.releaseLineage !== undefined) {
         for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
+        for (const key of [...scanKeeps.keys()]) if (key.startsWith(`${data.releaseLineage} `)) scanKeeps.delete(key)
         return
       }
       if (data.input !== undefined) pending.set(data.id, { input: snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowEvaluationInput>), answers: new Map() })
@@ -42,16 +45,20 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
         return task.answers.get(query.key)
       }
       setLocale(task.input.locale)
+      const scanKey = 'invocation' in task.input ? undefined : `${task.input.document.lineage} ${task.input.numbersOnly === true}`
+      let scanKeep: ProblemScanKeep | undefined
       const result = 'invocation' in task.input ? await workflowCommand(task.input, read) : scanWorkflowProblems(task.input, {
         lookupAnswers: (lookup, args) => read({ key: lookupArgsJson(['lookup', lookup, args], true), method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ActionViewHost['lookupAnswers']>>,
         fileFacts: (digest) => read({ key: JSON.stringify(['file', [digest]]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ActionViewHost['fileFacts']>>,
-      })
+      }, { prior: scanKeeps.get(scanKey!), out: (keep) => { scanKeep = keep } })
       if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
       else {
+        if (scanKey !== undefined && scanKeep !== undefined) scanKeeps.set(scanKey, scanKeep)
         pending.delete(data.id)
         self.postMessage({ id: data.id, result, dependencies: [...requested.values()] })
       }
     } catch (error) {
+      scanKeeps.clear()
       pending.delete(data.id)
       self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
     }
