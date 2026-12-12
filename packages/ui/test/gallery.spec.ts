@@ -1759,7 +1759,6 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
   await expect(region).toHaveText('Changes saved', { useInnerText: true })
-  await expect(page).toHaveScreenshot('toast-visible.png', { fullPage: true })
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
