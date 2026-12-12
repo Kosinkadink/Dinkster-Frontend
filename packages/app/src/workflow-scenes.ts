@@ -1,4 +1,4 @@
-import { buildScene, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { buildSceneKept, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import {
   asNodeId, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, subgraphDefIdOf,
   type NodeSchema, type SchemaResolver, type WorkflowDocument,
@@ -29,9 +29,21 @@ export interface WorkflowScenesInput {
 }
 export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: readonly string[]; readonly outputTexts?: OutputTextMap }[]
 
-/** Scene construction runs with captured host measurement and fact answers. */
+/** What the last complete pictures remembered, by root graph, and where this call puts what it remembers. */
+export interface WorkflowSceneKeeps {
+  readonly prior: ReadonlyMap<string, SceneKeep>
+  readonly next: Map<string, SceneKeep>
+}
+
+/**
+ * Scene construction runs with captured host measurement and fact answers.
+ * With `keeps`, a root picture keeps the nodes the change since `keeps.prior`
+ * cannot have affected. The caller passes them only while text and widget
+ * sizes cannot have changed, and adopts `keeps.next` only from a call in
+ * which every question to the host was answered.
+ */
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
-  factCache = new Map<string, ReturnType<typeof videoInputFacts>>()): WorkflowScenes {
+  factCache = new Map<string, ReturnType<typeof videoInputFacts>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
   setLocale(input.locale)
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
   const base = Object.assign((type: string) => input.schemas.get(type), {
@@ -61,8 +73,9 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     }
   }
   const build = (graphId: string, path: readonly string[], isCurrent: boolean): void => {
-    const scene = buildScene({
+    const kept = buildSceneKept({
       document: input.document, graphId, resolve, schemasPending: input.schemasPending,
+      ...(keeps === undefined ? {} : { keepToken: JSON.stringify([input.locale, input.live, input.recordedInputFacts === true]) }),
       ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
       ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
       listCountEstimateOf, solvers,
@@ -93,7 +106,9 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       } satisfies Partial<BuildSceneInput> : {}),
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
       occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
-    })
+    }, path.length === 0 ? keeps?.prior.get(graphId) : undefined)
+    if (kept.keep !== undefined) keeps?.next.set(graphId, kept.keep)
+    const scene = kept.scene
     const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
       scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],
       instancePath: path, frozen: false, exactProducer: undefined, resolveSchema: resolve,

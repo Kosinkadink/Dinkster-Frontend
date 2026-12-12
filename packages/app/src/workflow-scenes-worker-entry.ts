@@ -1,4 +1,4 @@
-import { workflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
+import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from './workflow-scenes.js'
 import { WorkflowSceneSender } from './workflow-scene-transfer.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { WorkflowWorkerReceiver, type WorkflowWorkerSnapshot } from './workflow-worker-snapshot.js'
@@ -21,6 +21,8 @@ let scenes = new WorkflowSceneSender()
 // The last pictures built here keep their type solver, so a socket's replacement type is
 // worked out when a wire asks for it and never for every socket ahead of time.
 let built: { readonly id: number; readonly result: ReturnType<typeof workflowScenes> } | undefined
+// What the last complete pictures remembered. A picture built before every answer arrived is never remembered.
+let kept: WorkflowSceneKeeps['prior'] = new Map()
 self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<string, unknown>; cancel?: boolean; ask?: number;
   question?: { readonly sockets: readonly ReplacementSocket[] } } & Partial<WorkflowWorkerSnapshot<WorkflowScenesInput>>>) => {
   if (data.ask !== undefined) {
@@ -40,6 +42,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       for (const id of snapshots.release(data.releaseLineage, pending)) self.postMessage({ id, error: 'Workflow closed' })
       scenes = new WorkflowSceneSender()
       built = undefined
+      kept = new Map()
       self.postMessage({ id: 0, reset: true })
       return
     }
@@ -50,6 +53,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     if (data.input !== undefined) {
       const input = snapshots.receive(data as WorkflowWorkerSnapshot<WorkflowScenesInput>)
       if (input.widgetMeasureKey !== cachedWidgetMeasureKey) {
+        kept = new Map()
         widgetMeasureAnswers.clear()
         cachedWidgetMeasureKey = input.widgetMeasureKey
       }
@@ -72,6 +76,9 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     }
     const missing = new Map<string, ViewRead>()
     const requested = new Map<string, ViewRead>()
+    // Widget sizes are only known to be unchanged while the page names what they depend on.
+    const keeps = task.input.widgetMeasureKey === undefined || task.input.widgetMeasureKey !== cachedWidgetMeasureKey ? undefined
+      : { prior: kept, next: new Map(kept) }
     const result = workflowScenes(task.input, (query) => {
       if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
       if (task.input.widgetMeasureKey !== undefined && WIDGET_MEASURE_METHODS.has(query.method) && widgetMeasureAnswers.has(query.key)) {
@@ -80,15 +87,17 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       requested.set(query.key, query)
       if (!task.answers.has(query.key)) missing.set(query.key, query)
       return task.answers.get(query.key)
-    }, task.facts)
+    }, task.facts, keeps)
     if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
     else {
       pending.delete(data.id)
       built = { id: data.id, result }
+      if (keeps !== undefined) kept = keeps.next
       self.postMessage({ id: data.id, result: scenes.send(result), dependencies: [...requested.values()] })
     }
   } catch (error) {
     scenes = new WorkflowSceneSender()
+    kept = new Map()
     pending.delete(data.id)
     self.postMessage({ id: data.id, error: error instanceof Error ? error.message : String(error) })
   }
