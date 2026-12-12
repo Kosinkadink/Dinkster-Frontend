@@ -1442,7 +1442,7 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
   })
   expect(extracted.bodyNodes).toHaveLength(1)
   expect(extracted.outputs).toEqual([{
-    kind: 'output', id: 'value', binds: { kind: 'widgetTap', node: extracted.bodyNodes[0], tap: 'value' },
+    kind: 'output', id: 'value', displayName: 'Value', binds: { kind: 'widgetTap', node: extracted.bodyNodes[0], tap: 'value' },
   }])
   expect(extracted.links).toEqual({
     firstTap: { id: 'firstTap', from: { node: extracted.occurrence, port: 'value' }, to: { node: 'first', port: 'a' } },
