@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -466,7 +466,7 @@ export function CollectionPanel(props: {
       setFocusedPage(undefined)
     }
     setLoading(true)
-    setError(undefined)
+    if (changed) setError(undefined)
     if (!append) setPageOwner(undefined)
     const reading = pageLoad.load(async () => {
       if (src.ready !== undefined) await src.ready
@@ -929,7 +929,7 @@ export function CollectionPanel(props: {
     >
       <Show when={stateProps.state.kind !== 'error'} fallback={
         <ProductPanelMessage tone="error" message={stateProps.state.message ?? props.errorMessage ?? message('collection.state.failed', { source: stateProps.state.sourceLabel.toLocaleLowerCase() })} action={error()?.retryable
-          ? <SharedButton density="panel" icon={RotateCcw} data-testid="collection-retry" disabled={loading()} onClick={() => runPage(false)}>{message('common.tryAgain')}</SharedButton> : undefined} />
+          ? <ProductRetryButton data-testid="collection-retry" pending={loading()} onClick={() => runPage(false)} /> : undefined} />
       }>
       {props.renderState?.(stateProps.state) ?? (
         <ProductEmptyState

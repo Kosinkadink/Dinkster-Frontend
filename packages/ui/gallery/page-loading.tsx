@@ -2,6 +2,7 @@ import { createSignal, createUniqueId, For, Show } from 'solid-js'
 import {
   createPageLoad,
   ProductButton,
+  ProductRetryButton,
   ProductList,
   ProductListRow,
   ProductPageAnswer,
@@ -21,6 +22,35 @@ import {
   ProductTile,
   ProductTileGrid,
 } from '../src/index.js'
+import RotateCw from 'lucide-solid/icons/rotate-cw'
+
+function RetryGallery() {
+  const page = createPageLoad<string>()
+  const [attempts, setAttempts] = createSignal(0)
+  const [succeed, setSucceed] = createSignal(false)
+  const read = async () => {
+    setAttempts((count) => count + 1)
+    await new Promise<void>((resolve) => setTimeout(resolve, 1000))
+    if (!succeed()) throw new Error('The account could not be read.')
+    return 'Account ready'
+  }
+  return <ProductSection title="Retry a failed read">
+    <p class="dinkster-description">The message and action keep their place until the attempt finishes.</p>
+    <div class="dinkster-actions">
+      <ProductButton onClick={() => { setSucceed(false); void page.load(read) }}>Fail read</ProductButton>
+      <ProductButton onClick={() => setSucceed(true)}>Next attempt succeeds</ProductButton>
+    </div>
+    <ProductPageLoad page={page} read={read} loadingLabel="Loading account">
+      {(answer) => <p>{answer}</p>}
+    </ProductPageLoad>
+    <div class="dinkster-actions">
+      <ProductRetryButton iconOnly onClick={() => page.load(read)} pending={page.pending()} />
+      <ProductButton icon={RotateCw}>Refresh</ProductButton>
+      <ProductButton icon={RotateCw}>Check again</ProductButton>
+    </div>
+    <p role="status">Attempts: {attempts()}</p>
+  </ProductSection>
+}
 
 export function PageLoadingGallery(props: { activity: string }) {
   const page = createPageLoad<[string, string]>()
@@ -49,6 +79,7 @@ export function PageLoadingGallery(props: { activity: string }) {
   }
   return (
     <>
+      <RetryGallery />
       <ProductSection title="Page loading">
         <p class="dinkster-description">
           The account and its settings arrive together. A quick read has no

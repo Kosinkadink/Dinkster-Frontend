@@ -8,7 +8,7 @@ import {
   onMount,
   type JSX,
 } from 'solid-js'
-import { ProductButton } from './controls.js'
+import { ProductRetryButton } from './controls.js'
 import { ProductLoading } from './layout.js'
 import { ProductInlineProblem, ProductPanelMessage } from './messages.js'
 import {
@@ -17,8 +17,6 @@ import {
   type PageRead,
   type PageReadKey,
 } from './page-load.js'
-import { useProductStrings } from './strings.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 
 const listHeights = new WeakMap<object, Map<string, Map<number, number>>>()
 
@@ -29,19 +27,19 @@ export function ProductPageRefreshProblem<T>(props: {
   message: string
 }) {
   return (
-    <Show when={props.page.value() !== undefined && props.page.error()} keyed>
+    <Show when={props.page.value() !== undefined && props.page.error()}>
       {(error) => (
         <ProductInlineProblem
           message={props.message}
           retryPresentation="text"
           onRetry={
-            !(error instanceof PageLoadError) || error.retryable
+            !(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
               ? () => {
-                  void props.page.load(props.read)
+                  return props.page.load(props.read)
                 }
               : undefined
           }
-          retryDisabled={props.page.pending()}
+          retryPending={props.page.pending()}
         />
       )}
     </Show>
@@ -112,45 +110,36 @@ export function ProductPageLoad<T>(props: {
   more?: JSX.Element
   children: JSX.Element | ((value: T) => JSX.Element)
 }) {
-  const strings = useProductStrings()
   const knownContent = children(() => props.known)
   const moreContent = children(() => props.more)
   const hasMore = () => props.page.value() !== undefined && !!moreContent()
   const Failure = () => (
-    <Show when={props.feedback !== false && props.page.error()} keyed>
+    <Show when={props.feedback !== false && props.page.error()}>
       {(error) => {
-        const retry =
-          !(error instanceof PageLoadError) || error.retryable
-            ? () => {
-                void props.page.load(props.read)
-              }
-            : undefined
+        const retryable = () => !(error() instanceof PageLoadError) || (error() as PageLoadError).retryable
+        const retry = () => props.page.load(props.read)
         return props.presentation === 'inline' || props.reserve ? (
           <ProductInlineProblem
             compact={false}
-            message={error.message}
+            message={error().message}
             retryPresentation={
               props.presentation === 'inline' || props.reserve === 'list'
                 ? 'text'
                 : undefined
             }
-            onRetry={retry}
-            retryDisabled={props.page.pending()}
+            onRetry={retryable() ? retry : undefined}
+            retryPending={props.page.pending()}
           />
         ) : (
           <ProductPanelMessage
             tone="error"
-            message={error.message}
+            message={error().message}
             action={
-              retry ? (
-                <ProductButton
-                  density="panel"
-                  icon={RotateCcw}
-                  disabled={props.page.pending()}
+              retryable() ? (
+                <ProductRetryButton
+                  pending={props.page.pending()}
                   onClick={retry}
-                >
-                  {strings.tryAgain}
-                </ProductButton>
+                />
               ) : undefined
             }
           />

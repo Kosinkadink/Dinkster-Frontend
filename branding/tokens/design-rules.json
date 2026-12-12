@@ -10,6 +10,7 @@
     "quiet": "Icon, toolbar and transient resource-release controls. Resource release is neutral at rest and coral on hover or keyboard focus, without confirmation."
   },
   "messages": {
+    "retry": "ProductRetryButton repeats a failed operation: outlined counterclockwise arrow and Try again, or arrow alone with Try again tooltip inside canvas nodes. Pending keeps message, words and position, blocks another press and replaces the arrow with a spinner. Another failure restores the same action. Refresh with clockwise arrow reads an unbroken list; Check again re-examines the computer. Named operations keep their names.",
     "layout": {
       "placement": "In a panel, page or host-width card, place all message actions, including dismiss, at the right of the message's row and center them against the complete message. Drop the complete action group below when the heading would exceed one line, the rest would exceed two lines, a word would break or overflow, or every line of wrapped text would hold only one word beside the actions. A single whole word on the last of two lines is allowed when the other line has more words.",
       "maximumHeadingLinesBesideActions": 1,

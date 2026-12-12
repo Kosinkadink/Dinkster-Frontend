@@ -8,7 +8,7 @@ import { ProductActionFooter } from '../ProductForm.js'
 import { createPageLoad, retainedPageRead, type PageLoadError, ProductPanelMessage, ProductButton as SharedButton } from '@dinkster/ui'
 import { pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 
 export function AssetSelectionEditor(props: {
   readonly connection: Pick<DinksterConnection, 'listAssetSelections'>
@@ -66,7 +66,7 @@ export function AssetSelectionEditor(props: {
   return <div class="widget-editor asset-editor widget-modal-editor" data-testid="asset-selection-editor">
     <div class="asset-editor-context"><strong>Source selection</strong><span>{props.kind}</span></div>
     <Show when={error()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-      action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} onClick={() => void refresh()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
+      action={failure.retryable ? <ProductRetryButton pending={page.pending()} onClick={refresh} /> : undefined} />}</Show>
     <Show when={!error()}>
     <div class="asset-editor-body">
       <section class="asset-browser-section" aria-label="Source options" inert={page.pending()} aria-busy={page.pending()}>

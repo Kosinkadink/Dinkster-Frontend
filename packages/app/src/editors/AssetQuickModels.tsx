@@ -1,8 +1,7 @@
 import { createMemo, createSignal, Show } from 'solid-js'
 import type { DinksterConnection } from '@dinkster/client'
 import type { AssetRef } from '@dinkster/core'
-import { ProductButton, ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel, ProductScrollbar } from '@dinkster/ui'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton, ProductLoading, ProductModelList, ProductPanelMessage, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import { ProductEmptyState } from '../ProductSurfaces.js'
 import { useAppMessage } from '../locale.js'
 import { ASSET_FAMILY_ICONS } from '../asset-browser/asset-tiles.js'
@@ -63,13 +62,13 @@ export function AssetQuickModels(props: {
       <AssetPlaceMenu placeIcon={false} places={places()} allId="" selectedId={folder()} folder="" onFolder={() => {}} onSelect={setFolder} />
     </div>
     <div class="asset-quick-model-rows">
-      <Show when={!models.loading()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
+      <Show when={!models.loading() || failure()} fallback={<Show when={models.page.loading()}><ProductLoading label={message('library.models.loading')} /></Show>}>
         <Show when={lines().length > 0} fallback={
           <Show when={failure()} keyed fallback={
             <ProductEmptyState title={message(props.query() === '' ? 'library.models.empty' : 'library.models.noMatch')} />
           }>
             {(error) => <ProductPanelMessage tone="error" message={error.message}
-              action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}
+              action={error.retryable ? <ProductRetryButton pending={models.page.pending()} onClick={() => models.load()} /> : undefined} />}
           </Show>
         }>
           <ProductModelList label={message('assets.kind.models')} models={lines()} icon={ASSET_FAMILY_ICONS.model} factsLine hideKind checkSelected
@@ -80,7 +79,7 @@ export function AssetQuickModels(props: {
         </Show>
       </Show>
       <Show when={lines().length > 0 ? failure() : undefined} keyed>{(error) => <ProductPanelMessage tone="error" message={error.message}
-        action={error.retryable ? <ProductButton density="panel" icon={RotateCcw} onClick={() => { void models.load() }}>{message('common.tryAgain')}</ProductButton> : undefined} />}</Show>
+        action={error.retryable ? <ProductRetryButton pending={models.page.pending()} onClick={() => models.load()} /> : undefined} />}</Show>
     </div>
     <ProductScrollbar />
   </div>

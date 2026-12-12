@@ -16,6 +16,7 @@ import { buttonIconNodes } from '@dinkster/canvas'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Clock from 'lucide-solid/icons/clock'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
+import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
 import { Dynamic } from 'solid-js/web'
 import rules from '@dinkster/branding/rules' with { type: 'json' }
@@ -222,6 +223,34 @@ export function ProductButton(
       {local.children}
     </Button>
   )
+}
+
+/** A failed operation keeps its action and words while the next attempt runs. */
+export function ProductRetryButton(props: {
+  onClick: () => unknown
+  pending?: boolean | undefined
+  disabled?: boolean | undefined
+  iconOnly?: boolean | undefined
+  'data-testid'?: string | undefined
+}) {
+  const strings = useProductStrings()
+  const [running, setRunning] = createSignal(false)
+  const pending = () => running() || props.pending === true
+  const retry = async () => {
+    if (pending() || props.disabled) return
+    setRunning(true)
+    try { await props.onClick() }
+    finally { setRunning(false) }
+  }
+  return <Show when={props.iconOnly} fallback={
+    <ProductButton density="panel" icon={pending() ? undefined : RotateCcw}
+      pending={pending()} disabled={props.disabled} onClick={retry}
+      data-retry="" data-testid={props['data-testid']}>{strings.tryAgain}</ProductButton>
+  }>
+    <ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+      pending={pending()} disabled={props.disabled} onClick={retry}
+      data-retry="" data-testid={props['data-testid']} />
+  </Show>
 }
 
 export function ProductWindowAction(
