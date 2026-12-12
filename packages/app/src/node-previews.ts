@@ -737,6 +737,7 @@ export function createPreviewLoader(deps: {
   fetchRecordedOutput?: (url: string, options?: RequestInit) => Promise<Response>
 }): PreviewLoader & { dispose(): void } {
   const cache = new Map<string, NodePreview>()
+  const retryableFailures = new Map<string, NodePreview>()
   const pending = new Map<string, symbol>()
   const textCache = new Map<string, string>()
   const textMisses = new Set<string>()
@@ -1460,7 +1461,8 @@ export function createPreviewLoader(deps: {
       if (decoded) return decoded
       if (peekMisses.has(source.key)) return undefined
       if (imageMisses.has(source.failureKey ?? source.key)) return undefined
-      if (pending.has(source.key)) return undefined
+      const failed = retryableFailures.get(source.key)
+      if (pending.has(source.key)) return failed
       const claim = Symbol(source.key)
       pending.set(source.key, claim)
       const controller = new AbortController()
@@ -1471,6 +1473,7 @@ export function createPreviewLoader(deps: {
             release(p)
             return
           }
+          retryableFailures.delete(source.key)
           put(source.key, p)
           deps.onDecoded()
         })
@@ -1487,6 +1490,16 @@ export function createPreviewLoader(deps: {
             peekMisses.add(source.key)
             deps.onDecoded()
           }
+          if (source.key.startsWith('peek:') && !negativeCache && !retryableFailures.has(source.key)) {
+            if (retryableFailures.size >= PREVIEW_CACHE_MAX) retryableFailures.delete(retryableFailures.keys().next().value!)
+            // Keep a settled failure visible while a later refresh retries;
+            // repeated failures must not trigger a refresh/retry loop.
+            retryableFailures.set(source.key, { status: 'failed',
+              ...(source.mediaKind === undefined ? {} : { kind: source.mediaKind }),
+              ...(source.typeId === undefined ? {} : { typeId: source.typeId }),
+            })
+            deps.onDecoded()
+          }
           if (isUrlBackedSourceKey(source.key) && (e as { transient?: boolean } | null)?.transient !== true) {
             if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
             imageMisses.add(source.failureKey ?? source.key)
@@ -1497,7 +1510,7 @@ export function createPreviewLoader(deps: {
           if (pending.get(source.key) === claim) pending.delete(source.key)
           if (requests.get(cancellationKey)?.controller === controller) requests.delete(cancellationKey)
         })
-      return undefined
+      return failed
     },
     unavailable(source) {
       return source.refusal !== undefined || ((source.declaredIntent === true || source.imageBatch !== undefined) && peekMisses.has(source.key)) || imageMisses.has(source.failureKey ?? source.key)
@@ -1516,6 +1529,7 @@ export function createPreviewLoader(deps: {
       peekTypes.clear()
       for (const old of cache.values()) release(old)
       cache.clear()
+      retryableFailures.clear()
       cacheWeight = 0
       animatedLatest.clear()
       pending.clear()
