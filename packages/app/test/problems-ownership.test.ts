@@ -647,6 +647,37 @@ describe('workflow asset presence', () => {
     }
   })
 
+  it('retires missing-file warnings after scan answers without rereading known metadata', async () => {
+    const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    backend.fileFacts.reset(true)
+    const presence = vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
+      { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'available' },
+    ])
+    vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockImplementation(async (digest) =>
+      ({ digest, metadata: { facts: { width: 13 } } }))
+    await app.openDocument(document, 'Retained facts')
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    const missing = () => app.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'asset.availability.missing')
+    await vi.waitFor(() => expect(missing()).toHaveLength(2))
+    await Promise.all([backend.fileFacts.ensure(first.digest), backend.fileFacts.ensure(other.digest)])
+    const reads = metadata.mock.calls.length
+    const answer = deferred<Awaited<ReturnType<typeof backend.connection.checkAssetAvailability>>>()
+    presence.mockImplementation(async (digests) => {
+      expect(digests).toEqual([first.digest])
+      return answer.promise
+    })
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    expect(missing()).toHaveLength(2)
+    answer.resolve([{ digest: first.digest, status: 'available' }])
+    await vi.waitFor(() => expect(missing()).toEqual([]))
+    expect(metadata).toHaveBeenCalledTimes(reads)
+    expect(backend.fileFacts.read(first.digest)?.width).toBe(13)
+    expect(backend.fileFacts.read(other.digest)?.width).toBe(13)
+  })
+
   it('keeps formula reads through scan progress but retires facts when library authority changes', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')

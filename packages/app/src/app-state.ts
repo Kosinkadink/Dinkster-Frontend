@@ -5,7 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
-import { BlueprintIcon, invalidatePageReads, retainedPageValue, sharedPageRead } from '@dinkster/ui'
+import { BlueprintIcon, invalidatePageReads, retainPageValue, retainedPageValue, sharedPageRead } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
@@ -4726,6 +4726,7 @@ export class AppState {
     readonly status: ConnectionStatus
     readonly controller: AbortController
     completion: Promise<void>
+    retryMissing: (() => void) | undefined
   }>()
   private readonly workflowAssetLocations = new WeakMap<DocumentSession, Map<string, AssetLocationHint>>()
   private workflowOpenIntent = 0
@@ -5074,7 +5075,8 @@ export class AppState {
       return previous.completion
     }
     previous?.controller.abort()
-    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve() }
+    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve(),
+      retryMissing: undefined as (() => void) | undefined }
     this.workflowAssetChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
@@ -5092,7 +5094,9 @@ export class AppState {
     const read = sharedPageRead(backend.connection,
       JSON.stringify(['asset-presence', backend.connection.principalGeneration.get(), 'local', digests]),
       () => backend.connection.checkAssetAvailability(digests, { scope: 'local', signal: AbortSignal.timeout(5000) }), () => !this.workflowCatalogPending(tab))
+    let latestRows = retainedPageValue(read)
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
+      latestRows = rows
       const missing = new Set(rows.filter((row) => row.status === 'missing').map((row) => row.digest))
       publish(occurrences.filter(({ asset }) => missing.has(asset.digest)).map((occurrence) => {
         const { graph, node, input, index, asset } = occurrence
@@ -5121,6 +5125,31 @@ export class AppState {
         `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
     }
     if (status !== 'connected') return check.completion
+    let retrying = true
+    let retryRequested = false
+    const finishPresenceRead = (): void => {
+      retrying = false
+      if (!retryRequested) return
+      retryRequested = false
+      check.retryMissing?.()
+    }
+    check.retryMissing = () => {
+      if (!isCurrent()) return
+      if (retrying) { retryRequested = true; return }
+      const missing = latestRows?.filter((row) => row.status === 'missing').map((row) => row.digest) ?? []
+      if (missing.length === 0) return
+      retrying = true
+      void requestWithDeadline((signal) => backend.connection.checkAssetAvailability(missing, { scope: 'local', signal }),
+        undefined, check.controller.signal).then((answers) => {
+        if (!isCurrent()) return
+        const byDigest = new Map(answers.map((answer) => [answer.digest, answer]))
+        const rows = latestRows!.map((row) => byDigest.get(row.digest) ?? row)
+        retainPageValue(read.retained, rows)
+        publishRows(rows)
+      }).catch(() => {
+        // An unanswered scan observation leaves the last presence answer visible.
+      }).finally(finishPresenceRead)
+    }
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = read().then(async (rows) => {
       if (!isCurrent()) return
@@ -5146,7 +5175,7 @@ export class AppState {
             recordLocations(digest, paths)
           }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
       }
-    }, unchecked)
+    }, unchecked).finally(finishPresenceRead)
     // Cancellation also settles saves when a transport ignores its signal.
     check.completion = new Promise<void>((resolve) => {
       signal.addEventListener('abort', () => resolve(), { once: true })
@@ -6061,6 +6090,9 @@ export class AppState {
       }
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
+          for (const check of this.workflowAssetChecks.values()) {
+            if (check.backend === nativeBackend) check.retryMissing?.()
+          }
           void fileFacts.retryAvailable(async (digests, signal) => {
             const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
             return assets.filter((asset) => asset.status === 'available').map((asset) => asset.digest)

@@ -80,8 +80,15 @@ describe('input preview recovery', () => {
       expect(reads).toEqual(['ready', 'later', 'missing', 'broken'])
       held.add('later')
       held.add('broken')
+      let answer!: (digests: string[]) => void
       const check = vi.fn(async (digests: readonly string[]) => digests.filter((digest) => held.has(digest)))
+        .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      const pending = l.retryAvailableInputs(check, signal)
+      await flush()
       await l.retryAvailableInputs(check, signal)
+      answer([])
+      await pending
+      await vi.waitFor(() => expect(l.unavailable!(sources[1]!)).toBe(false))
       expect(check.mock.calls[0]?.[0]).toEqual(['later', 'missing', 'broken'])
       sources.forEach((source) => l.resolve(source))
       await flush()

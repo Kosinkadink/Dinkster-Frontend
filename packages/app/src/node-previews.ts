@@ -757,6 +757,7 @@ export function createPreviewLoader(deps: {
   const file3dResources = new WeakMap<NodePreview, () => void>()
   const failedInputs = new Map<string, { readonly source: PreviewSource; available?: boolean }>()
   let availabilityRead: AbortController | undefined
+  let availabilityRequested = false
   let disposed = false
 
   const rememberFailedInput = (source: PreviewSource): void => {
@@ -1465,7 +1466,12 @@ export function createPreviewLoader(deps: {
     },
 
     async retryAvailableInputs(check, signal) {
-      if (disposed || signal.aborted || (availabilityRead !== undefined && !availabilityRead.signal.aborted)) return
+      if (disposed || signal.aborted) return
+      if (availabilityRead !== undefined && !availabilityRead.signal.aborted) {
+        availabilityRequested = true
+        return
+      }
+      availabilityRequested = false
       const candidates = [...failedInputs.values()].filter(({ source }) =>
         source.inputAsset !== undefined && deps.assetUrlForInput(source.inputAsset.digest) === source.inputAsset.url &&
         (imageMisses.has(source.failureKey ?? source.key) || cache.get(source.key)?.status === 'unavailable'))
@@ -1497,7 +1503,10 @@ export function createPreviewLoader(deps: {
         // No answer preserves both the displayed result and the retry state.
       } finally {
         signal.removeEventListener('abort', abort)
-        if (availabilityRead === controller) availabilityRead = undefined
+        if (availabilityRead === controller) {
+          availabilityRead = undefined
+          if (availabilityRequested) void this.retryAvailableInputs(check, signal)
+        }
       }
     },
     resolve(source) {
