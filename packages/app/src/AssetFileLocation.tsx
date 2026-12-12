@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
 import { Copy, ExternalLink } from 'lucide-solid'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
+import { copyText, createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductNotice } from './ProductForm.js'
@@ -31,6 +31,7 @@ export function AssetFileLocation(props: {
   const canReveal = () => revealPage.value() === true
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
+  const revealFailure = createActionFailure()
   const principal = createMemo(() => useSignal(props.connection.principalGeneration))
   const identity = createMemo(() => ({ connection: props.connection, principal: principal()(), digest: props.digest,
     url: new URL(props.backendUrl || '/', window.location.href).href, project: props.project, bridge: desktopFileBridge() }))
@@ -65,6 +66,7 @@ export function AssetFileLocation(props: {
     onCleanup(() => { generation++ })
     setBusy(false)
     setError('')
+    revealFailure.clear()
     untrack(() => {
       void locationsPage.load(locReq, { loading: props.compact !== true })
       void revealPage.load(revReq, { loading: false })
@@ -74,7 +76,7 @@ export function AssetFileLocation(props: {
     const connection = props.connection
     onCleanup(connection.onMountsChanged(() => { invalidatePageReads(connection, true); void load() }))
   })
-  const act = async (path?: string, location?: AssetLocation): Promise<void> => {
+  const act = async (path?: string, location?: AssetLocation, anchor?: HTMLButtonElement): Promise<void> => {
     const owner = identity()
     if (busy() || props.isCurrent?.() === false || owner.principal !== owner.connection.principalGeneration.get() || owner.bridge !== desktopFileBridge()) return
     const request = generation
@@ -82,6 +84,7 @@ export function AssetFileLocation(props: {
     const url = new URL(props.backendUrl || '/', window.location.href).href
     setBusy(true)
     setError('')
+    revealFailure.clear()
     try {
       if (path !== undefined) await copyText(path)
       else if (canReveal()) {
@@ -91,7 +94,11 @@ export function AssetFileLocation(props: {
         else await bridge.revealFile!(url, assetIdentity)
       }
     } catch (failure) {
-      if (request === generation) setError(failure instanceof Error ? failure.message : String(failure))
+      if (request === generation) {
+        const reason = failure instanceof Error ? failure.message : String(failure)
+        if (path !== undefined) setError(reason)
+        else revealFailure.show(anchor ?? section.querySelector<HTMLButtonElement>('button[aria-haspopup]')!, reason)
+      }
     } finally {
       if (request === generation) setBusy(false)
     }
@@ -110,9 +117,10 @@ export function AssetFileLocation(props: {
       </Show>
     }</Show>
     <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-    <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton icon={ExternalLink} type="button" disabled={busy()} onClick={() => void act()}>{message('assetLocation.reveal')}</ProductButton>}>
+    <revealFailure.Notice />
+    <Show when={canReveal()}><Show when={props.compact} fallback={<ProductButton icon={ExternalLink} type="button" disabled={busy()} onClick={(event) => void act(undefined, undefined, event.currentTarget)}>{message('assetLocation.reveal')}</ProductButton>}>
       <Show when={locations().length > 0}>
-        <Show when={locations().length > 1} fallback={<SharedButton density="panel" icon={ExternalLink} disabled={busy()} onClick={() => void act(undefined, locations()[0]!)}>{message('assets.selection.reveal')}</SharedButton>}>
+        <Show when={locations().length > 1} fallback={<SharedButton density="panel" icon={ExternalLink} disabled={busy()} onClick={(event) => void act(undefined, locations()[0]!, event.currentTarget)}>{message('assets.selection.reveal')}</SharedButton>}>
           <ProductMenu label={message('assets.selection.reveal')} density="panel" icon={ExternalLink} disabled={busy()}
             fitTo={() => section.closest<HTMLElement>('.asset-selection-summary') ?? section}
             items={locations().map((location) => ({

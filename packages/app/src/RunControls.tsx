@@ -2,7 +2,7 @@ import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import type { ExecutionState } from '@dinkster/client'
 import { executionKey, formatNumber, formatRelativeTime, t } from '@dinkster/core'
-import { ProductCancelButton, ProductMenu, ProductProgress, ProductRunActivity, ProductButton as SharedButton } from '@dinkster/ui'
+import { createMessageLayout, ProductCancelButton, ProductMenu, ProductProgress, ProductRunActivity, ProductButton as SharedButton } from '@dinkster/ui'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
 import LoaderCircle from 'lucide-solid/icons/loader-circle'
 import Clock from 'lucide-solid/icons/clock'
@@ -273,8 +273,8 @@ export function RunDetails(props: {
 
 /**
  * Under a chosen finished run's pictures: why it stopped when it was
- * interrupted or failed, then Run again, Open workflow and a menu holding
- * Details, Copy details and Delete record. Details opens a few
+ * interrupted or failed, then Run again and Open workflow. The record's
+ * title-row menu holds Details, Copy details and Delete record. Details opens a few
  * plain lines; diagnostic values are copied from the menu, never shown in them.
  */
 export function ChosenRun(props: {
@@ -291,14 +291,13 @@ export function ChosenRun(props: {
   readonly onOpenWorkflow?: (() => void) | undefined
   readonly onCopyDetails: () => void
   readonly onDelete?: (() => void) | undefined
-  /**
-   * Where the menu goes when the run has no buttons beside it, such as the
-   * end of its row's title line, so it takes no line of its own.
-   */
+  /** The end of the record's title line, independent of message actions. */
   readonly menuMount?: HTMLElement | undefined
 }) {
   const message = useAppMessage()
   const hasButtons = () => props.onRunAgain !== undefined || props.onOpenWorkflow !== undefined
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
   const menu = () => (
     <ProductMenu icon={Ellipsis} iconOnly label={message('runs.chosen.actions', { name: props.name })} items={[
       { label: message(props.detailsOpen ? 'runs.chosen.hideDetails' : 'runs.details'), onSelect: () => props.onDetails(!props.detailsOpen) },
@@ -310,18 +309,18 @@ export function ChosenRun(props: {
     ]} />
   )
   return (
-    <div class="run-chosen" data-testid="chosen-run" onClick={(event) => event.stopPropagation()}>
-      <Show when={props.reason}>{(reason) => <p class="run-chosen-reason" role="status"><Icon icon={CircleAlert} />{reason()}</p>}</Show>
-      <Show when={props.menuMount === undefined || hasButtons()}><div class="run-chosen-actions">
+    <div ref={element} class="run-chosen" data-testid="chosen-run" onClick={(event) => event.stopPropagation()}>
+      <Show when={props.reason}>{(reason) => <p class="run-chosen-reason" data-message-copy role="status"><Icon icon={CircleAlert} />{reason()}</p>}</Show>
+      <Show when={props.menuMount === undefined || hasButtons()}><div class="run-chosen-actions" data-message-actions={props.reason && hasButtons() ? '' : undefined}>
         <Show when={props.onRunAgain}>{(runAgain) =>
           <ProductButton icon={Play} type="button" size="compact" data-testid="chosen-run-again" onClick={() => runAgain()()}>{message('runs.chosen.runAgain')}</ProductButton>
         }</Show>
         <Show when={props.onOpenWorkflow}>{(open) =>
           <ProductButton icon={Workflow} type="button" size="compact" data-testid="chosen-run-open" onClick={() => open()()}>{message('runs.chosen.openWorkflow')}</ProductButton>
         }</Show>
-        <span class="run-chosen-menu">{menu()}</span>
+        <Show when={props.menuMount === undefined}><span class="run-chosen-menu">{menu()}</span></Show>
       </div></Show>
-      <Show when={!hasButtons() && props.menuMount}>{(mount) => <Portal mount={mount()}>{menu()}</Portal>}</Show>
+      <Show when={props.menuMount}>{(mount) => <Portal mount={mount()}>{menu()}</Portal>}</Show>
       <Show when={props.detailsOpen}>
         <RunDetails facts={props.facts} pinned={props.pinned} onPin={props.onPin} />
       </Show>
