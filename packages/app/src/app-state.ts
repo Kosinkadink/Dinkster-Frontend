@@ -5942,6 +5942,9 @@ export class AppState {
         return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
+        // Intermediate pack epochs cannot answer a catalog read. The completion
+        // event carries the final epoch; keep the last complete surface until then.
+        if (base.composition.get() !== undefined) return
         if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
         // The ping itself retires choice authority. Do not wait for schema
         // refetch success: a failed refetch must not leave old choices live.
@@ -5986,6 +5989,7 @@ export class AppState {
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
         if (status !== 'connected') {
+          base.composition.set(undefined)
           this.projectNeedsChecks.get(nativeBackend)?.abort()
           this.clearProjectNeedsFailure(nativeBackend)
         }
