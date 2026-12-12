@@ -3675,5 +3675,7 @@
   "workspaceRecovery.storageFailed": "This browser has no room left to keep unsaved changes to {title}. Save it to keep them.",
   "workspaceRecovery.restoredAt": "This is {title} as it was at {time}. Changes made after that were not kept by the browser.",
   "workspaceRecovery.restored": "This is the newest copy of {title} kept by the browser. Later changes were not kept.",
+  "workspaceRecovery.differingWindow": "{title} was changed in another window. Your unsaved version is open as \"{recoveredTitle}\".",
+  "workspaceRecovery.differingWindowAt": "{title} was changed in another window. Your unsaved version from {time} is open as \"{recoveredTitle}\".",
   "workspaceRecovery.missing": "The browser could not keep {title}. Open the file again."
 }
