@@ -177,7 +177,8 @@ test('use mode is the default clean form; arrange mode reveals the row tools per
   await expect(page.getByTestId('app-view-remove')).toHaveCount(0)
   await page.getByTestId('app-view-number').fill('42')
   await page.getByTestId('app-view-number').blur()
-  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(42)
+  // Apply corrects the off-step input to the declared five-unit grid.
+  expect((await activeDoc(page)).graphs.g0!.nodes.widgets!.values.count).toBe(40)
 
   // Arrange mode reveals the tools.
   await enterArrange(page)
