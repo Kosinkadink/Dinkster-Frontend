@@ -4802,6 +4802,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       worldY: number,
       additionalGroups: readonly ResolvedMenuGroup[] = [],
       submenuId?: string,
+      refreshGroups?: (groups: readonly ResolvedMenuGroup[]) => void,
     ): void => {
       const tab = activeTab()
       if (!tab) return
@@ -4886,6 +4887,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
+      const engineOffReason = props.app.engineOffReason(tab, message)
       const modeNodes = targetSceneNode !== undefined && controller.getSelection().has(targetSceneNode.id)
         ? menuScene.nodes.filter((node) => controller.getSelection().has(node.id))
         : targetSceneNode === undefined ? [] : [targetSceneNode]
@@ -4906,9 +4908,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...resolveNodeMenuGroups(
           props.app.menuRegistry,
           ctx,
-          scopes?.upTo !== undefined,
+          engineOffReason === undefined && scopes?.upTo !== undefined,
           !isReadOnlyTab(tab),
-          props.app.engineOffReason(tab, message),
+          engineOffReason ?? (scopes === undefined ? message('execution.scopes.checking')
+            : scopes.upToReason ?? message('canvas.hover.scope.noTargets')),
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
@@ -5018,9 +5021,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setMenu(undefined)
         return
       }
+      if (refreshGroups !== undefined) {
+        refreshGroups(groups)
+        return
+      }
+      const [menuGroups, setMenuGroups] = createSolidSignal(groups)
       const vp = renderer.getViewport()
       setMenu({
-        x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY, groups,
+        x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY,
+        get groups() { return menuGroups() },
         tab, graphId: currentGraphId(tab), editGraphId,
         editPath: menuSubgraph && targetSceneNode ? [...targetSceneNode.source?.instancePath ?? tab.instancePath.get(), targetSceneNode.source?.nodeId ?? targetSceneNode.id]
           : menuScene.nodes.find((node) => node.id === deletedLink?.source?.frameId)?.frame?.instancePath ?? targetSceneNode?.source?.instancePath ?? tab.instancePath.get(),
@@ -5043,7 +5052,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setMenu(undefined)
           return
         }
-        openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
+        openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId, setMenuGroups)
       }
     }
 
@@ -12001,9 +12010,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <ContextMenu
             menu={m}
             closing={menuPresence.closing()}
-            onNavigate={() => {
-              if (menu() === m) refreshMenuScopes = undefined
-            }}
             onInvoke={(item) => menuInvoke(item)}
             onClose={(reason) => {
               if (menu() !== m) return
