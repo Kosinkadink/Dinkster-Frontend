@@ -3390,7 +3390,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const netPromptCommit = (name: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = netPrompt()
     const tab = activeTab()
-    if (!p || !tab || tab !== p.tab || isReadOnlyTab(tab)) return
+    if (!p || !tab || props.app.liveTabContinuing(p.tab.store) !== tab || isReadOnlyTab(tab)) return
     const trimmed = name.trim()
     if (trimmed.length === 0) return
     const graphId = p.graphId
@@ -3426,7 +3426,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const groupPromptCommit = (title: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = groupPrompt()
     const tab = activeTab()
-    if (!p || !tab || tab !== p.tab || isReadOnlyTab(tab)) return
+    if (!p || !tab || props.app.liveTabContinuing(p.tab.store) !== tab || isReadOnlyTab(tab)) return
     const trimmed = title.trim()
     if (trimmed.length === 0) return
     return props.app.dispatchTo(tab, {
@@ -3452,9 +3452,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   const nodePromptCommit = (title: string): CommandOutcome | Promise<CommandOutcome> | undefined => {
     const p = nodePrompt()
-    if (!p || activeTab() !== p.tab || isReadOnlyTab(p.tab) || currentGraphId(p.tab) !== p.viewGraphId) return
+    const tab = activeTab()
+    if (!p || !tab || props.app.liveTabContinuing(p.tab.store) !== tab || isReadOnlyTab(tab) || currentGraphId(tab) !== p.viewGraphId) return
     const invocation = nodeTitleInvocation(p.graphId, p.nodeId, title, p.originalTitle)
-    if (invocation) return props.app.dispatchTo(p.tab, invocation)
+    if (invocation) return props.app.dispatchTo(tab, invocation)
   }
 
   // -- boundary slot rename prompt --------------------------------------------
@@ -3482,7 +3483,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   // Tab or graph navigation dismisses any pending name editors: the prompts
   // are anchored to a menu position that no longer means anything.
-  const promptActiveTab = createMemo(activeTab)
+  const promptActiveTab = createMemo(activeTab, undefined, {
+    equals: (previous, next) => previous === next ||
+      (previous !== undefined && next !== undefined && props.app.liveTabContinuing(previous.store) === next),
+  })
   createEffect(() => {
     promptActiveTab()
     stack()
