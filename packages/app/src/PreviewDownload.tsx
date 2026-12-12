@@ -67,7 +67,7 @@ export function PreviewDownload(props: {
       data-download-error={failure.visible() ? '' : undefined}
       data-icon-only={props.icon === undefined ? undefined : ''}
       aria-label={props.icon === undefined ? undefined : busy() ? 'Downloading...' : props.label}
-      data-tooltip-label={props.icon === undefined ? undefined : props.label}
+      data-tooltip-label={props.icon === undefined || failure.visible() ? undefined : props.label}
       aria-busy={busy() ? 'true' : undefined}
       aria-disabled={busy()} onClick={(event) => void save(event)}>
       <Show when={props.icon} fallback={busy() ? 'Downloading...' : props.label}>{(icon) => <ProductIcon icon={icon()} />}</Show>
