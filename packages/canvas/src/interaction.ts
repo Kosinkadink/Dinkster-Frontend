@@ -5385,7 +5385,8 @@ export class InteractionController {
           && typeof precision === 'number' && Number.isInteger(precision) && precision >= 0 && precision <= 100) {
           const constraints = numericStepConstraints(row.spec)
           if (!constraints.integer && Number.isFinite(constraints.min) && Number.isFinite(constraints.max) && constraints.max > constraints.min) {
-            g.value = Math.min(constraints.max, Math.max(constraints.min, Number(g.value.toFixed(precision))))
+            const rounded = precision === 0 ? Math.round(g.value) : Number(g.value.toFixed(precision))
+            g.value = Math.min(constraints.max, Math.max(constraints.min, rounded))
           }
         }
         if (String(g.value) === String(g.start)) return

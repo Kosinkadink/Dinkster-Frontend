@@ -572,6 +572,9 @@ export function lookedAnswerValue(widget: Pick<WidgetSpec, 'widgetType' | 'optio
   if (field === 'options' || field === 'completions') {
     return Array.isArray(answer) && answer.every(isAnswerOption) ? answer : undefined
   }
+  if (field === 'precision') {
+    return typeof answer === 'number' && Number.isInteger(answer) && answer >= 0 && answer <= 100 ? answer : undefined
+  }
   if (answer === null) return field === 'step' ? undefined : null
   const integer = numericStepConstraints(widget).integer
   const fits = typeof answer === 'number' && Number.isFinite(answer) && (!integer || Number.isSafeInteger(answer))
