@@ -48,6 +48,7 @@ const PREVIEW_CACHE_MAX = 160
 const PREVIEW_CACHE_WEIGHT_MAX = 256
 const PEEK_MISS_MAX = 512
 const IMAGE_MISS_MAX = 512
+const PREVIEW_PREPARATION_BUDGET_MS = 60_000
 const framePayloadIds = new WeakMap<Blob | ArrayBuffer, number>()
 let nextFramePayloadId = 1
 
@@ -1467,7 +1468,22 @@ export function createPreviewLoader(deps: {
       pending.set(source.key, claim)
       const controller = new AbortController()
       requests.set(cancellationKey, { key: source.key, controller })
-      source.load(controller.signal)
+      let timedOut = false
+      let abort: (() => void) | undefined
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        abort = () => reject(controller.signal.reason)
+        controller.signal.addEventListener('abort', abort, { once: true })
+      })
+      // Include unanswered requests and decoders, not just responding peeks.
+      const timer = setTimeout(() => {
+        timedOut = true
+        controller.abort(Object.assign(new Error('Preview preparation timed out'), { transient: true }))
+      }, PREVIEW_PREPARATION_BUDGET_MS)
+      const loaded = source.load(controller.signal).then((preview) => {
+        if (controller.signal.aborted) { release(preview); throw controller.signal.reason }
+        return preview
+      })
+      Promise.race([loaded, cancelled])
         .then((p) => {
           if (disposed || controller.signal.aborted) {
             release(p)
@@ -1478,7 +1494,7 @@ export function createPreviewLoader(deps: {
           deps.onDecoded()
         })
         .catch((e: unknown) => {
-          if (disposed || controller.signal.aborted) return
+          if (disposed || controller.signal.aborted && !timedOut) return
           // Undecodable frame: drop, never break the loop.
           const negativeCache = (e as { negativeCache?: boolean } | null)?.negativeCache === true
           // A miss notification can synchronously re-derive the same digest
@@ -1490,7 +1506,7 @@ export function createPreviewLoader(deps: {
             peekMisses.add(source.key)
             deps.onDecoded()
           }
-          if (source.key.startsWith('peek:') && !negativeCache && !retryableFailures.has(source.key)) {
+          if ((source.key.startsWith('peek:') || timedOut) && !negativeCache && !retryableFailures.has(source.key)) {
             if (retryableFailures.size >= PREVIEW_CACHE_MAX) retryableFailures.delete(retryableFailures.keys().next().value!)
             // Keep a settled failure visible while a later refresh retries;
             // repeated failures must not trigger a refresh/retry loop.
@@ -1507,6 +1523,8 @@ export function createPreviewLoader(deps: {
           }
         })
         .finally(() => {
+          clearTimeout(timer)
+          if (abort !== undefined) controller.signal.removeEventListener('abort', abort)
           if (pending.get(source.key) === claim) pending.delete(source.key)
           if (requests.get(cancellationKey)?.controller === controller) requests.delete(cancellationKey)
         })
