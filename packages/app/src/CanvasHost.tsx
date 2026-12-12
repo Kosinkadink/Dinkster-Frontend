@@ -5261,14 +5261,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const view = hit.bnode !== undefined ? graph?.inputsPanel : graph?.nodes[hit.node.source?.nodeId ?? hit.node.id]
         return view?.sections?.[hit.row.sectionId]?.collapsed
       },
-      lastEditedPairField: (node, first, second) => {
+      lastEditedNumberField: (node, rows) => {
         const tab = activeTab()
         if (tab === undefined) return undefined
-        const order = (row: typeof first) => props.app.numberEditOrder(tab,
+        const order = (row: typeof rows[number]) => props.app.numberEditOrder(tab,
           row.familyOwner?.graphId ?? node.source?.graphId ?? scene.graphId,
           row.familyOwner?.nodeId ?? node.source?.nodeId ?? node.id,
           row.familyOwner?.valueKey ?? row.valueKey)
-        return order(second) > order(first) ? second.valueKey : first.valueKey
+        return rows.reduce((last, row) => order(row) > order(last) ? row : last).valueKey
       },
       storedWidgetValue: (node, row) => {
         const tab = activeTab()
@@ -8232,12 +8232,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...widgetValueA11yTargets,
         ...scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
           if (row.kind !== 'widget' || row.shapeChain === undefined) return []
-          const peer = node.layout.rows.find((other) => other.kind === 'widget' && other.inputId === row.shapeChain!.peer)
+          const disabled = node.layout.rows.some(other => other.kind === 'widget' && row.spec.chain?.members.includes(other.inputId)
+            && (other.readOnly || other.disabled || other.inert))
           return [{
             id: `shape:${node.id}:${row.inputId}`,
-            label: `${node.layout.title}: ${message('numberWidget.keepShape')}`,
+            label: `${node.layout.title}: ${message(row.spec.chain?.behavior === 'keep_ratio' ? 'numberWidget.keepRatio'
+              : row.spec.chain?.behavior === 'share_number' ? 'numberWidget.shareNumber' : 'numberWidget.keepShape')}`,
             pressed: row.shapeChain.closed,
-            disabled: row.readOnly || row.disabled || (peer?.kind === 'widget' && (peer.readOnly || peer.disabled)) || frozen,
+            disabled: disabled || frozen,
             activate: () => { if (!refuseFrozenEdit()) controller.toggleShapePair(node.id, row.inputId) },
           }]
         })),

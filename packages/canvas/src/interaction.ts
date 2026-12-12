@@ -1508,8 +1508,8 @@ export interface InteractionHost {
   resolveWidgetDefault?(spec: WidgetSpec): Json | undefined
   /** Read an accepted value while the displayed occurrence is rebuilding. */
   storedWidgetValue?(node: SceneNode, row: Extract<LayoutRow, { kind: 'widget' }>): { readonly value: Json | undefined } | undefined
-  /** Which member of a pair the person edited last in this session. */
-  lastEditedPairField?(node: SceneNode, first: Extract<LayoutRow, { kind: 'widget' }>, second: Extract<LayoutRow, { kind: 'widget' }>): string | undefined
+  /** Which linked number the person edited last in this session. */
+  lastEditedNumberField?(node: SceneNode, rows: readonly Extract<LayoutRow, { kind: 'widget' }>[]): string | undefined
   /** Accepted section overrides can be newer than the displayed geometry. */
   sectionCollapsed?(hit: Extract<Hit, { kind: 'section' }>): boolean | undefined
   onSelectionChange?(
@@ -4566,6 +4566,31 @@ export class InteractionController {
     const node = scene.nodes.find((node) => node.id === nodeId)
     const first = node?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === inputId)
     if (node === undefined || first?.kind !== 'widget' || first.shapeChain === undefined) return
+    const chain = first.spec.chain!
+    const members = chain.members.map(id => node.layout.rows.find(row => row.kind === 'widget' && row.inputId === id))
+      .filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row?.kind === 'widget')
+    if (members.length !== chain.members.length || members.some(row => row.readOnly || row.disabled || row.inert)) return
+    const last = this.host.lastEditedNumberField?.(node, members)
+    if (chain.behavior !== 'follow_picture') {
+      const p = rowValueCommand(first, scene.graphId, node.id, 0).params as JsonObject
+      const target = { graphId: p.graphId!, nodeId: p.nodeId!, inputId: p.inputId! }
+      if (first.shapeChain.closed) {
+        this.host.dispatch({ command: 'node.setNumberChain', params: { ...target, state: null } })
+        return
+      }
+      const values = members.map(row => this.numberRowValue({ node, row }))
+      if (!values.every((value): value is number => typeof value === 'number' && Number.isFinite(value))) return
+      const state = chain.behavior === 'keep_ratio' && values.every(value => value > 0) ? { ratio: values } : {}
+      const close: CommandInvocation = { command: 'node.setNumberChain', params: { ...target, state } }
+      if (chain.behavior === 'keep_ratio') this.host.dispatch(close)
+      else {
+        const winner = members.findIndex(row => row.valueKey === last)
+        const index = winner < 0 ? 0 : winner
+        this.host.dispatch({ command: 'batch', params: { invocations: [close as unknown as Json,
+          rowValueCommand(members[index]!, scene.graphId, node.id, values[index]!) as unknown as Json] } })
+      }
+      return
+    }
     const second = node.layout.rows.find((row) => row.kind === 'widget' && row.inputId === first.shapeChain!.peer)
     if (second?.kind !== 'widget' || first.readOnly || second.readOnly || first.disabled || second.disabled || first.inert || second.inert) return
     const a = this.numberRowValue({ node, row: first })
@@ -4574,7 +4599,6 @@ export class InteractionController {
     const closed = (a === 0) !== (b === 0)
     const known = (row: typeof first, fallback: number): number =>
       typeof row.spec.options['autoValue'] === 'number' ? row.spec.options['autoValue'] : fallback
-    const last = this.host.lastEditedPairField?.(node, first, second)
     const values = closed ? [a === 0 ? known(first, b) : a, b === 0 ? known(second, a) : b]
       : (a !== 0 || b !== 0) && last === second.valueKey ? [0, b || known(second, Number(second.spec.default))]
         : [a || known(first, Number(first.spec.default)), 0]
