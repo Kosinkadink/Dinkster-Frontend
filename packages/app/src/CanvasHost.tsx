@@ -5270,6 +5270,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           row.familyOwner?.valueKey ?? row.valueKey)
         return rows.reduce((last, row) => order(row) > order(last) ? row : last).valueKey
       },
+      lastTypedNumberValue: (node, row) => {
+        const tab = activeTab()
+        return tab === undefined ? undefined : props.app.lastTypedNumberValue(tab,
+          row.familyOwner?.graphId ?? node.source?.graphId ?? scene.graphId,
+          row.familyOwner?.nodeId ?? node.source?.nodeId ?? node.id,
+          row.familyOwner?.valueKey ?? row.valueKey)
+      },
       storedWidgetValue: (node, row) => {
         const tab = activeTab()
         if (tab === undefined || isReadOnlyTab(tab)) return undefined
@@ -8233,6 +8240,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...scene.nodes.flatMap((node) => node.layout.rows.flatMap((row) => {
           if (row.kind !== 'widget' || row.shapeChain === undefined) return []
           const disabled = node.layout.rows.some(other => other.kind === 'widget' && row.spec.chain?.members.includes(other.inputId)
+            && (row.shapeChain!.unwired === undefined || other.inputId === row.shapeChain!.unwired)
             && (other.readOnly || other.disabled || other.inert))
           return [{
             id: `shape:${node.id}:${row.inputId}`,

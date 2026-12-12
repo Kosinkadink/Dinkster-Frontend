@@ -254,7 +254,7 @@ export type LayoutRow = (
       /** Explicit cell width for widgets sharing a horizontal line, or beside a remove cross. */
       readonly width?: number
       /** The first declared number row owns the chain spanning all its members. */
-      readonly shapeChain?: { readonly peer: string; readonly closed: boolean }
+      readonly shapeChain?: { readonly peer: string; readonly closed: boolean; readonly unwired?: string }
       /** An editor shown in the node is unfolded under this row (its caret points down). */
       readonly unfolded?: true
       /**
@@ -2636,9 +2636,11 @@ export function layoutNode(
     if (row.kind !== 'widget' || row.spec.chain === undefined || row.spec.chain.members[0] !== row.inputId) continue
     const chain = row.spec.chain
     const members = chain.members.map(id => rows[pairedRows.get(id) ?? -1])
+    const wired = chain.members.filter(id => isConnected('in', id))
+    if (wired.length > 0 && (chain.behavior !== 'follow_picture' || wired.length === chain.members.length)) continue
     if (members.some((member, i) => member?.kind !== 'widget' || member.spec.chain?.behavior !== chain.behavior ||
       member.spec.chain.members.join('\0') !== chain.members.join('\0') ||
-      isConnected('in', member.inputId) || member.inert ||
+      member.inert ||
       (i > 0 && member.y < members[i - 1]!.y))) continue
     const memberYs = new Set(members.map(member => member!.y))
     if (rows.some(other => other.kind === 'widget' && memberYs.has(other.y) && !chain.members.includes(other.inputId))) continue
@@ -2646,6 +2648,7 @@ export function layoutNode(
     if (peer.kind !== 'widget') continue
     const firstValue = node.values[row.valueKey] ?? row.spec.default
     const secondValue = node.values[peer.valueKey] ?? peer.spec.default
+    const unwired = wired.length === 1 ? (wired[0] === row.inputId ? peer : row) : undefined
     const reserve = canvasPaintTokens.widget.opener.trailingReserve
     for (const member of members) {
       if (member?.kind !== 'widget') continue
@@ -2653,8 +2656,10 @@ export function layoutNode(
       rows[pairedRows.get(member.inputId)!] = { ...member, width: (member.width ?? width - member.inset * 2) - reserve }
     }
     rows[index] = { ...rows[index] as typeof row,
-      shapeChain: { peer: peer.inputId, closed: chain.behavior === 'follow_picture'
-        ? (firstValue === 0) !== (secondValue === 0) : node.numberChains?.[row.valueKey] !== undefined } }
+      shapeChain: { peer: peer.inputId, ...(unwired === undefined ? {} : { unwired: unwired.inputId }),
+        closed: unwired !== undefined ? (node.values[unwired.valueKey] ?? unwired.spec.default) === 0
+          : chain.behavior === 'follow_picture' ? (firstValue === 0) !== (secondValue === 0)
+            : node.numberChains?.[row.valueKey] !== undefined } }
   }
 
   // An unfolded editor and its row are one box: the space takes the row's

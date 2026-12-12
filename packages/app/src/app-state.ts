@@ -8123,11 +8123,15 @@ export class AppState {
 
   readonly editFailure = createSignal<{ readonly tabId: string; readonly message: string } | undefined>(undefined)
 
-  private readonly numberEdits = new WeakMap<Tab['store'], Map<string, number>>()
+  private readonly numberEdits = new WeakMap<Tab['store'], Map<string, { order: number; value?: number }>>()
   private numberEditSequence = 0
 
   numberEditOrder(tab: Tab, graphId: string, nodeId: string, inputId: string): number {
-    return this.numberEdits.get(tab.store)?.get(JSON.stringify([graphId, nodeId, inputId])) ?? 0
+    return this.numberEdits.get(tab.store)?.get(JSON.stringify([graphId, nodeId, inputId]))?.order ?? 0
+  }
+
+  lastTypedNumberValue(tab: Tab, graphId: string, nodeId: string, inputId: string): number | undefined {
+    return this.numberEdits.get(tab.store)?.get(JSON.stringify([graphId, nodeId, inputId]))?.value
   }
 
   private rememberNumberEdit(tab: Tab, invocation: CommandInvocation): void {
@@ -8135,8 +8139,10 @@ export class AppState {
     if (invocation.command === 'batch' && Array.isArray(params?.invocations)) {
       for (const edit of params.invocations) this.rememberNumberEdit(tab, edit as unknown as CommandInvocation)
     } else if (invocation.command === 'node.setValue' && typeof params?.value === 'number') {
-      const edits = this.numberEdits.get(tab.store) ?? new Map<string, number>()
-      edits.set(JSON.stringify([params.graphId, params.nodeId, params.inputId]), ++this.numberEditSequence)
+      const edits = this.numberEdits.get(tab.store) ?? new Map<string, { order: number; value?: number }>()
+      const key = JSON.stringify([params.graphId, params.nodeId, params.inputId])
+      const value = params.value > 0 ? params.value : edits.get(key)?.value
+      edits.set(key, { order: ++this.numberEditSequence, ...(value === undefined ? {} : { value }) })
       this.numberEdits.set(tab.store, edits)
     }
   }
