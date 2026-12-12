@@ -128,11 +128,7 @@ describe('combo search', () => {
       await flushMicrotasks()
       expect(values()).toEqual(['Metal'])
       expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
-      if (inRow) {
-        const filter = mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
-        filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
-        filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-      } else mounted.clickAway()
+      mounted.clickAway()
       expect(values()).toEqual(['Metal'])
       expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
     } finally { mounted.unmount() }
@@ -329,7 +325,7 @@ describe('combo search', () => {
     const widgetRegistry = createWidgetRegistry()
     registerCoreWidgets(widgetRegistrationDoors(widgetRegistry))
     const mounted = mountEditor(editorState({
-      widgetType: 'MULTI_COMBO', options: { options: ['alpha'] }, default: [],
+      widgetType: 'MULTI_COMBO', options: { options: ['alpha'] },
     }, ['outside']), { widgetRegistry } as Partial<AppState>)
     await flushMicrotasks()
     mounted.root.querySelector<HTMLElement>('[role="option"]')!.click()
@@ -338,9 +334,6 @@ describe('combo search', () => {
       command: 'node.setValue', params: expect.objectContaining({ value: ['outside', 'alpha'] }),
     }))
     expect(mounted.onClose).not.toHaveBeenCalled()
-    mounted.root.querySelector<HTMLButtonElement>('.dinkster-canvas-side-link')!.click()
-    await flushMicrotasks()
-    expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
     mounted.unmount()
   })
 

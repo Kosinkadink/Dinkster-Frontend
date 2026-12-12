@@ -264,12 +264,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const [shown, setShown] = createStore<CanvasListOption[]>([])
   createEffect(() => setShown(reconcile(listed().slice(window().start, window().end), { key: 'key' })))
   const target = ed.target
-  const focusRow = (): void => {
-    if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
-  }
-  const store = (value: Json, closeOnAccept = !multi): void => {
+  const store = (value: Json): void => {
     if (props.commitPending()) return
-    if (multi && !closeOnAccept) {
+    if (multi) {
       void props.commitValue(value, false).then((accepted) => {
         if (accepted && live && target.kind === 'local') {
           selectionGeneration++
@@ -349,7 +346,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
-    store(defaultValue as Json, true)
+    store(defaultValue as Json)
   }
 
   // Alt+Down walks the list, each action, the default link and the filter;
@@ -418,18 +415,12 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       if (queue?.enabled?.() !== false) queue?.run()
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      if (zone().kind === 'action' || zone().kind === 'default') { runZone(); return }
-      if (multi) {
-        if (!props.commitPending()) props.close()
-        return
-      }
       if (zone().kind !== 'list') { runZone(); return }
       const index = highlight()
       if (index !== undefined) activate(index)
     } else if (event.key === 'Escape') {
       event.preventDefault()
       props.close()
-      focusRow()
     } else if (event.key === 'Tab') {
       // Tab keeps the stored value and moves to the next or previous row.
       event.preventDefault()

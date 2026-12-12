@@ -48,6 +48,7 @@ async function openLists(page: Page, values: Record<string, unknown> = {}, width
         widget('enabled', 'BOOLEAN', true),
         widget('many', 'COMBO', 0, { options: many }),
         widget('sampler', 'COMBO', 'missing-default', { options: ['euler', 'dpmpp_2m', 'res_multistep_ancestral_cfg_pp_long_name'] }),
+        widget('caption', 'STRING', 'Initial caption'),
       ],
     }] as never)
     await window.__dinksterTest!.app.openDocument({
@@ -82,7 +83,7 @@ const options = (page: Page) => page.locator('[data-editor-surface="in-row-list"
 const active = (page: Page) => page.locator('[data-editor-surface="in-row-list"] [role=option][data-active="true"]')
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 
-test('accepted fields close after Enter or a click without leaving row focus', async ({ page }, testInfo) => {
+test('leaving an editor removes inspection while open number steps retain the editor', async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openLists(page)
   const style = await rowPoint(page, 'style')
@@ -95,6 +96,7 @@ test('accepted fields close after Enter or a click without leaving row focus', a
   await expect(options(page)).toHaveCount(4)
   await expect(active(page)).toContainText('Portrait')
   await expect(active(page).getByRole('img', { name: 'Saved', exact: true })).toHaveCount(1)
+  await page.screenshot({ path: testInfo.outputPath('dropdown-open.png') })
   // The two Portraits are told apart by their information.
   await expect(options(page).nth(3)).toContainText('sdxl')
   await page.keyboard.type('LINE')
@@ -121,6 +123,20 @@ test('accepted fields close after Enter or a click without leaving row focus', a
   await page.mouse.click(steps.x, steps.y)
   await expect.poll(() => openLabel(page)).toBe('steps')
   const number = page.locator('.widget-in-row-field input')
+  await page.screenshot({ path: testInfo.outputPath('number-open.png') })
+  for (const expected of ['21', '22', '23']) {
+    await page.getByRole('button', { name: 'Increase', exact: true }).click()
+    await expect(number).toHaveValue(expected)
+    await expect(number).toBeFocused()
+    await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(1)
+  }
+  for (const expected of ['22', '21']) {
+    await page.getByRole('button', { name: 'Decrease', exact: true }).click()
+    await expect(number).toHaveValue(expected)
+    await expect(number).toBeFocused()
+    await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(1)
+  }
+  await page.screenshot({ path: testInfo.outputPath('number-stepped-open.png') })
   await number.fill('37')
   await number.press('Enter')
   await expect.poll(() => value(page, 'steps')).toBe(37)
@@ -133,20 +149,24 @@ test('accepted fields close after Enter or a click without leaving row focus', a
   await expect(number).toHaveCount(0)
   await expect(page.getByTestId('row-focus')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('number-click-closed.png') })
-  // Tab can still reveal a toggle's Default/help without committing it.
-  await page.mouse.click(steps.x, steps.y)
-  await number.press('Tab')
-  await expect(page.getByTestId('row-focus')).toBeVisible()
-  expect(await value(page, 'enabled')).toBe(true)
-  await page.keyboard.press('Enter')
-  await expect.poll(() => value(page, 'enabled')).toBe(false)
+  const caption = await rowPoint(page, 'caption')
+  await page.mouse.click(caption.x, caption.y)
+  await expect(number).toHaveValue('Initial caption')
+  await page.screenshot({ path: testInfo.outputPath('text-open.png') })
+  await number.fill('Changed caption')
+  await number.press('Enter')
+  await expect.poll(() => value(page, 'caption')).toBe('Changed caption')
+  await expect(number).toHaveCount(0)
   await expect(page.getByTestId('row-focus')).toHaveCount(0)
-  await page.screenshot({ path: testInfo.outputPath('toggle-enter-closed.png') })
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('text-closed.png') })
+  // A direct toggle neither opens an editor nor leaves inspection behind.
   const enabled = await rowPoint(page, 'enabled')
   await page.mouse.click(enabled.x, enabled.y)
-  await expect.poll(() => value(page, 'enabled')).toBe(true)
+  await expect.poll(() => value(page, 'enabled')).toBe(false)
+  await expect(number).toHaveCount(0)
   await expect(page.getByTestId('row-focus')).toHaveCount(0)
-  await page.screenshot({ path: testInfo.outputPath('toggle-click-closed.png') })
+  await expect(page.locator('.dinkster-canvas-field-side')).toHaveCount(0)
 })
 
 test('without field-sizing, as in Firefox, an open list keeps its name and filter on one line', async ({ page }) => {

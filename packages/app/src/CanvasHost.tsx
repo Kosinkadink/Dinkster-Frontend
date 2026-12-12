@@ -4081,15 +4081,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           event.preventDefault()
           event.stopImmediatePropagation()
         } else dismiss(event, () => {
-          // A field left with Escape keeps the keyboard on its row.
-          const closing = editor()
           setEditor(undefined)
-          queueMicrotask(() => {
-            canvasEl.focus()
-            if (closing?.inRow !== undefined && closing.target.kind === 'input') {
-              focusEditorRow({ nodeId: closing.target.nodeId, valueKey: closing.target.valueKey })
-            }
-          })
+          queueMicrotask(() => canvasEl.focus())
         })
       }
       else if (cornerOpen) dismiss(event, closeCornerMenu)
@@ -8852,7 +8845,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // first toggle materializes its member in the SAME batch (one undo step).
       // An off/on choice's switch picks the other option.
       if (spec.widgetType === 'BOOLEAN' && widgetView?.editorUi === undefined) {
-        void dispatchGesture(
+        dispatchGesture(
           tab,
           hit.row.selector !== undefined
             ? widgetInputValueCommand(graphId, {
@@ -8864,11 +8857,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 command: 'node.setValue',
                 params: { graphId: valueGraphId, nodeId: valueNodeId, inputId: valueKey, value: value !== true },
               }),
-        ).then((outcome) => {
-          const focus = rowFocus()
-          if (outcome.ok && focus?.tabId === tab.id && focus.graphId === graphId &&
-              focus.nodeId === nodeId && focus.valueKey === hit.row.valueKey) setRowFocus(undefined)
-        })
+        )
         return
       }
 
@@ -9252,7 +9241,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       const row = node?.layout.rows.find((item) => item.kind === 'widget' && item.valueKey === focus.valueKey)
       if (node === undefined || row?.kind !== 'widget') { setRowFocus(undefined); return }
-      // A toggle keeps focus until accepted; an editor's fold is not a value commit.
+      // A toggle and an editor's fold keep the focus, so another press turns them back.
       if (row.viewId !== 'core.toggle' && IN_NODE_EDITORS[row.viewId] === undefined) setRowFocus(undefined)
       openWidgetEditor(rowHit(node, row))
     }
@@ -12276,7 +12265,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             bindClickAway={(handler) => { editorClickAway = handler }}
             {...(editsRowsInPlace() ? {
               moveRow: (from: { readonly nodeId: string; readonly valueKey: string }, direction: 1 | -1) => moveEditorRow(from, direction),
-              focusRow: (from: { readonly nodeId: string; readonly valueKey: string }) => focusEditorRow(from),
             } : {})}
             onAssetBackdropPointerDown={(event) => openAssetWidgetAt(event.clientX, event.clientY)}
             onAssetFileImport={(file) => { void assetFieldImports.start(ed, file) }}
