@@ -1474,6 +1474,8 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field-mark + .dinkster-canvas-field-input { margin-left: 0; min-width: 0; }
 .dinkster-canvas-field-mark { position: relative; display: grid; place-items: center; flex: none; margin-left: auto; padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2) 0 var(--dinkster-space-8); color: var(--dinkster-text-secondary); }
 .dinkster-canvas-field-input { position: relative; flex: 0 1 auto; field-sizing: content; min-width: var(--dinkster-space-24); margin-left: auto; height: 100%; padding: 0 calc(var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; }
+.dinkster-canvas-field-unit { position: relative; flex: none; white-space: pre; user-select: none; pointer-events: none; color: var(--dinkster-text-primary); }
+.dinkster-canvas-field-row:has(.dinkster-canvas-field-unit) .dinkster-canvas-field-input { padding-right: 0; }
 .dinkster-canvas-field .dinkster-input[data-density='canvas'] { position: relative; flex: 1; field-sizing: fixed; min-width: 0; min-height: 0; height: var(--dinkster-type-canvas-line); margin-left: auto; margin-bottom: calc(2 * var(--dinkster-border-width)); padding: 0 calc(var(--dinkster-space-4) + var(--dinkster-space-4) / 2); border: 0; border-radius: 0; outline: 0; background: transparent; color: var(--dinkster-text-primary); font: inherit; text-align: right; resize: none; white-space: pre; scrollbar-width: none; box-shadow: none; }
 /* The open field's outline marks its focus; the input draws no ring of its own. */
 .dinkster-canvas-field .dinkster-canvas-field-input:focus-visible,
