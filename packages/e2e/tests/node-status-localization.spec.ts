@@ -29,7 +29,8 @@ test('node warnings and reconnecting status follow the app language without relo
   })
   const badge = () => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
-    const node = renderer.getScene().nodes.find((node) => node.id === 'example')!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'example')
+    if (!node) return undefined
     return (renderer.getNodeBadgeLayout(node).find((entry) => entry.badge.id === 'core.problem.warning')?.badge as { glyph: string } | undefined)?.glyph
   })
   const language = (locale: string) => page.evaluate((locale) => {
