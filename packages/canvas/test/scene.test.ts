@@ -114,16 +114,24 @@ it('draws open-frame bindings only between visible sockets while retaining const
 
 it('sizes a frame opened in place to its body wherever the body sits', () => {
   const sample = boundarySample(1)
+  const detail = sample.graphs.detail!
+  // A kept unconnected pin keeps its saved height in the body, here well above the node.
+  const kept = { kind: 'input', id: 'kept', binds: { kind: 'unbound', type: { kind: 'concrete', name: 'IMAGE' } } }
   const frameAt = (body: { x: number; y: number }) => {
-    const document: WorkflowDocument = { ...sample, view: { graphs: {
+    const document = { ...sample, graphs: { ...sample.graphs, detail: { ...detail,
+      boundary: { ...detail.boundary, body: [...detail.boundary!.body, kept] } } },
+    view: { graphs: {
       root: { nodes: { first: { position: { x: 460, y: 170 }, frame: { open: true } } } },
-      detail: { nodes: { sample: { position: body } } },
-    } } }
+      detail: { nodes: { sample: { position: body } }, boundaryPinHeights: { inputs: { kept: body.y - 400 } } },
+    } } } as WorkflowDocument
     const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, resolveBoundarySample),
       tokens: defaultTokens, measure, widgetMeasure })
     const frame = scene.nodes.find((node) => node.id === 'first')!
     const inner = scene.nodes.find((node) => node.source?.frameId === frame.id)!
-    return { width: frame.layout.width, height: frame.layout.height, x: inner.x - frame.x, y: inner.y - frame.y }
+    const pin = frame.layout.pins.find((pin) => pin.direction === 'in' && pin.portId === 'kept')!.y
+    expect(pin).toBeGreaterThan(frame.layout.headerHeight)
+    expect(pin).toBeLessThan(inner.y - frame.y)
+    return { width: frame.layout.width, height: frame.layout.height, x: inner.x - frame.x, y: inner.y - frame.y, pin }
   }
   // Imported bodies keep their authored coordinates, often thousands of units from zero.
   expect(frameAt({ x: 4200, y: 4160 })).toEqual(frameAt({ x: 200, y: 160 }))
