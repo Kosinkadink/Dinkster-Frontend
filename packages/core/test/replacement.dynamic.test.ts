@@ -186,6 +186,33 @@ function withChoices(slotVariants: Readonly<Record<string, string>>): Replacemen
 
 describe('wire-28 dynamic replacement targets', () => {
 
+  it('migrates a new choice while retaining a declared historical selector', () => {
+    const type = 'fixture.edit'
+    const migration: ReplacementRule = { from: type, migration: { historicalInputs: ['operation', 'oldSize'] }, cases: [{
+      to: type, slotVariants: { operation: 'replace', size: 'last' },
+    }] }
+    const schema = parseDinksterNodes({ schemaVersion: 2, nodes: { [type]: {
+      schemaVersion: 2, nodeType: type, displayName: 'Edit', category: 'fixture',
+      body: [
+        { kind: 'choice', id: 'operation', default: 'insert', options: [{ key: 'insert', rows: [] }, { key: 'replace', rows: [] }] },
+        { kind: 'choice', id: 'size', default: 'first', options: [{ key: 'first', rows: [] }, { key: 'last', rows: [] }] },
+      ], replacements: [migration],
+    } } }).schemas.get(type)!
+    const before: WorkflowDocument = { ...sourceDocument(), graphs: { g0: graph({ id: 'g0', nodes: {
+      old: { id: asNodeId('old'), type, values: {}, dynamic: { operation: { selected: 'replace' }, oldSize: { selected: 'last' } } },
+    } }) } }
+    const resolve = () => schema
+    const planned = planReplacement(before, 'g0', 'old', migration, resolve)
+    expect(planned.plan, JSON.stringify(planned.diagnostics)).toBeDefined()
+    const store = new DocumentStore(before, coreCommandRegistry(), 200, undefined,
+      () => ({ kind: 'initial', schemaResolverFor: () => resolve }))
+    expect(store.dispatch({ command: 'node.replace', params: { plan: planned.plan! } as unknown as Json }).ok).toBe(true)
+    expect(store.doc.graphs.g0!.nodes.old!.dynamic).toMatchObject({ operation: { selected: 'replace' }, size: { selected: 'last' } })
+    expect(planReplacement(store.doc, 'g0', 'old', migration, resolve).plan).toBeUndefined()
+    expect(store.undo()).toBe(true)
+    expect(store.doc).toEqual(before)
+  })
+
   it('retains a selected type input and its settings without inventing a wire', () => {
     const original = sourceDocument()
     const before = {
