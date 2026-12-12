@@ -32,7 +32,8 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const automatic = automaticNow === undefined ? undefined : createMemo(() => {
     const current = automaticNow()
     const held = retryValue()
-    return held && current.state === 'loading' && JSON.stringify(current.call) === JSON.stringify(held.call) ? held : current
+    return held && (current.state === 'loading' || current.state === 'worked-out') &&
+      JSON.stringify(current.call) === JSON.stringify(held.call) ? held : current
   })
   const retryAutomatic = async () => {
     if (retryValue() || !automatic) return

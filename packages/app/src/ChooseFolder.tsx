@@ -194,15 +194,14 @@ export function createFolderChooser(backendUrl: Accessor<string> = () => '') {
           }
         >
           {(failure) => {
-            const detail = failure()
-            const retryable =
-              !(detail instanceof PageLoadError) || detail.retryable
+            const retryable = () =>
+              !(failure() instanceof PageLoadError) || (failure() as PageLoadError).retryable
             return (
               <ProductInlineProblem
-                message={detail.message}
+                message={failure().message}
                 retryPresentation="text"
                 retryPending={page.pending()}
-                onRetry={retryable ? retry : undefined}
+                onRetry={retryable() ? retry : undefined}
               />
             )
           }}

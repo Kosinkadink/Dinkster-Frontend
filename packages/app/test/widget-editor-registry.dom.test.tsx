@@ -556,7 +556,7 @@ it('chooses a usable folder directly, retains unavailable selections and retries
   expect(options()).toHaveLength(0)
   await vi.waitFor(() => expect(root.textContent).toContain('Could not load folders'))
   fail = false
-  Array.from(root.querySelectorAll('button')).find((button) => button.textContent === 'Try again')!.click()
+  root.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
   await vi.waitFor(() => expect(options()).toHaveLength(3))
   expect(options().map((option) => option.textContent)).toEqual(['offline Not available', 'Default output folder', 'archive'])
   expect(options()[0]!.getAttribute('data-saved')).toBe('true')
