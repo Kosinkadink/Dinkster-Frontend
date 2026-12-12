@@ -11,7 +11,7 @@ import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
-const payload: DinksterNodesPayload = {
+const payload = {
   schemaVersion: 1, epoch: 1, dinkster: { version: 'migration-test', schemaWire: 2 }, packs: {},
   nodes: {
     Current: {
@@ -20,7 +20,7 @@ const payload: DinksterNodesPayload = {
       replacements: [{ from: 'Previous', cases: [{ to: 'Current', inputs: { amount: { kind: 'copy', input: 'oldAmount' } } }] }],
     },
   },
-}
+} satisfies DinksterNodesPayload
 
 const document = () => ({
   format: 'dinkster-workflow', formatVersion: 1, lineage: 'migration-test', root: 'g0',
