@@ -74,6 +74,10 @@ test('typed chains close, edit and reopen with their saved ratio or shared numbe
     if (diagnostics.length) throw new Error(JSON.stringify(diagnostics))
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.lineage)).toBe('reopened-typed-chains')
+  const reopenedChain = page.getByRole('button', { name: 'sides-open: Keep picture shape', exact: true })
+  await reopenedChain.focus()
+  await reopenedChain.press('Space')
+  await expect.poll(async () => (await node('sides-open')).values).toEqual({ left: 10, top: 10, right: 10, bottom: 10 })
   await edit('ratio-closed', 'wide', 1024)
   await expect.poll(async () => (await node('ratio-closed')).values).toEqual({ wide: 1024, tall: 576 })
   for (const [inputId, value] of [['left', 11], ['top', 22], ['right', 33], ['bottom', 44]] as const) {
@@ -88,4 +92,18 @@ test('typed chains close, edit and reopen with their saved ratio or shared numbe
   expect((await node('ratio-closed')).values).toEqual({ wide: 0, tall: 200 })
   await edit('ratio-closed', 'wide', 300)
   expect((await node('ratio-closed')).numberChains).toEqual({ wide: { ratio: [300, 200] } })
+  for (const [nodeId, port] of [['ratio-closed', 'tall'], ['sides-closed', 'top']] as const) {
+    expect(await page.evaluate(async ({ nodeId, port }) => {
+      const app = window.__dinksterTest!.app
+      return (await app.dispatchEditInBackground(app.activeTab()!, { command: 'link.connect', params: {
+        graphId: 'g0', from: { node: 'ratio-open', tap: 'wide' }, to: { node: nodeId, port },
+      } })).ok
+    }, { nodeId, port })).toBe(true)
+    await expect(page.getByRole('button', { name: `${nodeId}: Keep picture shape`, exact: true })).toHaveCount(0)
+  }
+  await edit('ratio-closed', 'wide', 600)
+  expect((await node('ratio-closed')).values).toEqual({ wide: 600, tall: 200 })
+  await edit('sides-closed', 'bottom', 99)
+  expect((await node('sides-closed')).values).toEqual({ left: 44, top: 44, right: 44, bottom: 99 })
+  await page.screenshot({ path: testInfo.outputPath('typed-chains-wired.png') })
 })
