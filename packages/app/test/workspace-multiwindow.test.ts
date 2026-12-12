@@ -769,6 +769,53 @@ describe('AppState multi-window workspace', () => {
     expect(other.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
   })
 
+  it('keeps a local edit when another window prevents promotion and it is attempted again', async () => {
+    const authority = new SharedWorkerDocumentAuthority()
+    const renderers: MemoryPort[] = []
+    let opened!: () => void
+    const openResponse = new Promise<void>((resolve) => { opened = resolve })
+    let pause = true
+    const factory: SharedWorkerPortFactory = () => {
+      const renderer = new MemoryPort()
+      const worker = new MemoryPort()
+      renderer.paused = pause
+      renderer.peer = worker
+      worker.peer = renderer
+      const post = worker.postMessage.bind(worker)
+      worker.postMessage = (message) => {
+        post(message)
+        if (isRecord(message) && message['kind'] === 'response' && message['id'] === 1) opened()
+      }
+      renderers.push(renderer)
+      authority.connect(worker)
+      return renderer
+    }
+    const app = createEditableApp()
+    await app.openDocument(workflow(), 'Shared workflow')
+    const tab = app.activeTab()!
+    const workspace = authorityFactories().workspace
+    const promotion = app.enableWorkspaceAuthority(factory, workspace)
+    await openResponse
+    expect(tab.store.dispatch({
+      command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Kept locally' },
+    }).ok).toBe(true)
+    pause = false
+    const peer = await connectSharedWorkerSession(tab.id, workflow(), coreCommandRegistry(), { actorId: 'peer' }, factory)
+    try {
+      renderers.forEach((renderer) => renderer.release())
+      await promotion
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
+      await app.enableWorkspaceAuthority(factory, workspace)
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Kept locally')
+      expect(peer.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+      expect(app.activeTab()!.store.undo()).toBe(true)
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBeUndefined()
+    } finally {
+      peer.close()
+      app.dispose()
+    }
+  })
+
   it('reports missing nodes after workspace promotion interrupts schema processing', async () => {
     const app = createEditableApp()
     const backend = app.backends.get()[0]!

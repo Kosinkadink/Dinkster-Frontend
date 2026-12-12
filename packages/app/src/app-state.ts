@@ -3396,6 +3396,7 @@ export class AppState {
   /** Local multi-window sessions owned by the same-origin SharedWorker. */
   private readonly workspaceSessions = new Map<string, { readonly tab: Tab; readonly session: SharedDocumentSession }>()
   private readonly workspacePromotions = new Map<string, { tab: Tab; promise: Promise<void>; controller: AbortController }>()
+  private readonly workspacePromotionBases = new WeakMap<DocumentSession, { readonly document: WorkflowDocument; readonly revision: number }>()
   private readonly workspaceReplacements = new WeakSet<Tab>()
   private readonly workspaceRecoveryDocuments = new Map<string, {
     readonly initial: WorkflowDocument
@@ -4530,8 +4531,11 @@ export class AppState {
   }
 
   private async promoteWorkspaceTab(tab: Tab, generation: number, signal: AbortSignal): Promise<void> {
-    const sourceDocument = tab.store.doc
-    const sourceRevision = tab.store.revision
+    // A repeated attempt must still recognize edits made during the first open.
+    const base = this.workspacePromotionBases.get(tab.store) ?? { document: tab.store.doc, revision: tab.store.revision }
+    this.workspacePromotionBases.set(tab.store, base)
+    const sourceDocument = base.document
+    const sourceRevision = base.revision
     const registry = (): SchemaRegistry | undefined => {
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
       return live ? this.registryForTab(live) ?? this.keptRegistryForTab(live) : undefined
@@ -4546,7 +4550,7 @@ export class AppState {
     try {
       session = await connectSharedWorkerSession(
         tab.id,
-        tab.store.doc,
+        sourceDocument,
         coreCommandRegistry([], resolve),
         {
           actorId: this.workspaceActorId,
