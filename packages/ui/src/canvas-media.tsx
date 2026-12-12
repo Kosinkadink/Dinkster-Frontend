@@ -301,8 +301,15 @@ export function CanvasMediaPicture(props: {
     setMedia(element)
     element.crossOrigin = 'anonymous'
     const failed = () => { if (!retry()) props.onError?.() }
+    let videoFrame: number | undefined
     if (element instanceof HTMLVideoElement) {
       element.muted = true; element.preload = 'auto'
+      // A seek can finish before drawImage sees the decoded frame.
+      const paint = () => {
+        draw()
+        videoFrame = element.requestVideoFrameCallback(paint)
+      }
+      videoFrame = element.requestVideoFrameCallback(paint)
       element.onloadeddata = () => {
         if (!element.videoWidth || !element.videoHeight) { failed(); return }
         element.currentTime = (props.frames?.[Math.floor(props.seek ?? props.start ?? 0)] ?? props.seek ?? props.start ?? 0) / (props.sourceFps ?? 1); draw()
@@ -312,7 +319,12 @@ export function CanvasMediaPicture(props: {
     element.onerror = failed
     element.src = source
     onCleanup(() => {
-      if (element instanceof HTMLVideoElement) { element.pause(); element.removeAttribute('src'); element.load() }
+      if (element instanceof HTMLVideoElement) {
+        if (videoFrame !== undefined) element.cancelVideoFrameCallback(videoFrame)
+        element.onloadeddata = null
+        element.onseeked = null
+        element.pause(); element.removeAttribute('src'); element.load()
+      }
       element.onload = null; element.onerror = null
       setMedia(undefined)
     })
