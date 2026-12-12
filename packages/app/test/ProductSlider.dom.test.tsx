@@ -55,7 +55,7 @@ describe('ProductSlider', () => {
 
     expect(changes.mock.calls.map(([value]) => value)).toEqual([2, 7])
     expect(commits).toHaveBeenCalledOnce()
-    expect(commits).toHaveBeenCalledWith(7)
+    expect(commits).toHaveBeenCalledWith(7, 0)
   })
 
 })
