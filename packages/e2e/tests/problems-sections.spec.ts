@@ -113,7 +113,7 @@ test('Problems lists error blocks first and draws whole messages without codes',
   const panel = page.getByTestId('problems-panel')
   const blocks = panel.locator('.dinkster-problem-block')
   // The node's own block, with its error, comes before the problems no node owns.
-  await expect(blocks.first().locator('.dinkster-problem-block-heading')).toHaveText('Sampler')
+  await expect(blocks.first().getByTestId('problem-box-line').getByText('Sampler', { exact: true })).toBeVisible()
   await expect(blocks.first().getByTestId('problem-box-line')).toHaveAttribute('data-kind', 'error')
   const lines = panel.getByTestId('problem-box-line')
   await expect(lines).toHaveCount(5)
