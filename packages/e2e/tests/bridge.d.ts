@@ -698,6 +698,7 @@ interface DinksterTestBridge {
         x: number
         y: number
         typeName?: string
+        source?: { frameId: string }
       }>
       netStubs: ReadonlyArray<{
         id: string
@@ -724,6 +725,7 @@ interface DinksterTestBridge {
         width: number
         height: number
         color?: string
+        source?: { frameId: string }
       }>
       boundaryNodes: ReadonlyArray<{
         side: 'inputs' | 'outputs'
