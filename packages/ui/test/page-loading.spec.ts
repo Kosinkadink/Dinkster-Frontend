@@ -6,6 +6,34 @@ test.beforeEach(async ({ page }) => {
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
 })
 
+test('retry retains its message and position, blocks a second press and clears only on success', async ({ page }) => {
+  const region = page.getByRole('region', { name: 'Retry a failed read', exact: true })
+  await region.getByRole('button', { name: 'Fail read', exact: true }).click()
+  await page.clock.runFor(1100)
+  const alert = region.getByRole('alert')
+  const retry = alert.getByRole('button', { name: 'Try again', exact: true })
+  const bounds = await retry.boundingBox()
+  await retry.click()
+  await retry.dispatchEvent('click')
+  await page.clock.runFor(300)
+  await expect(alert).toContainText('The account could not be read.')
+  await expect(retry).toHaveAttribute('aria-busy', 'true')
+  await expect(retry).toHaveAttribute('aria-disabled', 'true')
+  await expect(retry.locator('.dinkster-spinner')).toBeVisible()
+  expect(await retry.boundingBox()).toEqual(bounds)
+  await expect(region.getByText('Attempts: 2', { exact: true })).toBeVisible()
+  await page.clock.runFor(700)
+  await expect(retry).not.toHaveAttribute('aria-busy', 'true')
+  await expect(retry).toHaveText('Try again')
+  expect(await retry.boundingBox()).toEqual(bounds)
+  await region.getByRole('button', { name: 'Next attempt succeeds', exact: true }).click()
+  await retry.click()
+  await page.clock.runFor(1000)
+  await expect(alert).toHaveCount(0)
+  await expect(region.getByText('Account ready', { exact: true })).toBeVisible()
+  await expect(region.getByText('Attempts: 3', { exact: true })).toBeVisible()
+})
+
 test('a quick page waits for both reads without a loading sign and retains its answer during refresh', async ({
   page,
 }) => {

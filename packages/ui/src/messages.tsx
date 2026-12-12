@@ -4,7 +4,6 @@ import Ban from 'lucide-solid/icons/ban'
 import Check from 'lucide-solid/icons/check'
 import CircleAlert from 'lucide-solid/icons/circle-alert'
 import Info from 'lucide-solid/icons/info'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import X from 'lucide-solid/icons/x'
 import {
@@ -12,6 +11,7 @@ import {
   ProductFieldError,
   ProductIcon,
   ProductIconButton,
+  ProductRetryButton,
   type ProductFill,
   type ProductRole,
 } from './controls.js'
@@ -206,10 +206,10 @@ export function ProductInlineProblem(props: {
   message: string | undefined
   compact?: boolean
   retryPresentation?: 'text' | 'icon' | undefined
-  onRetry?: (() => void) | undefined
+  onRetry?: (() => unknown) | undefined
   retryDisabled?: boolean
+  retryPending?: boolean | undefined
 }) {
-  const strings = useProductStrings()
   return (
     <span class="dinkster-inline-problem" role={props.message ? 'alert' : undefined}
       aria-hidden={props.message ? undefined : true} data-empty={props.message ? undefined : ''}
@@ -217,11 +217,8 @@ export function ProductInlineProblem(props: {
       <ProductIcon icon={CircleAlert} />
       <span class={props.compact ? 'dinkster-visually-hidden' : ''} data-tooltip-label={props.message} data-tooltip-visible-label>{props.message}</span>
       <Show when={props.onRetry}>
-        {(retry) => <Show when={props.retryPresentation !== 'icon'} fallback={<ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
-          data-tooltip-label={props.message ? `${strings.tryAgain}: ${props.message}` : strings.tryAgain}
-          disabled={props.retryDisabled} onClick={() => retry()()} />}>
-          <ProductButton density="panel" aria-label={strings.tryAgain} disabled={props.retryDisabled} onClick={() => retry()()}>{strings.tryAgain}</ProductButton>
-        </Show>}
+        {(retry) => <ProductRetryButton iconOnly={props.retryPresentation === 'icon'}
+          disabled={props.retryDisabled} pending={props.retryPending} onClick={() => retry()()} />}
       </Show>
     </span>
   )

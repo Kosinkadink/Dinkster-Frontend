@@ -21,7 +21,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
-import { ProductButton, ProductIcon, ProductTextInput } from './controls.js'
+import { ProductButton, ProductIcon, ProductRetryButton, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
 import { createProductMenuPresence } from './motion.js'
@@ -118,7 +118,7 @@ export function ProductSelect(
           readonly errorLabel: string
           readonly pending: boolean
           readonly error: boolean
-          readonly onRefresh: () => void
+          readonly onRefresh: () => unknown
         }
       | undefined
   } & (
@@ -196,6 +196,13 @@ export function ProductSelect(
   let surface!: HTMLDivElement
   let list!: HTMLDivElement
   let refreshButton: HTMLButtonElement | undefined
+  const [retrying, setRetrying] = createSignal(false)
+  const retryRefresh = async () => {
+    if (retrying()) return
+    setRetrying(true)
+    try { await local.refresh?.onRefresh() }
+    finally { setRetrying(false) }
+  }
   let typed = ''
   let typedAt = 0
   const enabled = (index: number) =>
@@ -669,15 +676,13 @@ export function ProductSelect(
                     role="status"
                     class="dinkster-select-refresh-status"
                     data-error={
-                      refresh().error && !refresh().pending ? '' : undefined
+                      refresh().error || retrying() ? '' : undefined
                     }
                   >
-                    {refresh().pending
-                      ? refresh().pendingLabel
-                      : refresh().error
-                        ? refresh().errorLabel
-                        : ''}
+                    {refresh().error || retrying() ? refresh().errorLabel
+                      : refresh().pending ? refresh().pendingLabel : ''}
                   </span>
+                  <Show when={refresh().error || retrying()} fallback={
                   <ProductButton
                     ref={(element) => {
                       refreshButton = element
@@ -703,6 +708,16 @@ export function ProductSelect(
                     <ProductIcon icon={RotateCw} />
                     {refresh().label}
                   </ProductButton>
+                  }><ProductRetryButton ref={(element) => { refreshButton = element }}
+                    pending={refresh().pending || retrying()} disabled={pending() || local.disabled}
+                    onClick={retryRefresh} onKeyDown={(event) => {
+                      if (event.key === 'Escape' || event.key === 'Tab') {
+                        if (event.key === 'Escape' || event.shiftKey) event.preventDefault()
+                        event.stopPropagation()
+                        if (event.key === 'Escape' || !event.shiftKey) close()
+                        focusTrigger()
+                      }
+                    }} /></Show>
                 </div>
               )}
             </Show>

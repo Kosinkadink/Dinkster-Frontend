@@ -269,7 +269,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     const values = t.hit.node.node.values ?? {}
     const value = Object.prototype.hasOwnProperty.call(values, row.valueKey)
       ? values[row.valueKey]
-      : effectiveWidgetDefault(row.spec)
+      : row.automatic?.value ?? effectiveWidgetDefault(row.spec)
     if (!t.connected && row.viewId === 'core.asset' && row.spec.selection !== true && row.spec.place !== true &&
       row.spec.kind?.split('/', 1)[0] !== 'model' && typeof value === 'string') {
       return { lines: [translate('canvas.hover.widget.missingFile', { name: value.split(/[\\/]/).filter(Boolean).at(-1) ?? value })] }

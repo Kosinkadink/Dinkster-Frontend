@@ -7,7 +7,7 @@ import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
-import RotateCcw from 'lucide-solid/icons/rotate-ccw'
+import { ProductRetryButton } from '@dinkster/ui'
 
 const bridges = new WeakMap<object, number>()
 let nextBridge = 0
@@ -99,17 +99,17 @@ export function AssetFileLocation(props: {
       if (request === generation) setBusy(false)
     }
   }
-  const compactPending = () => props.compact === true && locationsPage.value() === undefined && locationsPage.pending()
+  const compactPending = () => props.compact === true && locationsPage.value() === undefined && locationsPage.pending() && !locationsPage.error()
   return <section ref={section} class="runtime-settings-body asset-file-location" data-testid="asset-file-location" data-compact={props.compact ? 'true' : undefined}>
     <Show when={!props.compact && props.backendLabel}>{(machine) => <p>{message('assetLocation.machine', { machine: machine() })}</p>}</Show>
     <Show when={compactPending()}><span class="asset-file-location-pending" role="status">{message('assets.selection.locationPending')}</span></Show>
     <Show when={!props.compact && locationsPage.loading()}><ProductLoading label={strings.loading} /></Show>
     <Show when={locationsPage.error()} keyed>{(failure) =>
       <Show when={props.compact} fallback={<ProductPanelMessage tone="error" message={failure.message}
-        action={!(failure instanceof PageLoadError) || failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={locationsPage.pending()} onClick={() => void loadLocations()}>{message('common.tryAgain')}</SharedButton> : undefined} />}>
+        action={!(failure instanceof PageLoadError) || failure.retryable ? <ProductRetryButton pending={locationsPage.pending()} onClick={loadLocations} /> : undefined} />}>
         <ProductInlineProblem message={failure.message}
-          onRetry={!(failure instanceof PageLoadError) || failure.retryable ? () => void loadLocations() : undefined}
-          retryDisabled={locationsPage.pending()} />
+          onRetry={!(failure instanceof PageLoadError) || failure.retryable ? loadLocations : undefined}
+          retryPending={locationsPage.pending()} />
       </Show>
     }</Show>
     <revealFailure.Notice />
