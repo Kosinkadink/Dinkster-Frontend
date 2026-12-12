@@ -758,14 +758,34 @@ export function createPreviewLoader(deps: {
   const failedInputs = new Map<string, { readonly source: PreviewSource; available?: boolean }>()
   let availabilityRead: AbortController | undefined
   let availabilityRequested = false
+  let availabilityEpoch = 0
+  let availabilityContext: {
+    readonly check: (digests: readonly string[], signal: AbortSignal) => Promise<readonly string[]>
+    readonly signal: AbortSignal
+  } | undefined
   let disposed = false
 
-  const rememberFailedInput = (source: PreviewSource): void => {
+  const rememberFailedInput = (source: PreviewSource, retryable = false): void => {
     if (source.inputAsset === undefined) return
     const key = JSON.stringify([source.key, source.inputAsset.url])
-    if (failedInputs.has(key)) return
+    const previous = failedInputs.get(key)
+    if (previous !== undefined) {
+      if (retryable) delete previous.available
+      return
+    }
     if (failedInputs.size >= IMAGE_MISS_MAX) failedInputs.delete(failedInputs.keys().next().value!)
     failedInputs.set(key, { source })
+  }
+
+  const readInputBytes = async (url: string, signal?: AbortSignal): Promise<Blob> => {
+    const failedTransport = (cause: unknown): never => {
+      throw Object.assign(new Error('Input asset transport failed', { cause }), { retryable: true })
+    }
+    const response = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).catch(failedTransport)
+    if (!response.ok) throw Object.assign(new Error(`Input asset request failed (${response.status})`), {
+      retryable: response.status >= 500 || response.status === 408 || response.status === 429,
+    })
+    return response.blob().catch(failedTransport)
   }
 
   const release = (preview: NodePreview): void => {
@@ -1175,15 +1195,12 @@ export function createPreviewLoader(deps: {
         load: async (signal) => {
           const facts = await deps.inputFileFacts?.(digest)
           signal?.throwIfAborted()
-          if (!facts?.width || !facts.height) throw new Error('File picture facts unavailable')
+          if (!facts?.width || !facts.height) throw Object.assign(new Error('File picture facts unavailable'), { transient: true })
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
           if (typeof media === 'string') throw new Error(media)
           const frame = media.frames?.[0] ?? 0
-          const response = await (deps.fetchRecordedOutput ?? fetch)(mediaKind === 'video' ? `${url}/video?frame=${frame}` : url,
-            signal === undefined ? undefined : { signal })
-          if (!response.ok) throw new Error(`Input picture request failed (${response.status})`)
-          const image = await createImageBitmap(await response.blob())
+          const image = await createImageBitmap(await readInputBytes(mediaKind === 'video' ? `${url}/video?frame=${frame}` : url, signal))
           try {
             signal?.throwIfAborted()
             const scaleX = image.width / facts.width, scaleY = image.height / facts.height
@@ -1208,10 +1225,7 @@ export function createPreviewLoader(deps: {
               return { kind: 'video', status: 'unavailable' }
             }
             signal?.throwIfAborted()
-            const bytes = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).then((response) => {
-              if (!response.ok) throw new Error(`Input asset request failed (${response.status})`)
-              return response.blob()
-            })
+            const bytes = await readInputBytes(url, signal)
             signal?.throwIfAborted()
             const src = URL.createObjectURL(new Blob([bytes], { type: mediaType }))
             let preview: NodePreview | undefined
@@ -1467,6 +1481,11 @@ export function createPreviewLoader(deps: {
 
     async retryAvailableInputs(check, signal) {
       if (disposed || signal.aborted) return
+      if (availabilityContext?.signal !== signal) {
+        for (const entry of failedInputs.values()) delete entry.available
+      }
+      availabilityContext = { check, signal }
+      availabilityEpoch += 1
       if (availabilityRead !== undefined && !availabilityRead.signal.aborted) {
         availabilityRequested = true
         return
@@ -1525,6 +1544,7 @@ export function createPreviewLoader(deps: {
       if (pending.has(source.key)) return undefined
       const claim = Symbol(source.key)
       pending.set(source.key, claim)
+      const availabilityAtStart = availabilityEpoch
       const controller = new AbortController()
       requests.set(cancellationKey, { key: source.key, controller })
       source.load(controller.signal)
@@ -1553,13 +1573,19 @@ export function createPreviewLoader(deps: {
           if (isUrlBackedSourceKey(source.key) && (e as { transient?: boolean } | null)?.transient !== true) {
             if (imageMisses.size >= IMAGE_MISS_MAX) imageMisses.clear()
             imageMisses.add(source.failureKey ?? source.key)
-            rememberFailedInput(source)
+            rememberFailedInput(source, (e as { retryable?: boolean } | null)?.retryable === true)
             deps.onDecoded()
           }
         })
         .finally(() => {
           if (pending.get(source.key) === claim) pending.delete(source.key)
           if (requests.get(cancellationKey)?.controller === controller) requests.delete(cancellationKey)
+          // A scan event can arrive before the earlier missing-byte answer.
+          if (!controller.signal.aborted && source.inputAsset !== undefined && availabilityAtStart !== availabilityEpoch &&
+            availabilityContext !== undefined &&
+            (imageMisses.has(source.failureKey ?? source.key) || cache.get(source.key)?.status === 'unavailable')) {
+            void this.retryAvailableInputs(availabilityContext.check, availabilityContext.signal)
+          }
         })
       return undefined
     },

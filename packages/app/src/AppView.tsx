@@ -480,12 +480,16 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   })
   onCleanup(() => previewLoader.dispose?.())
 
-  createEffect(() => {
+  const previewConnection = createMemo(() => {
+    backendsTick(); tabTargets()
     const tab = activeTab()
     if (tab === undefined) return
     const backend = props.app.backendForTab(tab)
-    if (backend.protocol !== 'dinkster') return
-    onCleanup(watchInputPreviewAvailability(previewLoader, backend.connection))
+    return backend.protocol === 'dinkster' ? backend.connection : undefined
+  })
+  createEffect(() => {
+    const connection = previewConnection()
+    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
   })
 
   const frozen = (): boolean => isReadOnlyTab(activeTab())
