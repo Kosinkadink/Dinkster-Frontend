@@ -4318,16 +4318,26 @@ describe('workflow library wire', () => {
   it.each(['named', 'media'] as const)('%s upload preserves the project destination and collision-safe server reference', async (route) => {
     const body = new File(['different bytes'], 'proof.png', { type: 'image/png' })
     const asset = { ...MEDIA_ASSET, name: 'proof (2).png', size: 19, virtualPath: 'mounts/imports/plates/scene A/proof (2).png' }
-    const { conn, requests } = submitHarness(() => jsonResponse(201, {
-      digest: DIGEST, asset: { ...asset, hostPath: '/private/not-an-asset-field' }, kind: 'media/image',
-    }), 'project-b')
+    let uploaded = false
+    const { conn, requests } = submitHarness((url) => {
+      if (new URL(url).pathname === '/api/mounts') return jsonResponse(200, {
+        mounts: [{ id: 'imports', mode: 'readwrite', state: 'ready', entryCount: uploaded ? 1 : 0,
+          kinds: uploaded ? ['media/image'] : [] }],
+      })
+      uploaded = true
+      return jsonResponse(201, {
+        digest: DIGEST, asset: { ...asset, hostPath: '/private/not-an-asset-field' }, kind: 'media/image',
+      })
+    }, 'project-b')
+    expect((await conn.listMounts())[0]?.kinds).toEqual([])
     const controller = new AbortController()
     const options = { scope: 'team', name: body.name, mount: 'imports', folder: 'plates/scene A', signal: controller.signal }
     const result = route === 'named'
       ? await conn.uploadNamedAsset(body, options)
       : await conn.uploadMediaAsset(body, { ...options, kind: 'media/image' })
     expect(result).toEqual(asset)
-    const request = requests[0]!
+    expect((await conn.listMounts())[0]?.kinds).toEqual(['media/image'])
+    const request = requests.find((request) => request.init?.method === 'POST')!
     const url = new URL(request.url)
     expect(url.pathname).toBe(route === 'named' ? '/api/assets' : '/api/assets/media')
     expect(Object.fromEntries(url.searchParams)).toEqual({

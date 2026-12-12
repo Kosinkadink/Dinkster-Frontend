@@ -14,6 +14,7 @@ import { render } from 'solid-js/web'
 import { canvasPaintTokens, canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { semanticTokensForTheme } from '@dinkster/core'
 import components from '@dinkster/branding/components' with { type: 'json' }
+import rules from '@dinkster/branding/rules' with { type: 'json' }
 import {
   Bell,
   CircleAlert,
@@ -57,6 +58,7 @@ import {
   ProductButton,
   ProductAssetField,
   ProductByteSizeInput,
+  createActionFailure,
   ProductCheckbox,
   ProductColorInput,
   ProductConfirmation,
@@ -1487,6 +1489,29 @@ function Gallery() {
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
               </Section>
+              <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
+                <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
+                <div class="dinkster-gallery-message-host">
+                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                </div>
+                <div class="dinkster-gallery-message-host">
+                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
+                    The engine is not ready
+                  </ProductNotice>
+                </div>
+                <p class="dinkster-description">{rules.messages.layout.exceptions}</p>
+              </Section>
+              <Section title="Fitted message panel" components="ProductPanel, ProductNotice, ProductButton">
+                <ProductPanel fill="quiet" fit="message">
+                  <div class="dinkster-stack">
+                    <p class="dinkster-description">This explanation wraps within the message panel instead of stretching its background across the page.</p>
+                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
+                      The engine is not ready
+                    </ProductNotice>
+                  </div>
+                </ProductPanel>
+              </Section>
             </Match>
             <Match when={route() === '#message-names'}>
               <Section
@@ -1497,6 +1522,12 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#refusals'}>
+              <Section title="Failed button press" components="ProductRefusal">
+                {(() => {
+                  const failure = createActionFailure()
+                  return <><ProductButton icon={Download} onClick={(event) => failure.show(event.currentTarget, 'The download could not be completed.')}>Download</ProductButton><failure.Notice /></>
+                })()}
+              </Section>
               <Section title="Pointer refusals" components="ProductRefusal">
                 <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
                 <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {

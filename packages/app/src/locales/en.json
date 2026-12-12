@@ -354,6 +354,8 @@
   "audioPreview.loop": "Loop",
   "mediaPlayer.heading": "Preview details",
   "mediaPlayer.volume": "Volume",
+  "mediaPlayer.mute": "Mute",
+  "mediaPlayer.unmute": "Unmute",
   "mediaPlayer.openSound": "Open sound",
   "mediaPlayer.openVideo": "Open video",
   "audioPreview.position": "Audio position",

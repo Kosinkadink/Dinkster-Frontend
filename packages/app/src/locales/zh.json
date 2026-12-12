@@ -354,6 +354,8 @@
   "audioPreview.loop": "循环",
   "mediaPlayer.heading": "预览详情",
   "mediaPlayer.volume": "音量",
+  "mediaPlayer.mute": "静音",
+  "mediaPlayer.unmute": "取消静音",
   "mediaPlayer.openSound": "打开音频",
   "mediaPlayer.openVideo": "打开视频",
   "audioPreview.position": "音频位置",

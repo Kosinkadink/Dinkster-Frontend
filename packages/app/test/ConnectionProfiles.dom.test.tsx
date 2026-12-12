@@ -98,7 +98,7 @@ describe('Backend saved connections', () => {
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()
     expect(root.querySelector('[data-testid="backends-panel"]')?.getAttribute('aria-label')).toBe('Backends')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The token was not cleared: keychain locked')
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('The token was not cleared: keychain locked')
 
     setLocale('de-DE')
 
@@ -108,7 +108,7 @@ describe('Backend saved connections', () => {
     expect(root.querySelector('[data-testid="profile-token-save"]')?.textContent?.trim()).toBe('[Token speichern]')
     expect(root.querySelector('.connection-profile-token-editor label')?.textContent).toContain('[Zugriffstoken fur Studio source]')
     expect(profileRow(root).querySelector('[aria-haspopup="menu"]')?.getAttribute('aria-label')).toBe('[Actions for Studio source]')
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe('[Token nicht geloscht: keychain locked]')
+    expect(root.querySelector('[role="alert"]')?.textContent?.trim()).toBe('[Token nicht geloscht: keychain locked]')
     expect(root.querySelector('[data-connection="https://host:8443"]')?.textContent).toContain('Studio source')
     expect(root.querySelector('[data-connection="https://host:8443"] code')?.textContent).toBe('https://host:8443')
   })

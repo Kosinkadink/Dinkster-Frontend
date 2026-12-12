@@ -6,7 +6,7 @@ import type { AppState, CollabTabState, Tab } from './app-state.js'
 import type { BoardEntry } from './board-workspace.js'
 import { actorColor, actorLabel } from './collab-presence.js'
 import { ProductNotice } from './ProductForm.js'
-import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductButton as SharedButton, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
+import { createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductButton as SharedButton, ProductConfirmation, ProductScrollbar } from '@dinkster/ui'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState, ProductListRow, ProductPanelHeader } from './ProductSurfaces.js'
 import { useSignal } from './solid-adapter.js'
@@ -46,6 +46,9 @@ const settingValueLabel = (value: unknown): string => JSON.stringify(value) ?? '
 
 export function CollabPanel(props: { app: AppState; requestClose: () => void }) {
   const message = useAppMessage()
+  const actionFailure = createActionFailure()
+  const [closedEndError, setClosedEndError] = createSignal<string>()
+  let endConfirmation!: HTMLDivElement
   const tabs = useSignal(props.app.tabs)
   const activeTabId = useSignal(props.app.activeTabId)
   const collabTabs = useSignal(props.app.collabTabs)
@@ -96,7 +99,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   })
 
   const [pending, setPending] = createSignal<ReadonlySet<CollabActionKey>>(new Set())
-  const [failures, setFailures] = createSignal<ReadonlyMap<CollabActionKey, string>>(new Map())
   const [announcement, setAnnouncement] = createSignal('')
   const [sessions, setSessions] = createSignal<readonly CollabSessionDescriptor[]>([])
   const [listStates, setListStates] = createSignal<Readonly<Record<SessionSource, SessionListState>>>({ workflow: 'loading', board: 'loading' })
@@ -124,15 +126,6 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       return next
     })
   }
-  const setFailure = (key: CollabActionKey, message: string | undefined): void => {
-    setFailures((current) => {
-      const next = new Map(current)
-      if (message === undefined) next.delete(key)
-      else next.set(key, message)
-      return next
-    })
-  }
-  const failureFor = (key: CollabActionKey): string | undefined => failures().get(key)
   const focusSoon = (target: () => HTMLElement | undefined): void => {
     queueMicrotask(() => target()?.focus())
   }
@@ -153,14 +146,12 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     if (backend() === undefined) {
       setSessions([])
       setListState('unavailable')
-      setFailure('refresh', undefined)
       return
     }
     const revision = ++refreshRevision
     const request = read()
     setActionPending('refresh', true)
     setRefreshing(!initial && !preserveAnnouncement)
-    setFailure('refresh', undefined)
     if (!initial && !preserveAnnouncement) setAnnouncement('Refreshing shared sessions.')
     const refreshAnnouncement = announcement()
     try {
@@ -186,9 +177,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       if (!preserveAnnouncement && announcement() === refreshAnnouncement) {
         setAnnouncement(next.length === 1 ? '1 shared session available.' : `${next.length} shared sessions available.`)
       }
-    } catch (error) {
+    } catch {
       if (!live || revision !== refreshRevision) return
-      setFailure('refresh', failureMessage(error, 'Shared sessions could not be loaded.'))
       if (!preserveAnnouncement && announcement() === refreshAnnouncement) setAnnouncement('Shared sessions could not be loaded.')
     } finally {
       if (!live || request !== read() || revision !== refreshRevision && !refreshQueued) return
@@ -205,7 +195,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     refreshQueued = false
     closedSessions.clear()
     setPending(new Set<CollabActionKey>())
-    setFailures(new Map<CollabActionKey, string>())
+    actionFailure.clear()
+    setClosedEndError(undefined)
     setConfirmingEnd(undefined)
     setSessions([])
     setListState('loading')
@@ -215,8 +206,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   createEffect<ActiveMembership | undefined>((previous) => {
     const current = activeCollab()
     if (previous === undefined && current !== undefined) {
-      setFailure('leave', undefined)
-      setFailure('end', undefined)
+      actionFailure.clear()
     }
     if (
       previous !== undefined && current === undefined &&
@@ -238,6 +228,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
 
   const runAction = async (
     key: CollabActionKey,
+    anchor: HTMLButtonElement,
     progress: string,
     success: string,
     operation: () => Promise<string | undefined>,
@@ -248,7 +239,12 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     const request = read()
     const current = () => live && request === read()
     setActionPending(key, true)
-    setFailure(key, undefined)
+    actionFailure.clear()
+    setClosedEndError(undefined)
+    const showFailure = (reason: string) => {
+      if (key === 'end' && !anchor.isConnected) setClosedEndError(reason)
+      else actionFailure.show(anchor, reason)
+    }
     setAnnouncement(progress)
     const announceFailure = (): void => {
       setAnnouncement(
@@ -259,7 +255,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       const error = await operation()
       if (!current()) return
       if (error !== undefined) {
-        setFailure(key, error)
+        showFailure(error)
         announceFailure()
         return
       }
@@ -267,16 +263,17 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
       onSuccess?.()
     } catch (error) {
       if (!current()) return
-      setFailure(key, failureMessage(error))
+      showFailure(failureMessage(error))
       announceFailure()
     } finally {
       if (current()) setActionPending(key, false)
     }
   }
 
-  const leave = (tabId: string, board: boolean): void => {
+  const leave = (tabId: string, board: boolean, anchor: HTMLButtonElement): void => {
     void runAction(
       'leave',
+      anchor,
       'Leaving this session.',
       `You left the collaboration session. The ${board ? 'Board' : 'workflow'} is available locally.`,
       async () => {
@@ -296,6 +293,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
   const end = (tabId: string, sessionId: string, board: boolean): void => {
     void runAction(
       'end',
+      endConfirmation.querySelector<HTMLButtonElement>('button[data-role="remove"]')!,
       'Ending this session for everyone.',
       `The collaboration session ended for everyone. The ${board ? 'Board' : 'workflow'} is available locally.`,
       () => board ? props.app.boards.end(tabId).then(() => undefined) : props.app.endCollabSession(tabId),
@@ -312,10 +310,11 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
     )
   }
 
-  const join = (sessionId: string, board: boolean): void => {
+  const join = (sessionId: string, board: boolean, anchor: HTMLButtonElement): void => {
     const key = `join:${sessionId}` as const
     void runAction(
       key,
+      anchor,
       `Joining session ${sessionId}.`,
       `Joined session ${sessionId}.`,
       () => board ? props.app.joinCollabSession(sessionId, 'board') : props.app.joinCollabSession(sessionId),
@@ -325,13 +324,13 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
 
   const askToEnd = (sessionId: string): void => {
     setConfirmingEnd(sessionId)
-    setFailure('end', undefined)
+    actionFailure.clear()
     setAnnouncement('Confirm ending this session for everyone.')
   }
 
   const cancelEnd = (): void => {
     setConfirmingEnd(undefined)
-    setFailure('end', undefined)
+    actionFailure.clear()
     setAnnouncement('Ending the session was canceled.')
     focusSoon(() => endButton)
   }
@@ -575,7 +574,7 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                       data-action-state={isPending('leave') ? 'pending' : 'idle'}
                       aria-busy={isPending('leave')}
                       aria-disabled={isPending('leave')}
-                      onClick={() => leave(tabId, entry.descriptor.documentKind === 'board')}
+                      onClick={(event) => leave(tabId, entry.descriptor.documentKind === 'board', event.currentTarget)}
                     >
                       <Show when={isPending('leave')}><span class="collab-spinner" aria-hidden="true" /></Show>
                       {isPending('leave') ? 'Leaving...' : 'Leave session'}
@@ -591,10 +590,10 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                     </ProductButton>
                   </div>
                 }>
-                  <div class="collab-end-confirm" data-testid="collab-end-confirm" role="group" aria-label="Confirm ending session">
+                  <div ref={endConfirmation} class="collab-end-confirm" data-testid="collab-end-confirm" role="group" aria-label="Confirm ending session">
                     <ProductConfirmation title={message('collab.end.title', { name: activeBoard()?.title ?? activeTab()?.title ?? entry.descriptor.sessionId })}
                       consequence={message(activeBoard() ? 'collab.end.keepDocument' : 'collab.end.consequence')} actionLabel={message('collab.end.action')} intent="remove"
-                      pending={isPending('end')} error={failureFor('end') ? message('collab.end.failed', { reason: failureFor('end')! }) : undefined} onCancel={cancelEnd}
+                      pending={isPending('end')} onCancel={cancelEnd}
                       onConfirm={() => end(tabId, entry.descriptor.sessionId, entry.descriptor.documentKind === 'board')} />
                   </div>
                 </Show>
@@ -602,12 +601,8 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
             )
           }}
         </Show>
-        <Show when={failureFor('leave')}>{(message) => (
-          <ProductNotice tone="error" testId="collab-leave-error">Leave failed: {message()}</ProductNotice>
-        )}</Show>
-        <Show when={!confirmingEnd() && failureFor('end')}>{(message) => (
-          <ProductNotice tone="error" testId="collab-end-error">End failed: {message()}</ProductNotice>
-        )}</Show>
+        <actionFailure.Notice />
+        <Show when={closedEndError()}>{(reason) => <ProductNotice tone="error" testId="collab-end-error">End failed: {reason()}</ProductNotice>}</Show>
       </section>
 
       <section class="collab-join" aria-labelledby="collab-join-heading" aria-busy={isPending('refresh')}>
@@ -672,14 +667,11 @@ export function CollabPanel(props: { app: AppState; requestClose: () => void }) 
                         data-action-state={isPending(key) ? 'pending' : 'idle'}
                         aria-busy={isPending(key)}
                         aria-disabled={isPending(key)}
-                        onClick={() => join(session.sessionId, session.documentKind === 'board')}
+                        onClick={(event) => join(session.sessionId, session.documentKind === 'board', event.currentTarget)}
                       >
                         {isPending(key) ? 'Joining...' : 'Join session'}
                       </ProductButton>}
                     />
-                    <Show when={failureFor(key)}>{(message) => (
-                      <ProductNotice tone="error" testId="collab-join-error">Join failed: {message()}</ProductNotice>
-                    )}</Show>
                   </li>
                 )
               }}

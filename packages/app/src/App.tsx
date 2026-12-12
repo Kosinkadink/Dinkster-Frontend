@@ -1884,6 +1884,7 @@ export function App(props: {
       return run?.state === 'failed' ? run.error?.message : undefined
     }
     const act = (actionId: 'resubmit' | 'open' | 'delete') => () => libraryEntryAction('runs', p.entry, actionId)
+    const [menuMount, setMenuMount] = createSolidSignal<HTMLElement>()
     const chosen = () => <ChosenRun name={known() ? runName(known()!) : p.entry.title} reason={reason()} facts={facts()}
       detailsOpen={detailsOpen()} onDetails={setDetailsOpen}
       pinned={known() !== undefined && overlayRoleOf(known()!) === 'pinned'}
@@ -1896,6 +1897,7 @@ export function App(props: {
       } : undefined}
       onRunAgain={record()?.state === 'interrupted' && record()?.sourceDocument !== undefined ? act('resubmit') : undefined}
       onOpenWorkflow={record()?.sourceDocument !== undefined ? act('open') : undefined}
+      menuMount={menuMount()}
       onCopyDetails={() => { if (p.entry.diagnostics !== undefined) void copyText(p.entry.diagnostics) }}
       onDelete={act('delete')} />
     return <div class="runs-stored-row" data-job={record()?.jobId ?? p.entry.id}>
@@ -1914,6 +1916,7 @@ export function App(props: {
         <Show when={known()?.artifact && known()}>{(execution) =>
           <ExecutionOpenButton entry={execution()} title={p.entry.title} onOpen={() => { void app.openExecutionView(execution().ref) }} />
         }</Show>
+        <Show when={p.selected()}><span class="run-row-menu" ref={setMenuMount} /></Show>
       </div>
       <Show when={p.selected()}>
         <Show when={loading()}><p role="status">{message('runs.loading')}</p></Show>

@@ -15,19 +15,22 @@ async function openPicker(page: Page): Promise<void> {
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .find((entry) => entry.id === 'asset')?.layout.rows.some((entry) => entry.kind === 'widget' && entry.inputId === 'file'))).toBe(true)
+  await page.getByTestId('graph-canvas').click({ position: { x: 1, y: 1 }, trial: true })
   const point = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === 'asset')!
     const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'file')!
     const viewport = window.__dinksterTest!.renderer!.getViewport()
-    const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
-      x: bounds.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
-      y: bounds.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+      x: (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
   })
-  await page.mouse.click(point.x, point.y)
-  await page.getByRole('button', { name: 'Browse', exact: true }).click()
-  await expect(page.getByTestId('asset-editor')).toBeVisible()
+  await page.getByTestId('graph-canvas').click({ position: point })
+  const editor = page.getByTestId('asset-editor')
+  const browse = page.getByRole('button', { name: 'Browse', exact: true })
+  await expect(editor.or(browse)).toBeVisible()
+  if (await browse.isVisible()) await browse.click()
+  await expect(editor).toBeVisible()
 }
 
 test('reopened workflow checks exact asset presence without acquiring or rewriting refs', async ({ context, page, request }, info) => {
@@ -93,13 +96,13 @@ test('reopened workflow checks exact asset presence without acquiring or rewriti
     return { revision: tab.store.revision, values: Object.values(tab.store.doc.graphs['g0']!.nodes).map((node) => node.values['file']) }
   })
   expect(saved).toEqual({ revision: 0, values: [available, missing] })
-  await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
+  await problem.getByRole('button', { name: 'Choose', exact: true }).click()
   await page.getByRole('button', { name: 'Browse', exact: true }).click()
   const editor = page.getByTestId('asset-editor')
   await expect(editor).toBeVisible()
   await editor.getByRole('button', { name: 'Cancel', exact: true }).click()
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(0)
-  await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
+  await problem.getByRole('button', { name: 'Choose', exact: true }).click()
   await page.getByRole('button', { name: 'Browse', exact: true }).click()
   await editor.getByTestId('collection-search').fill(available.name)
   await editor.getByTestId('collection-entry').filter({ hasText: available.name }).click()
@@ -156,14 +159,13 @@ for (const state of ['retired', 'inactive', 'linked'] as const) {
     }, state)
     const before = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
     if (state === 'linked') {
-      const row = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
-        .find((node) => node.id === 'target')!.layout.rows.find((row) => row.kind === 'widget' && row.inputId !== 'choice'))
-      expect(row!.inputId).toBe('choice.file')
+      await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+        .find((node) => node.id === 'target')?.layout.rows.find((row) => row.kind === 'widget' && row.inputId !== 'choice')?.inputId)).toBe('choice.file')
     }
     await openRailPanel(page, 'Problems')
     const problem = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'is missing on' })
     await expect(problem).toHaveCount(1)
-    await problem.getByRole('button', { name: 'Locate or replace', exact: true }).click()
+    await problem.getByRole('button', { name: 'Choose', exact: true }).click()
     await expect(page.locator('.dinkster-toast-message')).toHaveText('That change cannot be made here.')
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.logs.get()
       .filter((entry) => entry.source === 'canvas' && entry.message.startsWith('asset.replacement.unavailable:'))
