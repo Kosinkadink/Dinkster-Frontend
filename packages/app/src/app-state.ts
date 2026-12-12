@@ -3398,6 +3398,7 @@ export class AppState {
   private readonly workspacePromotions = new Map<string, { tab: Tab; promise: Promise<void>; controller: AbortController }>()
   private readonly workspacePromotionBases = new WeakMap<DocumentSession, { readonly document: WorkflowDocument; readonly revision: number }>()
   private readonly workspaceReplacements = new WeakSet<Tab>()
+  private readonly workspaceRecoveredStores = new WeakSet<DocumentSession>()
   private readonly workspaceRecoveryDocuments = new Map<string, {
     readonly initial: WorkflowDocument
     readonly document: WorkflowDocument
@@ -3870,6 +3871,7 @@ export class AppState {
       const loaded = loadDocument(entry.doc)
       if (!loaded.document) continue
       const tab = this.makeTab(loaded.document, entry.title, undefined, entry.editorKind ?? GRAPH_EDITOR_KIND)
+      this.workspaceRecoveredStores.add(tab.store)
       if (entry.savedWorkflow !== undefined) this.savedWorkflows.set(tab.id, entry.savedWorkflow)
       this.savedWorkflowRevisions.set(tab.id, entry.savedWorkflowRevision ?? 0)
       const libraryBackend = this.backends.get().find((backend) => backend.baseUrl === entry.library?.baseUrl)
@@ -4378,6 +4380,7 @@ export class AppState {
         let tab = liveById.get(record.id)
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
+          if (this.workspaceRecoveryDocuments.has(record.id)) this.workspaceRecoveredStores.add(tab.store)
           this.workspaceRecoveryDocuments.delete(record.id)
           this.markTabDirty(tab)
         } else {
@@ -4569,6 +4572,7 @@ export class AppState {
         () => this.tabs.get().find((candidate) => candidate.id === tab.id)?.store === tab.store ? tab.store.doc : undefined,
         this.workspaceReplacements.has(tab),
         signal,
+        this.workspaceRecoveredStores.has(tab.store),
       )
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
       const sourceChanged = tab.store.doc !== sourceDocument || tab.store.revision !== sourceRevision

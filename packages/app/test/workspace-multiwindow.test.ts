@@ -816,6 +816,37 @@ describe('AppState multi-window workspace', () => {
     }
   })
 
+  it('restores recovery over an untouched shared document for every observing window', async () => {
+    const factories = authorityFactories()
+    const initial = workflow()
+    const recovered: WorkflowDocument = {
+      ...initial,
+      graphs: { ...initial.graphs, g0: {
+        ...initial.graphs.g0!, nodes: { n1: { ...initial.graphs.g0!.nodes.n1!, title: 'Recovered edit' } },
+      } },
+    }
+    const peer = await connectSharedWorkerSession(initial.lineage, initial, coreCommandRegistry(), { actorId: 'peer' }, factories.document)
+    localStorage.setItem('dinkster.openTabs', JSON.stringify({
+      v: 1, active: initial.lineage, tabs: [{ title: 'Recovered', doc: recovered }],
+    }))
+    const app = createEditableApp()
+    try {
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+      expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      expect(peer.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      expect(app.problems.get().some((problem) => problem.code === 'workspace.authority.changedDuringOpen')).toBe(false)
+      const stale = await SharedWorkerCollabConnection.open(initial.lineage, initial, factories.document, 'stale-recovery')
+      try {
+        expect(await stale.adoptInitial(initial)).toBe(false)
+        expect(peer.doc.graphs.g0!.nodes.n1!.title).toBe('Recovered edit')
+      } finally { stale.close() }
+    } finally {
+      app.dispose()
+      peer.close()
+    }
+  })
+
   it('reports missing nodes after workspace promotion interrupts schema processing', async () => {
     const app = createEditableApp()
     const backend = app.backends.get()[0]!
