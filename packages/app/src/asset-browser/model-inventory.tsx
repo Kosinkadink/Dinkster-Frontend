@@ -5,7 +5,7 @@
  */
 
 import { createEffect, createMemo, createSignal, For, onCleanup, untrack } from 'solid-js'
-import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type ModelSettingsState, type MountDescriptor } from '@dinkster/client'
+import { classifyLibraryChange, type DinksterConnection, type ModelDownloadJob, type ModelInventory as ModelInventoryState, type MountDescriptor } from '@dinkster/client'
 import { formatByteProgress, formatByteSize, type ReadonlySignal } from '@dinkster/core'
 import { createPageLoad, retainedPageRead, PageLoadError, type ProductModel } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
@@ -57,7 +57,7 @@ async function groupLogicalModels(
   return adapters.flatMap((adapter) => ingestLogicalModels([adapter]).models)
 }
 
-async function loadModelFiles(connection: DinksterConnection, settings: ModelSettingsState,
+async function loadModelFiles(connection: DinksterConnection, settings: ModelInventoryState,
   mounts: readonly MountDescriptor[], kind?: string, signal?: AbortSignal,
   onProgress?: (partial: {
     readonly items: readonly AssetBrowserItem[]
@@ -190,7 +190,7 @@ async function loadModelFiles(connection: DinksterConnection, settings: ModelSet
 
 /** The first installed version in a model field's unfiltered quick list. */
 export async function firstModelFile(connection: DinksterConnection, kind: string) {
-  const [settings, mounts] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
+  const [settings, mounts] = await Promise.all([connection.fetchModelInventory(), connection.listMounts()])
   const { items, models } = await loadModelFiles(connection, settings, mounts, kind)
   for (const model of models.filter((model) => model.kind === kind).sort((left, right) => left.displayName.localeCompare(right.displayName))) {
     for (const variant of model.variants) {
@@ -206,7 +206,7 @@ export async function firstModelFile(connection: DinksterConnection, kind: strin
 export function createModelInventory(options: ModelInventoryOptions) {
   const message = useAppMessage()
   type InventorySnapshot = {
-    settings: ModelSettingsState
+    settings: ModelInventoryState
     mounts: readonly MountDescriptor[]
     models: readonly LogicalModel[]
     observed: readonly AssetBrowserItem[]
@@ -237,7 +237,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
     const hadKnown = untrack(() => page.value() !== undefined)
     const fallbackMessage = message(hadKnown ? 'assets.models.refreshFailed' : 'panel.modelsLoadFailed')
     try {
-      const [nextSettings, discovered] = await Promise.all([connection.fetchModelSettings(), connection.listMounts()])
+      const [nextSettings, discovered] = await Promise.all([connection.fetchModelInventory(), connection.listMounts()])
       abort.signal.throwIfAborted()
       const { items, models, failedSources, sourceCount } = await loadModelFiles(
         connection, nextSettings, discovered, wantedKind, abort.signal,
@@ -301,7 +301,7 @@ export function createModelInventory(options: ModelInventoryOptions) {
     return [
       ...configured.filter((location) => location.enabled || location.mounts.some((mount) => destinations.has(mount))),
       ...[...destinations.values()].filter((job) => !configured.some((location) => location.mounts.includes(job.mount)))
-        .map((job) => ({ id: job.mount, mounts: [job.mount], path: job.destination.replace(/[\\/][^\\/]*$/, '') })),
+        .map((job) => ({ id: job.mount, mounts: [job.mount], mountPaths: { [job.mount]: '' } })),
     ]
   })
   const reading = createMemo(() => {
@@ -313,7 +313,6 @@ export function createModelInventory(options: ModelInventoryOptions) {
       waitingForRun: sum.waitingForRun && mount.scanProgress?.waitingForRun === true,
     }), { filesDone: 0, filesTotal: 0, bytesDone: 0, bytesTotal: 0, waitingForRun: true })
   })
-  const mountById = createMemo(() => new Map(mounts().map((mount) => [mount.id, mount])))
   const locationByMount = createMemo(() => {
     const index = new Map<string, (ReturnType<typeof locations>)[number]>()
     for (const location of locations()) {
@@ -401,15 +400,11 @@ export function createModelInventory(options: ModelInventoryOptions) {
     localRef(model, variant)?.virtualPath.replace(/^(?:mounts|model-files)\/[^/]+\//, '') || jobFor(model, variant)?.file || logicalModelVariantName(variant)
   /** Every observed copy of a version, as its path inside the model location's folder, one each. */
   const filePaths = (model: LogicalModel, variant: LogicalModelVariant) => {
-    const byMount = mountById()
     const byLocation = locationByMount()
     return [...new Set((observedByDigest().get(JSON.stringify([model.kind, variant.digest])) ?? []).map((item) => {
       const mountId = item.source.id.startsWith('mount:') ? item.source.id.slice('mount:'.length) : ''
-      const mount = byMount.get(mountId)
       const location = byLocation.get(mountId)
-      const root = location?.path.replaceAll('\\', '/').replace(/\/$/, '')
-      const mounted = mount?.path?.replaceAll('\\', '/').replace(/\/$/, '')
-      const folder = root && mounted?.startsWith(`${root}/`) ? mounted.slice(root.length + 1) : ''
+      const folder = location?.mountPaths[mountId] ?? ''
       const relative = item.virtualPath?.replace(/^mounts\/[^/]+\//, '') ?? item.name
       return folder ? `${folder}/${relative}` : relative
     }))]

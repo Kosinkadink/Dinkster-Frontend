@@ -1185,6 +1185,25 @@ function decodeModelFolderInspection(value: unknown): ModelFolderInspection {
   return { path: value['path'], ...decodeFolderChildren(value) }
 }
 
+export interface ModelVisibilityState {
+  readonly hiddenModels: readonly { readonly name: string; readonly kind: string; readonly identities: readonly string[] }[]
+}
+
+export interface ModelInventory extends ModelVisibilityState {
+  readonly project: string
+  readonly locations: readonly { readonly id: string; readonly mounts: readonly string[]; readonly mountPaths: Readonly<Record<string, string>>; readonly enabled: boolean }[]
+}
+
+function decodeModelVisibility(value: unknown): ModelVisibilityState {
+  if (!record(value) || !Array.isArray(value['hiddenModels'])) throw new Error('Malformed model visibility')
+  const hiddenModels = value['hiddenModels'].map((raw: unknown) => {
+    if (!record(raw) || !nonemptyString(raw['name']) || typeof raw['kind'] !== 'string' || !raw['kind'].startsWith('model/') ||
+      !Array.isArray(raw['identities']) || raw['identities'].length === 0 || !raw['identities'].every(nonemptyString)) throw new Error('Malformed model visibility')
+    return { name: raw['name'], kind: raw['kind'], identities: raw['identities'] as string[] }
+  })
+  return { hiddenModels }
+}
+
 export interface ModelSettingsState {
   readonly settings: ModelSettings
   readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
@@ -1240,13 +1259,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       ...(typeof raw['readError'] === 'string' ? { readError: raw['readError'] } : {}) }
   })
   if (facts.length !== locations.length || new Set(facts.map((row) => row.id)).size !== facts.length) return invalid()
-  const hiddenModels = value['hiddenModels'] ?? []
-  if (!Array.isArray(hiddenModels)) return invalid()
-  const hidden = hiddenModels.map((raw: unknown) => {
-    if (!record(raw) || !nonemptyString(raw['name']) || typeof raw['kind'] !== 'string' || !raw['kind'].startsWith('model/') ||
-      !Array.isArray(raw['identities']) || raw['identities'].length === 0 || !raw['identities'].every(nonemptyString)) return invalid()
-    return { name: raw['name'], kind: raw['kind'], identities: raw['identities'] as string[] }
-  })
+  const hidden = decodeModelVisibility({ hiddenModels: value['hiddenModels'] ?? [] }).hiddenModels
   return { settings: { version: 1, downloadLocation: settings['downloadLocation'], locations,
     ...(typeof settings['readFoldersWhileRunning'] === 'boolean' ? { readFoldersWhileRunning: settings['readFoldersWhileRunning'] } : {}) }, locations: facts,
     revision: value['revision'], project: value['project'], changesAllowed: value['changesAllowed'],
@@ -4396,22 +4409,39 @@ export class DinksterConnection {
     return decodeModelSettingsState(await res.json())
   }
 
-  async hideModel(asset: Readonly<Record<string, unknown>>, kind: string): Promise<ModelSettingsState> {
+  async fetchModelInventory(): Promise<ModelInventory> {
+    return requestWithDeadline(async (signal) => {
+      const query = new URLSearchParams({ project: this.project ?? 'default' })
+      const res = await this.fetchFn(`${this.baseUrl}/api/models/inventory?${query}`, { signal, cache: 'no-store', redirect: 'error' })
+      if (!res.ok) throw await requestFailure(res)
+      const value: unknown = await res.json()
+      if (!record(value) || !nonemptyString(value['project']) || !Array.isArray(value['locations'])) throw new Error('Malformed model inventory')
+      const locations = value['locations'].map((raw: unknown) => {
+        if (!record(raw) || !nonemptyString(raw['id']) || typeof raw['enabled'] !== 'boolean' ||
+          !Array.isArray(raw['mounts']) || !raw['mounts'].every(nonemptyString) || !record(raw['mountPaths']) ||
+          !Object.values(raw['mountPaths']).every((path) => typeof path === 'string')) throw new Error('Malformed model inventory')
+        return { id: raw['id'], enabled: raw['enabled'], mounts: raw['mounts'] as string[], mountPaths: raw['mountPaths'] as Record<string, string> }
+      })
+      return { project: value['project'], locations, ...decodeModelVisibility(value) }
+    })
+  }
+
+  async hideModel(asset: Readonly<Record<string, unknown>>, kind: string): Promise<ModelVisibilityState> {
     return this.modelVisibilityRequest('PUT', { asset, kind })
   }
 
-  async unhideModel(identity: string): Promise<ModelSettingsState> {
+  async unhideModel(identity: string): Promise<ModelVisibilityState> {
     return this.modelVisibilityRequest('DELETE', { identity })
   }
 
-  private async modelVisibilityRequest(method: 'PUT' | 'DELETE', body: Record<string, unknown>): Promise<ModelSettingsState> {
+  private async modelVisibilityRequest(method: 'PUT' | 'DELETE', body: Record<string, unknown>): Promise<ModelVisibilityState> {
     return requestWithDeadline(async (signal) => {
       const res = await this.fetchFn(`${this.baseUrl}/api/models/hidden/${encodeURIComponent(this.project ?? 'default')}`, {
         method, signal, cache: 'no-store', redirect: 'error', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       })
       if (!res.ok) throw await requestFailure(res)
       this.invalidateMountSettings()
-      return decodeModelSettingsState(await res.json())
+      return decodeModelVisibility(await res.json())
     })
   }
 

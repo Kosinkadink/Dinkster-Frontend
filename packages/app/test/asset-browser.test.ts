@@ -280,7 +280,7 @@ describe('mount source discovery', () => {
     const file = (name: string, digest: string) => ({ name, virtualPath: `mounts/models/${name}`, digest: `blake3:${digest.repeat(64)}`,
       size: 31, mediaType: 'application/x-safetensors', kind: 'model/checkpoint' })
     const connection = {
-      fetchModelSettings: async () => ({ locations: [{ enabled: false, mounts: ['disabled'] }, { enabled: true, mounts: ['models'] }] }),
+      fetchModelInventory: async () => ({ locations: [{ enabled: false, mounts: ['disabled'] }, { enabled: true, mounts: ['models'] }] }),
       listMounts: async () => ['disabled', 'models'].map((id) => ({ id, mode: 'read', state: 'ready' })),
       listMountEntries: async (mount: string) => ({ entries: mount === 'disabled' ? [file('aaa.safetensors', 'a')]
         : [file('zeta.safetensors', 'b'), file('beta.safetensors', 'c')] }),

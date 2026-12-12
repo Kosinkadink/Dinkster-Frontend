@@ -1040,15 +1040,19 @@ describe('shared model management', () => {
   it('keeps model visibility and name guesses in the connection project without replaying failed mutations', async () => {
     const asset = { digest: `blake3:${'a'.repeat(64)}`, virtualPath: 'mounts/studio-checkpoint/a.safetensors' }
     const hidden = { name: 'a.safetensors', kind: 'model/checkpoint', identities: [asset.digest] }
+    const inventory = { project: 'isolated', hiddenModels: [hidden], locations: [
+      { id: 'studio', mounts: ['studio-checkpoint'], mountPaths: { 'studio-checkpoint': 'checkpoints' }, enabled: true },
+    ] }
     const calls: { url: string; method: string | undefined; body: unknown }[] = []
     let status = 200
     const connection = new DinksterConnection({ id: C0, baseUrl: '/engine', clientId: 'test', project: 'isolated',
       webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async (url, init) => {
-        const body = JSON.parse(String(init?.body)) as unknown
+        const body = init?.body === undefined ? undefined : JSON.parse(String(init.body)) as unknown
         calls.push({ url, method: init?.method, body })
-        return jsonResponse(status, url.endsWith('/guess') ? { matches: [] } : { ...state, project: 'isolated', hiddenModels: init?.method === 'PUT' ? [hidden] : [] })
+        if (url === '/engine/api/models/inventory?project=isolated') return jsonResponse(status, inventory)
+        return jsonResponse(status, url.endsWith('/guess') ? { matches: [] } : { hiddenModels: init?.method === 'PUT' ? [hidden] : [] })
       } })
-    await expect(connection.hideModel(asset, hidden.kind)).resolves.toMatchObject({ project: 'isolated', hiddenModels: [hidden] })
+    await expect(connection.hideModel(asset, hidden.kind)).resolves.toEqual({ hiddenModels: [hidden] })
     await expect(connection.unhideModel(asset.digest)).resolves.toMatchObject({ hiddenModels: [] })
     expect(calls.slice(0, 2)).toEqual([
       { url: '/engine/api/models/hidden/isolated', method: 'PUT', body: { asset, kind: hidden.kind } },
@@ -1059,6 +1063,9 @@ describe('shared model management', () => {
     status = 409
     await expect(connection.hideModel(asset, hidden.kind)).rejects.toThrow('409')
     expect(calls).toHaveLength(4)
+    status = 200
+    await expect(connection.fetchModelInventory()).resolves.toEqual(inventory)
+    expect(calls.at(-1)?.url).toBe('/engine/api/models/inventory?project=isolated')
   })
 
   it('scopes both mount browser routes and search to the selected project', async () => {

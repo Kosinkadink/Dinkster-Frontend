@@ -169,10 +169,10 @@ it('shows unavailable hidden selections and restores visibility only on explicit
 })
 
 it('discards pending unhide completion after changing engines', async () => {
-  let finish!: (state: ModelSettingsState) => void
+  let finish!: (state: { hiddenModels: [] }) => void
   const hidden = { name: 'first.safetensors', kind: 'model/checkpoint', identities: ['opaque'] }
   const first = { principalGeneration: createCoreSignal(0), fetchModelSettings: async () => ({ ...initial, hiddenModels: [hidden] }), onMountsChanged: () => () => {},
-    updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(), unhideModel: () => new Promise<ModelSettingsState>((resolve) => { finish = resolve }) }
+    updateModelSettings: vi.fn(), setModelLocationEnabled: vi.fn(), unhideModel: () => new Promise<{ hiddenModels: [] }>((resolve) => { finish = resolve }) }
   const second = { ...first, fetchModelSettings: async () => ({ ...initial, project: 'other', hiddenModels: [{ ...hidden, name: 'second.safetensors' }] }) }
   const [connection, setConnection] = createSignal(first)
   const changed = vi.fn()
@@ -183,7 +183,7 @@ it('discards pending unhide completion after changing engines', async () => {
     root.querySelector<HTMLButtonElement>('[data-testid="hidden-models"] button')!.click()
     setConnection(second)
     await vi.waitFor(() => expect(root.textContent).toContain('second.safetensors'))
-    finish({ ...initial, hiddenModels: [] }); await Promise.resolve(); await Promise.resolve()
+    finish({ hiddenModels: [] }); await Promise.resolve(); await Promise.resolve()
     expect(root.textContent).toContain('second.safetensors')
     expect(changed).not.toHaveBeenCalled()
   } finally { dispose() }

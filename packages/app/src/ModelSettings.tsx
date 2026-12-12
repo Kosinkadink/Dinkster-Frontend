@@ -306,7 +306,10 @@ export function ModelSettings(props: {
             <Show when={current().hiddenModels?.length} fallback={<p>{message('modelVisibility.empty')}</p>}>
               <ol class="project-folder-list"><For each={current().hiddenModels}>{(model) => <li>
                 <div class="project-folder-facts"><strong>{model.name}</strong><span>{model.kind}</span></div>
-                <ProductButton icon={Eye} disabled={disabled()} onClick={() => void perform(() => props.visibilityConnection!.unhideModel(model.identities[0]!))}>{message('modelVisibility.show')}</ProductButton>
+                <ProductButton icon={Eye} disabled={disabled()} onClick={() => void perform(async () => {
+                  const visibility = await props.visibilityConnection!.unhideModel(model.identities[0]!)
+                  return { ...current(), ...visibility }
+                })}>{message('modelVisibility.show')}</ProductButton>
               </li>}</For></ol>
             </Show>
           </section>
