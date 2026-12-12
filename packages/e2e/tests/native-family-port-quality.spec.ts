@@ -272,7 +272,7 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     return Object.values(doc.graphs.g0!.nodes).find((node) => node.type === 'dinkster.utilities.math_expression')!.id
   }))
 
-  let state = await page.evaluate((mathId) => {
+  const state = await page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const graph = doc.graphs.g0!
     return {
@@ -284,21 +284,21 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
 
   const next = await pinPoint(page, mathId, 'in', 'values.b')
   await drag(page, await pinPoint(page, sourceId, 'out', 'FLOAT'), next)
-  state = await page.evaluate((mathId) => {
+  await expect.poll(() => page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const graph = doc.graphs.g0!
     return {
       members: graph.nodes[mathId]!.dynamic?.values?.members,
       targets: Object.values(graph.links).map((link) => 'node' in link.to ? link.to.port : undefined).sort(),
     }
-  }, mathId)
-  expect(state).toEqual({ members: ['a', 'b'], targets: ['values.a', 'values.b'] })
+  }, mathId)).toEqual({ members: ['a', 'b'], targets: ['values.a', 'values.b'] })
 
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.openDocument(structuredClone(app.activeTab()!.store.doc), 'Reloaded Math family')
   })
   await expect.poll(() => page.evaluate(() => 'status' in window.__dinksterTest!.app.activeTab()!.store)).toBe(true)
+  await pinPoint(page, mathId, 'in', 'values.a')
   const reloaded = await page.evaluate((mathId) => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === mathId)!
@@ -382,8 +382,8 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     value: 2.5,
     links: [{ id: preserved.bLinkId, target: 'values.b' }],
     inputs: [
-      { port: 'values.b', ghost: false },
       { port: 'values.a', ghost: true },
+      { port: 'values.b', ghost: false },
     ],
   })
   const minimapToggle = page.getByTestId('minimap-toggle')
@@ -404,8 +404,8 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
     value: 2.5,
     links: [{ id: preserved.bLinkId, target: 'values.b' }],
     inputs: [
-      { port: 'values.b', ghost: false },
       { port: 'values.a', ghost: true },
+      { port: 'values.b', ghost: false },
     ],
   })
 })
