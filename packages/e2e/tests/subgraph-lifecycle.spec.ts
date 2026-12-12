@@ -1478,6 +1478,8 @@ test('extracts an Int widget-output fan-out and flattens it back to exact taps',
 
 test('extracts a mixed node and selected group snapshot, then supports undo and redo', async ({ page }) => {
   await ready(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id)))
+    .toEqual(['n0', 'n1'])
   const first = await selectNode(page)
   await page.evaluate((nodeId) => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -1485,6 +1487,11 @@ test('extracts a mixed node and selected group snapshot, then supports undo and 
     const position = view.position ?? { x: 0, y: 0 }
     tab.store.dispatch({ command: 'view.createGroup', params: { graphId: tab.store.doc.root, title: 'Current contents', bounds: { x: position.x - 30, y: position.y - 30, width: 260, height: 180 } } })
   }, first)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.map((group) => group.title)))
+    .toEqual(['Current contents'])
+  // Clear the node toolbox before clicking the group header beneath it.
+  await page.getByTestId('graph-canvas').click({ position: { x: 850, y: 650 } })
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '0')
   const groupHeader = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const group = renderer.getScene().groups[0]!
@@ -1493,7 +1500,9 @@ test('extracts a mixed node and selected group snapshot, then supports undo and 
     return { x: canvas.left + (group.x + group.width / 2) * viewport.scale + viewport.x, y: canvas.top + (group.y + 13) * viewport.scale + viewport.y }
   })
   await page.mouse.click(groupHeader.x, groupHeader.y)
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-group-selection', '1')
   await selectNode(page, 1, ['Control'])
+  await expect(page.getByTestId('graph-canvas')).toHaveAttribute('data-selection', '2')
   const before = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
   await extractSelected(page)
   const after = await page.evaluate(() => structuredClone(window.__dinksterTest!.app.activeTab()!.store.doc))
