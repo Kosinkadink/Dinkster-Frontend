@@ -250,3 +250,41 @@ test('canvas: preview-frame-only node (no digest output) after partial completes
   await page.waitForTimeout(500)
   expect(await widgetsPreview(page), 'preview-frame-only source from run A after partial B completes').toBe(true)
 })
+
+test('canvas: a loading output shows the shared indicator until its picture arrives', async ({ page }, testInfo) => {
+  let release!: () => void
+  const ready = new Promise<void>((resolve) => { release = resolve })
+  await page.route(/\/api\/assets\/.*a{64}/, async (route) => {
+    await ready
+    await route.fulfill({ contentType: 'image/png', body: pixel })
+  })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const compiled = app.compileTab(app.activeTab()!)
+    if (!compiled?.ok) throw new Error('compile failed')
+    const ref = { connection: compiled.artifact.connection, prompt: 'loading-output' }
+    const store = app.store as never as { register(ref: unknown, artifact: unknown, now: number): void; apply(event: unknown): void }
+    store.register(ref, compiled.artifact, Date.now())
+    store.apply({ kind: 'started', execution: ref, timestamp: Date.now() })
+    store.apply({ kind: 'nodeOutput', execution: ref, runtimeNodeId: 'widgets', timestamp: Date.now(),
+      output: { image: { typeId: 'ASSET', meta: { digest: `blake3:${'a'.repeat(64)}`, mediaType: 'image/png', name: 'result.png' } } } })
+    store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
+  })
+  const indicator = page.locator('.node-media-overlay[data-node-id="widgets"]').getByRole('status')
+  try {
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['widgets']?.status)).toBe('loading')
+    await page.screenshot({ path: testInfo.outputPath('loading.png') })
+    await expect(indicator).toHaveText('Loading preview...')
+    await expect(indicator.locator('.dinkster-spinner')).toBeVisible()
+    release()
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['widgets']?.image !== undefined)).toBe(true)
+    await expect(indicator).toHaveCount(0)
+    await page.screenshot({ path: testInfo.outputPath('resolved.png') })
+    expect(await page.evaluate(() => {
+      const preview = window.__dinksterTest!.renderer!.getNodePreviews()['widgets']!
+      const context = new OffscreenCanvas(1, 1).getContext('2d')!
+      context.drawImage(preview.image!, 0, 0, 1, 1)
+      return [...context.getImageData(0, 0, 1, 1).data]
+    })).toEqual([0, 255, 0, 255])
+  } finally { release() }
+})

@@ -102,7 +102,7 @@ import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputPro
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -2468,7 +2468,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly title: string
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
-    readonly media: NodePreview & { readonly kind: 'video' | 'audio' | 'model3d' }
+    readonly media: NodePreview
+    readonly loading: boolean
   }[]>([])
   const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
     readonly id: string
@@ -2723,7 +2724,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     const id = mediaViewerId()
     const current = id === undefined ? undefined : mediaPreviewById().get(id)
     const media = current?.media
-    if (id === undefined || current === undefined || media?.src === undefined || media.kind === 'model3d') return undefined
+    if (id === undefined || current === undefined || media?.src === undefined || (media.kind !== 'video' && media.kind !== 'audio')) return undefined
     if (previous?.item.runtimeId === id && previous.item.media?.src === media.src &&
       previous.item.media?.audio?.identity === media.audio?.identity && previous.title === current.title) return previous
     return {
@@ -4136,7 +4137,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (item?.heading === undefined) return []
         return [[item.id, true as const]]
       }),
-      ...visibleMediaPreviewIds().flatMap((id) => mediaPreviewById().get(id)?.media.kind === 'model3d' ? [] : [[id, true as const]]),
+      ...visibleMediaPreviewIds().flatMap((id) => {
+        const item = mediaPreviewById().get(id)
+        return item?.media.kind === 'model3d' || item?.loading === true ? [] : [[id, true as const]]
+      }),
       ...visibleValuePreviewIds().map((id) => [id, true as const]),
     ])))
     createEffect(() => {
@@ -8464,20 +8468,23 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const content = previews[node.id]
         const media = node.audioPreview === true && (content === undefined || content.status === 'loading') && content?.src === undefined && content?.audio === undefined
           ? { ...content, kind: 'audio' as const } : content
+        const loading = media?.status === 'loading' && media.image === undefined && media.src === undefined && media.audio === undefined
         const preview = node.layout.preview
         // A folded or pending preview is only its caption row.
         const mediaRect = preview === undefined || preview.compact === true
           ? undefined
           : splitPreviewRect(preview, defaultTokens.previewCaptionHeight, previews[node.id]?.savedCaptionHeight).media
-        return media !== undefined && (media.src !== undefined || media.kind === 'audio') &&
-          (media.kind === 'video' || media.kind === 'audio' || media.kind === 'model3d') &&
+        return media !== undefined && (loading ||
+          (media.src !== undefined || media.kind === 'audio') &&
+          (media.kind === 'video' || media.kind === 'audio' || media.kind === 'model3d')) &&
           mediaRect !== undefined
           ? [{
               id: node.id,
               title: node.layout.title,
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
-              media: media as NodePreview & { readonly kind: 'video' | 'audio' | 'model3d' },
+              media,
+              loading,
             }]
           : []
       }))
@@ -10837,6 +10844,14 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const covers = createMemo(() => nodeCovers(id), [], { equals: sameWorldRects })
         return (
           <Show when={item() !== undefined && projected() !== undefined}>
+            <Show when={!currentItem().loading} fallback={
+              <NodeOverlayRoot class="node-media-overlay" ownerId={id} kind={{}}
+                rect={projected()!} canvas={canvasEl} opacity={currentItem().opacity} covers={covers()}>
+                <NodeMediaWorld rect={projected()!} scale={editorViewport().scale * currentItem().paintScale}>
+                  <ProductLoading label={currentItem().media.statusMessage ?? 'Loading preview...'} />
+                </NodeMediaWorld>
+              </NodeOverlayRoot>
+            }>
             <Show when={currentItem().media.kind === 'model3d'} fallback={
               <NodeMediaOverlay
                 ownerId={id}
@@ -10880,6 +10895,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 covers={covers()}
                 onActiveChange={(active) => setCanvasMediaActive(`media:${id}`, active)}
               />
+            </Show>
             </Show>
           </Show>
         )
