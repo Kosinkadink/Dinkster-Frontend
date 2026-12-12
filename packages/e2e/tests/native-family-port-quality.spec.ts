@@ -258,6 +258,7 @@ test('Math Expression keeps named inputs ordered through growth and compaction',
   await expect(page.getByTestId('node-palette')).toBeVisible()
   await page.getByTestId('palette-search').fill('dinkster.utilities.math_expression')
   await page.locator('[data-key="entry:dinkster.utilities.math_expression"]').click()
+  await page.mouse.click(800, 500)
 
   const mathId = await expect.poll(() => page.evaluate(() => {
     const doc = window.__dinksterTest!.app.activeTab()!.store.doc
