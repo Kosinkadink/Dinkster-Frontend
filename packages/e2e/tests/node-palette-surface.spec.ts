@@ -154,6 +154,7 @@ test('new file nodes choose the first compatible file in the placement undo step
     { ...chosen, name: 'unsupported.tiff', mediaType: 'image/tiff' }, chosen,
     { ...chosen, name: 'a-older.png', virtualPath: 'mounts/input/a-older.png', digest: `blake3:${'c'.repeat(64)}` },
   ] } }))
+  await installPaletteFixture(page)
   await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
     type: 'PaletteFile', displayName: 'Palette file', category: 'test', source: 'v3', isOutputNode: false,
     body: [{ kind: 'input', id: 'image', type: { kind: 'concrete', name: 'ASSET' }, optional: false,

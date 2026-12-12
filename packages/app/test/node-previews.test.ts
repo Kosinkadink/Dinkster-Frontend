@@ -611,12 +611,58 @@ describe('peekSource negative cache', () => {
     } finally { l.dispose(); vi.unstubAllGlobals() }
   })
 
-  it('a TRANSIENT failure stays retryable', async () => {
-    const l = loader()
-    const s = l.peekSource(values, exec({}), candidates, 'scene1')!
-    l.resolve({ key: s.key, load: () => Promise.reject(Object.assign(new Error('net'), { transient: true })) })
-    await flush()
-    expect(l.peekSource(values, exec({}), candidates, 'scene1')).toBeDefined()
+  it.each(['publication', 'held value', 'held asset'])('settles %s preparation without losing retry and recovery', async (mode) => {
+    vi.useFakeTimers()
+    let published = false
+    let shown: NodePreview | undefined
+    const fetchFn: FetchLike = async (url, options) => {
+      if (!published) {
+        if (mode !== 'publication') return new Promise<Response>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true })
+        })
+        return new Response(JSON.stringify({ available: false, reason: 'not-complete', error: 'running' }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (mode === 'held asset') return new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png' } })
+      if (!new URL(url).searchParams.has('rendition')) return new Response(JSON.stringify({ available: true,
+        descriptor: { typeId: 'IMAGE', fingerprint: 'published' },
+        renditions: [{ kind: 'png', mime: 'image/png', default: true }],
+      }), { headers: { 'Content-Type': 'application/json' } })
+      return new Response(new Uint8Array([1]), { headers: { 'Content-Type': 'image/png' } })
+    }
+    const client = new DinksterValuesClient({ baseUrl: 'http://backend', clientId: 'client', fetchFn })
+    const schema: NodeSchema = { type: 'image', displayName: 'Image', category: 'test', source: 'v3', isOutputNode: false,
+      body: [{ kind: 'output', id: 'image', type: { kind: 'concrete', name: 'IMAGE' }, preview: true }] }
+    const execution = { ...exec(mode === 'held asset' ? { outputs: { image: { image: outputImage('result.png') } } } : {}), status: 'completed',
+      nodes: { image: { state: 'done', outputs: { image: { typeId: 'IMAGE' } } } },
+    } as unknown as ExecutionState
+    const l = createPreviewLoader({ assetUrlForExecution: (_ref, digest) => `http://backend/api/assets/${digest}`,
+      assetUrlForInput: (digest) => `http://backend/api/assets/${digest}`,
+      fetchRecordedOutput: fetchFn, onDecoded: () => { shown = derive().preview } })
+    const derive = () => deriveNodePreviewSurface({ nodeId: 'image', isSubgraph: false, schema, exec: execution,
+      runtimeIds: ['image'], runtimeIdsOf: () => ['image'], running: false, frozen: false, exactProducer: () => true,
+      companionSources: new Map(), values: client, selectedAsset: undefined, loader: l, outputKey: 'image' })
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:published')
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 48, height: 32 }))
+    vi.stubGlobal('Image', class {
+      src = ''
+      naturalWidth = 48
+      naturalHeight = 32
+      decode = async () => {}
+    })
+    try {
+      shown = derive().preview
+      expect(shown).toMatchObject({ status: 'loading' })
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(shown).toMatchObject({ status: 'failed' })
+      expect(derive().preview).toMatchObject({ status: 'failed' })
+      published = true
+      await vi.advanceTimersByTimeAsync(60_001)
+      l.resolve(derive().source!)
+      await vi.advanceTimersByTimeAsync(100)
+      expect(shown).toMatchObject({ width: 48, height: 32, src: 'blob:published' })
+      expect(derive().preview?.status).toBeUndefined()
+    } finally { l.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() }
   })
 
   it('explains missing iteration results without calling transport failures evictions or sharing another iteration\'s refusal', async () => {
@@ -779,7 +825,7 @@ describe('peekSource negative cache', () => {
     expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytesOfMedia('audio/wav'))
   })
 
-  it('a comfy.IMAGE with no declared rendition stays previewless but retryable', async () => {
+  it('a comfy.IMAGE with no declared rendition shows a retryable failure', async () => {
     const fetchFn = vi.fn<FetchLike>(async () => new Response(JSON.stringify({
       available: true,
       descriptor: { typeId: 'comfy.IMAGE', fingerprint: 'fp-image' },
@@ -793,7 +839,7 @@ describe('peekSource negative cache', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
     const retry = l.peekSource(valuesClient, exec({}), candidates, 'scene1')!
     expect(l.unavailable!(retry)).toBe(false)
-    expect(l.resolve(retry)).toBeUndefined()
+    expect(l.resolve(retry)).toMatchObject({ kind: 'image', status: 'failed' })
     await flush()
     expect(fetchFn).toHaveBeenCalledTimes(2)
   })

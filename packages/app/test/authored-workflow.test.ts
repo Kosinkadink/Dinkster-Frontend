@@ -495,6 +495,8 @@ describe('authored workflows on a native backend', () => {
     }))
     const asset = { digest: `blake3:${'a'.repeat(64)}`, name: 'known.png', held: true,
       confidence: 'path' as const, virtualPath: 'imports/known.png', size: 17, mediaType: 'image/png' }
+    const requestedName = completion === 'accepted' ? '/granted/known.png' : asset.name
+    vi.spyOn(backend.connection, 'resolveAssetPath').mockImplementation(async (path) => path === requestedName ? asset : undefined)
     vi.spyOn(backend.connection, 'guessAssets').mockImplementation(async (names) => names.map((query) => ({
       query, candidates: query === asset.name ? [asset] : [],
     })))
@@ -508,7 +510,7 @@ describe('authored workflows on a native backend', () => {
       return delivered as unknown as CommandOutcome
     })
     await app.openDocument({ version: 0.4, nodes: [
-      { id: 1, type: 'AssetLoader', pos: [100, 100], widgets_values: ['known.png'] },
+      { id: 1, type: 'AssetLoader', pos: [100, 100], widgets_values: [requestedName] },
       { id: 2, type: 'AssetLoader', pos: [400, 100], widgets_values: ['missing.png'] },
     ], links: [] }, 'Imported assets')
     const tab = app.activeTab()!

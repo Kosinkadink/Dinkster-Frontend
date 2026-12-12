@@ -451,6 +451,42 @@ describe('selected image asset overlay', () => {
   })
 })
 
+describe('Preview before an input can arrive', () => {
+  it('keeps missing picture, video and audio inputs idle while a real source loads and settles', () => {
+    const preview: NodeSchema = {
+      type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'value', type: { kind: 'variable', templateId: 'T' }, optional: false },
+        { kind: 'output', id: 'value', type: { kind: 'variable', templateId: 'T' }, preview: true },
+      ],
+    }
+    for (const kind of ['IMAGE', 'VIDEO', 'AUDIO']) {
+      const source: NodeSchema = {
+        type: 'source', displayName: 'Missing file', category: 'test', source: 'v3', isOutputNode: false,
+        body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: kind } }],
+      }
+      const resolve = (type: string) => type === 'preview' ? preview : source
+      const doc = loadDocument({
+        format: 'dinkster-workflow', formatVersion: 1, lineage: 'missing-input', root: 'root',
+        graphs: { root: { id: 'root', name: 'Root', nets: {}, reroutes: {}, nextOrdinal: 3,
+          nodes: { source: { id: 'source', type: 'source', values: {} }, preview: { id: 'preview', type: 'preview', values: {} } },
+          links: { wire: { id: 'wire', from: { node: 'source', port: 'out' }, to: { node: 'preview', port: 'value' } } },
+        } },
+        view: { graphs: { root: { nodes: { source: { position: { x: 0, y: 0 } }, preview: { position: { x: 400, y: 0 } } } } } },
+      }).document!
+      const viewed = buildScene({ document: doc, graphId: 'root', resolve,
+        tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+      const derive = (loader: PreviewLoader, execution?: ExecutionState) => deriveSceneOverlays({ ...base, scene: viewed, doc,
+        graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, loader, exec: execution, exactProducer: () => true })
+      expect(derive(noLoader).previews.preview).toEqual({ statusMessage: 'nothing yet' })
+      const pending: PreviewSource = { key: `pending-${kind}`, typeId: kind, load: async () => ({}) }
+      const running = exec({ status: 'running', nodes: { preview: { state: 'running' } } })
+      expect(derive({ ...noLoader, sourceFor: () => pending }, running).previews.preview).toMatchObject({ status: 'loading' })
+      expect(derive({ ...noLoader, sourceFor: () => pending, unavailable: () => true }, running).previews.preview).toMatchObject({ status: 'unavailable' })
+    }
+  })
+})
+
 describe('executed image paging overlay', () => {
   it('uses artifact node ids to map an otherwise absent runtime occurrence', () => {
     const source: PreviewSource = {

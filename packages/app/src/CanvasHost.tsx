@@ -2221,11 +2221,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   const diagnosticsKey = (tab: Tab) => {
     const backend = props.app.backendForTab(tab)
     return { owner: tab.store, key: JSON.stringify(['scene-diagnostics', backend.id,
-      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0, locale().tag]) }
+      backend.protocol === 'dinkster' ? backend.connection.principalGeneration.get() : 0]) }
   }
   let diagnosticsScope: ReturnType<typeof diagnosticsKey> | undefined
   createEffect(() => {
-    backendsTick(); tabTargets(); locale()
+    backendsTick(); tabTargets()
     const tab = activeTab()
     const key = tab === undefined ? undefined : diagnosticsKey(tab)
     if (key?.owner === diagnosticsScope?.owner && key?.key === diagnosticsScope?.key) return
@@ -4081,15 +4081,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           event.preventDefault()
           event.stopImmediatePropagation()
         } else dismiss(event, () => {
-          // A field left with Escape keeps the keyboard on its row.
-          const closing = editor()
           setEditor(undefined)
-          queueMicrotask(() => {
-            canvasEl.focus()
-            if (closing?.inRow !== undefined && closing.target.kind === 'input') {
-              focusEditorRow({ nodeId: closing.target.nodeId, valueKey: closing.target.valueKey })
-            }
-          })
+          queueMicrotask(() => canvasEl.focus())
         })
       }
       else if (cornerOpen) dismiss(event, closeCornerMenu)
@@ -5119,7 +5112,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const state = found?.item.looked![field]
           if (found === undefined || state === undefined || !('call' in state) || state.call === undefined || isReadOnlyTab(tab)) return
           const site = lookupSitesOf([found.item]).find((candidate) => candidate.call === state.call)
-          lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
+          return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(found.node.node.type, lookupNodeKey(tab, nodeId), state.call,
             site === undefined ? undefined : (answer) => lookupAnswerFits(site, answer))
         },
       }
@@ -8393,19 +8386,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       if (finishedFirstFiles.size > 0) setReadingFirstFiles((items) => items.filter((item) => item.tab !== tab || !finishedFirstFiles.has(item.nodeId)))
       renderer.setNodePreviews(previews)
-      if (!tab.execution) {
-        for (const node of scene.nodes) {
-          const preview = previews[node.id]
-          if (node.frame !== undefined || node.layout.minimized === true || node.layout.sizeOverride !== undefined ||
-              preview?.status !== undefined || (preview?.width ?? 0) <= 0 || (preview?.height ?? 0) <= 0 ||
-              !(preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)) continue
-          const { previewFolded: _folded, ...open } = node
-          const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
-          props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
-            graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
-            size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
-          } }, undefined, 'automatic')
-        }
+      for (const node of scene.nodes) {
+        const preview = previews[node.id]
+        if (node.frame !== undefined || node.layout.minimized === true || node.layout.previewHeight !== undefined ||
+            preview?.status !== undefined || (preview?.width ?? 0) <= 0 || (preview?.height ?? 0) <= 0 ||
+            !(preview?.image !== undefined || preview?.kind === 'video' && preview.src !== undefined)) continue
+        const { previewFolded: _folded, ...open } = node
+        const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
+        if (measured.layout.preview === undefined) continue
+        props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
+          graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
+          size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
+          previewHeight: measured.layout.preview.height,
+        } }, undefined, 'automatic')
       }
       // Background overlay updates must not dismiss a still-valid user decision.
       refreshProblemBox()
@@ -8473,7 +8466,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       setMediaPreviews(renderer.getScene().nodes.flatMap((node) => {
         if (node.layout.minimized) return []
         const content = previews[node.id]
-        const media = node.audioPreview === true && (content === undefined || content.status === 'loading') && content?.src === undefined && content?.audio === undefined
+        const media = node.audioPreview === true && (content?.status === undefined || content.status === 'loading') && content?.src === undefined && content?.audio === undefined
           ? { ...content, kind: 'audio' as const } : content
         const loading = media?.status === 'loading' && media.image === undefined && media.src === undefined && media.audio === undefined
         const preview = node.layout.preview
@@ -8967,7 +8960,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           ...(automatic === undefined ? {} : { automatic, retryAutomatic: () => {
             const call = automatic().call
             if (call === undefined || isReadOnlyTab(tab)) return
-            lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
+            return lookupDemandFor(props.app.backendForTab(tab).lookups).refresh(hit.node.node.type, lookupNodeKey(tab, nodeId), call, () => true)
           } }),
           ...(rowLookups === undefined ? {} : { lookups: rowLookups }),
         } } : {}),
@@ -12282,7 +12275,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             bindClickAway={(handler) => { editorClickAway = handler }}
             {...(editsRowsInPlace() ? {
               moveRow: (from: { readonly nodeId: string; readonly valueKey: string }, direction: 1 | -1) => moveEditorRow(from, direction),
-              focusRow: (from: { readonly nodeId: string; readonly valueKey: string }) => focusEditorRow(from),
             } : {})}
             onAssetBackdropPointerDown={(event) => openAssetWidgetAt(event.clientX, event.clientY)}
             onAssetFileImport={(file) => { void assetFieldImports.start(ed, file) }}

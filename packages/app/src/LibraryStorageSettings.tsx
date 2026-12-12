@@ -240,7 +240,7 @@ export function LibraryStorageSettings(props: {
         <Show when={load().readingPage.error()}>
           {(error) => <ProductInlineProblem message={message('storageSettings.readingLoadFailed')} retryPresentation="text"
             onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void load().readingPage.load(load().readReading) } : undefined}
-            retryDisabled={load().readingPage.pending()} />}
+            retryPending={load().readingPage.pending()} />}
         </Show>
       }>
         {message('runtimeSettings.page.locked')}
