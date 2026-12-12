@@ -2466,10 +2466,13 @@ function buildSceneWithPrimitives(
         return moved
       })
       outsideTrees.set(item.id, { ...source, headerHeight: 0, height: bottom - top,
-        rows, pins: source.pins.filter((pin) => pin.direction === 'in' && pin.familyMember && under(pin.portId)).map((pin) => ({
-          ...pin, portId: item.id, address: { port: panelKey(pin.address.port) }, direction: 'out', y: pin.y - top,
-          repeatChoice: enteringChoice(panelKey(pin.address.port), pin.type),
-        })), boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
+        rows, pins: source.pins.filter((pin) => pin.direction === 'in' && pin.familyMember && under(pin.portId)).map((pin) => {
+          const { repeatChoice: _innerChoice, ...member } = pin
+          const repeatChoice = enteringChoice(panelKey(pin.address.port), pin.type)
+          return { ...member, portId: item.id, address: { port: panelKey(pin.address.port) }, direction: 'out' as const, y: pin.y - top,
+            ...(repeatChoice === undefined ? {} : { repeatChoice }),
+          }
+        }), boxes: boxes.map((box) => ({ ...box, y: box.y - top, first: box.first - first, last: box.last - first })),
       })
       outsideRows.set(item.id, rows.filter((row): row is Extract<LayoutRow, { kind: 'widget' }> => row.kind === 'widget'))
       if (inner.elaborated !== undefined) {

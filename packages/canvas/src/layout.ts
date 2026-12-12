@@ -2824,6 +2824,8 @@ export function layoutBoundaryNode(
     const type: TypeExpr = slot.type ?? { kind: 'wildcard' }
     if (slot.tree !== undefined && direction === 'out') {
       const tree = slot.tree
+      const markedPorts = new Set(slot.pinless === true ? [] : tree.pins
+        .filter((pin) => (pin.repeatChoice?.choices.length ?? 0) > 1).map((pin) => pin.address.port))
       if (slot.pinless !== true)
         for (const pin of tree.pins) addRepeatMark(pin.address.port, pin.repeatChoice, pin.y + y)
       const first = rows.length
@@ -2833,7 +2835,7 @@ export function layoutBoundaryNode(
       }
       rows.push(...tree.rows.map((row): LayoutRow => {
         const port = row.kind === 'ports' ? row.input?.portId : row.kind === 'widget' ? row.inputId : undefined
-        const marked = slot.pinless !== true && tree.pins.some((pin) => pin.address.port === port && (pin.repeatChoice?.choices.length ?? 0) > 1)
+        const marked = port !== undefined && markedPorts.has(port)
         return { ...row, y: row.y + y, ...('top' in row ? { top: row.top + y } : {}),
           ...(marked && row.kind === 'ports' ? { nameInset: (row.nameInset ?? 0) + canvasPaintTokens.region.wallWidth } : {}),
           ...(marked && row.kind === 'widget' ? { inset: row.inset + canvasPaintTokens.region.wallWidth } : {}),
