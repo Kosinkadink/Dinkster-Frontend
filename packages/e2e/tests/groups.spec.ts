@@ -502,6 +502,7 @@ test('Group belongs to one drawn surface and covers selected frame descendants',
   }
   await select([firstA.id, firstB.id])
   await group.click()
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().groups.length)).toBe(2)
   const bodyMarksBefore = await page.evaluate(() => {
     const scene = window.__dinksterTest!.renderer!.getScene()
     return { groups: scene.groups.map(({ x, y, width, height }) => ({ x, y, width, height })),
