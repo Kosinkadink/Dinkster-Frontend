@@ -63,6 +63,17 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
     return { painted: [...context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data], clear: [...context.getImageData(0, 0, 1, 1).data] }
   })
   expect(await pixels()).toEqual({ painted: [225, 38, 104, 255], clear: [0, 0, 0, 0] })
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.dispatchTo(app.activeTab()!, { command: 'node.move', params: {
+      graphId: 'g0', positions: { paint: { x: 140, y: 170 } },
+    } })
+    await app.dispatchTo(app.activeTab()!, { command: 'node.add', params: {
+      graphId: 'g0', type: 'dinkster.image.empty_image', position: { x: 700, y: 100 },
+    } })
+  })
+  await expect(page.getByTestId('painter-editor')).toBeVisible()
+  expect(await pixels()).toEqual({ painted: [225, 38, 104, 255], clear: [0, 0, 0, 0] })
   await selectProductOption(page, page.getByTestId('upload-destination-mount'), 'output')
   await page.getByTestId('upload-destination-folder').fill('paintings')
   const upload = page.waitForResponse((response) => response.request().method() === 'POST' && new URL(response.url()).pathname === '/api/assets/media')
@@ -133,10 +144,12 @@ for (const connected of [false, true]) test(`Painter ${connected ? 'connected fi
     })
     await expect(page.getByTestId('execution-row').first().locator('.execution-status')).toHaveText('Completed', { timeout: 30_000 })
   } else {
+    await openPainter(page)
     await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
       await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: { graphId: 'g0', nodeId: 'source', inputId: 'color', value: 0x12ab34 } })
     })
+    await expect(page.getByTestId('painter-editor')).toHaveCount(0)
     await openPainter(page)
     await expect(page.getByTestId('painter-editor').getByRole('alert').filter({ hasText: 'Run the connected image source' })).toBeVisible()
     await page.getByRole('button', { name: 'Clear paint' }).click()
