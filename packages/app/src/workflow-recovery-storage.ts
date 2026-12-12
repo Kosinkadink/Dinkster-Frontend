@@ -1,6 +1,4 @@
-/** Full recovery records belong in IndexedDB, not the small settings quota. */
-const DATABASE = 'dinkster-workflow-recovery'
-const RECORDS = 'records'
+import { recoveryTransaction as transaction } from './workflow-recovery-database.js'
 
 export type RecoveryStorage = Pick<Storage, 'length' | 'key' | 'getItem' | 'removeItem'>
 export interface RecoveryCheckpoint { readonly key: string; readonly token: string }
@@ -8,28 +6,6 @@ export interface RecoveryDocument { readonly id: string; readonly title: string;
 
 const stores = new WeakMap<Storage, Map<string, BrowserRecoveryStorage>>()
 const preparations = new WeakMap<Storage, Map<string, Promise<void>>>()
-
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(RECORDS)
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-}
-
-async function transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => () => T): Promise<T> {
-  const database = await openDatabase()
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const tx = database.transaction(RECORDS, mode)
-      const result = action(tx.objectStore(RECORDS))
-      tx.oncomplete = () => resolve(result())
-      tx.onabort = () => reject(tx.error ?? new Error('Workflow recovery transaction aborted'))
-      tx.onerror = () => reject(tx.error)
-    })
-  } finally { database.close() }
-}
 
 function recoveryKey(scope: string, key: string): boolean {
   const prefix = scope.slice(0, -'openTabs'.length)
