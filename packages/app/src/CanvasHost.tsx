@@ -8351,7 +8351,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         // Resolve again because the loader owns and may evict decoded media.
         const decoded = previewLoader.resolve({ ...last.source, cancellationKey: last.source.key })
         if (decoded === undefined || decoded.status !== undefined) continue
-        const { captionControls: _controls, savedCaptionHeight: _caption, ...content } = last.preview
+        const { animation: _animation, captionControls: _controls, savedCaptionHeight: _caption, ...content } = last.preview
         previews[node.id] = { ...content, ...decoded, state: 'cached', dimmed: true }
       }
       previewOwner = owner
