@@ -177,8 +177,31 @@ export function CanvasViewControls(props: {
   const message = useAppMessage()
   const appActive = () => props.activeView === APP_EDITOR_KIND
   const viewLabel = () => message(`canvas.viewControls.active.${appActive() ? 'app' : 'graph'}`)
+  let controls!: HTMLDivElement
+  createEffect(() => {
+    if (!props.viewMenuOpen && !props.lensMenuOpen) return
+    const menu = controls.querySelector<HTMLElement>('.lens-menu')
+    const stage = controls.closest<HTMLElement>('.canvas-stage, .dinkster-board')
+    if (!menu || !stage) return
+    const anchor = menu.parentElement!
+    const offset = Number.parseFloat(getComputedStyle(menu).left)
+    const place = (): void => {
+      const bounds = stage.getBoundingClientRect()
+      const origin = anchor.getBoundingClientRect().left
+      const width = menu.getBoundingClientRect().width
+      const left = Math.max(bounds.left, Math.min(origin + offset, bounds.right - width))
+      menu.style.left = `${left - origin}px`
+    }
+    const observer = new ResizeObserver(place)
+    for (const element of [stage, controls, menu]) observer.observe(element)
+    place()
+    onCleanup(() => {
+      observer.disconnect()
+      menu.style.removeProperty('left')
+    })
+  })
   return (
-    <div class="canvas-view-controls" classList={{ drilled: props.drilled }}>
+    <div ref={controls} class="canvas-view-controls" classList={{ drilled: props.drilled }}>
       <Show when={!props.disabled}><div class="canvas-view-control">
         <ProductButton variant="ghost"
           type="button"
