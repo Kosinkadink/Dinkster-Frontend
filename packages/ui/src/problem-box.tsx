@@ -16,6 +16,7 @@ import type { MessageName, MessageParts } from '@dinkster/core'
 import { ProductButton, ProductSpinner, type ProductRole } from './controls.js'
 import { ProductMessageText } from './name-chip.js'
 import { ProductScrollbar } from './scroll.js'
+import { createMessageLayout } from './message-layout.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
@@ -145,6 +146,7 @@ function measureActions(): void {
 /** The same problem sentence and actions in a node box or a Problems block. */
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
+  readonly inPanel?: boolean
   readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
@@ -157,7 +159,9 @@ export function ProblemLines(props: {
           let element!: HTMLDivElement
           let text!: HTMLParagraphElement
           let actions: HTMLDivElement | undefined
+          if (props.inPanel) createMessageLayout(() => element)
           const placeAction = () => {
+            if (props.inPanel) return
             if (!element.isConnected) return
             if (!actions || line().actions.some((action) => action.id === 'show-log')) {
               actionMeasurements.delete(element)
@@ -171,6 +175,7 @@ export function ProblemLines(props: {
             if (actionMeasurementFrame === 0) actionMeasurementFrame = requestAnimationFrame(measureActions)
           }
           createEffect(() => {
+            if (props.inPanel) return
             line()
             queueMicrotask(() => {
               placeAction()
@@ -178,6 +183,7 @@ export function ProblemLines(props: {
             })
           })
           onMount(() => {
+            if (props.inPanel) return
             const observer = new ResizeObserver(placeAction)
             observer.observe(element)
             if (actions) observer.observe(actions)
@@ -206,7 +212,7 @@ export function ProblemLines(props: {
             >
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
-            <p ref={text} class="problem-box-text">
+            <p ref={text} class="problem-box-text" data-message-copy={props.inPanel ? '' : undefined}>
               {props.leading?.()}
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText
@@ -218,7 +224,7 @@ export function ProblemLines(props: {
               </span>
             </p>
             <Show when={line().actions.length > 0}>
-              <div ref={actions} class="problem-box-actions">
+              <div ref={actions} class="problem-box-actions" data-message-actions={props.inPanel ? '' : undefined}>
                 <For each={line().actions.map((action) => action.id)}>
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!

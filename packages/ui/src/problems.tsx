@@ -57,7 +57,8 @@ export function ProductProblems(props: {
     while (root !== null && !/^(?:auto|scroll)$/u.test(getComputedStyle(root).overflowY)) root = root.parentElement
     const scroll = root ?? document.documentElement
     visibility = new IntersectionObserver((entries) => {
-      const atEnd = scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 1
+      const ends = new Set(entries.map((entry) => entry.target.closest<HTMLElement>('.dinkster-problem-group-list') ?? scroll)
+        .filter((host) => host.scrollTop > 0 && host.scrollHeight - host.clientHeight - host.scrollTop < 1))
       const width = scroll.clientWidth
       batch(() => {
         for (const entry of entries) {
@@ -67,7 +68,9 @@ export function ProductProblems(props: {
         }
       })
       // Replacing estimated heights must not move the final card away from a jump to the end.
-      if (atEnd) queueMicrotask(() => { if (panel.isConnected) scroll.scrollTop = scroll.scrollHeight })
+      if (ends.size > 0) queueMicrotask(() => {
+        if (panel.isConnected) for (const host of ends) host.scrollTop = host.scrollHeight
+      })
     }, { root, rootMargin: '160px 0px' })
     sizes = new ResizeObserver((entries) => {
       for (const entry of entries) cards.get(entry.target)?.size(entry.contentRect.height)
@@ -114,7 +117,7 @@ export function ProductProblems(props: {
           })}>
           <Show when={shown()}><Show when={!block().notice} fallback={
             <div class="dinkster-problem-block" data-key={key} data-notice>
-              <ProblemLines lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
+              <ProblemLines inPanel lines={block().lines} onAction={(line, action) => props.onAction(block(), line, action)} />
             </div>
           }><ProductContextMenu
           label={messagePlainText(block().title)}
@@ -124,7 +127,7 @@ export function ProductProblems(props: {
             { label: props.copyDetailsLabel, onSelect: () => props.onCopyDetails(block()) },
           ]}>
           <div class="dinkster-problem-block" data-key={key}>
-            <ProblemLines lines={block().lines} leading={() => <>
+            <ProblemLines inPanel lines={block().lines} leading={() => <>
               <strong><Show when={block().group === 'packs'}><Box class="dinkster-problem-pack-icon" aria-hidden="true" /></Show><ProductMessageText parts={block().title} /></strong>{' '}
               <Show when={block().context}>{(context) => <><span class="dinkster-metadata"><ProductMessageText parts={context()} /></span>{' '}</>}</Show>
               <Show when={block().detail}>{(detail) => <>{detail()}{' '}</>}</Show>

@@ -2142,13 +2142,15 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-context-menu:hover > .dinkster-problem-block, .dinkster-context-menu[aria-expanded='true'] > .dinkster-problem-block { background: var(--dinkster-interaction-hover); }
 /* The hovered block takes the chips' own surface, so they step back to the block's. */
 .dinkster-context-menu:is(:hover, [aria-expanded='true']) > .dinkster-problem-block .dinkster-name-chip { background: var(--dinkster-surface-quiet); }
-.dinkster-problem-block .problem-box-line { flex-wrap: nowrap; align-items: center; min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-4); border: none; }
+.dinkster-problem-block .problem-box-line { flex-wrap: wrap; align-items: center; min-height: var(--dinkster-control-compact-height); padding-inline: var(--dinkster-space-4); border: none; }
 .dinkster-problem-block .problem-box-icon { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); margin-top: calc((1lh - var(--dinkster-icon-size)) / 2); }
 .dinkster-problem-block .problem-box-icon .dinkster-spinner { width: var(--dinkster-icon-size); height: var(--dinkster-icon-size); }
 .dinkster-problem-block .problem-box-line:not([data-working='true']) > .problem-box-icon { display: none; }
 .dinkster-problem-block .problem-box-line .problem-box-message { color: var(--dinkster-text-secondary); }
-.dinkster-problem-block .problem-box-text, .dinkster-problem-block .problem-box-line[data-actions-below='true'] .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dinkster-problem-block .problem-box-actions, .dinkster-problem-block .problem-box-line[data-action-wraps='true'] .problem-box-actions { flex: none; width: auto; }
+.dinkster-problem-block .problem-box-text { flex: 1; min-width: 0; padding-block: 0; overflow-wrap: anywhere; white-space: normal; }
+.dinkster-problem-block .dinkster-name-chip-text { overflow: visible; text-overflow: clip; white-space: normal; }
+.dinkster-problem-block[data-notice] .problem-box-line[data-actions-below='true'] > .problem-box-text,
+.dinkster-problem-block .problem-box-line[data-working='true'][data-actions-below='true'] > .problem-box-text { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-4)); }
 .dinkster-problem-block[data-notice] { cursor: default; }
 .dinkster-problem-block[data-notice] .problem-box-line { align-items: flex-start; padding-block: var(--dinkster-space-8); }
 .dinkster-problem-block[data-notice] .problem-box-line > .problem-box-icon { display: inline-flex; }
