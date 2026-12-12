@@ -61,6 +61,7 @@ async function openLists(page: Page, values: Record<string, unknown> = {}, width
   }, { styles: STYLES, many: MANY, values, width })
   await waitForWorkspaceReady(page)
   if (width === 390) {
+    await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === 'n1'))
     await page.evaluate(async () => {
       await document.fonts.ready
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
@@ -202,7 +203,7 @@ test('a saved value missing from the options is kept and marked, never offered a
   await expect(options(page)).toHaveCount(4)
   await expect(page.locator('[data-editor-surface="in-row-list"]').getByRole('img', { name: 'Saved', exact: true })).toHaveCount(0)
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-problem')).toContainText('Not in the current list')
-  await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts')).toContainText('style-retired')
+  await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-facts').filter({ has: page.locator('dt', { hasText: 'Saved' }) })).toContainText('style-retired')
   // No saved entry is visible, so the first option is the candidate.
   await expect(active(page)).toContainText('Portrait')
   await page.keyboard.press('Escape')
@@ -315,10 +316,10 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await openLists(page)
   // Hold the next store so its pending and refused states can be seen.
   await page.evaluate(() => {
-    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditTo: (...args: unknown[]) => unknown }
+    const app = window.__dinksterTest!.app as unknown as Record<string, unknown> & { dispatchEditInBackground: (...args: unknown[]) => unknown }
     const state = window as unknown as { heldCalls: number; refuseHeld?: () => void }
     state.heldCalls = 0
-    app.dispatchEditTo = () => {
+    app.dispatchEditInBackground = () => {
       state.heldCalls += 1
       return new Promise((resolve) => { state.refuseHeld = () => resolve({ ok: false, diagnostics: [{ severity: 'error', message: 'Refused for this test' }] }) })
     }
@@ -327,7 +328,9 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await page.mouse.click(sampler.x, sampler.y)
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
-  await expect(page.locator('[data-editor-surface="in-row-list"] [role=status]')).toContainText('Storing dpmpp_2m')
+  await expect(page.locator('.widget-commit-content')).toHaveAttribute('aria-busy', 'true')
+  await expect(page.locator('.widget-commit-content')).toHaveAttribute('inert', '')
+  expect(await value(page, 'sampler')).toBe('euler')
   // Nothing reaches a second store while the first is pending: not Enter, Tab or a click on another option.
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
@@ -338,7 +341,7 @@ test('a pending pick blocks a second store and a refusal keeps the list open; th
   await expect(filter(page)).toHaveCount(1)
   expect(await value(page, 'sampler')).toBe('euler')
   expect(await canUndo(page)).toBe(false)
-  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditTo })
+  await page.evaluate(() => { delete (window.__dinksterTest!.app as unknown as Record<string, unknown>).dispatchEditInBackground })
   // Alt+Down reaches the default link; Enter stores the declared default although no option holds it.
   await page.keyboard.press('Alt+ArrowDown')
   await expect(page.locator('.widget-in-row-field .dinkster-canvas-side-link[data-focused="true"]')).toHaveCount(1)

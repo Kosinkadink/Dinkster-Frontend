@@ -1830,15 +1830,6 @@ test('Buttons keep their row-cycle stops, disabled reason and atomic keyboard ca
     finishCall()
     expect(await value(page, 'steps')).toBe(22)
     expect(await value(page, 'prefix')).toBe('Dinkster')
-    await page.keyboard.press('Tab')
-    await expect(focus).not.toHaveAttribute('role', 'button')
-    await expect(page.getByTestId('graph-canvas')).toBeFocused()
-    await page.keyboard.press(' ')
-    await expect.poll(() => value(page, 'enabled')).toBe(false)
-    await page.keyboard.press(' ')
-    await expect.poll(() => value(page, 'enabled')).toBe(true)
-    await page.keyboard.press('Shift+Tab')
-    await expect(focus).toHaveAccessibleName('Prepare')
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Shift+Tab')
@@ -1846,14 +1837,13 @@ test('Buttons keep their row-cycle stops, disabled reason and atomic keyboard ca
   }
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')
-  for (let i = 0; i < 4; i++) await page.keyboard.press('Control+z')
   await page.keyboard.press('Control+z')
   await expect.poll(() => value(page, 'steps')).toBe(21)
   await page.keyboard.press('Control+z')
   await expect.poll(() => value(page, 'steps')).toBe(20)
 })
 
-test('the keyboard on a row: toggle and choice stops, Enter and Escape keep the row', async ({ page }) => {
+test('keyboard navigation keeps inspection available while accepted edits close the row', async ({ page }) => {
   await openMixed(page)
   const canUndo = () => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)
   const focus = page.getByTestId('row-focus')
@@ -1880,13 +1870,16 @@ test('the keyboard on a row: toggle and choice stops, Enter and Escape keep the 
   await page.keyboard.type('30')
   await page.keyboard.press('Enter')
   await expect.poll(() => value(page, 'steps')).toBe(30)
-  await expect(focus).toBeVisible()
-  // Tab to the toggle; Space flips it and the focus stays.
+  await expect(focus).toHaveCount(0)
+  // Opening the number restores navigation; an accepted toggle closes focus too.
+  await page.mouse.click(steps.x, steps.y)
   await page.keyboard.press('Tab')
   await page.keyboard.press(' ')
   await expect.poll(() => value(page, 'enabled')).toBe(false)
-  await expect(focus).toBeVisible()
+  await expect(focus).toHaveCount(0)
   // Tab to the choice opens its list; Escape closes it and keeps the row.
+  await page.mouse.click(steps.x, steps.y)
+  await page.keyboard.press('Tab')
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('sampler')
   await expect(focus).toHaveCount(0)

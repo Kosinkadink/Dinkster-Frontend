@@ -128,7 +128,11 @@ describe('combo search', () => {
       await flushMicrotasks()
       expect(values()).toEqual(['Metal'])
       expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).not.toBeNull()
-      mounted.clickAway()
+      if (inRow) {
+        const filter = mounted.root.querySelector<HTMLInputElement>('[role="combobox"]')!
+        filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+        filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+      } else mounted.clickAway()
       expect(values()).toEqual(['Metal'])
       expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
     } finally { mounted.unmount() }

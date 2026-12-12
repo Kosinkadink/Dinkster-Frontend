@@ -267,9 +267,9 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   const focusRow = (): void => {
     if (target.kind === 'input') host.focusRow?.({ nodeId: target.nodeId, valueKey: target.valueKey })
   }
-  const store = (value: Json): void => {
+  const store = (value: Json, closeOnAccept = !multi): void => {
     if (props.commitPending()) return
-    if (multi) {
+    if (multi && !closeOnAccept) {
       void props.commitValue(value, false).then((accepted) => {
         if (accepted && live && target.kind === 'local') {
           selectionGeneration++
@@ -349,7 +349,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     ? undefined : effectiveWidgetDefault(spec)
   const storeDefault = (): void => {
     if (defaultValue === undefined) return
-    store(defaultValue as Json)
+    store(defaultValue as Json, true)
   }
 
   // Alt+Down walks the list, each action, the default link and the filter;
@@ -418,6 +418,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       if (queue?.enabled?.() !== false) queue?.run()
     } else if (event.key === 'Enter') {
       event.preventDefault()
+      if (zone().kind === 'action' || zone().kind === 'default') { runZone(); return }
       if (multi) {
         if (!props.commitPending()) props.close()
         return
