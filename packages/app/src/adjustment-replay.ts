@@ -135,7 +135,11 @@ export function adjustmentUndoReplay(document: WorkflowDocument, history: Histor
 }
 
 /** Connected addresses, keeping input ports, output ports and widget taps distinct. */
-const graphAttachments = (graph: GraphDef): ReadonlyMap<string, readonly [NodeId, string, 'input' | 'output' | 'tap' | 'construct']> => {
+type Attachments = ReadonlyMap<string, readonly [NodeId, string, 'input' | 'output' | 'tap' | 'construct']>
+const attachmentsByGraph = new WeakMap<GraphDef, Attachments>()
+const graphAttachments = (graph: GraphDef): Attachments => {
+  const known = attachmentsByGraph.get(graph)
+  if (known !== undefined) return known
   const ends = new Map<string, readonly [NodeId, string, 'input' | 'output' | 'tap' | 'construct']>()
   const add = (node: NodeId, port: string, kind: 'input' | 'output' | 'tap' | 'construct'): void => {
     const end = [node, port, kind] as const
@@ -159,6 +163,7 @@ const graphAttachments = (graph: GraphDef): ReadonlyMap<string, readonly [NodeId
       else if (binding.kind === 'port') add(binding.node, binding.port, side === 'inputs' ? 'input' : 'output')
     }
   }
+  attachmentsByGraph.set(graph, ends)
   return ends
 }
 
