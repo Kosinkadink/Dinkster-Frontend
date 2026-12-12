@@ -296,6 +296,8 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 .dinkster-panel[data-fit='message'] .dinkster-stack > p { contain: inline-size; }
 .dinkster-panel[data-fit='message']:has([data-actions-below='true']) .dinkster-stack { gap: var(--dinkster-space-8); }
 .dinkster-panel[data-fit='message'] [data-actions-below='true'] .dinkster-message-detail { margin-top: var(--dinkster-space-8); }
+.dinkster-panel[data-fit='message'] .dinkster-message:not([data-kind='status']) > [data-message-actions] { margin-inline-start: var(--dinkster-space-4); }
+.dinkster-panel[data-fit='message'] .dinkster-message[data-actions-below='true']:not([data-message-measuring]) > [data-message-actions] { margin-inline-start: 0; }
 .dinkster-panel[data-fill='quiet'] .dinkster-fact { grid-template-columns: 96px minmax(0, 1fr); align-items: baseline; gap: var(--dinkster-space-12); }
 .dinkster-panel[data-fill='quiet'] .dinkster-fact dt { color: var(--dinkster-text-secondary); }
 .dinkster-panel[data-fill='quiet'] .dinkster-fact dd { min-width: 0; color: var(--dinkster-text-primary); text-align: left; }
