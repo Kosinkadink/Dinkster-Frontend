@@ -893,6 +893,7 @@ export function ProjectsView(props: {
     return (
       <>
       <div class="projects-page-detail">
+        <folderFailure.Notice />
         <ProductProjectHeader
           title={project().name}
           subtitle={projectSubtitle(project())}
@@ -969,7 +970,6 @@ export function ProjectsView(props: {
         <Show when={logProject() === project().id}>
           <EngineLogDialog baseUrl="" onDismiss={() => setLogProject(undefined)} />
         </Show>
-        <folderFailure.Notice />
         <ProductProjectFacts
           label={message('projects.facts.label')}
           columns={[
