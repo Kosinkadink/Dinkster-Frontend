@@ -337,7 +337,7 @@ export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widget
   if (spec.widgetType === 'FLOAT' && typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)
     const shown = String(value)
-    return Number.isInteger(value) && !shown.includes('e') ? `${shown}.0` : shown
+    return Number.isInteger(value) && spec.options['precision'] !== 0 && !shown.includes('e') ? `${shown}.0` : shown
   }
   if (spec.widgetType === 'INT' && typeof value === 'number' && Number.isFinite(value)) return String(Math.round(value))
   if (spec.widgetType === 'INT' && isCanonicalUnsafeInteger(value)) return value
