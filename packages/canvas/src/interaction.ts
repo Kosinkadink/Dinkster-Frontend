@@ -6255,7 +6255,8 @@ export class InteractionController {
           ),
         ]
         dispatch(composeBatch(graphId, [dropMaterialize], ops))
-      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty') {
+      } else if (allowEmptyMoveSourceDisconnect && g.moved &&
+        (hit.kind === 'empty' || hit.kind === 'body' && hit.node.id === g.framePinPress?.hit.node.id)) {
         dispatch(composeBatch(graphId, [], bms.sinks.map((sink) => ({
           command: 'boundary.unbind',
           params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
