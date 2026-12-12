@@ -42,7 +42,7 @@ import {
   type ElaboratedInput,
   type ElaboratedInterface,
 } from '../schema/elaborate.js'
-import { applyUse, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
+import { applyUse, constructsOf, initialValuesOf, keyPosition, memberKeyAt, memberLimitOf, memberRowsOf } from '../schema/body.js'
 import {
   canonicalTypeIdOf,
   inputsOf,
@@ -824,15 +824,15 @@ function planReplacementForCase(
   const sourceOutputSchema = rule.sourceBody === undefined
     ? sourceSchema
     : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
-  const sourceOutputFamilies = new Set([
-    ...scopeRowsOf(sourceOutputSchema?.body ?? []).flatMap((row) =>
-      row.kind === 'group' && row.value?.kind === 'output' ? [row.id] : []),
+  const sourceOutputFamilies = [
+    ...(sourceOutputSchema === undefined ? [] : [...constructsOf(sourceOutputSchema, node.dynamic)]
+      .flatMap(([path, row]) => row.kind === 'group' && row.value?.kind === 'output' ? [path] : [])),
     ...Object.values(matched.outputFamilies ?? {}).flatMap((mapping) =>
       mapping.kind === 'copy' ? [mapping.sourceFamily] : []),
-  ])
+  ]
   const mappedOutputs = new Set(Object.values(matched.outputs ?? {}))
   for (const output of mappedOutputs) {
-    if (output.includes('.') && sourceOutputFamilies.has(output.split('.')[0]!)) {
+    if (sourceOutputFamilies.some((family) => output.startsWith(`${family}.`))) {
       return { diagnostics: [diag('error', 'replace.source.dynamicPath',
         `replace: source output '${output}' is a family member; use an output family mapping`)] }
     }
