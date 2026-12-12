@@ -98,7 +98,8 @@ describe('a run of ops', () => {
           if (index >= model.list.length) expect(() => run.apply({ op: 'remove', path: ['list', index], oldValue: null })).toThrow(PatchError)
           else { run.apply({ op: 'remove', path: ['list', index], oldValue: model.list[index] }); model.list.splice(index, 1) }
         } else if (kind === 'read') {
-          const held = run.read([where])!
+          const held = run.read(index === 0 ? [] : [where])!
+          expect(deepFrozen(held)).toBe(true)
           seen.push({ held, copy: structuredClone(held) })
         } else {
           const held = run.document()
