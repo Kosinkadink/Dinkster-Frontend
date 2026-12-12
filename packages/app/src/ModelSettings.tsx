@@ -57,6 +57,8 @@ export function ModelSettings(props: {
   const [visibility, setVisibility] = createSignal<ModelLocation['visibility']>('always-on')
   const [removing, setRemoving] = createSignal<string>()
   const [editing, setEditing] = createSignal<string>()
+  const [providerPending, setProviderPending] = createSignal(true)
+  const [licensesPending, setLicensesPending] = createSignal(true)
   let editRevision = ''
   const resetForm = () => { setEditing(undefined); setId(''); setPath(''); setKind(''); setWritable(false); setVisibility('always-on') }
   const startEdit = (location: ModelLocation, revision: string) => {
@@ -280,7 +282,7 @@ export function ModelSettings(props: {
         <ProductButton icon={RotateCw} disabled={busy()} onClick={() => { resetForm(); refresh() }}>{message('projectFolders.refresh')}</ProductButton>
       </div>
       <Show when={error()}><ProductNotice tone="error">{error()}</ProductNotice></Show>
-      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
+      <Show when={props.providerConnection}>{(connection) => <ModelProvider connection={connection()} onPendingChange={setProviderPending} {...(props.backendUrl === undefined ? {} : { backendUrl: props.backendUrl })} onChanged={() => {
         invalidatePageReads(props.connection)
         void load()
         props.onChanged?.()
@@ -289,20 +291,23 @@ export function ModelSettings(props: {
       <Show when={state()}>{(current) => <>
         <p>{message('modelSettings.project')}</p>
         <Show when={props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings}>
-          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} />
+          <ModelLicenseSettings connection={props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'updateModelLicenseSettings' | 'principalGeneration'>} onPendingChange={setLicensesPending} />
         </Show>
         <Show when={props.visibilityConnection}>
           <section data-testid="hidden-models" ref={(element) => {
             if (!props.focusHiddenModels) return
             const owner = generation
-            const pending: Promise<unknown>[] = []
-            if (props.providerConnection) pending.push(engineRead(props.providerConnection, 'fetchModelProvider')())
-            if (props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings) {
-              pending.push(engineRead(props.connection as Pick<DinksterConnection, 'fetchModelLicenseSettings' | 'principalGeneration'>, 'fetchModelLicenseSettings')())
-            }
-            void Promise.allSettled(pending).then(() => queueMicrotask(() => {
-              if (owner === generation && element.isConnected) element.scrollIntoView({ block: 'start' })
-            }))
+            let scrolled = false
+            createEffect(() => {
+              if (props.providerConnection && providerPending()) return
+              if (props.connection.fetchModelLicenseSettings && props.connection.updateModelLicenseSettings && licensesPending()) return
+              queueMicrotask(() => {
+                if (!scrolled && owner === generation && element.isConnected) {
+                  scrolled = true
+                  element.scrollIntoView({ block: 'start' })
+                }
+              })
+            })
           }}>
             <h4>{message('modelVisibility.title')}</h4>
             <p>{message('modelVisibility.description')}</p>
