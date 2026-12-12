@@ -49,6 +49,7 @@ import { historicalSchemas as schemas } from './historical-schemas.js'
 import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
+import { CanvasRenderer } from '../src/renderer.js'
 import { layoutNodeBadges, subgraphBadge } from '../src/badges.js'
 import { hitTestPin } from '../src/hit.js'
 import { commandForScene } from '../src/interaction.js'
@@ -1218,6 +1219,63 @@ describe('buildScene', () => {
     expect(session.doc.graphs.g0).toEqual(graph)
     expect(session.undo()).toBe(true)
     expect(scene()).toEqual(folded)
+  })
+
+  it('keeps one saved preview height as switches add rows, including after reopening and resizing', () => {
+    const schema: NodeSchema = {
+      type: 'Video', displayName: 'Video', category: 'test', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'choice', id: 'frames', default: 'off', required: true, shared: [], options: [
+          { key: 'off', rows: [] },
+          { key: 'on', rows: ['start', 'length', 'step'].map((id) => ({ kind: 'input', id,
+            type: { kind: 'concrete', name: 'INT' }, optional: false, widget: { widgetType: 'INT', options: {} } })) },
+        ] },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true },
+      ],
+    }
+    const doc = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'preview-height', root: 'root',
+      graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 1, links: {}, nets: {}, reroutes: {},
+        nodes: { video: { id: 'video', type: 'Video', values: {} } } } },
+      view: { graphs: { root: { nodes: { video: { position: { x: 0, y: 0 } } } } } },
+    }).document!
+    let session = createLocalSession(doc, coreCommandRegistry())
+    const layout = () => CanvasRenderer.sceneWithBodyRegions(buildScene({ document: session.doc, graphId: 'root',
+      resolve: () => schema, tokens: defaultTokens, measure, widgetMeasure }), undefined, defaultTokens,
+      { video: { kind: 'video', src: 'clip.webm', width: 640, height: 360 } }).nodes[0]!.layout
+    const natural = layout()
+    expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'video',
+      size: { width: 460, height: natural.height - natural.preview!.height + 273 }, previewHeight: 273 } }).ok).toBe(true)
+    const off = layout()
+    const toggle = (option: string) => expect(session.dispatch({ command: 'dynamic.selectOption',
+      params: { graphId: 'root', nodeId: 'video', construct: 'frames', option } }).ok).toBe(true)
+    expect(off.preview!.height).toBe(273)
+    toggle('on')
+    const on = layout()
+    expect(on.preview!.height).toBe(273)
+    expect(on.height).toBeGreaterThan(off.height)
+    session = createLocalSession(loadDocument(JSON.parse(JSON.stringify(session.doc))).document!, coreCommandRegistry())
+    expect(layout().preview!.height).toBe(273)
+    expect(session.dispatch({ command: 'view.setNodeSize', params: { graphId: 'root', nodeId: 'video',
+      size: { width: 460, height: on.height + 41 }, previewHeight: 314 } }).ok).toBe(true)
+    toggle('off')
+    expect(layout().preview!.height).toBe(314)
+    expect(layout().height).toBe(off.height + 41)
+    expect(session.undo()).toBe(true)
+    expect(layout().preview!.height).toBe(314)
+    expect(session.undo()).toBe(true)
+    expect(layout().preview!.height).toBe(273)
+    expect(session.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'root', nodeId: 'video', folded: true } }).ok).toBe(true)
+    toggle('off')
+    expect(layout().preview!.compact).toBe(true)
+    expect(session.dispatch({ command: 'view.setPreviewFolded', params: { graphId: 'root', nodeId: 'video', folded: false } }).ok).toBe(true)
+    expect(layout().preview!.height).toBe(273)
+    expect(layout().height).toBe(off.height)
+    expect(session.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['video'], collapsed: true } }).ok).toBe(true)
+    toggle('on')
+    expect(session.dispatch({ command: 'view.setNodeCollapsed', params: { graphId: 'root', nodeIds: ['video'], collapsed: false } }).ok).toBe(true)
+    expect(layout().preview!.height).toBe(273)
+    expect(layout().height).toBe(on.height)
   })
 
   it('gives folded editors, sections and field lines their height back through one-step undo and redo, sized or not', async () => {

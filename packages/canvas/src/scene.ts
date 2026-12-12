@@ -1548,6 +1548,7 @@ function buildSceneWithPrimitives(
           ...(titleEndInset === undefined ? {} : { titleEndInset }),
           ...(view?.collapsed === true ? { minimized: true as const } : {}),
           ...(view?.size ? { size: view.size } : {}),
+          ...(view?.previewHeight === undefined ? {} : { previewHeight: view.previewHeight }),
           ...(sectionOverrides ? { sectionOverrides } : {}),
           ...(lineFolds ? { lineFolds } : {}),
           ...(view?.views ? { widgetRepresentations: view.views } : {}),

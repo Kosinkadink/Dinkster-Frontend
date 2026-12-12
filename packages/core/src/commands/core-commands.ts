@@ -2221,10 +2221,15 @@ const viewSetNodeSize: CommandDefinition = {
       }
       if (viewNode && 'size' in viewNode)
         tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'size'])
+      if (viewNode?.previewHeight !== undefined)
+        tx.remove(['view', 'graphs', graphId, 'nodes', params.nodeId, 'previewHeight'])
       return []
     }
     if (!isObj(params.size) || typeof params.size.width !== 'number' || typeof params.size.height !== 'number')
       return [err('params.invalid', 'view.setNodeSize: size must be {width,height} or null')]
+    if (params.previewHeight !== undefined && (typeof params.previewHeight !== 'number' ||
+        !Number.isFinite(params.previewHeight) || params.previewHeight <= 0))
+      return [err('params.invalid', 'view.setNodeSize: previewHeight must be positive and finite')]
     if (params.position !== undefined && !isVec2(params.position))
       return [err('params.invalid', 'view.setNodeSize: position must be {x,y}')]
     if (params.origin !== undefined && !isVec2(params.origin))
@@ -2246,6 +2251,7 @@ const viewSetNodeSize: CommandDefinition = {
       tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId], {
         position: params.position,
         size: { width: params.size.width, height: params.size.height },
+        ...(params.previewHeight === undefined ? {} : { previewHeight: params.previewHeight }),
       })
       return []
     }
@@ -2263,6 +2269,8 @@ const viewSetNodeSize: CommandDefinition = {
         width: params.size.width,
         height: params.size.height,
       })
+      if (params.previewHeight !== undefined)
+        tx.set(['view', 'graphs', graphId, 'nodes', params.nodeId, 'previewHeight'], params.previewHeight)
     }
     if (params.position !== undefined) {
       keepMovedNeighbour(tx, graphId, params.nodeId, params.position)
@@ -2276,8 +2284,10 @@ const viewInitializePreviewSize: CommandDefinition = {
   id: 'view.initializePreviewSize',
   history: 'omit',
   run(doc, params, tx, context) {
-    if (isObj(params) && typeof params.graphId === 'string' && typeof params.nodeId === 'string' &&
-        doc.view.graphs[params.graphId]?.nodes[params.nodeId]?.size !== undefined) return []
+    if (isObj(params) && typeof params.graphId === 'string' && typeof params.nodeId === 'string') {
+      const view = doc.view.graphs[params.graphId]?.nodes[params.nodeId]
+      if (params.previewHeight === undefined ? view?.size !== undefined : view?.previewHeight !== undefined) return []
+    }
     return viewSetNodeSize.run(doc, params, tx, context)
   },
 }

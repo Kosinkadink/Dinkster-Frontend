@@ -1856,6 +1856,7 @@ type Gesture =
       readonly minH: number
       /** Difference between visible height and the document size request. */
       readonly heightOffset: number
+      readonly previewHeight?: number
       moved: boolean
     }
   | {
@@ -3219,6 +3220,7 @@ export class InteractionController {
           minW: l.minWidth,
           minH: l.minHeight,
           heightOffset: l.resizeHeightOffset ?? 0,
+          ...(l.preview === undefined ? {} : { previewHeight: l.preview.height - (l.resizeHeightOffset ?? 0) }),
           moved: false,
         }
         return
@@ -5699,7 +5701,8 @@ export class InteractionController {
           const y = g.handle.includes('n') ? g.anchorY - visibleHeight : g.anchorY
           this.host.dispatch({
             command: 'view.setNodeSize',
-            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y } },
+            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y },
+              ...(g.previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(g.previewHeight + visibleHeight - g.start.height)) }) },
           })
         }
         this.idlePointer = { clientX, clientY }
@@ -7437,6 +7440,7 @@ export class InteractionController {
         graphId: scene.graphId,
         nodeId,
         size: { width: Math.round(l.width), height: Math.round(height - (l.resizeHeightOffset ?? 0)) },
+        ...(l.preview === undefined ? {} : { previewHeight: Math.round(l.preview.height + height - l.height) }),
       },
     })
   }
