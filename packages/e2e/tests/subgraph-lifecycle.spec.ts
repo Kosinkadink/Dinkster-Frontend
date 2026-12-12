@@ -77,7 +77,7 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
       { type: 'Sources', displayName: 'Sources', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'output', id: 'items', type: { kind: 'list', element: type } }, { kind: 'output', id: 'single', type }] },
       { type: 'GroupReceiver', displayName: 'Group receiver', category: 'test', source: 'v3', isOutputNode: true,
-        body: [{ kind: 'group', id: 'mode', grows: 'button', minMembers: 0, maxMembers: 4,
+        body: [{ kind: 'group', id: 'mode', grows: 'button', minMembers: 0, maxMembers: 4, reorderable: true,
           keys: { kind: 'numbered', prefix: 'item', start: 0, pad: 0 }, member: [
             { kind: 'input', id: 'value', type: { kind: 'wildcard' }, optional: true },
           ] }] },
@@ -129,17 +129,17 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
     .find((node) => node.side === 'inputs')?.layout.pins.some((pin) => pin.portId === 'items'))).toBe(true)
   await page.getByTestId('canvas-fit-view').click()
   await page.screenshot({ path: testInfo.outputPath('entered-inputs.png') })
-  const mark = async (port = 'items') => {
-    const point = await page.waitForFunction((port) => {
+  const mark = async (port = 'items', value = 'element') => {
+    const point = await page.waitForFunction(({ port, value }) => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().boundaryNodes.find((node) => node.side === 'inputs')
       const row = node?.layout.rows.find((row) => row.kind === 'widget' && row.repeatPin?.port === port)
-      if (node === undefined || row?.kind !== 'widget') return undefined
+      if (node === undefined || row?.kind !== 'widget' || row.derivedValue !== value) return undefined
       const viewport = renderer.getViewport()
       const rect = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: rect.left + viewport.x + (node.x + row.inset! + row.width! / 2) * viewport.scale,
+      return { x: rect.left + viewport.x + (node.x + row.inset! + (port.startsWith('grouped.') ? 1 : row.width! / 2)) * viewport.scale,
         y: rect.top + viewport.y + (node.y + row.y + row.height / 2) * viewport.scale }
-    }, port)
+    }, { port, value })
     return (await point.jsonValue())!
   }
   const elements = () => page.evaluate(() => {
@@ -161,7 +161,7 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
   await expect.poll(groupedModes).toEqual([['items', 'grouped.item0.value'], ['items', 'grouped.item0.value']])
   await page.keyboard.press('Control+Shift+z')
   await expect.poll(groupedModes).toEqual([['items'], ['items', 'grouped.item0.value']])
-  const groupedAgain = await mark('grouped.item0.value')
+  const groupedAgain = await mark('grouped.item0.value', 'broadcast')
   await page.mouse.click(groupedAgain.x, groupedAgain.y, { button: 'right' })
   await page.locator('[data-item-id="core.repeat.element"]').click()
   await expect.poll(groupedModes).toEqual([['items', 'grouped.item0.value'], ['items', 'grouped.item0.value']])
@@ -182,7 +182,7 @@ nativeTest('entered Repeat input choices edit only the enclosing use and undo in
   await expect.poll(elements).toEqual([['items'], ['items', 'grouped.item0.value']])
   await page.keyboard.press('Control+Shift+z')
   await expect.poll(elements).toEqual([[], ['items', 'grouped.item0.value']])
-  const updated = await mark()
+  const updated = await mark('items', 'broadcast')
   await page.screenshot({ path: testInfo.outputPath('entered-input-same-every-time.png') })
   await page.mouse.click(updated.x, updated.y, { button: 'right' })
   await page.locator('[data-item-id="core.repeat.element"]').click()
