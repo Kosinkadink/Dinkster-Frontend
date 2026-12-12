@@ -110,7 +110,13 @@ export class SharedWorkerCollabConnection implements CollabConnection {
   putSnapshot(revision: number, document: WorkflowDocument): ReturnType<CollabConnection['putSnapshot']> {
     return this.request({ kind: 'put-snapshot', revision, document }) as ReturnType<CollabConnection['putSnapshot']>
   }
-  async adoptExclusive(document: WorkflowDocument): Promise<boolean> {
+  adoptExclusive(document: WorkflowDocument): Promise<boolean> {
+    return this.adopt(document, 'adopt-exclusive')
+  }
+  adoptInitial(document: WorkflowDocument): Promise<boolean> {
+    return this.adopt(document, 'adopt-initial')
+  }
+  private async adopt(document: WorkflowDocument, kind: 'adopt-exclusive' | 'adopt-initial'): Promise<boolean> {
     const snapshot = this.snapshot
     if (snapshot === undefined) throw new Error('shared workspace snapshot is unavailable')
     const patch = replacementPatch(snapshot.document, document)
@@ -122,7 +128,7 @@ export class SharedWorkerCollabConnection implements CollabConnection {
       baseRevision: snapshot.revision,
       patch,
     }
-    const result = await this.request({ kind: 'adopt-exclusive', op, document }) as
+    const result = await this.request({ kind, op, document }) as
       | { kind: 'accepted'; op: { revision: number } }
       | { kind: 'conflict' }
       | { kind: 'error'; message: string }
@@ -229,6 +235,7 @@ export async function connectSharedWorkerSession(
   latestInitial?: () => WorkflowDocument | undefined,
   replaceAuthoritative = false,
   signal?: AbortSignal,
+  recoverInitial = false,
 ): Promise<SharedDocumentSession> {
   const connection = await SharedWorkerCollabConnection.open(sessionId, initial, portFactory, options?.actorId, signal)
   try {
@@ -239,7 +246,7 @@ export async function connectSharedWorkerSession(
         adopted = latest ?? initial
         await connection.replaceAuthoritative(adopted)
       }
-    }
+    } else if (recoverInitial) await connection.adoptInitial(initial)
     while (latestInitial) {
       const latest = latestInitial()
       if (latest === undefined || latest === adopted) break

@@ -379,13 +379,13 @@ test('a post-ready engine death surfaces restart and returns to ready', async ({
   await page.route('**/supervisor/engine/log', (route) => route.fulfill({ json: {
     available: true, text: 'Earlier engine output\n'.repeat(180) + 'Final engine failure', truncated: true,
   } }))
+  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
   await page.route('**/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1,
     epoch: 1,
     dinkster: { version: 'desktop-recovery-test', schemaWire: 2 },
     nodes: {},
   } }))
-  await page.route('**/api/**', (route) => route.fulfill({ json: {} }))
 
   await page.goto('/')
   await expect.poll(() => probes).toBeGreaterThan(0)
@@ -455,6 +455,8 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   let status: Record<string, unknown> = { protocol: 1, state: 'stopped', role: 'home', installations: 1 }
   await page.route('**/supervisor/status', (route) => route.fulfill({ json: status }))
   await page.route('**/supervisor/installations', (route) => route.fulfill({ json: { installations: [{ root: '/installs/a' }] } }))
+  await page.route('**/supervisor/projects/default/installation', (route) => route.fulfill({ json: { root: '/installs/a' } }))
+  await page.route('**/supervisor/engine', (route) => route.fulfill({ json: status }))
   await page.route('**/supervisor/setup**', (route) => route.fulfill({ json: { activeJob: null } }))
   await page.route('**/api/**', (route) => route.fulfill({ status: 503, json: { error: 'engine-not-ready', state: 'stopped', status: '/supervisor/status' } }))
   await page.route('**/api/projects/default', (route) => route.fulfill({ json: { project: {
@@ -483,17 +485,19 @@ test('with no engine open the status bar and Run say so until an engine opens', 
   expect(await page.getByTestId('engine-start').evaluate((element) => ({
     face: getComputedStyle(element).backgroundColor,
     words: getComputedStyle(element).color,
-  }))).toEqual({ face: 'rgb(20, 28, 29)', words: 'rgb(50, 230, 165)' })
+  }))).toEqual({ face: 'rgb(25, 60, 56)', words: 'rgb(50, 230, 197)' })
   await expect(page.getByTestId('queue-button')).toHaveCount(0)
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
 
   status = { protocol: 1, state: 'starting', role: 'home', installations: 1, open: { root: '/installs/a', engine: 'main' } }
   await expect(connection).not.toHaveAttribute('data-state', 'no-engine', { timeout: 7000 })
-  await expect(page.getByTestId('engine-run-control')).toContainText('Starting engine')
+  await expect(page.getByTestId('engine-run-control')).toHaveAttribute('data-state', 'starting')
+  await expect(page.getByTestId('engine-run-control')).toContainText('Starting')
   await expect(page.getByTestId('workflow-queue-toggle')).toBeVisible()
   await expect(page.locator('.dinkster-project-name')).toHaveText('Bookshop diorama')
   await expect(page.getByTestId('library-toggle')).toBeVisible()
-  await expect(connection).toContainText('Dinkster is starting...')
+  await expect(connection).toHaveAttribute('aria-label', 'Local: Dinkster is starting...')
+  await expect(page.getByTestId('status-bar')).not.toContainText('Dinkster is starting...')
   await expect(page.getByTestId('status-bar')).not.toContainText('Loading nodes')
 })
 

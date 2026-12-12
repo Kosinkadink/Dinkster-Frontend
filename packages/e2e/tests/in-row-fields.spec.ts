@@ -94,8 +94,9 @@ test('wired number rows and open editor facts keep the declared step without cha
   const paintedNumbers = () => page.evaluate(() => {
     const testApi = window.__dinksterTest!
     const renderer = testApi.renderer! as NonNullable<typeof testApi.renderer> & { invalidate(): void; renderNow(): void }
-    const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')!
-    const row = sink.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')!
+    const sink = renderer.getScene().nodes.find((node) => node.id === 'sink')
+    const row = sink?.layout.rows.find((row) => row.kind === 'widget' && row.inputId === 'value')
+    if (sink === undefined || row === undefined) return undefined
     const text: string[] = []
     const restore = [CanvasRenderingContext2D.prototype, OffscreenCanvasRenderingContext2D.prototype].map((prototype) => {
       const original = prototype.fillText
@@ -114,7 +115,7 @@ test('wired number rows and open editor facts keep the declared step without cha
     return text
   })
   await expect.poll(paintedNumbers).toContain('2.0')
-  for (const [incoming, shown] of [[0.5019607843137255, '0.502'], [1.23456789, '1.2346'], [-0.0000102, '-0.0000102'], [2, '2.0']] as const) {
+  for (const [incoming, shown] of [[0.5019607843137255, '0.5019607843137255'], [1.23456789, '1.23456789'], [-0.0000102, '-0.0000102'], [2, '2.0']] as const) {
     await page.evaluate(async (incoming) => {
       const app = window.__dinksterTest!.app
       await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
@@ -128,8 +129,8 @@ test('wired number rows and open editor facts keep the declared step without cha
   await page.mouse.click(facts.x, facts.y)
   await expect(field(page)).toHaveValue('1')
   await page.screenshot({ path: testInfo.outputPath('number-row-facts-dark.png') })
-  await expect(page.locator('.dinkster-canvas-side-facts').locator('dd').last()).toHaveText('1.00')
-  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('0.00 to 10.00')
+  await expect(page.locator('.dinkster-canvas-side-facts').locator('dd').last()).toHaveText('1.0')
+  await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('0.0 to 10.0')
   await expect(page.locator('.dinkster-canvas-side-facts')).toContainText('Step0.05')
   expect(await page.evaluate(() => {
     const graph = window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!
@@ -1298,6 +1299,9 @@ test('seed: the mode box sets the after-run mode; new seed fills the field', asy
 test('seed mode controls stay still and accept the first pointer click on either side', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openSampler(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'n1')?.layout.rows
+    .some((row) => row.kind === 'widget' && row.inputId === 'seed'))).toBe(true)
   for (const place of ['left', 'right'] as const) {
     await page.evaluate((place) => {
       const renderer = window.__dinksterTest!.renderer!

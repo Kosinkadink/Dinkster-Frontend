@@ -86,6 +86,10 @@ describe('widgetCommitError', () => {
     expect(parseNumericCommit('0.123456789', 'FLOAT', 9)).toEqual({ ok: true, value: 0.123456789 })
     expect(parseNumericCommit('1.2346', 'FLOAT', 3)).toEqual({ ok: true, value: 1.235 })
     expect(parseNumericCommit('1.2346', 'FLOAT', 0)).toEqual({ ok: true, value: 1 })
+    for (const [typed, value] of [['10.49', 10], ['10.5', 11], ['-10.5', -10], ['-10.51', -11]] as const) {
+      expect(parseNumericCommit(typed, 'FLOAT', 0)).toEqual({ ok: true, value })
+    }
+    expect(parseNumericCommit('10.54', 'FLOAT', 1)).toEqual({ ok: true, value: 10.5 })
   })
 
   it('moves typed values to the nearest declared multiple', () => {

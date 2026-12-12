@@ -1841,15 +1841,21 @@ describe('lifecycle races', () => {
         ...graph, nodes: { ...graph.nodes, n0: { ...graph.nodes.n0!, title: 'Established in another window' } },
       } } }
       const peer = change === 'authority-different'
-        ? await connectSharedWorkerSession(original.id, different, coreCommandRegistry(), { actorId: 'other' }, documents)
+        ? await connectSharedWorkerSession(original.id, snapshot, coreCommandRegistry(), { actorId: 'other' }, documents)
         : undefined
+      if (peer) {
+        expect(peer.dispatch({ command: 'node.setTitle', params: {
+          graphId: 'g0', nodeId: 'n0', title: 'Established in another window',
+        } }).ok).toBe(true)
+        await peer.settle()
+      }
       await app.enableWorkspaceAuthority(documents, factory(new SharedWorkerTabAuthority()))
       const promoted = activeTab(app)
       expect(promoted.store).not.toBe(original.store)
       expect((promoted.store as SharedDocumentSession).status.get()).toBe('live')
       if (change === 'authority-different') {
         expect(promoted.store.doc).toEqual(different)
-        expect(promoted.store.revision).toBe(original.store.revision)
+        expect(promoted.store.revision).toBe(1)
       } else if (change !== 'before-promotion') {
         expect(promoted.store.doc).toEqual(snapshot)
         expect(promoted.store.revision).toBe(original.store.revision)

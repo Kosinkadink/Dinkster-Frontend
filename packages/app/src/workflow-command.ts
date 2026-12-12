@@ -31,6 +31,7 @@ export interface WorkflowCommandInput {
   readonly diagnostics?: readonly Diagnostic[]
   readonly analyzeEdit?: boolean
   readonly completeEdit?: boolean
+  readonly numberChainSource?: 'person' | 'steps'
   readonly keptNumberCauses?: ReadonlyMap<string, Pick<StoredNumberFix, 'before' | 'stamp' | 'owner'>>
   readonly actionSchemasAvailable?: boolean
   readonly checkNumbers?: boolean
@@ -81,7 +82,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     // allocate a second node or move a relative edit twice.
     const invocation: CommandInvocation = { ...planned, command: 'batch',
       params: { invocations: commands.slice(leading.length) as unknown as Json[] } }
-    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false }, read)
+    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false, numberChainSource: 'steps' }, read)
     return { ...corrected, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
   }
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
@@ -119,8 +120,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       : { document: store.doc, graphId: input.graphId, items: input.groupGeometry })
     return store
   }
-  const dispatch = (command: CommandInvocation) => {
-    command = shapePairEdit(input.document, command, documentResolver(input.document, base))
+  const dispatch = (command: CommandInvocation, source = input.numberChainSource ?? 'person') => {
+    command = shapePairEdit(input.document, command, documentResolver(input.document, base), source)
     if (command.actor !== undefined) {
       const prepared = commands.get(command.command)?.prepareForSharedReplay?.(input.document, command.params,
         { kind: 'initial', schemaResolverFor: (document) => documentResolver(document, base) }, command.actor)
@@ -250,7 +251,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
         ? (command.params as JsonObject)['invocations'] as unknown as readonly CommandInvocation[] : [command]
       const stage = (command: CommandInvocation): CommandOutcome => {
         command = { ...invocation, ...command }
-        const candidate = dispatch(command)
+        const candidate = dispatch(command, 'steps')
         if (candidate.result.ok) planned = candidate.command
         return candidate.result
       }

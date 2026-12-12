@@ -646,7 +646,9 @@ function validateStrictWidgetDescriptor(descriptor: Record<string, unknown>, whe
       ) {
         throw new Error(`${where}.step must be positive`)
       }
-      if (
+      if (isLookedWire(descriptor['precision'])) {
+        wireFormula(descriptor['precision'], `${where}.precision`)
+      } else if (
         descriptor['precision'] !== undefined &&
         (typeof descriptor['precision'] !== 'number' || !Number.isInteger(descriptor['precision']) || descriptor['precision'] < 0 || descriptor['precision'] > 100)
       ) {
@@ -1212,7 +1214,9 @@ function widgetFor(
             )
           }
         }
-        if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
+        if (isLookedWire(descriptor.precision)) {
+          looked.precision = wireFormula(descriptor.precision, `${nodeType}.${id} widget.precision`)
+        } else if (descriptor.precision !== undefined) options['precision'] = descriptor.precision
         if (descriptor.multiple !== undefined) options['multiple'] = descriptor.multiple
         // Values allowed outside the limits and off the step, each with its label.
         const special = numberSpecialValues(descriptor.special, isInt)

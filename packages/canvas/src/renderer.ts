@@ -2252,8 +2252,8 @@ export class CanvasRenderer {
     let detail = caption.detail
     if (caption.detailParts !== undefined) {
       const parts = [...caption.detailParts]
-      while (parts.length > 0 && measureWidth(ctx, parts.join(' | ')) > detailRoom) parts.pop()
-      detail = parts.join(' | ')
+      while (parts.length > 0 && measureWidth(ctx, parts.join(' ')) > detailRoom) parts.pop()
+      detail = parts.join(' ')
     } else detail = fitText(ctx, detail, detailRoom)
     ctx.fillText(detail, right, cy)
     if (thumb) {
@@ -5854,8 +5854,8 @@ export class CanvasRenderer {
           if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
           this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
           ctx.restore()
-        } else if (preview.status !== undefined && contentDetail && !(node.audioPreview === true && preview.status === 'loading')) {
-          // A page of a list output that is loading or failed.
+        } else if (preview.status !== undefined && preview.status !== 'loading' && contentDetail) {
+          // Loading uses the shared DOM indicator; failures stay readable without a player.
           ctx.fillStyle = t.colors.label
           ctx.font = `${t.fontSize}px ${t.fontFamily}`
           ctx.textAlign = 'center'
@@ -5887,7 +5887,7 @@ export class CanvasRenderer {
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
-            ? detailParts!.join(' | ')
+            ? detailParts!.join(' ')
             : rowText ?? statusLabel,
           detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts,

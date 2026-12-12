@@ -362,6 +362,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
       : undefined
     const refused = () => ['string', 'number', 'boolean'].includes(typeof value)
       ? message('widgetEditor.changeRefused', { field: ed.label, value: String(value) }) : message('workflow.editRefused')
+    const focused = document.activeElement instanceof HTMLElement && document.activeElement.closest('.widget-commit-content')
+      ? document.activeElement : undefined
     setCommitPending(true)
     setCommitError(undefined)
     try {
@@ -386,6 +388,8 @@ export function WidgetEditorController(props: WidgetEditorControllerProps) {
     } finally {
       if (live) {
         setCommitPending(false)
+        // Inert clears focus while saving; restore it only if no other control took it.
+        if (focused?.isConnected && document.activeElement === document.body) focused.focus()
         if (commitError() && popoverEl) popoverEl.scrollTop = 0
       }
     }

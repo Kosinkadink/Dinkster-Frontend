@@ -6,7 +6,7 @@ import {
 } from '@dinkster/core'
 
 /** Store both sides in ordinary commands so replay needs no schema or edit history. */
-export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocation, resolve: SchemaResolver): CommandInvocation {
+export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocation, resolve: SchemaResolver, source: 'person' | 'steps' = 'person'): CommandInvocation {
   const params = edit.params as JsonObject | undefined
   if (edit.command === 'batch' && Array.isArray(params?.invocations)) {
     const edits = params.invocations as unknown as CommandInvocation[]
@@ -16,8 +16,10 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
     const context = { kind: 'initial' as const, schemaResolverFor: (doc: WorkflowDocument) => documentResolver(doc, resolve) }
     const invocations: Json[] = []
     for (const invocation of edits) {
-      const command = shapePairEdit(tx.current, invocation, documentResolver(tx.current, resolve))
-      invocations.push(command as unknown as Json)
+      const command = shapePairEdit(tx.current, invocation, documentResolver(tx.current, resolve), source)
+      if (command !== invocation && command.command === 'batch') {
+        invocations.push(...(command.params as JsonObject).invocations as Json[])
+      } else invocations.push(command as unknown as Json)
       const definition = commands.get(command.command)
       if (definition === undefined || executeCommand(definition, tx.current, command.params, tx, context)
         .some(diagnostic => diagnostic.severity === 'error')) return edit
@@ -44,6 +46,17 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
     const members = chain.members.map(id => rows.find(member => member.spec.id === id))
     if (members.some(member => member?.spec.widget === undefined)) return edit
     const values: Record<string, Json> = { [params.inputId]: params.value }
+    if (source === 'steps') {
+      if (chain.behavior !== 'keep_ratio') return edit
+      const pair = members.map(member => member!.spec.id === params.inputId ? params.value
+        : node.values[member!.spec.id] ?? effectiveWidgetDefault(member!.spec.widget!))
+      return { ...edit, command: 'batch', params: { invocations: [
+        edit as unknown as Json,
+        { command: 'node.setNumberChain', params: { graphId: params.graphId, nodeId: params.nodeId,
+          inputId: key, state: pair.every(value => typeof value === 'number' && value > 0)
+            ? { ratio: pair as Json[] } : {} } },
+      ] } }
+    }
     if (chain.behavior === 'keep_ratio' && state.ratio === undefined) {
       const pair = members.map(member => member!.spec.id === params.inputId ? params.value
         : node.values[member!.spec.id] ?? effectiveWidgetDefault(member!.spec.widget!))
@@ -68,7 +81,7 @@ export function shapePairEdit(document: WorkflowDocument, edit: CommandInvocatio
     }
     return { ...edit, command: 'node.setValues', params: { graphId: params.graphId, nodeId: params.nodeId, values } }
   }
-  if (params.value <= 0) return edit
+  if (source === 'steps' || params.value <= 0) return edit
   const pair = chain?.behavior === 'follow_picture' && chain.members.includes(params.inputId)
     ? chain.members.find(member => member !== params.inputId) : undefined
   if (pair === undefined || connections.isInputConnected(params.inputId) || connections.isInputConnected(pair)) return edit

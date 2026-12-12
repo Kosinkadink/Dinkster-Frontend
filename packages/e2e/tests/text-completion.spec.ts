@@ -33,6 +33,10 @@ async function textRow(page: Page): Promise<{ x: number; y: number }> {
 }
 
 async function widgetRow(page: Page, nodeId: string, inputId: string): Promise<{ x: number; y: number }> {
+  await page.waitForFunction(({ nodeId, inputId }) => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === nodeId)
+    return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === inputId)
+  }, { nodeId, inputId }, { timeout: 5000 })
   return page.evaluate(({ nodeId, inputId }) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === nodeId)!
     const row = node.layout.rows.find((candidate) => candidate.kind === 'widget' && candidate.inputId === inputId)!
@@ -171,12 +175,12 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('ordinary Text uses a compact editor and switches views only from its context menu', async ({ page }) => {
-  const initial = await page.evaluate(() => {
+  await expect.poll(() => page.evaluate(() => {
     const test = window.__dinksterTest!
-    const row = test.renderer!.getScene().nodes[0]!.layout.rows.find((candidate) => candidate.kind === 'widget')!
+    const row = test.renderer!.getScene().nodes.find((node) => node.id === 'clip')?.layout.rows.find((candidate) => candidate.kind === 'widget')
+    if (row === undefined) return undefined
     return { viewId: row.kind === 'widget' ? row.viewId : '', representationId: row.kind === 'widget' ? row.representationId : undefined }
-  })
-  expect(initial).toEqual({ viewId: 'core.line', representationId: 'single-line' })
+  })).toEqual({ viewId: 'core.line', representationId: 'single-line' })
 
   await page.mouse.dblclick(700, 600)
   const palette = page.getByTestId('node-palette')
@@ -221,8 +225,8 @@ test('ordinary Text uses a compact editor and switches views only from its conte
   })
   await multiline.click()
   await expect.poll(() => page.evaluate(() => {
-    const row = window.__dinksterTest!.renderer!.getScene().nodes[0]!.layout.rows.find((candidate) => candidate.kind === 'widget')!
-    return row.kind === 'widget' ? [row.viewId, row.representationId] : []
+    const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')?.layout.rows.find((candidate) => candidate.kind === 'widget')
+    return row?.kind === 'widget' ? [row.viewId, row.representationId] : []
   })).toEqual(['core.text', 'multiline'])
   expect(await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -242,17 +246,18 @@ test('ordinary Text uses a compact editor and switches views only from its conte
 
   await page.keyboard.press('Control+z')
   await expect.poll(() => page.evaluate(() => {
-    const row = window.__dinksterTest!.renderer!.getScene().nodes[0]!.layout.rows.find((candidate) => candidate.kind === 'widget')!
-    return row.kind === 'widget' ? row.representationId : undefined
+    const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')?.layout.rows.find((candidate) => candidate.kind === 'widget')
+    return row?.kind === 'widget' ? row.representationId : undefined
   })).toBe('single-line')
   await page.keyboard.press('Control+y')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.clip!.views?.text)).toBe('multiline')
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     await app.openDocument(structuredClone(app.activeTab()!.store.doc), 'Reopened Text')
   })
   await expect.poll(() => page.evaluate(() => {
-    const row = window.__dinksterTest!.renderer!.getScene().nodes[0]!.layout.rows.find((candidate) => candidate.kind === 'widget')!
-    return row.kind === 'widget' ? row.representationId : undefined
+    const row = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'clip')?.layout.rows.find((candidate) => candidate.kind === 'widget')
+    return row?.kind === 'widget' ? row.representationId : undefined
   })).toBe('multiline')
 })
 
@@ -331,7 +336,7 @@ test('Math Expression saves invalid text and reports the error in its accessible
   await expect(page.getByRole('alert')).toHaveCount(0)
   const before = await revision(page)
   await textarea.press('Control+Enter')
-  expect(await revision(page)).toBe(before + 1)
+  await expect.poll(() => revision(page)).toBe(before + 1)
   await expect(editor).toHaveCount(0)
   expect(await page.evaluate(() =>
     window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.math!.values.expression)).toBe('a +')
@@ -373,7 +378,7 @@ test('embedding and LoRA suggestions stay local until one-command commits', asyn
   })).toEqual([22, 22])
   expect(await revision(page)).toBe(before)
   await page.keyboard.press('Control+Enter')
-  expect(await revision(page)).toBe(before + 1)
+  await expect.poll(() => revision(page)).toBe(before + 1)
 
   const reopened = await openEditor(page)
   await reopened.fill('<lora:po')
@@ -387,7 +392,7 @@ test('embedding and LoRA suggestions stay local until one-command commits', asyn
   })).toEqual([25, 25])
   expect(await revision(page)).toBe(before + 1)
   await page.keyboard.press('Control+Enter')
-  expect(await revision(page)).toBe(before + 2)
+  await expect.poll(() => revision(page)).toBe(before + 2)
 
   const escaped = await openEditor(page)
   await escaped.fill('keep embedding:e unchanged')

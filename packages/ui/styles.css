@@ -592,7 +592,7 @@ button.dinkster-row-main { cursor: pointer; }
   top: calc((var(--dinkster-type-body-line) - var(--dinkster-space-16)) / 2);
   width: var(--dinkster-space-16);
   height: var(--dinkster-space-16);
-  color: var(--dinkster-warning-foreground);
+  color: var(--dinkster-text-secondary);
 }
 .dinkster-refusal[data-compact] {
   align-items: center;
@@ -828,7 +828,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-window-toolbar-host[data-desktop-chrome] .dinkster-window-toolbar > .dinkster-window-identity { display: none; }
 .dinkster-window-toolbar-host > .dinkster-window-toolbar { -webkit-app-region: drag; }
 .dinkster-window-toolbar > * > *, .dinkster-window-toolbar button { -webkit-app-region: no-drag; }
-.dinkster-window-toolbar { display: grid; grid-template-columns: auto minmax(var(--dinkster-control-compact-height), 1fr) auto auto auto auto; align-items: center; gap: var(--dinkster-space-4); width: 100%; min-width: 0; }
+.dinkster-window-toolbar { display: grid; grid-template-columns: minmax(0, auto) minmax(max-content, 1fr) auto auto auto auto; align-items: center; gap: var(--dinkster-space-4); width: 100%; min-width: 0; }
 .dinkster-window-toolbar .dinkster-button:not([data-role='remove']):not(:where(.dinkster-window-toolbar-brand > .dinkster-button)) { border-color: transparent; background: transparent; }
 .dinkster-window-toolbar .dinkster-button:not([data-role='remove'], :disabled, [aria-disabled='true']):is(:hover, [aria-expanded='true']) { background: var(--dinkster-interaction-hover); }
 .dinkster-window-toolbar .dinkster-button:not([data-role='remove'], :disabled, [aria-disabled='true']):active { background: var(--dinkster-interaction-pressed); }
@@ -837,6 +837,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-window-toolbar-brand { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: var(--dinkster-space-4); min-width: 0; }
 .dinkster-window-toolbar-brand > * { flex: none; }
 .dinkster-window-toolbar-brand > .dinkster-menu-anchor[data-project] { flex: 0 1 auto; min-width: 0; }
+.dinkster-window-toolbar-brand .dinkster-project-name { min-width: 0; }
 .dinkster-window-toolbar-search { grid-column: 2; grid-row: 1; display: flex; align-items: center; min-width: 0; }
 .dinkster-window-toolbar-search > .dinkster-window-action { position: relative; width: 100%; max-width: var(--dinkster-toolbar-search-max-width); }
 .dinkster-window-toolbar-navigation { position: relative; display: flex; flex: none; align-items: center; gap: var(--dinkster-space-4); margin-right: var(--dinkster-space-8); }
@@ -867,7 +868,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-window-action-label .dinkster-wordmark { display: block; width: var(--dinkster-wordmark-width); height: var(--dinkster-wordmark-height); }
 .dinkster-window-action-icon { display: none; }
 @container (width < DINKSTER_TOOLBAR_EXPANDED_WIDTH) {
-  .dinkster-window-toolbar { grid-template-columns: auto minmax(var(--dinkster-control-compact-height), 1fr) auto auto auto; }
+  .dinkster-window-toolbar { grid-template-columns: minmax(0, auto) minmax(max-content, 1fr) auto auto auto; }
   .dinkster-window-toolbar-search > .dinkster-window-action { width: var(--dinkster-control-compact-height); }
   .dinkster-window-toolbar .dinkster-run-activity { flex-direction: column; align-items: flex-start; gap: 0; font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
   .dinkster-window-toolbar .dinkster-run-activity .dinkster-icon { width: var(--dinkster-space-16); height: var(--dinkster-space-16); }
@@ -1126,6 +1127,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-menu-trigger[data-project] > .dinkster-icon:last-child { color: var(--dinkster-text-muted); }
 .dinkster-menu-trigger[data-project]:is(:hover, :focus-visible, [aria-expanded='true']) > .dinkster-icon:last-child { color: inherit; }
 .dinkster-project-name { flex: 0 1 auto; margin-inline-start: var(--dinkster-space-4); min-width: var(--dinkster-toolbar-project-name-min-width); max-width: var(--dinkster-toolbar-project-name-max-width); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dinkster-project-name[data-readable='false'] { visibility: hidden; }
 .dinkster-menu[data-project] { max-width: min(var(--dinkster-project-menu-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-menu-item-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dinkster-menu-item-keys { display: inline-flex; flex: none; gap: var(--dinkster-space-4); margin-left: auto; }
