@@ -695,7 +695,7 @@ button.dinkster-row-main { cursor: pointer; }
 [data-message-row] > [data-message-actions] > .dinkster-button { flex: none; white-space: nowrap; }
 [data-message-row] > [data-message-actions] > .dinkster-button[data-icon-only] { color: var(--dinkster-text-secondary); }
 [data-message-row][data-message-wrapped='true'], [data-message-row][data-actions-below='true'] { width: 100%; }
-[data-message-row][data-actions-below='true'] > [data-message-copy] { flex-basis: 100%; }
+[data-message-row][data-actions-below='true'] > [data-message-copy] { flex-basis: 100%; text-wrap: wrap; }
 [data-message-row][data-actions-below='true']:has(> .dinkster-icon) > [data-message-copy] { flex-basis: calc(100% - var(--dinkster-icon-size) - var(--dinkster-space-8)); }
 [data-message-row][data-actions-below='true'] > [data-message-actions] { flex-basis: 100%; }
 [data-message-measuring] { position: fixed !important; left: -10000px; top: 0; visibility: hidden; pointer-events: none; flex-wrap: nowrap !important; max-width: none; }

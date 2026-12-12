@@ -511,7 +511,7 @@ test('Open on a node video or sound and a Runs press on a saved video or sound o
   await expect(stage.locator('video')).toBeVisible()
   await expect(viewer.getByText('saved-result.mp4').first()).toBeVisible()
   await page.evaluate(() => {
-    window.dinksterDesktop = { ...window.dinksterDesktop, saveFile: async () => { throw new Error('The download could not be completed.') } } as NonNullable<typeof window.dinksterDesktop>
+    Object.assign(window, { dinksterDesktop: { saveFile: async () => { throw new Error('The download could not be completed.') } } })
   })
   await viewer.getByRole('link', { name: 'Download', exact: true }).click()
   const refusal = viewer.getByRole('alert')

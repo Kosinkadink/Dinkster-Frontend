@@ -205,7 +205,7 @@ export function ProductPanelMessage(props: {
 export function ProductInlineProblem(props: {
   message: string | undefined
   compact?: boolean
-  retryPresentation?: 'text' | undefined
+  retryPresentation?: 'text' | 'icon' | undefined
   onRetry?: (() => void) | undefined
   retryDisabled?: boolean
 }) {
@@ -217,7 +217,7 @@ export function ProductInlineProblem(props: {
       <ProductIcon icon={CircleAlert} />
       <span class={props.compact ? 'dinkster-visually-hidden' : ''} data-tooltip-label={props.message} data-tooltip-visible-label>{props.message}</span>
       <Show when={props.onRetry}>
-        {(retry) => <Show when={props.retryPresentation === 'text'} fallback={<ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
+        {(retry) => <Show when={props.retryPresentation !== 'icon'} fallback={<ProductIconButton icon={RotateCcw} fill="outline" label={strings.tryAgain}
           data-tooltip-label={props.message ? `${strings.tryAgain}: ${props.message}` : strings.tryAgain}
           disabled={props.retryDisabled} onClick={() => retry()()} />}>
           <ProductButton density="panel" aria-label={strings.tryAgain} disabled={props.retryDisabled} onClick={() => retry()()}>{strings.tryAgain}</ProductButton>

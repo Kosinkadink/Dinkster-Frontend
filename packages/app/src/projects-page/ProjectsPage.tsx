@@ -995,10 +995,12 @@ export function ProjectsView(props: {
             <Show
               when={(workflows()?.length ?? 0) > 0}
               fallback={
-                <ProductPanelMessage
-                  message={workflowPage.error() && workflows() === undefined ? '' : message(workflows() === undefined ? 'projects.workflows.loading'
-                    : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
-                />
+                <Show when={!workflowPage.error() || workflows() !== undefined}>
+                  <ProductPanelMessage
+                    message={message(workflows() === undefined ? 'projects.workflows.loading'
+                      : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                  />
+                </Show>
               }
             >
               <ProductTileGrid size="wide">
