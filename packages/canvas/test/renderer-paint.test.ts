@@ -4532,6 +4532,18 @@ describe('badge and toolbox paint on the live renderer', () => {
     expect(dropped).toContain(target.layout.title)
     expect(dropped.filter((text) => String(text).startsWith('tw'))).toEqual([])
     expect(texts(paintWith(withRoom(200, '4 steps'), (renderer) => renderer.setRenamingNode(target.id)))).not.toContain('4 steps')
+
+    const multiKind = withRoom(200, '4 steps')
+    const undecided: Scene = { ...multiKind, nodes: multiKind.nodes.map(node => node.id === target.id
+      ? { ...node, previewType: { kind: 'concrete', name: 'MASK' }, layout: { ...node.layout,
+        pins: node.layout.pins.map(pin => pin.direction === 'in' ? { ...pin, type: { kind: 'union', names: ['IMAGE', 'MASK'] } } : pin),
+      } } : node) }
+    expect(texts(paint(undecided))).toContain('4 steps')
+    expect(texts(paint(undecided))).not.toContain('4 steps mask')
+    const decided: Scene = { ...undecided, nodes: undecided.nodes.map(node => node.id === target.id
+      ? { ...node, layout: { ...node.layout, pins: node.layout.pins.map(pin => pin.direction === 'in'
+        ? { ...pin, type: { kind: 'concrete', name: 'MASK' } } : pin) } } : node) }
+    expect(texts(paint(decided))).toContain('4 steps mask')
   })
 
   it('scope preview accents included nodes and only mildly dims excluded nodes', () => {
