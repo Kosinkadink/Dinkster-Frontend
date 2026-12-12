@@ -208,11 +208,14 @@ export function ProductRecoveryNotice(props: {
   action?: { readonly label: string; readonly icon?: LucideIcon | undefined; readonly onSelect: () => void; readonly pending?: boolean }
   error?: string
 }) {
-  return <div class="dinkster-message" data-recovery role="note">
-    <span class="dinkster-recovery-copy"><ProductIcon icon={Info} />{props.message}</span>
-    <Show when={props.action}>{(action) =>
+  let element!: HTMLDivElement
+  createMessageLayout(() => element)
+  return <div ref={element} class="dinkster-message" data-recovery role="note">
+    <ProductIcon icon={Info} />
+    <span data-message-copy>{props.message}</span>
+    <Show when={props.action}>{(action) => <span class="dinkster-message-actions" data-message-actions>
       <ProductButton icon={action().icon} pending={action().pending === true} onClick={() => action().onSelect()}>{action().label}</ProductButton>
-    }</Show>
+    </span>}</Show>
     <Show when={props.error}>{(error) => <ProductFieldError>{error()}</ProductFieldError>}</Show>
   </div>
 }
@@ -342,6 +345,7 @@ export function ProductToastStack(props: {
 function ToastMessage(props: { notification: ProductToastNotification; onDismiss: () => void; suspended?: boolean }) {
   const strings = useProductStrings()
   let toast!: HTMLDivElement
+  createMessageLayout(() => toast)
   let timer: number | undefined
   let hovered = false
   let focused = false
@@ -405,19 +409,17 @@ function ToastMessage(props: { notification: ProductToastNotification; onDismiss
         schedule()
       }}
     >
-      <ProductIconButton
-        icon={X}
-        label={strings.dismissNotification}
-        onClick={dismiss}
-      />
       <ProductIcon icon={props.notification.tone === 'error' ? CircleAlert : props.notification.tone === 'info' ? Info : Check} />
-      <span class="dinkster-message-copy" data-detail-below={props.notification.detailBelow ? '' : undefined}><span>{props.notification.message}</span>
+      <span class="dinkster-message-copy" data-message-copy data-detail-below={props.notification.detailBelow ? '' : undefined}><span data-message-heading={props.notification.detail ? '' : undefined}>{props.notification.message}</span>
         <Show when={props.notification.detail}>{(detail) => <span class="dinkster-toast-detail">{detail()}</span>}</Show>
         <Show when={props.notification.subject}>{(subject) => <span class="dinkster-toast-subject">
           <ProductIcon icon={subject().icon} />{subject().name}
         </span>}</Show>
       </span>
-      <Show when={props.notification.action}>{(action) => <ProductButton density="panel" icon={action().pending ? undefined : action().icon} pending={action().pending === true} onClick={() => { action().onSelect(); if (!action().retain) dismiss() }}>{action().label}</ProductButton>}</Show>
+      <span class="dinkster-message-actions" data-message-actions>
+        <Show when={props.notification.action}>{(action) => <ProductButton density="panel" icon={action().pending ? undefined : action().icon} pending={action().pending === true} onClick={() => { action().onSelect(); if (!action().retain) dismiss() }}>{action().label}</ProductButton>}</Show>
+        <ProductIconButton icon={X} label={strings.dismissNotification} onClick={dismiss} />
+      </span>
       <Show when={!props.notification.persistent}><span class="dinkster-toast-lifetime" aria-hidden="true" /></Show>
     </div>
   )
