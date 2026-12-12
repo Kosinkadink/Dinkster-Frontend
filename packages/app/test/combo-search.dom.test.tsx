@@ -329,7 +329,7 @@ describe('combo search', () => {
     const widgetRegistry = createWidgetRegistry()
     registerCoreWidgets(widgetRegistrationDoors(widgetRegistry))
     const mounted = mountEditor(editorState({
-      widgetType: 'MULTI_COMBO', options: { options: ['alpha'] },
+      widgetType: 'MULTI_COMBO', options: { options: ['alpha'] }, default: [],
     }, ['outside']), { widgetRegistry } as Partial<AppState>)
     await flushMicrotasks()
     mounted.root.querySelector<HTMLElement>('[role="option"]')!.click()
@@ -338,6 +338,9 @@ describe('combo search', () => {
       command: 'node.setValue', params: expect.objectContaining({ value: ['outside', 'alpha'] }),
     }))
     expect(mounted.onClose).not.toHaveBeenCalled()
+    mounted.root.querySelector<HTMLButtonElement>('.dinkster-canvas-side-link')!.click()
+    await flushMicrotasks()
+    expect(mounted.root.querySelector('[data-editor-surface="in-row-list"]')).toBeNull()
     mounted.unmount()
   })
 
