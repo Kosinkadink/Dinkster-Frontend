@@ -454,7 +454,8 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
           </Show>
           <Show when={install()?.prepared}>{(prepared) => <>
             <p>{prepared().affectedProjects === null ? message('projectNeeds.environmentUnknown')
-              : message('projectNeeds.environmentShared', { names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}</p>
+              : message('projectNeeds.environmentShared', { count: prepared().affectedProjects!.length,
+                names: prepared().affectedProjects!.map((project) => project.name).join(', ') })}</p>
             <div class="dinkster-actions">
               <SharedButton fill="solid" density="panel" onClick={() => void install()?.apply?.()}>{message('problems.action.install')}</SharedButton>
               <SharedButton density="panel" onClick={() => void install()?.separate?.()}>{message('problems.action.installSeparately')}</SharedButton>

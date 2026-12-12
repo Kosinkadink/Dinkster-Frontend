@@ -2151,7 +2151,7 @@
   "problems.action.install": "Install",
   "problems.action.installSeparately": "Install separately",
   "projectNeeds.environmentUnknown": "Installing it changes this project's environment. Other projects may use the same environment.",
-  "projectNeeds.environmentShared": "Installing it changes the environment that {names} also use.",
+  "projectNeeds.environmentShared": "Installing it changes the environment that {names} also {count, plural, one {uses} other {use}}.",
   "projectNeeds.environmentSeparate": "Install separately gives this project its own environment. The shared environment stays as it is.",
   "problems.group.stops": "Stops Run",
   "problems.group.dinkster": "Problems with Dinkster",
