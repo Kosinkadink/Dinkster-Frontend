@@ -6,7 +6,7 @@
  * owner pushes scene/state and the renderer repaints on a rAF dirty loop.
  */
 
-import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
+import { atomNamesOf, canonicalTypeIdOf, cardinalityOf, effectiveWidgetDefault, formatReadOnlyValue, formatReadOnlyWidgetValue, formatWidgetDisplayValue, formatWidgetValue, isComboWidgetInput, t as translate, typeDisplayAliases, typeExprFromTypeId, type CanvasLayerContribution, type CanvasLayerNode, type Json, type NodeDecoration, type NodeProgress, type NodeRunState, type TypeExpr } from '@dinkster/core'
 import {
   BYPASSED_BADGE,
   boundaryBadgeNode,
@@ -2181,7 +2181,7 @@ export class CanvasRenderer {
     ctx.fillStyle = this.previewChecker ?? t.colors.previewChecker
     ctx.fillRect(fit.x + inset, fit.y + inset, Math.max(0, fit.width - inset * 2), Math.max(0, fit.height - inset * 2))
     try {
-      ctx.drawImage(image, fit.x, fit.y, fit.width, fit.height)
+      paintContainedImage(ctx, image, fit)
     } catch {
       // A closed/detached ImageBitmap must never kill the frame loop.
     }
@@ -7068,12 +7068,12 @@ export const defaultWidgetPainter: WidgetPainter = (args) => {
     const valueLeft = paintCompanionValue(args) ?? x + field.right
     ctx.fillStyle = tokens.colors.label
     ctx.textAlign = 'left'
-    const labelLeft = x + field.left + (numeric ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
+    const labelLeft = x + (row.readOnly && numeric ? 0 : field.left) + (numeric && !row.readOnly ? tokens.rowGeometry.stepperLabelInset : paint.labelInset)
     paintCenteredText(ctx, fitWidgetLabel(args, valueLeft - paint.labelValueGap - labelLeft - markReserve), labelLeft + markReserve, y + rowHeight / 2, tokens.fontSize)
     marks(labelLeft)
     return
   }
-  const text = formatWidgetValue(value, row.spec).split('\n')[0] ?? ''
+  const text = formatWidgetDisplayValue(value, row.spec).split('\n')[0] ?? ''
   const controller = row.controllerMode !== undefined
     ? controllerChipRect(width, rowHeight, tokens.rowGeometry)
     : undefined
@@ -7366,7 +7366,7 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
   const prevAlpha = ctx.globalAlpha
   const words = companionWords(companion)
   const numeric = (row.spec.widgetType === 'INT' || row.spec.widgetType === 'FLOAT') && row.viewId !== 'core.integerColor'
-  const text = words ?? (numeric ? formatWidgetValue(companion.value, row.spec)
+  const text = words ?? (numeric ? formatWidgetDisplayValue(companion.value, row.spec)
     : summary?.text ?? formatReadOnlyWidgetValue(companion.value, row.spec).split('\n')[0] ?? '')
   const swatch = summary?.swatch
   const swatchReserve = swatch === undefined ? 0 : canvasPaintTokens.widget.valueSwatch.size + canvasPaintTokens.widget.valueSwatch.gap

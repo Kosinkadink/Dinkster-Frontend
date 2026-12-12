@@ -77,22 +77,15 @@ test('video editors draw and seek the browser rendition when the original cannot
 })
 
 test('Field names use the unused room before their drawn values', async ({ page }) => {
-  const bundle = await build({
-    configFile: false,
-    logLevel: 'error',
-    plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/row-labels.tsx', import.meta.url)),
-      name: 'rowLabelsFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(bundle) ? bundle[0] : bundle
-  if (!output || !('output' in output)) throw new Error('Missing row-label fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing row-label fixture script')
   await openPage(page, 'row-states')
   await page.evaluate(() => document.fonts.ready)
-  await page.addScriptTag({ content: script.code })
+  await page.evaluate(async () => {
+    const fixtureUrl = '/row-labels.js'
+    const browser = window as typeof window & {
+      rowLabelsFixture: typeof import('./fixtures/row-labels.js')
+    }
+    browser.rowLabelsFixture = await import(fixtureUrl)
+  })
   const { samples, policies, places, idle, edits } = await page.evaluate(() => (window as typeof window & {
     rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
   }).rowLabelsFixture.mount())

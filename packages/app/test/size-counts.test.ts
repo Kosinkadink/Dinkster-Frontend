@@ -138,3 +138,22 @@ it('works out only the graphs the page does not already show', () => {
   expect(result.map((entry) => entry.scene.graphId)).not.toContain(document.root)
   expect(counts.scenes).toBe(Object.keys(document.graphs).length - 1)
 })
+
+it('solves the graph around a subgraph once, however many times the subgraph is used', () => {
+  const solvesWith = (copies: number): number => {
+    const document = imported()
+    const root = document.graphs[document.root]!
+    const used = Object.values(root.nodes).find((node) => node.type.startsWith('#'))!
+    const nodes = { ...root.nodes, ...Object.fromEntries(Array.from({ length: copies }, (_, index) => [`copy${index}`, { ...used, id: `copy${index}` }])) }
+    const copied = { ...document, graphs: { ...document.graphs, [root.id]: { ...root, nodes } } } as WorkflowDocument
+    new ElaborationMemory(false).activate(copied, schemas)
+    const { result, counts } = countWork(() => workflowScenes({
+      document: copied, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
+      live: false, current: { path: [], graphId: copied.root },
+    }, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined))
+    expect(result).toHaveLength(Object.keys(document.graphs).length - 1 + copies)
+    return counts.typeSolves
+  }
+  // Each further use is one more picture, which solves its own inside as that use sees it and as the definition declares it.
+  expect(solvesWith(8) - solvesWith(0)).toBeLessThanOrEqual(8 * 2)
+})

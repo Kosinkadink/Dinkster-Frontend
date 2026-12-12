@@ -1041,7 +1041,8 @@ export function frameInsertionGrowthCommands(scene: Scene, next: Scene): Command
     const after = next.nodes.find((node) => node.id === id)
     return before !== undefined && (box.x !== before.x || box.y !== before.y ||
       box.width !== before.layout.width || box.height !== before.layout.height ||
-      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height))
+      after !== undefined && (after.layout.width < box.width || after.layout.height < box.height ||
+        after.frame!.offsetX !== before.frame!.offsetX || after.frame!.offsetY !== before.frame!.offsetY))
   }))
   return commandsForFrameBounds(scene, changed)
 }
@@ -1856,6 +1857,7 @@ type Gesture =
       readonly minH: number
       /** Difference between visible height and the document size request. */
       readonly heightOffset: number
+      readonly previewHeight?: number
       moved: boolean
     }
   | {
@@ -3219,6 +3221,7 @@ export class InteractionController {
           minW: l.minWidth,
           minH: l.minHeight,
           heightOffset: l.resizeHeightOffset ?? 0,
+          ...(l.preview === undefined ? {} : { previewHeight: l.preview.height - (l.resizeHeightOffset ?? 0) }),
           moved: false,
         }
         return
@@ -5699,7 +5702,8 @@ export class InteractionController {
           const y = g.handle.includes('n') ? g.anchorY - visibleHeight : g.anchorY
           this.host.dispatch({
             command: 'view.setNodeSize',
-            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y } },
+            params: { graphId: scene.graphId, nodeId: g.nodeId, size: { width, height }, position: { x, y },
+              ...(g.previewHeight === undefined ? {} : { previewHeight: Math.max(1, Math.round(g.previewHeight + visibleHeight - g.start.height)) }) },
           })
         }
         this.idlePointer = { clientX, clientY }
@@ -6255,7 +6259,8 @@ export class InteractionController {
           ),
         ]
         dispatch(composeBatch(graphId, [dropMaterialize], ops))
-      } else if (allowEmptyMoveSourceDisconnect && g.moved && hit.kind === 'empty') {
+      } else if (allowEmptyMoveSourceDisconnect && g.moved &&
+        (hit.kind === 'empty' || hit.kind === 'body' && hit.node.id === g.framePinPress?.hit.node.id)) {
         dispatch(composeBatch(graphId, [], bms.sinks.map((sink) => ({
           command: 'boundary.unbind',
           params: { graphId, side: 'inputs', itemId: bms.item, ...endParams(sink), keepItem: true },
@@ -7436,6 +7441,7 @@ export class InteractionController {
         graphId: scene.graphId,
         nodeId,
         size: { width: Math.round(l.width), height: Math.round(height - (l.resizeHeightOffset ?? 0)) },
+        ...(l.preview === undefined ? {} : { previewHeight: Math.round(l.preview.height + height - l.height) }),
       },
     })
   }

@@ -20,8 +20,13 @@ export interface ImportAssetAutoresolutionPlan {
 
 export const importAssetBasename = (name: string): string => name.split(/[\\/]/).pop() ?? name
 
+export const isAbsoluteImportAssetPath = (name: string): boolean => /^(?:\/|[a-z]:[\\/]|\\\\)/i.test(name)
+
 export const importAssetBasenamesForNames = (names: readonly string[]): readonly string[] =>
-  [...new Set(names.map(importAssetBasename).filter((basename, index) => basename !== names[index]))]
+  [...new Set(names.flatMap((name) => {
+    const basename = importAssetBasename(name)
+    return !isAbsoluteImportAssetPath(name) && basename !== name ? [basename] : []
+  }))]
 
 const own = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key)
 
@@ -60,7 +65,7 @@ export function importAssetMatchesForNames(
   return names.map((name) => {
     const basename = importAssetBasename(name)
     const original = own(matchesByQuery, name) ? matchesByQuery[name]! : []
-    const basenameCandidates = basename !== name && own(basenamesByQuery, basename)
+    const basenameCandidates = !isAbsoluteImportAssetPath(name) && basename !== name && own(basenamesByQuery, basename)
       ? basenamesByQuery[basename]!.map((candidate) => ({ ...candidate, confidence: 'name' as const }))
       : []
     return { query: name, candidates: [...original, ...basenameCandidates] }
@@ -101,7 +106,7 @@ export function planImportAssetAutoresolution(
 
     const path = complete.filter((candidate) => candidate.confidence === 'path')
     const exactName = complete.filter((candidate) => candidate.confidence === 'name' && candidate.name === basename)
-    const tier = path.length > 0 ? path : exactName
+    const tier = path.length > 0 || isAbsoluteImportAssetPath(name) ? path : exactName
     if (tier.length > 0) {
       const digests = new Set(tier.map((candidate) => candidate.digest))
       if (digests.size === 1) {

@@ -25,9 +25,12 @@
 .runs-output-thumbnails[data-chosen='true'] > .product-button { aspect-ratio: 1; height: auto; }
 .runs-output-thumbnails > .output-file-tile { display: grid; place-content: center; justify-items: center; gap: 2px; padding: 0; color: var(--dinkster-text-secondary); background: var(--dinkster-surface-inset); font-size: var(--dinkster-type-metadata-size); }
 .run-chosen { display: grid; min-width: 0; gap: var(--dinkster-space-8); }
+.run-chosen[data-message-row] { display: flex; flex-wrap: wrap; }
+.run-chosen > .run-details { flex-basis: 100%; }
 .run-chosen-reason { display: flex; align-items: start; gap: var(--dinkster-space-8); margin: 0; color: var(--dinkster-text-secondary); }
 .run-chosen-reason > svg { flex: none; color: var(--dinkster-danger-foreground); }
-.run-chosen-actions { display: flex; align-items: center; min-width: 0; gap: var(--dinkster-space-8); }
+.run-chosen-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; min-width: 0; gap: var(--dinkster-space-8); }
+.run-chosen-actions > .product-button { flex: none; white-space: nowrap; }
 .run-chosen-menu { margin-left: auto; }
 .run-details { display: grid; min-width: 0; gap: var(--dinkster-space-8); }
 .run-details-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--dinkster-space-8); }

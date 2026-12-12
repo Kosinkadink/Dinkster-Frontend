@@ -1,6 +1,6 @@
 import { buildScene, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import {
-  asNodeId, documentResolver, occurrenceDynamicView, setLocale, subgraphDefIdOf,
+  asNodeId, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, subgraphDefIdOf,
   type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -43,6 +43,11 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
   widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
+  const listCountEstimateOf: NonNullable<BuildSceneInput['listCountEstimateOf']> = (path, node, port) =>
+    ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>
+  // One pair of solvers for every graph drawn here: each picture needs the types of the graphs around it.
+  const solvers = { types: occurrenceTypeSolver(input.document, resolve),
+    projection: occurrenceTypeSolver(input.document, resolve, { estimateOf: listCountEstimateOf, ...(input.live ? { fileFacts } : {}) }) }
   const result: { scene: Scene; path: readonly string[]; outputTexts?: OutputTextMap }[] = []
   const currentGraph = input.current.graphId
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
@@ -60,7 +65,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       document: input.document, graphId, resolve, schemasPending: input.schemasPending,
       ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
       ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
-      listCountEstimateOf: (path, node, port) => ask('listCount', [path, node, port]) as ReturnType<NonNullable<BuildSceneInput['listCountEstimateOf']>>,
+      listCountEstimateOf, solvers,
       tokens: { ...defaultTokens, typeDisplayNames: input.typeDisplayNames },
       seedControllerEnabled: input.seedControllerEnabled,
       ...(path.length === 0 ? {} : { occurrence: {

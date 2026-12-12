@@ -241,7 +241,7 @@ export function createPageLoad<T>(initial?: T) {
     let revealTimer: ReturnType<typeof setTimeout> | undefined
     let finishWait = () => {}
     const loadingTimer = setTimeout(() => {
-      if (options.loading === false) return
+      if (options.loading === false || untrack(error)) return
       batch(() => {
         if (options.retainValue === 'until-loading' && cached === undefined)
           setResult(undefined)
@@ -272,7 +272,7 @@ export function createPageLoad<T>(initial?: T) {
         setKept(true)
       }
       setPending(true)
-      setError(undefined)
+      if (changed) setError(undefined)
     })
     let next: { value: T } | undefined
     let failure: Error | undefined

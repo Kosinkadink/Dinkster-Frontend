@@ -15,7 +15,7 @@ import { useSignal } from './solid-adapter.js'
 export type ModelProviderConnection = Pick<DinksterConnection, 'fetchModelProvider' | 'saveModelProviderToken' |
   'forgetModelProvider' | 'startModelProviderSignIn' | 'pollModelProviderSignIn' | 'cancelModelProviderSignIn'> & Partial<Pick<DinksterConnection, 'principalGeneration'>>
 
-export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void }) {
+export function ModelProvider(props: { readonly connection: ModelProviderConnection; readonly backendUrl?: string; readonly onChanged?: () => void; readonly onPendingChange?: (pending: boolean) => void }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const page = createPageLoad<ModelProviderStatus | undefined>()
@@ -80,9 +80,12 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     const backend = props.backendUrl
     void backend
     generation++
+    const owner = generation
     connection = next
     setToken(''); setFlow(undefined); setBusy(false); setError(false); setFallback(false); setForgetting(false)
-    untrack(() => { void page.load(() => readStatus(true), { retainValue: false, cache: engineRead(next, 'fetchModelProvider').retained }) })
+    untrack(() => { props.onPendingChange?.(true); void page.load(() => readStatus(true), { retainValue: false, cache: engineRead(next, 'fetchModelProvider').retained }).then(() => {
+      if (owner === generation) props.onPendingChange?.(false)
+    }) })
     onCleanup(() => { generation++; stop(); setToken('') })
   })
   const perform = async (action: () => Promise<ModelProviderStatus>) => {
@@ -142,7 +145,7 @@ export function ModelProvider(props: { readonly connection: ModelProviderConnect
     <Show when={props.reserve || status()?.configured || status()?.expired}><ProductButton icon={LogOut} disabled={busy()} onClick={() => { setForgetting(true); setFallback(false); setToken('') }}>{message('modelProvider.forget')}</ProductButton></Show>
   </div>
   const StatusProblem = () => <Show when={page.error()}>{(cause) => <ProductInlineProblem message={cause().message} retryPresentation="text"
-    onRetry={status() === undefined && (!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable) ? refresh : undefined} retryDisabled={busy()} />}</Show>
+    onRetry={status() === undefined && (!(cause() instanceof PageLoadError) || (cause() as PageLoadError).retryable) ? refresh : undefined} retryPending={busy()} />}</Show>
   return <section class="dinkster-stack dinkster-model-provider" data-testid="model-provider">
     <h4 class="dinkster-heading">{message('modelProvider.title')}</h4>
     <Show when={error()}><ProductNotice tone="error" dismissLabel={message('modelProvider.dismiss')} onDismiss={() => setError(false)}>{message('modelProvider.error')}</ProductNotice></Show>

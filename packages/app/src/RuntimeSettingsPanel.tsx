@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, For, Index, onC
 import LockKeyhole from 'lucide-solid/icons/lock-keyhole'
 import Trash2 from 'lucide-solid/icons/trash-2'
 import Plus from 'lucide-solid/icons/plus'
+import { ProductRetryButton } from '@dinkster/ui'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Check from 'lucide-solid/icons/check'
@@ -149,7 +150,7 @@ function EngineSettingRows(props: {
     return <ProductSettingRow id={id} controlId={controlId} label={message(definition.label)} description={description() || undefined}
       error={error()?.id === id ? error()?.text : undefined} fullWidth={definition.kind === 'list' && editing()}
       modified={props.editable && modified()} resetLabel={defaultValue() === undefined ? '' : message('runtimeSettings.action.reset')} menuLabel={message('settingsPage.actions', { name: message(definition.label) })} copyIdLabel={message('runtimeSettings.page.copyId')}
-      onReset={() => { void save(id, next(defaultValue()), true, definition.part || undefined).then((saved) => { if (saved) setEditing(false) }) }} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, onSelect: () => props.onCopyId(id) }]}>
+      onReset={() => { void save(id, next(defaultValue()), true, definition.part || undefined).then((saved) => { if (saved) setEditing(false) }) }} onCopyId={() => props.onCopyId(id)} menuItems={[{ label: message('runtimeSettings.page.copyId'), description: id, copy: true, onSelect: () => props.onCopyId(id) }]}>
       <Show when={props.editable && definition.kind !== 'locked'} fallback={<output id={controlId} class="dinkster-setting-locked">{shown()}</output>}>
         <Show when={definition.kind === 'precision' || definition.kind === 'level'}><SharedProductSelect id={controlId} aria-label={message(definition.label)} aria-describedby={error()?.id === id ? `${controlId}-error` : undefined} value={String(current())}
           options={(definition.kind === 'precision' ? ['auto', 'float16', 'bfloat16', 'float32'] : ['debug', 'info', 'warning', 'error', 'critical']).map((item) => ({ value: item, label: optionLabel(item) }))}
@@ -452,7 +453,7 @@ function RuntimeSettingsOwner(props: Parameters<typeof RuntimeSettingsPanel>[0])
       <Show when={props.alwaysOpen !== true}><ProductButton icon={open() ? ChevronDown : ChevronRight} size="compact" class="runtime-settings-toggle" aria-expanded={open()} onClick={toggle}><span>{message('runtimeSettings.panel.title')}</span>{' '}<span>{message(open() ? 'runtimeSettings.action.hide' : 'runtimeSettings.action.show')}</span></ProductButton></Show>
       <Show when={open()}>
         <Show when={diagnosticFailure()} keyed>{(failure) => <ProductPanelMessage tone="error" message={failure.message}
-          action={failure.retryable ? <SharedButton density="panel" icon={RotateCcw} disabled={loading()} onClick={() => void load()}>{message('common.tryAgain')}</SharedButton> : undefined} />}</Show>
+          action={failure.retryable ? <ProductRetryButton pending={loading()} onClick={load} /> : undefined} />}</Show>
         <ProductPageLoad page={page} read={read} feedback={!diagnosticFailure()} loadingLabel={message('runtimeSettings.status.loading')}>
         <div class="runtime-settings-body">
           <Show when={data()}><div class="runtime-settings-toolbar">

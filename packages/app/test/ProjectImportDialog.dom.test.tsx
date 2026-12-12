@@ -1,6 +1,6 @@
 import { render } from 'solid-js/web'
 import { Compass } from 'lucide-solid'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { LibraryProject, LibraryRecord } from '@dinkster/client'
 import { createSignal } from '@dinkster/core'
 import { ProjectImportDialog } from '../src/ProjectImportDialog.js'
@@ -9,6 +9,12 @@ const kind = { title: 'Add blueprints', icon: Compass, label: 'blueprint', searc
 const project = (id: string, lastOpenedAt: string): LibraryProject => ({ id, name: id, lastOpenedAt, created: '2026-01-01', revision: 1, deleted: false })
 const record = (id: string): LibraryRecord => ({ id, scope: 'local', project: 'Recent', name: id, digest: `sha256:${'a'.repeat(64)}`, mediaType: 'application/x-dinkster-workflow+json', labels: ['blueprint'], created: 1, modified: 1, revision: 1 })
 
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
+  vi.spyOn(document.documentElement, 'clientWidth', 'get').mockReturnValue(800)
+  vi.spyOn(document.documentElement, 'clientHeight', 'get').mockReturnValue(600)
+})
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
 
 it('browses other projects and keeps a refused row retryable until its copy completes', async () => {

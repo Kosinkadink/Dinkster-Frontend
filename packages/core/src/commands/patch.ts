@@ -154,7 +154,8 @@ function own<T extends object>(copy: T, node: object, fresh: Set<object>): T {
  * once for the run instead of once for every op that reaches into it: a
  * map of 2,000 nodes made each op cost as much as 2,000 small ones
  * (comfy-vibe-station#2398). Copies stay unfrozen and private until
- * something outside can see them: `document` and `read` freeze first.
+ * something outside can see them: `document` freezes them all first and
+ * `read` freezes the value it returns.
  */
 export function patchRun(root: Json): {
   /** Apply one owned op. A refused op throws and leaves the document as it was. */
@@ -170,11 +171,19 @@ export function patchRun(root: Json): {
     for (const copy of fresh) Object.freeze(copy)
     fresh.clear()
   }
+  // Only the value handed out stops being private. A copy is reached only
+  // through other copies, so the containers above it stay changeable in
+  // place and a later op copies just this value again, not the map it is in.
+  const release = (value: Json | undefined): void => {
+    if (typeof value !== 'object' || value === null || !fresh.delete(value)) return
+    Object.freeze(value)
+    for (const child of Array.isArray(value) ? value : Object.values(value)) release(child)
+  }
   return {
     apply(op) { current = applyOp(current, op, fresh) },
     read(path) {
       const value = getAtPath(current, path)
-      if (typeof value === 'object' && value !== null && !Object.isFrozen(value)) settle()
+      release(value)
       return value
     },
     document() {

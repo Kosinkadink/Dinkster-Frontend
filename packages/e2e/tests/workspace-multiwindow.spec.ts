@@ -17,6 +17,95 @@ async function waitForWorkspaceReady(page: Page): Promise<void> {
 const tabIds = (page: Page): Promise<string[]> => page.evaluate(() =>
   window.__dinksterTest!.app.tabs.get().map((tab) => tab.id))
 
+for (const otherWindow of ['changed', 'identical', 'untouched', 'single window'] as const) {
+  test(`recovered work opens separately only for a differing edited peer: ${otherWindow}`, async ({ page, context }, testInfo) => {
+    await page.goto('/')
+    await waitForWorkspaceReady(page)
+    const source = await page.evaluate(async () => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      const moduleUrl = '/src/projects.ts'
+      const { scopedStorageKey } = await import(moduleUrl)
+      const doc = structuredClone(tab.store.doc)
+      const node = Object.values(doc.graphs[doc.root]!.nodes)[0]!
+      node.title = 'Recovered edit'
+      return { doc, nodeId: node.id, title: tab.title, scope: scopedStorageKey('dinkster.openTabs') }
+    })
+    const peer = otherWindow === 'single window' ? undefined : await context.newPage()
+    if (peer) {
+      await peer.goto('/')
+      await waitForWorkspaceReady(peer)
+      if (otherWindow !== 'untouched') {
+        await peer.evaluate(async ({ source, otherWindow }) => {
+          const app = window.__dinksterTest!.app
+          const tab = app.tabs.get().find((tab) => tab.id === source.doc.lineage)!
+          const result = await app.dispatchTo(tab, { command: 'node.setTitle', params: {
+            graphId: tab.store.doc.root, nodeId: source.nodeId,
+            title: otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit',
+          } })
+          if (!result.ok) throw new Error(JSON.stringify(result))
+        }, { source, otherWindow })
+        await expect.poll(() => page.evaluate((source) => {
+          const tab = window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === source.doc.lineage)!
+          return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
+        }, source)).toBe(otherWindow === 'identical' ? 'Recovered edit' : 'Other window edit')
+      }
+    }
+    // Stage the durable local snapshot left by an interrupted refresh. The
+    // surviving browser tab supplies the real SharedWorker authority.
+    await page.addInitScript((source) => {
+      const marker = 'recovered-work-fixture-applied'
+      if (sessionStorage.getItem(marker)) return
+      sessionStorage.setItem(marker, 'true')
+      sessionStorage.setItem(`${source.scope}.refresh`, JSON.stringify({
+        key: `${source.scope}DocumentCandidate.${encodeURIComponent(source.doc.lineage)}`,
+        value: JSON.stringify({ v: 1, stageId: 'interrupted-refresh', tab: {
+          title: source.title, doc: source.doc, documentRevision: 999, documentDirty: true,
+        } }),
+      }))
+    }, source)
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    const expectedCopies = otherWindow === 'changed' ? 1 : 0
+    const recoveredTabs = () => page.evaluate(() => window.__dinksterTest!.app.tabs.get()
+      .filter((tab) => tab.title.endsWith(' (recovered)')).map((tab) => tab.id))
+    await expect.poll(recoveredTabs).toHaveLength(expectedCopies)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
+      .filter((problem) => problem.code === 'workspace.recovery.differingWindow').length)).toBe(expectedCopies)
+    expect(await page.evaluate((source) => {
+      const tab = window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === source.doc.lineage)!
+      return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
+    }, source)).toBe(otherWindow === 'changed' ? 'Other window edit' : 'Recovered edit')
+    if (otherWindow === 'changed') {
+      expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()?.title)).toBe(`${source.title} (recovered)`)
+      expect(await page.evaluate((source) => {
+        const tab = window.__dinksterTest!.app.activeTab()!
+        return tab.store.doc.graphs[tab.store.doc.root]!.nodes[source.nodeId]!.title
+      }, source)).toBe('Recovered edit')
+      await page.getByTestId('status-problems').click()
+      await expect(page.getByText(`${source.title} was changed in another window. Your unsaved version is open as "${source.title} (recovered)".`, { exact: true })).toBeVisible()
+    }
+    await page.screenshot({ path: testInfo.outputPath('recovery.png') })
+    if (otherWindow === 'changed') {
+      await page.getByRole('button', { name: /Toggle right rail/ }).click()
+      await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), source.doc.lineage)
+    }
+    for (let refresh = 0; refresh < 2; refresh += 1) {
+      await page.reload()
+      await waitForWorkspaceReady(page)
+      await expect.poll(recoveredTabs).toHaveLength(expectedCopies)
+      expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get()
+        .filter((problem) => problem.code === 'workspace.recovery.differingWindow').length)).toBe(expectedCopies)
+      if (otherWindow === 'changed') {
+        expect(await page.evaluate(() => window.__dinksterTest!.app.activeTabId.get())).toBe(source.doc.lineage)
+        await expect(page.getByText('Problems with Dinkster', { exact: true })).not.toBeVisible()
+        await expect(page.getByTestId('status-problems')).toBeVisible()
+      }
+    }
+    await page.screenshot({ path: testInfo.outputPath('refreshed.png') })
+  })
+}
+
 // Read durable records independently of the app's in-memory recovery cache.
 async function recoveryRecords(page: Page): Promise<Record<string, string>> {
   return page.evaluate(() => new Promise<Record<string, string>>((resolve, reject) => {

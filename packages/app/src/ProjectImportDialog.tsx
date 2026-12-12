@@ -4,7 +4,7 @@ import Check from 'lucide-solid/icons/check'
 import Folder from 'lucide-solid/icons/folder'
 import Search from 'lucide-solid/icons/search'
 import type { DinksterConnection, LibraryProject, LibraryRecord } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, ProductPageLoad, ProductButton, ProductIcon, ProductList, ProductListRow, ProductSearchInput, ProductScrollbar } from '@dinkster/ui'
+import { createActionFailure, createPageLoad, retainedPageRead, ProductPageLoad, ProductButton, ProductIcon, ProductList, ProductListRow, ProductSearchInput, ProductScrollbar } from '@dinkster/ui'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import { formatCollectionDate } from './collections.js'
@@ -45,14 +45,14 @@ export function ProjectImportDialog(props: {
   const [retry, setRetry] = createSignal(0)
   const [added, setAdded] = createSignal<ReadonlySet<string>>(new Set())
   const [pending, setPending] = createSignal<ReadonlySet<string>>(new Set())
-  const [refused, setRefused] = createSignal<ReadonlySet<string>>(new Set())
+  const failure = createActionFailure()
   let live = true
   onCleanup(() => { live = false })
   const authority = createMemo(() => ({ connection: props.connection, principal: useSignal(props.connection.principalGeneration)(), project: props.project, label: props.kind.label }))
   const [projects, setProjects] = createSignal<readonly LibraryProject[]>()
   createEffect(() => {
     authority()
-    setProjects(undefined); setSelected(''); setQuery(''); setAdded(new Set<string>()); setPending(new Set<string>()); setRefused(new Set<string>())
+    setProjects(undefined); setSelected(''); setQuery(''); setAdded(new Set<string>()); setPending(new Set<string>()); failure.clear()
   })
   const projectLoad = createMemo(() => {
     retry()
@@ -123,16 +123,16 @@ export function ProjectImportDialog(props: {
   const records = () => page().value()?.records ?? []
   const projectId = () => page().value()?.project ?? (selected() || projects()?.[0]?.id || '')
 
-  const add = async (record: LibraryRecord): Promise<void> => {
+  const add = async (record: LibraryRecord, anchor: HTMLButtonElement): Promise<void> => {
     if (pending().has(record.id) || added().has(record.id)) return
     const owner = authority()
     setPending((previous) => new Set([...previous, record.id]))
-    setRefused((previous) => new Set([...previous].filter((id) => id !== record.id)))
+    failure.clear()
     try {
       await props.onCopy(record)
       if (live && owner === authority()) setAdded((previous) => new Set([...previous, record.id]))
     } catch {
-      if (live && owner === authority()) setRefused((previous) => new Set([...previous, record.id]))
+      if (live && owner === authority()) failure.show(anchor, message('projectImport.copyFailed'))
     } finally {
       if (live && owner === authority()) setPending((previous) => new Set([...previous].filter((id) => id !== record.id)))
     }
@@ -158,11 +158,9 @@ export function ProjectImportDialog(props: {
           <Show when={records().length > 0} fallback={<ProductEmptyState title={props.kind.emptyLabel(projects()?.find((project) => project.id === page().value()?.project)?.name ?? '')} />}>
             <ProductList label={props.kind.title} variant="grouped">
               <For each={records()}>{(record) => <ProductListRow title={<strong>{record.name}</strong>} leading={<ProductIcon icon={props.kind.icon} />}
-                description={<>{message('projectImport.saved', { date: formatCollectionDate(record.created * 1000) })}
-                  <Show when={refused().has(record.id)}><span class="project-import-error" role="alert">{message('projectImport.copyFailed')}</span></Show>
-                </>}
+                description={message('projectImport.saved', { date: formatCollectionDate(record.created * 1000) })}
                 action={<Show when={!added().has(record.id)} fallback={<span class="project-import-added"><ProductIcon icon={Check} />{message('projectImport.added')}</span>}>
-                  <ProductButton icon={props.kind.icon} intent="add" pending={pending().has(record.id)} disabled={pending().has(record.id)} onClick={() => void add(record)}>{message('projectImport.add')}</ProductButton>
+                  <ProductButton icon={props.kind.icon} intent="add" pending={pending().has(record.id)} disabled={pending().has(record.id)} onClick={(event) => void add(record, event.currentTarget)}>{message('projectImport.add')}</ProductButton>
                 </Show>} />}</For>
             </ProductList>
           </Show>
@@ -170,5 +168,6 @@ export function ProjectImportDialog(props: {
       </ProductPageLoad>
     </div>
     <ProductScrollbar />
+    <failure.Notice />
   </div>
 }
