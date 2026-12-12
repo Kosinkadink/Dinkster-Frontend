@@ -15,17 +15,17 @@ async function openPicker(page: Page): Promise<void> {
   })
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
     .find((entry) => entry.id === 'asset')?.layout.rows.some((entry) => entry.kind === 'widget' && entry.inputId === 'file'))).toBe(true)
+  await page.getByTestId('graph-canvas').click({ position: { x: 1, y: 1 }, trial: true })
   const point = await page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === 'asset')!
     const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === 'file')!
     const viewport = window.__dinksterTest!.renderer!.getViewport()
-    const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     return {
-      x: bounds.left + (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
-      y: bounds.top + (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
+      x: (node.x + node.layout.width / 2) * viewport.scale + viewport.x,
+      y: (node.y + row.y + row.height / 2) * viewport.scale + viewport.y,
     }
   })
-  await page.mouse.click(point.x, point.y)
+  await page.getByTestId('graph-canvas').click({ position: point })
   const editor = page.getByTestId('asset-editor')
   const browse = page.getByRole('button', { name: 'Browse', exact: true })
   await expect(editor.or(browse)).toBeVisible()

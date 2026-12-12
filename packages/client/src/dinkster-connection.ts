@@ -3845,6 +3845,7 @@ export class DinksterConnection {
     const payload: unknown = await res.json()
     const asset = uploadedAssetRef(payload, undefined, 'POST /api/assets')
     if ((payload as Record<string, unknown>)['digest'] !== asset.digest) throw new Error('POST /api/assets: malformed response')
+    this.invalidateMountSettings()
     return asset
   }
 
@@ -3948,7 +3949,9 @@ export class DinksterConnection {
     if (options.expectedDigest !== undefined) headers.set('X-Dinkster-Digest', options.expectedDigest)
     const res = await this.uploadAssetBytes(`${this.baseUrl}/api/assets/media?${query}`, file, headers, options)
     if (!res.ok) throw await requestFailure(res)
-    return uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    const asset = uploadedAssetRef(await res.json(), options.kind, 'POST /api/assets/media')
+    this.invalidateMountSettings()
+    return asset
   }
 
   /** Upload a validated safetensors latent and adopt the server-authored AssetRef. */
