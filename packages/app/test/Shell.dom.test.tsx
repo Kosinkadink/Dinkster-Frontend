@@ -13,6 +13,7 @@ const installations: Record<string, InstallationFrontend> = {
   '/broken': { wire: here, selected: null, available: true },
   '/older': { wire: here + 1, selected: null, available: true },
   '/developed': { wire: here, selected: 'folder', available: true },
+  '/other-developed': { wire: here, selected: 'folder', available: true },
   '/none': { wire: here + 1, selected: null, available: false },
 }
 const mountedShells: (() => void)[] = []
@@ -71,7 +72,8 @@ function mount(home: HomeStatus = { role: 'home', state: 'stopped' }, reads: Rea
         <span data-testid="library-error">{props.shell.recovery?.libraryError() ?? ''}</span>
       </div>
     }}
-    mountEditor={async (projectId, host) => {
+    mountEditor={async (projectId, host, navigation) => {
+      shell = navigation
       editors.push(projectId)
       const name = unnamed.has(projectId) ? '' : `<span class="dinkster-project-name">${projectId}</span>`
       host.innerHTML = `<header class="dinkster-window-toolbar-host" id="bar">${name}</header>` +
@@ -443,6 +445,25 @@ describe('the one app shell', () => {
     await vi.waitFor(() => expect(view.navigated).toEqual(['http://127.0.0.1:3637/?dinksterProject=bookshop']))
     expect(view.editors).toEqual([])
     expect(view.opened).toEqual([])
+  })
+
+  it('opens in the selected frontend after arriving at its own address', async () => {
+    history.replaceState(null, '', '/?dinksterProject=bookshop')
+    const reads = new Map<string, () => Promise<Response>>([
+      [`${location.origin}/`, async () => new Response('')],
+    ])
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/developed', engine: 'main' }, installationFrontend: location.origin }, reads)
+    await vi.waitFor(() => expect(view.editors).toEqual(['bookshop']))
+    expect(view.navigated).toEqual([])
+    expect(view.opened).toEqual([])
+    view.shell.openProject('film', { root: '/developed', engine: 'main' })
+    await vi.waitFor(() => expect(view.editors).toEqual(['bookshop', 'film']))
+    expect(view.navigated).toEqual([])
+    view.shell.openProject('audio', { root: '/other-developed', engine: 'main' })
+    await vi.waitFor(() => expect(view.text('line')).toBe("Opening in other-developed's own editor"))
+    view.become({ state: 'ready' })
+    await vi.waitFor(() => expect(view.navigated).toEqual([`${location.origin}/?dinksterProject=audio`]))
+    expect(view.editors).toEqual(['bookshop', 'film'])
   })
 
   it('waits behind library updates and moves without duplicate opens, follows moved installations, and retains library errors', async () => {

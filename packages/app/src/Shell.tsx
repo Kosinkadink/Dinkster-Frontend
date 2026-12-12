@@ -16,7 +16,7 @@
  * frame in.
  */
 import { createSignal, onCleanup, onMount, Show, type Accessor, type JSX } from 'solid-js'
-import { asConnectionId } from '@dinkster/core'
+import { asConnectionId, DINKSTER_SCHEMA_WIRE_VERSION } from '@dinkster/core'
 import { DinksterConnection, RequestFailure, requestFetch, requestFailure, requestFailureReason } from '@dinkster/client'
 import { activeProjectId, clearProjectBrowserState } from './projects.js'
 import { ProductToast } from '@dinkster/ui'
@@ -114,6 +114,8 @@ export function Shell(props: {
   readonly navigate?: (url: string) => void
 }): JSX.Element {
   const message = useAppMessage()
+  const loadedInstallation = props.home.installationFrontend !== undefined &&
+    new URL(props.home.installationFrontend).origin === location.origin ? props.home.open : undefined
   let alive = true
   let registrationDenied = false
   onCleanup(() => { alive = false })
@@ -485,7 +487,10 @@ export function Shell(props: {
         return
       }
     }
-    const path = installation === undefined ? { kind: 'unavailable' as const } : openPath((await installationFacts).get(installation.root))
+    const frontend = installation === undefined ? undefined : (await installationFacts).get(installation.root)
+    const path = installation === undefined ? { kind: 'unavailable' as const }
+      : sameInstallation(loadedInstallation, installation) && frontend?.available && frontend.wire === DINKSTER_SCHEMA_WIRE_VERSION
+        ? { kind: 'here' as const } : openPath(frontend)
     if (run !== attempt) return
     const target = installation
     if (path.kind === 'own' && target !== undefined) return openElsewhere(projectId, { ...target, ...installation }, path.reason, run)
