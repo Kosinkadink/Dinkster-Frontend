@@ -20,7 +20,7 @@ const painterEditor = (schema: NodeSchema) => {
   return { spec: row.widget, target: { kind: 'input' as const, nodeId: 'n1', valueKey: 'mask', parts: row.parts } }
 }
 
-it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as const)(
+it.each(['live', 'refused', 'closed', 'edited', 'paint-edited', 'disconnected', 'disposed'] as const)(
   'keeps the connected IMAGE receipt the Painter row reads through decode and draw: %s', async (scenario) => {
     const nodeType = 'dinkster.image.painter'
     const schema = parseDinksterSchema(nodeType, { body: [
@@ -73,6 +73,9 @@ it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as c
       await vi.waitFor(() => expect(decode).toHaveBeenCalledOnce())
       if (scenario === 'closed') dispose()
       if (scenario === 'edited') tab.store.dispatch({ command: 'node.setTitle', params: { graphId: 'g0', nodeId: 'n1', title: 'Edited while decoding' } })
+      if (scenario === 'paint-edited') tab.store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'n1', inputId: 'mask',
+        value: { digest: `blake3:${'a'.repeat(64)}`, name: 'changed.png', size: 1, mediaType: 'image/png', virtualPath: '' },
+      } })
       if (scenario === 'disconnected') {
         vi.stubGlobal('WebSocket', class { close() {} })
         app.connection.connect(); app.connection.disconnect()
@@ -80,8 +83,8 @@ it.each(['live', 'refused', 'closed', 'edited', 'disconnected', 'disposed'] as c
       if (scenario === 'disposed') app.dispose()
       finish()
       await vi.waitFor(() => expect(bitmap.close).toHaveBeenCalledOnce())
-      expect(context.drawImage).toHaveBeenCalledTimes(scenario === 'live' ? 1 : 0)
-      if (scenario === 'live') {
+      expect(context.drawImage).toHaveBeenCalledTimes(scenario === 'live' || scenario === 'edited' ? 1 : 0)
+      if (scenario === 'live' || scenario === 'edited') {
         expect(context.drawImage).toHaveBeenCalledWith(bitmap, 0, 0)
         expect(root.querySelector('canvas')?.width).toBe(13)
       }

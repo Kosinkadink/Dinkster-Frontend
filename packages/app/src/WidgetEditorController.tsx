@@ -140,6 +140,8 @@ export interface WidgetEditorState {
   readonly viewId?: string
   /** Row contract for raw fallback, or the anticipated contract of an options edit. */
   anchorSpec?: WidgetSpec
+  /** A source-backed draft checks its own inputs rather than unrelated document revisions. */
+  contentCurrent?: () => boolean
   /**
    * The input's declared schema TypeExpr (widget rows carry it; value
    * sources declare none). ASSET editors gate multi-select on it per the
