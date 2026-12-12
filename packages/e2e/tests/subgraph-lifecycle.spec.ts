@@ -34,8 +34,9 @@ nativeTest('a converted Repeat keeps its times field and right-wall until socket
     const frame = scene.nodes.find((node) => node.id === 'loop')!
     const condition = scene.nodes.find((node) => node.source?.nodeId === 'condition')!
     const output = condition.layout.pins.find((pin) => pin.direction === 'out')!
-    const until = frame.layout.pins.find((pin) => pin.repeatControl === 'until')!
-    const counter = frame.layout.pins.find((pin) => pin.repeatControl === 'round')!
+    const controlPins = frame.layout.pins as readonly { repeatControl?: string; x?: number; y: number }[]
+    const until = controlPins.find((pin) => pin.repeatControl === 'until')!
+    const counter = controlPins.find((pin) => pin.repeatControl === 'round')!
     const times = frame.layout.rows.find((row) => row.kind === 'widget' && row.inputId === '$times')!
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const screen = (x: number, y: number) => ({ x: canvas.left + viewport.x + x * viewport.scale,
