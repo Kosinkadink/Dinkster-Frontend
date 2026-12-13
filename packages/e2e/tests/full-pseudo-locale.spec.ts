@@ -44,8 +44,11 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.waitForFunction(() => window.__dinksterTest?.app !== undefined)
   await page.getByRole('button', { name: 'New tab', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Blank workflow', exact: true }).click()
+  await expect(page.getByRole('tab', { name: /^Untitled/ })).toHaveCount(2)
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
+  await expect(page.getByTestId('app-view-empty')).toBeVisible()
+  const appWorkflowTitle = (await page.getByRole('tab', { name: /^Untitled/, selected: true }).getAttribute('aria-label'))!
   await page.getByTestId('rail-toggle').click()
   await page.getByTestId('settings-button').click()
   await page.getByRole('button', { name: 'Open as tab', exact: true }).click()
@@ -116,7 +119,7 @@ test('runs mounted host surfaces through the complete pseudo catalog', async ({ 
   await page.screenshot({ path: evidencePath('issue-457', 'full-pseudo-locale-wide.png'), fullPage: true })
 
   await page.getByRole('button', { name: pseudo['shell.workflowTabs.close']!.replace('{title}', pseudo['shell.panel.settings.title']!), exact: true }).click()
-  await page.getByRole('tab', { name: /^Untitled/ }).last().click()
+  await page.getByRole('tab', { name: appWorkflowTitle, exact: true }).click()
   await expect(page.getByTestId('app-view-arrange-toggle')).toContainText(pseudo['appView.arrange']!)
   await expect(page.getByTestId('app-view-empty')).toContainText(pseudo['appView.empty']!)
   await expect(page.getByTestId('library-toggle')).toHaveAccessibleName(`${pseudo['shell.panel.library.title']!}: ${pseudo['shell.panel.library.ariaLabel']!}`)
