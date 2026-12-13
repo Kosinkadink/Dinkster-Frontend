@@ -169,11 +169,8 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * Lays out a list opened in a row and the row's side part on the visible
  * canvas, which never moves for them. The list goes under the row, or over
  * it when the room under it is too short and the room over it is larger,
- * and takes the room there is. The side part stays beside the row, touching
- * it, as `canvasSideLayout` places it. Without room beside the row it sits
- * against the field on the side away from the list, or past the list when
- * that side has no room, never over it, inside the outline of the row and
- * list; it is never detached under or over the node.
+ * and takes the room there is. Facts sit separately outside the node,
+ * level with the field unless the window's edge requires sliding upward.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
@@ -185,64 +182,24 @@ export function canvasListLayout(
   list: number,
   side: CanvasSideSize,
   scale: number,
-  edges?: { readonly left: boolean; readonly right: boolean },
+  node?: { readonly left: number; readonly right: number },
   opening?: CanvasListLayout,
 ): CanvasListLayout {
   const zoom = Math.max(1, scale)
   const fieldHeight = row.height / zoom
   const roomBelow = Math.max(0, (bounds.y + bounds.height - row.y) / zoom - fieldHeight)
   const roomAbove = Math.max(0, (row.y - bounds.y) / zoom)
-  if (opening !== undefined) {
-    // Hold the side against the row, not a list whose contents can grow or
-    // shrink. A list sharing its side uses only the gap left at opening.
-    const sideHeight = Math.min(side.height, opening.sideMaxHeight ?? Infinity)
-    const sideTop = opening.sideTop - (opening.listPlace === 'above' ? opening.listHeight : 0)
-      + (opening.place.startsWith('above') ? opening.sideHeight - sideHeight : 0)
-    const room = opening.listPlace === 'below' ? roomBelow : roomAbove
-    const limit = opening.listPlace === 'below' && opening.place.startsWith('below')
-      ? Math.min(room, Math.max(0, sideTop - fieldHeight))
-      : opening.listPlace === 'above' && opening.place.startsWith('above')
-        ? Math.min(room, Math.max(0, -sideTop - side.height)) : room
-    const listHeight = Math.min(list, limit)
-    return {
-      ...opening,
-      sideTop: sideTop + (opening.listPlace === 'above' ? listHeight : 0),
-      sideHeight,
-      listHeight,
-      listMaxHeight: limit,
-    }
-  }
-  const listPlace = list <= roomBelow || roomBelow >= roomAbove ? 'below' : 'above'
+  const listPlace = opening?.listPlace ?? (list <= roomBelow || roomBelow >= roomAbove ? 'below' : 'above')
   const room = listPlace === 'below' ? roomBelow : roomAbove
   const listHeight = Math.min(list, room)
   const fits = list <= room ? {} : { listMaxHeight: room }
   // The side part's top is measured from the column of row and list.
   const offset = listPlace === 'above' ? listHeight : 0
-  const beside = canvasSideLayout(row, bounds, side, scale, undefined, undefined, edges)
-  if (beside.place === 'right' || beside.place === 'left')
-    return { ...beside, sideTop: beside.sideTop + offset, sideHeight: Math.min(side.height, beside.sideMaxHeight ?? Infinity), sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  // Under or over: the side part sits against the field, away from the list,
-  // or past the list when that side has no room.
-  if (listPlace === 'below' && side.height <= roomAbove)
-    return { place: 'above-field', sideTop: -side.height, sideHeight: side.height, sideMaxHeight: roomAbove, sideMaxWidth: bounds.width / zoom, listPlace, listHeight, ...fits }
-  const box = {
-    x: row.x,
-    y: row.y - offset * zoom,
-    width: row.width,
-    height: row.height + listHeight * zoom,
-  }
-  const around = canvasSideLayout(
-    box,
-    bounds,
-    side,
-    scale,
-    undefined,
-    undefined,
-    edges,
-  )
+  const beside = canvasSideLayout(row, bounds, side, scale, node)
   return {
-    ...around,
-    sideHeight: Math.min(side.height, around.sideMaxHeight ?? Infinity),
+    ...beside,
+    sideTop: beside.sideTop + offset,
+    sideHeight: Math.min(side.height, beside.sideMaxHeight ?? Infinity),
     sideMaxWidth: bounds.width / zoom,
     listPlace,
     listHeight,
@@ -272,7 +229,7 @@ export function CanvasRowList(
     sideMaxWidth?: number
     sideFullWidth?: boolean
     side?: JSX.Element
-    onSideSize?: (size: CanvasSideSize, bounds: DOMRect) => void
+    onSideSize?: (size: CanvasSideSize) => void
     ref?: (element: HTMLDivElement) => void
     look?: 'original' | 'flat-title'
     zoomed?: boolean

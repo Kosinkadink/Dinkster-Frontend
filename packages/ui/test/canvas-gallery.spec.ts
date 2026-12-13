@@ -787,12 +787,12 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
   }
 })
 
-test('Shared-line fields join exposed ends and keep the middle side part detached', async ({
+test('Shared-line fields keep their facts outside the whole node', async ({
   page,
 }) => {
   await openPage(page, 'row-states')
   for (const [id, place, value] of [
-    ['middle-field', 'below-node', '12'],
+    ['middle-field', 'right', '12'],
     ['last-field', 'right', '24'],
     ['first-field', 'left', '8'],
   ]) {
@@ -804,9 +804,7 @@ test('Shared-line fields join exposed ends and keep the middle side part detache
     const sideBox = await side.boundingBox()
     expect(fieldBox).not.toBeNull()
     expect(sideBox).not.toBeNull()
-    if (place === 'below-node')
-      expect(sideBox!.y).toBeGreaterThan(fieldBox!.y + fieldBox!.height)
-    else if (place === 'right')
+    if (place === 'right')
       expect(sideBox!.x).toBeGreaterThanOrEqual(
         fieldBox!.x + fieldBox!.width - 1,
       )

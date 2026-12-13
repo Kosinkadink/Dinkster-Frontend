@@ -57,7 +57,6 @@ export function RowFocusOverlay(props: {
   focus: RowFocusState
   viewport: () => { x: number; y: number; scale: number }
   boundary: HTMLElement
-  reserveSideSpace: (bounds: DOMRect) => void
   /** Switch the row's look; called only with a choice other than the current one. */
   onRepresentation: (id: string) => void
   onClose: (restoreFocus: boolean) => void
@@ -71,7 +70,7 @@ export function RowFocusOverlay(props: {
   const placement = createMemo(() => {
     const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), !enlarged())
     if (enlarged() && props.focus.readout?.choice)
-      return { ...row, ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale, row.sideEdges) }
+      return { ...row, ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale, row.node) }
     return { ...row, sideMaxWidth: row.sideMaxWidth ?? bounds().width / Math.max(1, row.scale) }
   })
   // A scene refresh updates inspection in place, without remounting its open list.
@@ -133,10 +132,7 @@ export function RowFocusOverlay(props: {
           sideMaxWidth={placement().sideMaxWidth}
           {...(props.focus.sideFullWidth === undefined ? {} : { sideFullWidth: props.focus.sideFullWidth })}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
-          onSideSize={(size, bounds) => {
-            setSideSize(size)
-            props.reserveSideSpace(bounds)
-          }}
+          onSideSize={setSideSize}
           {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.keptValue === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}
         />
       </div>

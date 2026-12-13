@@ -24,7 +24,6 @@ import {
   canvasTypePaintForTheme,
   createRegistryPainter,
   defaultTokens,
-  rowSideEdges,
   widgetValueText,
   type DesignTokens,
   type LayoutRow,
@@ -665,9 +664,7 @@ export function RowEditingExample(props: {
       bounds,
       sideSize(),
       scale,
-      ((node.y + node.layout.height) * scale - screen.y) / zoom + MARGIN / 2,
-      (screen.y - node.y * scale) / zoom + MARGIN / 2,
-      rowSideEdges(node.layout.rows, row),
+      { left: node.x * scale, right: (node.x + node.layout.width) * scale },
     )
     const value = node.node.values[row.valueKey]
     return { row, numeric, screen, width, value, help, facts, ...layout }
@@ -701,6 +698,7 @@ export function RowEditingExample(props: {
               rowWidth={current().width}
               place={current().place}
               sideTop={current().sideTop}
+              {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               {...(current().sideMaxHeight !== undefined
                 ? { sideMaxHeight: current().sideMaxHeight! }
                 : {})}
@@ -740,6 +738,7 @@ export function RowEditingExample(props: {
                 : {})}
               place={current().place}
               sideTop={current().sideTop}
+              {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               {...(current().sideMaxHeight !== undefined
                 ? { sideMaxHeight: current().sideMaxHeight! }
                 : {})}

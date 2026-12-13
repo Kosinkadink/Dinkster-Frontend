@@ -596,8 +596,8 @@ export function CanvasColorSide(props: {
  * under the field, or over it when only there is room, at the field's
  * normal size; when neither holds it whole it takes the larger room and
  * scrolls. The field and picker are one column, and the side part sits
- * beside the column, or under or over it, as `canvasSideLayout` places
- * it; never over or under the node, where the picker already hangs.
+ * separately outside the node, level with the field, as `canvasSideLayout`
+ * places it.
  * `row` and `bounds` are screen boxes; `panelHeight` and `side` are at
  * normal size.
  */
@@ -607,7 +607,7 @@ export function canvasColorLayout(
   panelHeight: number,
   side: CanvasSideSize,
   scale: number,
-  edges?: { readonly left: boolean; readonly right: boolean },
+  node?: { readonly left: number; readonly right: number },
 ): CanvasSideLayout & {
   readonly panelPlace: CanvasPanelPlace
   readonly panelMaxHeight?: number
@@ -620,15 +620,11 @@ export function canvasColorLayout(
     below >= panel || (above < panel && below >= above) ? 'below' : 'above'
   const room = panelPlace === 'below' ? below : above
   const shown = Math.min(panel, Math.max(0, room))
-  const column = {
-    x: row.x,
-    y: panelPlace === 'below' ? row.y : row.y - shown,
-    width: row.width,
-    height: row.height + shown,
-  }
+  const facts = canvasSideLayout(row, bounds, side, scale, node)
   return {
     panelPlace,
     ...(shown < panel ? { panelMaxHeight: shown / zoom } : {}),
-    ...canvasSideLayout(column, bounds, side, scale, Infinity, Infinity, edges),
+    ...facts,
+    sideTop: facts.sideTop + (panelPlace === 'above' ? shown / zoom : 0),
   }
 }

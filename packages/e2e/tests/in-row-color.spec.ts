@@ -259,7 +259,7 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
     renderer.setViewport({ x: 200, y: canvas.clientHeight - 40 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
   })
   await open(page, 'tint')
-  await expect(side(page)).toHaveAttribute('data-place', 'above-field')
+  await expect(side(page)).toHaveAttribute('data-place', 'right')
   const defaultLink = side(page).locator('[data-color-link="default"] button')
   const fixed = await defaultLink.boundingBox()
   await field(page).fill('#12345678')
@@ -278,7 +278,8 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
     expect(expanded.width).toBe(opening.width)
     expect(expanded.y + expanded.height).toBe(opening.y + opening.height)
     const help = (await side(page).locator('.dinkster-canvas-side-messages').boundingBox())!
-    expect(help.y + help.height).toBeLessThanOrEqual((await reading.boundingBox())!.y)
+    const readingBox = (await reading.boundingBox())!
+    expect(help.y).toBeGreaterThanOrEqual(readingBox.y + readingBox.height)
   }
   await page.keyboard.press('Enter')
   await expect(field(page)).toBeFocused()

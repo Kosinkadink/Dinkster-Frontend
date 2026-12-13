@@ -25,22 +25,18 @@ export function canvasTargetLayout(
   box: number,
   side: CanvasSideSize,
   scale: number,
-  edges?: { readonly left: boolean; readonly right: boolean },
+  node?: { readonly left: number; readonly right: number },
 ): CanvasSideLayout & { readonly panelPlace: CanvasPanelPlace } {
   const height = box * Math.max(1, scale)
   const below = bounds.y + bounds.height - (row.y + row.height)
   const above = row.y - bounds.y
   const panelPlace: CanvasPanelPlace =
     below >= height || below >= above ? 'below' : 'above'
-  const column = {
-    x: row.x,
-    y: panelPlace === 'below' ? row.y : row.y - height,
-    width: row.width,
-    height: row.height + height,
-  }
+  const facts = canvasSideLayout(row, bounds, side, scale, node)
   return {
     panelPlace,
-    ...canvasSideLayout(column, bounds, side, scale, Infinity, Infinity, edges),
+    ...facts,
+    sideTop: facts.sideTop + (panelPlace === 'above' ? height / Math.max(1, scale) : 0),
   }
 }
 

@@ -556,7 +556,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       sideSize(),
     )
     const screen = canvasListBox(repeatPin === undefined ? row.screen : { ...row.screen, width: 0 }, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
-    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout)
+    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.node, opening()?.layout)
     return {
       ...row,
       screen,
@@ -643,10 +643,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           listPlace={placement().listPlace}
           {...(placement().listMaxHeight === undefined ? {} : { listMaxHeight: placement().listMaxHeight! })}
           onListSize={setListSize}
-          onSideSize={(size, bounds) => {
-            setSideSize(size)
-            inRow.reserveSideSpace?.(bounds)
-          }}
+          onSideSize={setSideSize}
           {...(side() === undefined ? {} : { side: side() })}
         />
       </div>

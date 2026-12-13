@@ -217,7 +217,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
       bounds(),
       sideSize(),
     )
-    return { ...row, ...canvasColorLayout(row.screen, bounds(), panelHeight(), sideSize(), row.scale, row.sideEdges) }
+    return { ...row, ...canvasColorLayout(row.screen, bounds(), panelHeight(), sideSize(), row.scale, row.node) }
   })
   createEffect(() => placeRow(frame, placement()))
 
@@ -334,11 +334,9 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
-        onSideSize={(size, bounds) => {
-          setSideSize(size)
-          inRow.reserveSideSpace?.(bounds)
-        }}
+        onSideSize={setSideSize}
         side={side()}
         panel={picker}
         panelPlace={placement().panelPlace}

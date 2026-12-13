@@ -1016,7 +1016,7 @@ test('opening cells on a shared line never joins a side part across another cell
     } as never, 'Shared line')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 80, scale: 1 })
   })
-  for (const [id, place, stored] of [['y', 'below-node', 12], ['z', 'right', 24], ['x', 'left', 8]] as const) {
+  for (const [id, stored] of [['y', 12], ['z', 24], ['x', 8]] as const) {
     const pointHandle = await page.waitForFunction((id) => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().nodes.find((item) => item.id === 'n1')
@@ -1032,7 +1032,7 @@ test('opening cells on a shared line never joins a side part across another cell
     }, id)
     const point = (await pointHandle.jsonValue())!
     await page.mouse.click(point.x, point.y)
-    await expect(page.getByTestId('canvas-row-field')).toHaveAttribute('data-place', place)
+    await expect(page.getByTestId('canvas-row-field')).toHaveAttribute('data-place', 'right')
     await expect(field(page)).toHaveValue(String(stored))
     await page.screenshot({ path: testInfo.outputPath(`shared-line-${id}.png`) })
     await page.keyboard.press('Escape')
@@ -1069,9 +1069,10 @@ async function openResize(page: Page, readOnly = false): Promise<void> {
   }, readOnly)
 }
 
-test('validation makes room for the facts box without covering later Resize controls', async ({ page }) => {
+test('validation facts stay outside Resize without moving its controls or canvas', async ({ page }, testInfo) => {
   await openResize(page)
   const width = await rowPoint(page, 'resize', 'to.width')
+  const closedHeight = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'resize')!.layout.height)
   await page.mouse.click(width.x, width.y)
   const input = field(page)
   await input.fill('1024')
@@ -1087,6 +1088,7 @@ test('validation makes room for the facts box without covering later Resize cont
     return {
       height: node.layout.height,
       sideHeight: box.height,
+      gap: box.left - (canvas.left + viewport.x + (node.x + node.layout.width) * viewport.scale),
       covered: node.layout.rows.filter((row) => {
         if (row.kind !== 'widget' || row.inputId === 'to.width') return false
         const x = canvas.left + viewport.x + (node.x + (row.inset ?? 0)) * viewport.scale
@@ -1099,17 +1101,24 @@ test('validation makes room for the facts box without covering later Resize cont
   })
   await expect.poll(async () => (await geometry()).covered).toEqual([])
   const before = await geometry()
+  expect(before.height).toBe(closedHeight)
+  expect(before.gap).toBeCloseTo(6, 0)
+  await page.screenshot({ path: testInfo.outputPath('facts-outside-1024.png') })
   await input.fill('123456789012345678901234567890')
   await expect(side.locator('.dinkster-canvas-side-problem')).toContainText('Above 65536.')
   await expect.poll(async () => (await geometry()).covered).toEqual([])
   const after = await geometry()
   expect(after.sideHeight).toBeGreaterThan(before.sideHeight)
-  expect(after.height - before.height).toBeCloseTo(after.sideHeight - before.sideHeight, 0)
+  expect(after.height).toBe(closedHeight)
   await expect(input).toHaveValue('123456789012345678901234567890')
-  for (const viewport of [{ x: 60, y: 40, scale: 0.75 }, { x: 20, y: 20, scale: 1.5 }, { x: 0, y: 0, scale: 1 }]) {
+  await page.screenshot({ path: testInfo.outputPath('facts-outside-long.png') })
+  for (const viewport of [{ x: 60, y: 40, scale: 0.75 }, { x: 20, y: 20, scale: 1.5 }, { x: 60, y: 600, scale: 0.75 }, { x: 0, y: 0, scale: 1 }]) {
     await page.evaluate((viewport) => window.__dinksterTest!.renderer!.setViewport(viewport), viewport)
+    await expect(page.getByTestId('canvas-row-field')).toHaveAttribute('data-place', 'right')
     await expect.poll(async () => (await geometry()).covered).toEqual([])
     await expect(input).toHaveValue('123456789012345678901234567890')
+    expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())).toEqual(viewport)
+    if (viewport.y === 600) await page.screenshot({ path: testInfo.outputPath('facts-outside-near-bottom.png') })
   }
   await input.fill('1024')
   await expect.poll(async () => (await geometry()).height).toBe(before.height)
@@ -1117,9 +1126,29 @@ test('validation makes room for the facts box without covering later Resize cont
   await page.keyboard.press('Escape')
   await expect(input).toHaveCount(0)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.resize!.values['to.width'])).toBe(0)
+  const ordinary = await rowPoint(page, 'resize', 'multiple')
+  await page.mouse.click(ordinary.x, ordinary.y)
+  await expect(input).toHaveAttribute('aria-label', 'multiple of')
+  await expect.poll(async () => (await geometry()).covered).toEqual([])
+  expect((await geometry()).height).toBe(closedHeight)
+  await page.screenshot({ path: testInfo.outputPath('facts-outside-ordinary.png') })
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'resize')!
+    const canvas = document.querySelector('[data-testid=graph-canvas]')!
+    renderer.setViewport({ x: canvas.clientWidth - node.x - node.layout.width - 4, y: 0, scale: 1 })
+  })
+  const edge = await rowPoint(page, 'resize', 'to.width')
+  await page.mouse.click(edge.x, edge.y)
+  await input.fill('123456789012345678901234567890')
+  await expect(side).toHaveAttribute('data-place', 'left')
+  await expect.poll(async () => (await geometry()).covered).toEqual([])
+  expect((await geometry()).height).toBe(closedHeight)
+  await page.screenshot({ path: testInfo.outputPath('facts-outside-right-edge.png') })
 })
 
-test('read-only Resize facts reserve space and release it when inspection closes', async ({ page }, testInfo) => {
+test('read-only Resize facts stay outside without moving its controls', async ({ page }, testInfo) => {
   await openResize(page, true)
   const width = await rowPoint(page, 'resize', 'to.width')
   const closedHeight = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'resize')!.layout.height)
@@ -1141,7 +1170,7 @@ test('read-only Resize facts reserve space and release it when inspection closes
         box.top < y + row.height * viewport.scale && box.bottom > y
     }).map((row) => row.inputId)
   })).toEqual([])
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'resize')!.layout.height)).toBeGreaterThan(closedHeight)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'resize')!.layout.height)).toBe(closedHeight)
   await page.screenshot({ path: testInfo.outputPath('resize-read-only-facts.png') })
   await page.keyboard.press('Escape')
   await expect(inspection).toHaveCount(0)
@@ -1149,7 +1178,7 @@ test('read-only Resize facts reserve space and release it when inspection closes
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes.resize!.values['to.width'])).toBe(0)
 })
 
-test('past a limit the side part says what Enter stores; the field follows the canvas and flips its side part at the right edge', async ({ page }) => {
+test('past a limit the facts say what Enter stores and switch sides at the right edge', async ({ page }) => {
   await openSampler(page)
   const steps = await rowPoint(page, 'n1', 'steps')
   await page.mouse.click(steps.x, steps.y)
@@ -1190,7 +1219,7 @@ test('past a limit the side part says what Enter stores; the field follows the c
   }
   await expect(field(page)).toBeFocused()
   await page.keyboard.press('Escape')
-  // Against the right edge of the canvas the side part opens on the left.
+  // The facts switch to the left against the canvas's right edge.
   const width = await page.evaluate(() => document.querySelector('[data-testid=graph-canvas]')!.clientWidth)
   await page.evaluate((w) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')!
