@@ -266,6 +266,52 @@ describe('media before a run', () => {
       .toEqual({ kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] })
     expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: {} })).toBeUndefined()
     expect(pictureDescriptorFacts({ typeId: 'LATENT', meta: { shape: [2, 64, 96] } })).toBeUndefined()
+    const held = (kind: string | undefined, axis: number, shape: number[]) => pictureDescriptorFacts({
+      typeId: 'LATENT', meta: { shape, description: { kind, temporal: { axis, first: 1, stride: 4 } } },
+    })
+    const clips = held('video', 2, [5, 16, 3, 64, 96])
+    expect(clips).toMatchObject({ clipCount: 5, kind: 'latent', sizes: ['96 x 64'] })
+    expect(held('video', 0, [5, 16, 64, 96])).toMatchObject({ clipCount: 1 })
+    expect(held('video', 0, [0, 16, 64, 96])).toMatchObject({ clipCount: 0 })
+    expect(held('video', 2, [0, 16, 3, 64, 96])).toMatchObject({ clipCount: 0 })
+    for (const kind of ['picture', 'audio', 'layers', undefined]) {
+      expect(held(kind, 2, [5, 16, 3, 64, 96])).not.toHaveProperty('clipCount')
+    }
+    for (const axis of [-1, 5, 1.5]) expect(held('video', axis, [5, 16, 3, 64, 96])).not.toHaveProperty('clipCount')
+    const spatial = { kind: 'latent', width: 96, height: 64, sizes: ['96 x 64'] }
+    const latent = (description: unknown, shape = [2, 16, 5, 64, 96]) =>
+      ({ typeId: 'LATENT', meta: { shape, description } })
+    const packed = pictureDescriptorFacts(latent({ kind: 'video', temporal: { axis: 2, sizes: [1, 4, 0, 3, 0] } }))
+    expect(packed).toEqual({ ...spatial, frames: 8, frameSizes: [1, 4, 0, 3, 0], clipCount: 2 })
+    expect(pictureDescriptorFacts(latent({ kind: 'video', temporal: { axis: 2, first: 1, stride: 4 } })))
+      .toEqual({ ...spatial, frames: 17, frameSizes: [1, 4, 4, 4, 4], clipCount: 2 })
+    expect(pictureDescriptorFacts(latent({ kind: 'video', temporal: { axis: 0, sizes: [2, 5] } })))
+      .toEqual({ ...spatial, frames: 7, frameSizes: [2, 5], clipCount: 1 })
+    for (const description of [undefined, { kind: 'picture' }, { kind: 'audio', temporal: { axis: 2, first: 1, stride: 4 } },
+      { kind: 'video', temporal: { axis: 2, sizes: [1, 4] } },
+      { kind: 'video', temporal: { axis: 5, first: 1, stride: 4 } },
+      { kind: 'video', temporal: { axis: 2, sizes: [-1, 4, 0, 3, 0], first: 1, stride: 4 } }]) {
+      const facts = pictureDescriptorFacts(latent(description))
+      expect(facts).toMatchObject(spatial)
+      expect(facts).not.toHaveProperty('frames')
+      expect(facts).not.toHaveProperty('frameSizes')
+    }
+    const { schemas, diagnostics } = parseDinksterNodes({ schemaVersion: 2, nodes: {
+      Readout: { nodeType: 'Readout', body: [
+        { kind: 'input', id: 'latent', type: { kind: 'concrete', types: ['LATENT'] } },
+        { kind: 'note', id: 'range', text: { formula: 'str(sum([frame_sizes(latent)[i] for i in range(2)])) + " / " + str(frames(latent))' } },
+        { kind: 'note', id: 'second', text: { formula: 'str(max(0, clip_count(latent) - 2)) + " clips in second"' } },
+      ] },
+    } })
+    expect(diagnostics).toEqual([])
+    const node = { id: asNodeId('readout'), type: 'Readout', values: {} }
+    const elab = elaborateInterface(schemas.get('Readout')!, node,
+      { isInputConnected: () => true, isOutputConnected: () => false }, { inputFacts: () => packed })
+    expect(elab.items.find(item => item.kind === 'note')).toMatchObject({ kind: 'note', text: '5 / 8' })
+    const clipReadout = elaborateInterface(schemas.get('Readout')!, { id: asNodeId('clips'), values: {} },
+      { isInputConnected: () => true, isOutputConnected: () => false }, { inputFacts: () => clips })
+    expect(clipReadout.items.find(item => item.kind === 'note' && item.id === 'second'))
+      .toMatchObject({ kind: 'note', text: '3 clips in second' })
   })
 
   it('keeps the frames and the part of each frame that a run keeps', () => {

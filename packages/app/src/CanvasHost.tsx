@@ -4280,12 +4280,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       read()
       const stop = connection.onMountsChanged(read)
       const stopPrincipal = connection.principalGeneration.subscribe(read)
+      const stopStatus = connection.status.subscribe(read)
       const stopError = connection.mountError.subscribe((error) => {
         const recovered = mountReadFailed() && error === undefined
         setMountReadFailed(error !== undefined)
         if (recovered) read()
       })
-      onCleanup(() => { live = false; stop(); stopPrincipal(); stopError() })
+      onCleanup(() => { live = false; stop(); stopPrincipal(); stopStatus(); stopError() })
     })
     const secretNames = createMemo(() => {
       sceneVersion()
@@ -4694,6 +4695,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           graphId,
           dispatch: async (command) => {
             const outcome = await props.app.dispatchTo(tab, command, logGestureRefusal)
+            if (outcome.ok && selection.frameId !== undefined) await waitForPresentation(tab, target.isCurrent)
             if (!outcome.ok && target.isCurrent()) showGestureRefusal(outcome.diagnostics)
             return outcome
           },
@@ -4733,7 +4735,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           measure,
           widgetMeasure,
           report: (diagnostic) => { if (target.isCurrent()) reportGestureRefusal([diagnostic]) },
-          dispatch: (invocation) => props.app.dispatchTo(tab, invocation, logGestureRefusal),
+          dispatch: async (invocation) => {
+            const outcome = await dispatchInsertion(tab, invocation, undefined, logGestureRefusal)
+            if (outcome.ok && selection.frameId !== undefined) await waitForPresentation(tab, target.isCurrent)
+            return outcome
+          },
           selectNodes: (ids) => target.selectNodes(selection.frameId === undefined ? ids
             : renderer.getScene().nodes.filter((node) => node.source !== undefined && node.source.frameId === selection.frameId &&
               ids.includes(node.source.nodeId)).map((node) => node.id)),
@@ -4804,6 +4810,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       worldY: number,
       additionalGroups: readonly ResolvedMenuGroup[] = [],
       submenuId?: string,
+      refreshGroups?: (groups: readonly ResolvedMenuGroup[]) => void,
     ): void => {
       const tab = activeTab()
       if (!tab) return
@@ -4888,6 +4895,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const scopes = source === undefined && menuNodeIds.length > 0
         ? props.app.previewSelectionExecutionScopes(tab, menuNodeIds)
         : undefined
+      const engineOffReason = props.app.engineOffReason(tab, message)
       const modeNodes = targetSceneNode !== undefined && controller.getSelection().has(targetSceneNode.id)
         ? menuScene.nodes.filter((node) => controller.getSelection().has(node.id))
         : targetSceneNode === undefined ? [] : [targetSceneNode]
@@ -4908,9 +4916,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...resolveNodeMenuGroups(
           props.app.menuRegistry,
           ctx,
-          scopes?.upTo !== undefined,
+          engineOffReason === undefined && scopes?.upTo !== undefined,
           !isReadOnlyTab(tab),
-          props.app.engineOffReason(tab, message),
+          engineOffReason ?? (scopes === undefined ? message('execution.scopes.checking')
+            : scopes.upToReason ?? message('canvas.hover.scope.noTargets')),
           selectionGroupInvocation(menuScene, currentGraphId(tab), {
             nodes: controller.getSelection(), reroutes: controller.getRerouteSelection(), groups: controller.getGroupSelection(),
           }) !== undefined,
@@ -5020,9 +5029,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         setMenu(undefined)
         return
       }
+      if (refreshGroups !== undefined) {
+        refreshGroups(groups)
+        return
+      }
+      const [menuGroups, setMenuGroups] = createSolidSignal(groups)
       const vp = renderer.getViewport()
       setMenu({
-        x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY, groups,
+        x: worldX * vp.scale + vp.x, y: worldY * vp.scale + vp.y, worldX, worldY,
+        get groups() { return menuGroups() },
         tab, graphId: currentGraphId(tab), editGraphId,
         editPath: menuSubgraph && targetSceneNode ? [...targetSceneNode.source?.instancePath ?? tab.instancePath.get(), targetSceneNode.source?.nodeId ?? targetSceneNode.id]
           : menuScene.nodes.find((node) => node.id === deletedLink?.source?.frameId)?.frame?.instancePath ?? targetSceneNode?.source?.instancePath ?? tab.instancePath.get(),
@@ -5045,7 +5060,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           setMenu(undefined)
           return
         }
-        openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId)
+        openCanvasMenu(target, worldX, worldY, additionalGroups, submenuId, setMenuGroups)
       }
     }
 
@@ -6989,7 +7004,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       untrack(() => refreshButtonPaint(tab))
     })
     let pressedWithBoxes: readonly ButtonState[] = []
-    const rememberButtonBoxes = (): void => { pressedWithBoxes = [...buttonPresses.states().values()] }
+    const rememberButtonBoxes = (event: PointerEvent): void => {
+      pressedWithBoxes = [...buttonPresses.states().values()]
+      const notices = (event.target as Element)?.closest?.('[data-testid="edit-conversion-note"]') ? []
+        : props.app.conversionNotices.get().filter((notice) => {
+          if (!notice.refused || notice.tab.id !== activeTab()?.id) return false
+          const rect = buttonScreenRect({ ...notice, button: '', menu: true })
+          return rect === undefined || event.clientX < rect.x || event.clientX > rect.x + rect.width ||
+            event.clientY < rect.y || event.clientY > rect.y + rect.height
+        })
+      props.app.dismissConversionNotices(notices)
+    }
     const dismissButtonBoxes = (): void => {
       // Keep the pressed rows still until the gesture has used its hit, and keep its new result.
       buttonPresses.dismissBoxes(pressedWithBoxes)
@@ -8398,9 +8423,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const { previewFolded: _folded, ...open } = node
         const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
         if (measured.layout.preview === undefined) continue
+        const graphId = node.source?.graphId ?? gid
+        const nodeId = node.source?.nodeId ?? node.id
+        const position = tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.position
         props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
-          graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
-          size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
+          graphId, nodeId,
+          size: { width: measured.layout.width, height: measured.layout.height },
+          ...(position === undefined ? { position: {
+            x: node.x - (node.source?.offsetX ?? 0), y: node.y - (node.source?.offsetY ?? 0),
+          } } : {}),
           previewHeight: measured.layout.preview.height,
         } }, undefined, 'automatic')
       }
@@ -12009,9 +12040,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           <ContextMenu
             menu={m}
             closing={menuPresence.closing()}
-            onNavigate={() => {
-              if (menu() === m) refreshMenuScopes = undefined
-            }}
             onInvoke={(item) => menuInvoke(item)}
             onClose={(reason) => {
               if (menu() !== m) return
@@ -12287,7 +12315,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
         {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
           {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
-            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
+            ...(notice.labels.length === 0 ? [] : [message(notice.refused ? 'canvas.conversion.refused' : notice.labels.length === 1
             ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
               fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
             })]),
