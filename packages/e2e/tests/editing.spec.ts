@@ -285,8 +285,7 @@ test('dragging a connected input pin into space disconnects; undo restores', asy
   const pin = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'input' })
   await drag(page, pin, { x: pin.x + 150, y: pin.y + 150 })
 
-  const after = await activeDoc(page)
-  expect(Object.keys(after.graphs['g0']!.links)).toHaveLength(0)
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
 
   await page.keyboard.press('Control+z')
   const restored = await activeDoc(page)
