@@ -1,4 +1,4 @@
-import { expect, nativeTest as test, openRailPanel, waitForWorkspaceReady } from './fixtures.js'
+import { expect, nativeTest as test, openRailPanel, unfoldNodeEditor, waitForWorkspaceReady } from './fixtures.js'
 
 
 test('save destination writes the selected relative prefix through the real backend', async ({ page }, testInfo) => {
@@ -21,13 +21,7 @@ test('save destination writes the selected relative prefix through the real back
   })
   const box = (id: string) => page.locator(`.node-editor-space-overlay[data-node-id="${id}"] .dinkster-canvas-target-box`)
   const open = async (id: string, inputId: string) => {
-    const point = await page.evaluate(({ id, inputId }) => {
-      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((entry) => entry.id === id)!
-      const row = node.layout.rows.find((entry) => entry.kind === 'widget' && entry.inputId === inputId)!
-      const bounds = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
-      return { x: bounds.left + node.x + node.layout.width / 2, y: bounds.top + node.y + row.y + row.height / 2 }
-    }, { id, inputId })
-    await page.mouse.click(point.x, point.y)
+    await unfoldNodeEditor(page, id, inputId)
     await expect(box(id)).toBeVisible()
   }
   let editing = 'save'

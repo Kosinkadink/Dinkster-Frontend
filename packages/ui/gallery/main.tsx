@@ -155,6 +155,7 @@ import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
 import { ScrollbarsGallery } from './scrollbars.js'
+import { DockTabsGallery } from './dock-tabs.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 import Boxes from 'lucide-solid/icons/boxes'
 import Copy from 'lucide-solid/icons/copy'
@@ -172,6 +173,7 @@ const navigation = [
   { label: 'Forms', href: '#forms', icon: User },
   { label: 'Choose folder', href: '#choose-folder', icon: LayoutList },
   { label: 'Lists and tables', href: '#lists', icon: LayoutList },
+  { label: 'Side or bottom panel tabs', href: '#dock-tabs', icon: LayoutList },
   { label: 'Menus and messages', href: '#messages', icon: Bell },
   { label: 'Confirmations', href: '#confirmations', icon: CircleAlert },
   { label: 'Account data', href: '#account-data', icon: User },
@@ -305,7 +307,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-lines', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-lines', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment', '#dock-tabs'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -340,6 +342,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#scrollbars'
             ? 'Scrollbars'
+            : route() === '#dock-tabs'
+            ? 'Side or bottom panel tabs'
             : route() === '#search-field'
             ? 'Search field'
             : route() === '#suggestions'
@@ -849,6 +853,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#scrollbars'}>
               <ScrollbarsGallery />
+            </Match>
+            <Match when={route() === '#dock-tabs'}>
+              <DockTabsGallery />
             </Match>
             <Match when={route() === '#search-field'}>
               <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">

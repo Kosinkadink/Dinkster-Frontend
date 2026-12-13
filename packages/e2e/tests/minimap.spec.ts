@@ -47,26 +47,37 @@ const paintedPixels = (page: Page) =>
 test('minimap sizes persist with small as the default; the bar under it keeps its width, right-justified', async ({ page }) => {
   const map = page.getByTestId('minimap')
   const bar = page.locator('.canvas-corner-bar')
-  await expect(map).toHaveCSS('width', '160px')
+  const barWidth = (await bar.boundingBox())!.width
+  await expect.poll(async () => (await map.boundingBox())!.width).toBe(barWidth)
   await expect(map).toHaveCSS('height', '96px')
   const before = await viewport(page)
   await map.hover()
   await page.mouse.wheel(0, -100)
   await expect.poll(async () => (await viewport(page)).scale).toBeGreaterThan(before.scale)
 
-  const barWidth = (await bar.boundingBox())!.width
-  expect(barWidth).toBeLessThan(160)
   for (const [size, width, height] of [
-    ['medium', 196, 118], ['large', 256, 150], ['small', 160, 96],
+    ['medium', 196, 118], ['large', 256, 150], ['small', barWidth, 96],
   ] as const) {
     await page.evaluate((value) => window.__dinksterTest!.app.settings.set('canvas.minimap.size', value), size)
-    await expect(map).toHaveCSS('width', `${width}px`)
+    await expect.poll(async () => (await map.boundingBox())!.width).toBe(width)
     await expect(map).toHaveCSS('height', `${height}px`)
     const [mapBox, barBox] = await Promise.all([map.boundingBox(), bar.boundingBox()])
     expect(barBox!.width).toBeCloseTo(barWidth, 0)
     expect(barBox!.height).toBe(36)
     expect(barBox!.x + barBox!.width).toBeCloseTo(mapBox!.x + mapBox!.width, 0)
-    await expect(bar.locator('button:visible')).toHaveCount(4)
+    if (size === 'small') expect(mapBox!.x).toBeCloseTo(barBox!.x, 0)
+    expect(mapBox!.y + mapBox!.height).toBeLessThan(barBox!.y)
+    const controls = bar.locator('button:visible')
+    await expect(controls).toHaveCount(5)
+    let right = barBox!.x
+    for (const control of await bar.locator(':scope > :is(button, .canvas-corner-split)').all()) {
+      const box = (await control.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(right)
+      expect(box.x + box.width).toBeLessThanOrEqual(barBox!.x + barBox!.width)
+      expect(box.y).toBeGreaterThanOrEqual(barBox!.y)
+      expect(box.y + box.height).toBeLessThanOrEqual(barBox!.y + barBox!.height)
+      right = box.x + box.width
+    }
   }
   expect((await page.locator('.canvas-view-controls').boundingBox())!.height).toBe(36)
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('canvas.minimap.size', 'medium'))

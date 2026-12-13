@@ -234,6 +234,7 @@ describe('represented output previews', () => {
   const representedScene = (dynamic?: Record<string, { selected?: string }>): Scene => {
     const value = scene([{ id: 'loader', type: 'test.loader' }])
     Object.assign(value.nodes[0]! as object, {
+      previewCapable: true,
       node: { id: 'loader', type: 'test.loader', values: { image: stored }, dynamic },
       layout: {
         width: 280,
@@ -345,6 +346,7 @@ describe('represented output previews', () => {
     const pending = deriveSceneOverlays({ ...representedBase(),
       companionSources: () => ({ sources: new Map(), pending: true }),
     })
+    expect(pending.previews['loader']?.status).toBe('loading')
     expect(pending.previewSources['loader']).toBeUndefined()
     expect(pending.selectedInputPreviews['loader']).toBeUndefined()
     // An edit elsewhere leaves the last answer in place until the next one arrives.
@@ -459,14 +461,19 @@ describe('selected image asset overlay', () => {
 
 describe('Preview before an input can arrive', () => {
   it('keeps missing picture, video and audio inputs idle while a real source loads and settles', () => {
-    const preview: NodeSchema = {
-      type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: false,
-      body: [
-        { kind: 'input', id: 'value', type: { kind: 'variable', templateId: 'T' }, optional: false },
-        { kind: 'output', id: 'value', type: { kind: 'variable', templateId: 'T' }, preview: true },
-      ],
-    }
-    for (const kind of ['IMAGE', 'VIDEO', 'AUDIO']) {
+    for (const [kind, editorType] of [
+      ['IMAGE', undefined], ['VIDEO', undefined], ['AUDIO', undefined], ['IMAGE', 'CROP'], ['VIDEO', 'TRIM'],
+    ] as const) {
+      const type = editorType === undefined ? { kind: 'variable', templateId: 'T' } as const : { kind: 'concrete', name: kind } as const
+      const preview: NodeSchema = {
+        type: 'preview', displayName: 'Preview', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'value', type, optional: false },
+          { kind: 'output', id: 'value', type, preview: true },
+          ...(editorType === undefined ? [] : [{ kind: 'editor' as const, id: 'picture',
+            widget: { widgetType: editorType, options: {}, reads: { input: 'value', video: 'value' } } }]),
+        ],
+      }
       const source: NodeSchema = {
         type: 'source', displayName: 'Missing file', category: 'test', source: 'v3', isOutputNode: false,
         body: [{ kind: 'output', id: 'out', type: { kind: 'concrete', name: kind } }],
@@ -484,7 +491,14 @@ describe('Preview before an input can arrive', () => {
         tokens: defaultTokens, measure: (text) => text.length * 6, widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
       const derive = (loader: PreviewLoader, execution?: ExecutionState) => deriveSceneOverlays({ ...base, scene: viewed, doc,
         graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, loader, exec: execution, exactProducer: () => true })
-      expect(derive(noLoader).previews.preview).toEqual({ statusMessage: 'nothing yet' })
+      expect(derive(noLoader).previews.preview).toEqual(editorType === undefined ? { statusMessage: 'nothing yet' } : undefined)
+      const refreshing = { ...base, doc, graphId: 'root', def: doc.graphs.root, resolveSchema: resolve, mirrorPreviews: true,
+        companionSources: () => ({ sources: new Map(), pending: true }) }
+      const capable: Scene = { ...viewed, nodes: viewed.nodes.map((node) => ({ ...node, previewCapable: true })) }
+      expect(deriveSceneOverlays({ ...refreshing, scene: { ...capable, links: [] } }).previews.preview)
+        .toEqual(editorType === undefined ? { statusMessage: 'plug anything in' } : undefined)
+      expect(deriveSceneOverlays({ ...refreshing, scene: capable }).previews.preview)
+        .toEqual({ status: 'loading' })
       const pending: PreviewSource = { key: `pending-${kind}`, typeId: kind, load: async () => ({}) }
       const running = exec({ status: 'running', nodes: { preview: { state: 'running' } } })
       expect(derive({ ...noLoader, sourceFor: () => pending }, running).previews.preview).toMatchObject({ status: 'loading' })

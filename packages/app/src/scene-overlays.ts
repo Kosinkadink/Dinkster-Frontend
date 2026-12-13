@@ -57,6 +57,7 @@ import {
   formatReadOnlyValue,
   isDeprecated,
   isMathExpressionGrammar,
+  noteWork,
   outputsOf,
   parseListTypeId,
   parseDinksterRuntimePath,
@@ -90,7 +91,7 @@ import {
 } from '@dinkster/core'
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
-import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
+import { mediaBeforeRun, mediaPassThroughOf, type MediaBeforeRun } from './media-before-run.js'
 import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
@@ -1470,6 +1471,9 @@ export function deriveSceneOverlays(args: {
     return source !== undefined && args.exactProducer?.(source) === true
   }
   const noMedia: { outputs: ReadonlyMap<string, MediaBeforeRun>; input?: MediaBeforeRun } = { outputs: new Map() }
+  noteWork('wiringIndexes')
+  const wiredInputs = new Set((scene.links ?? []).flatMap((link) =>
+    link.to.kind === 'port' ? [`${link.to.node}\u0000${link.to.port}`] : []))
   for (const n of scene.nodes) {
     const iteration = exec === undefined || args.iterationSelections === undefined || exec.status === 'queued' || exec.status === 'running'
       ? undefined : iterationForView(exec, n.source?.instancePath ?? instancePath ?? [], args.iterationSelections)
@@ -1502,6 +1506,11 @@ export function deriveSceneOverlays(args: {
     }
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
+    const editor = n.elaborated?.items.find((item): item is ElaboratedEditor => item.kind === 'editor' &&
+      item.inactiveOption !== true && mediaPassThroughOf(item.widget.widgetType) !== undefined)
+    const previewInput = editor === undefined ? anyKindInput
+      : editor.parts.reads[mediaPassThroughOf(editor.widget.widgetType)!.source]
+    const wired = previewInput !== undefined && wiredInputs.has(`${n.id}\u0000${previewInput}`)
     const media = viewedSnapshot.media?.get(n.id) ?? noMedia
     const sources = derived.sources.get(n.id)
     // The file row and its picture use the same resolved source. An unknown
@@ -1542,6 +1551,11 @@ export function deriveSceneOverlays(args: {
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,
       ...(args.outputPreviewIndex === undefined ? {} : { outputIndex: args.outputPreviewIndex }),
     })
+    if (mirrorsOn && viewedSnapshot.pending && !args.frozen && n.previewCapable && surface.preview === undefined &&
+        (previewInput === undefined || wired)) {
+      previews[n.id] = { status: 'loading' }
+      continue
+    }
     if (anyKindInput !== undefined && (surface.preview === undefined ||
         surface.preview.state === 'cached' && !args.frozen && exec?.status !== 'queued' && exec?.status !== 'running')) {
       // Before a value arrives the node says what is missing, or shows what
@@ -1551,7 +1565,6 @@ export function deriveSceneOverlays(args: {
       const known = regions !== undefined
         ? heldRegionsPreview(regions, regionsBackground(args.def!, n.id, args.resolveSchema!, args.previewRendererFor, args.loader))
         : estimatedValuePreview(estimates?.get(n.id)?.outputs[anyKindPreviewOutput(schema!)!])
-      const wired = scene.links.some((link) => link.to.kind === 'port' && link.to.node === n.id && link.to.port === anyKindInput)
       if (known !== undefined || surface.preview === undefined) {
         previews[n.id] = known ?? waitingValuePreview(wired)
         continue

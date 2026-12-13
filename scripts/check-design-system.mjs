@@ -19,6 +19,7 @@ const primitiveTags = new Map(
     ['problem-box.tsx', new Set(['button'])],
     ['layout.tsx', new Set(['button'])],
     ['menu.tsx', new Set(['button'])],
+    ['dock-tabs.tsx', new Set(['button'])],
     ['resize.tsx', new Set(['button'])],
     ['messages.tsx', new Set(['dialog'])],
     ['search.tsx', new Set(['button', 'input'])],
@@ -422,14 +423,14 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        /(?:^|\/)SuggestionSurface(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface was removed; use ProductSuggestions from @dinkster/ui',
+          'App-local SuggestionSurface and ProductTabs were removed; use ProductSuggestions or ProductTabs from @dinkster/ui',
         )
       if (
         shortcutsOnly &&

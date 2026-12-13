@@ -30,7 +30,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { fileVideoInspection, videoInspectionFor } from './video-preview.js'
+import { fileVideoInspection, videoInspectionFor, type VideoNodePreview } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -1176,7 +1176,8 @@ export function createPreviewLoader(deps: {
               const preview = await decodeVideo(src, 'video/mp4', signal)
               return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
                 ...(media.fps === undefined ? {} : { fps: media.fps }),
-                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) }) }
+                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) },
+              { url: renditionUrl, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) }) }
             }
             catch (error) { URL.revokeObjectURL(src); throw error }
           }
@@ -1198,11 +1199,15 @@ export function createPreviewLoader(deps: {
         failureKey: `asset-url:${url}`,
         ...(mediaKind !== 'image' ? { mediaKind } : {}),
         load: (signal) => {
-          const decode = async (): Promise<NodePreview> => {
+          const decode = async (): Promise<VideoNodePreview> => {
             signal?.throwIfAborted()
             if (mediaKind === 'video' && !await deps.inputVideoAvailable?.(digest, signal)) {
               return { kind: 'video', status: 'unavailable' }
             }
+            const videoInspection = mediaKind === 'video'
+              ? fileVideoInspection(await deps.inputFileFacts?.(digest),
+                { url: `${url}/video`, ...(deps.fetchRecordedOutput === undefined ? {} : { fetch: deps.fetchRecordedOutput }) })
+              : undefined
             signal?.throwIfAborted()
             const bytes = await (deps.fetchRecordedOutput ?? fetch)(url, signal === undefined ? undefined : { signal }).then((response) => {
               if (!response.ok) throw new Error(`Input asset request failed (${response.status})`)
@@ -1217,7 +1222,7 @@ export function createPreviewLoader(deps: {
                 : mediaKind === 'video' ? await decodeVideo(src, mediaType, signal)
                 : mediaKind === 'model3d' ? await model3dPreview(src, mediaType) : { ...await decodeUrl(src), src }
               signal?.throwIfAborted()
-              return preview
+              return videoInspection === undefined ? preview : { ...preview, videoInspection }
             } catch (error) {
               if (preview === undefined) URL.revokeObjectURL(src)
               else release(preview)
@@ -1225,7 +1230,7 @@ export function createPreviewLoader(deps: {
                 const response = await (deps.fetchRecordedOutput ?? fetch)(`${url}/video`, signal === undefined ? undefined : { signal })
                 if (!response.ok) throw error
                 const rendered = URL.createObjectURL(await response.blob())
-                try { return await decodeVideo(rendered, 'video/mp4', signal) }
+                try { return { ...await decodeVideo(rendered, 'video/mp4', signal), ...(videoInspection === undefined ? {} : { videoInspection }) } }
                 catch (error) { URL.revokeObjectURL(rendered); throw error }
               }
               throw error
@@ -1249,6 +1254,7 @@ export function createPreviewLoader(deps: {
         return {
           src: deps.assetUrlForExecution(exec.ref, file.digest),
           name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
+          mediaType: file.mediaType,
           load: async (signal) => new Blob([await recordedAssetBytes(exec.ref, file.digest, signal)], { type: file.mediaType }),
         }
       }

@@ -77,7 +77,8 @@ function AssetVideoPreview(props: {
 }) {
   const [preferences, setPreferences] = createSolidSignal({ autoplay: false, muted: false, loop: false })
   const media = (): VideoNodePreview => {
-    const videoInspection = fileVideoInspection(props.preview.facts)
+    const videoInspection = fileVideoInspection(props.preview.facts,
+      props.preview.fallbackSrc === undefined ? undefined : { url: props.preview.fallbackSrc })
     return {
       kind: 'video', src: props.preview.src, ...(props.preview.mime ? { mime: props.preview.mime } : {}),
       ...(videoInspection === undefined ? {} : { videoInspection }),

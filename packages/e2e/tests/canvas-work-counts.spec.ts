@@ -1,4 +1,5 @@
 import { expect, mockProjectPacks, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
+import { writeFileSync } from 'node:fs'
 
 declare global {
   interface Window {
@@ -21,7 +22,9 @@ test('select, context menu and drag release do not compile availability before t
   await waitForWorkspaceReady(page, 1)
   await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
-    app.registerSchemas([{ type: 'demo.node', displayName: 'Demo node', category: 'test', source: 'v3', isOutputNode: true, body: [] }])
+    app.registerSchemas([{ type: 'demo.node', displayName: 'Demo node', category: 'test', source: 'v3', isOutputNode: true,
+      body: [{ kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: true,
+        widget: { widgetType: 'ASSET', options: {}, default: null } }] }])
     await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'canvas-counting', root: 'g0',
       graphs: { g0: { id: 'g0', name: 'Root', nodes: {
         n0: { id: 'n0', type: 'demo.node', values: {} },
@@ -100,53 +103,115 @@ test('select, context menu and drag release do not compile availability before t
   await check()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0?.nodes?.n0?.position)).toEqual({ x: 240, y: 230 })
 
-  const picturePaints = await page.evaluate(() => {
+  const picturePaints = await page.evaluate(async () => {
     const current = window.__dinksterTest!.renderer!
     const renderer = current as typeof current & {
       invalidate(): void
       renderNow(): void
+      setEditorSummaries(summaries: Record<string, Record<string, { text: string; thumbnails: CanvasImageSource[] }>>): void
+      setInactiveNodes(nodes: ReadonlySet<string> | undefined): void
       setNodeOutputTexts(texts: Record<string, { text: string }>): void
+      setReducedMotion(reduced: boolean): void
+      onFrame(listener: (frame: { continuing: boolean }) => void): () => void
+      setScene(scene: ReturnType<typeof current.getScene>, animate?: boolean): void
       setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
     }
-    const image = new OffscreenCanvas(19, 13)
-    const pixels = image.getContext('2d')!.createImageData(19, 13)
-    for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : i * 37 % 256
-    image.getContext('2d')!.putImageData(pixels, 0, 0)
+    const source = new OffscreenCanvas(19, 13)
+    const pixels = source.getContext('2d')!.createImageData(19, 13)
+    for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i * (i % 4 === 3 ? 19 : 37) % 256
+    source.getContext('2d')!.putImageData(pixels, 0, 0)
+    const image = source.transferToImageBitmap()
+    const thumbnail = await createImageBitmap(image)
     renderer.setNodePreviews({ n1: { kind: 'image', image, width: 19, height: 13 } })
+    renderer.setEditorSummaries({ n1: { file: { text: 'frame.png', thumbnails: [thumbnail] } } })
     renderer.setOverlay({ selection: new Set() })
-    const prototype = OffscreenCanvasRenderingContext2D.prototype
-    const drawImage = prototype.drawImage
+    const prototypes = [OffscreenCanvasRenderingContext2D.prototype, CanvasRenderingContext2D.prototype]
+    const drawImages = prototypes.map((prototype) => prototype.drawImage)
     let paints = 0
-    prototype.drawImage = new Proxy(drawImage, { apply(target, context, args) {
-      if (args[0] === image) paints++
+    let thumbnails = 0
+    for (const prototype of prototypes) prototype.drawImage = new Proxy(prototype.drawImage, { apply(target, context, args) {
+      if (args[0] === image || args[0] === thumbnail) paints++
+      if (args[0] === thumbnail) thumbnails++
       return Reflect.apply(target, context, args)
     } })
     try {
       renderer.invalidate()
       renderer.renderNow()
       const initial = paints
+      const initialThumbnails = thumbnails
+      const canvas = document.querySelector<HTMLCanvasElement>('canvas.graph-canvas')!
+      const picture = canvas.toDataURL('image/png').split(',')[1]!
       paints = 0
+      renderer.setInactiveNodes(new Set(['n0']))
+      renderer.renderNow()
+      const inactivePicture = canvas.toDataURL('image/png').split(',')[1]!
+      renderer.setInactiveNodes(new Set())
+      renderer.renderNow()
+      renderer.setInactiveNodes(undefined)
+      renderer.renderNow()
+      renderer.setNodePreviews({ n1: { kind: 'image', image, width: 19, height: 13 } })
       renderer.setNodeOutputTexts({ n0: { text: 'Changed output' } })
       renderer.renderNow()
-      renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: -25.5, dy: -17.25 }]]) })
+      renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: 180.5, dy: 160.25 }]]) })
       renderer.renderNow()
-      return { initial, unrelated: paints }
+      const singleUnrelated = paints
+      renderer.setOverlay({ selection: new Set() })
+      renderer.setEditorSummaries({ n1: { file: { text: 'one.png, two.png', thumbnails: [thumbnail, image] } } })
+      renderer.invalidate()
+      thumbnails = 0
+      renderer.renderNow()
+      const initialListThumbnails = thumbnails
+      paints = 0
+      const pictureList = canvas.toDataURL('image/png').split(',')[1]!
+      for (const inactive of [new Set(['n0']), new Set<string>(), undefined]) {
+        renderer.setInactiveNodes(inactive)
+        renderer.renderNow()
+      }
+      const listUnrelated = paints
+      const neighborImage = await createImageBitmap(image)
+      renderer.setNodePreviews({
+        n0: { kind: 'image', image: neighborImage, width: 19, height: 13 },
+        n1: { kind: 'image', image, width: 19, height: 13 },
+      })
+      renderer.renderNow()
+      renderer.setReducedMotion(false)
+      renderer.renderNow()
+      paints = 0
+      for (const previewFolded of [true, false]) {
+        await new Promise<void>((resolve) => {
+          const unsubscribe = renderer.onFrame((frame) => {
+            if (frame.continuing) return
+            unsubscribe()
+            resolve()
+          })
+          const scene = renderer.getScene()
+          renderer.setScene({ ...scene, nodes: scene.nodes.map((node) =>
+            node.id === 'n0' ? { ...node, previewFolded } : node) }, true)
+        })
+      }
+      return { initial, initialThumbnails, initialListThumbnails, unrelated: singleUnrelated + listUnrelated + paints, picture, inactivePicture, pictureList }
     } finally {
-      prototype.drawImage = drawImage
+      for (const [index, prototype] of prototypes.entries()) prototype.drawImage = drawImages[index]!
       renderer.setOverlay({ selection: new Set() })
       renderer.renderNow()
     }
   })
   expect(picturePaints.initial).toBeGreaterThan(0)
+  expect(picturePaints.initialThumbnails).toBeGreaterThan(0)
+  expect(picturePaints.initialListThumbnails).toBeGreaterThan(0)
   expect(picturePaints.unrelated).toBe(0)
+  writeFileSync(info.outputPath('unchanged-pictures.png'), Buffer.from(picturePaints.picture, 'base64'))
+  writeFileSync(info.outputPath('inactive-neighbor.png'), Buffer.from(picturePaints.inactivePicture, 'base64'))
+  writeFileSync(info.outputPath('unchanged-picture-list.png'), Buffer.from(picturePaints.pictureList, 'base64'))
 
   // Accepted worker scenes replace objects even when their painted content is unchanged.
-  for (const scale of [0.5, 1]) {
+  for (const scale of [0.5, 1, 1.000664494769709, 1.25]) {
     const differences = await page.evaluate((scale) => {
       const current = window.__dinksterTest!.renderer!
       const renderer = current as typeof current & {
         renderNow(): void
         invalidate(): void
+        setInactiveNodes(nodes: ReadonlySet<string> | undefined): void
         retainGesturePresentation(): () => void
         setScene(scene: ReturnType<typeof current.getScene>): void
         setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
@@ -166,6 +231,11 @@ test('select, context menu and drag release do not compile availability before t
           if (retained[i] !== full[i] || retained[i + 1] !== full[i + 1] || retained[i + 2] !== full[i + 2] || retained[i + 3] !== full[i + 3]) different++
         }
         differences.push(different)
+      }
+      for (const inactive of [new Set(['n0']), new Set(['n0', 'n1']), new Set(['n1']), undefined]) {
+        renderer.setInactiveNodes(inactive)
+        renderer.renderNow()
+        comparePaint()
       }
       for (const dx of [40, 120, 220, 300, 380, 460]) {
         renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx, dy: 70 }]]) })
@@ -190,7 +260,7 @@ test('select, context menu and drag release do not compile availability before t
       renderer.setViewport({ x: 0, y: 0, scale: 1 })
       return differences
     }, scale)
-    expect(differences).toEqual([0, 0, 0, 0, 0, 0, 0, 0])
+    expect(differences).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
   }
 
   const unselected = await page.evaluate(() => {
