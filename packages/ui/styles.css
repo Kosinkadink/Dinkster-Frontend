@@ -1240,6 +1240,7 @@ button.dinkster-row-main { cursor: pointer; }
 [data-density='site'] .dinkster-avatar { width: var(--dinkster-site-avatar-size); height: var(--dinkster-site-avatar-size); background: var(--dinkster-interaction-hover); font-size: var(--dinkster-type-body-size); line-height: var(--dinkster-type-body-line); }
 .dinkster-select-trigger { display: flex; align-items: center; justify-content: space-between; gap: var(--dinkster-space-8); min-height: var(--dinkster-control-compact-height); padding: var(--dinkster-space-4) var(--dinkster-space-8) var(--dinkster-space-4) var(--dinkster-field-value-padding-start); text-align: left; font: inherit; cursor: pointer; user-select: none; }
 .dinkster-path-choice { display: grid; gap: var(--dinkster-space-4); width: 100%; min-width: 0; }
+.dinkster-field[data-layout='inline']:has(> .dinkster-path-choice) > label { align-self: start; line-height: var(--dinkster-control-compact-height); }
 .dinkster-editable-select { position: relative; }
 .dinkster-editable-select > .dinkster-input { width: 100%; padding-right: var(--dinkster-space-32); }
 .dinkster-editable-select > .dinkster-icon { position: absolute; right: calc(var(--dinkster-space-8) + var(--dinkster-border-width)); top: 50%; transform: translateY(-50%); color: var(--dinkster-text-secondary); pointer-events: none; }

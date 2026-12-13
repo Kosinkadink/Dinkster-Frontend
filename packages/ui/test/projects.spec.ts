@@ -133,6 +133,27 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   await expect(parent).toHaveCount(0)
 })
 
+test('download folder choices keep their field width when paths have free-space details', async ({ page }) => {
+  for (const width of [390, 720]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('/?downloadState=ready#model-downloads')
+    const dialog = page.getByRole('dialog', { name: 'Download models', exact: true })
+    const chooser = dialog.getByRole('combobox', { name: 'Save to', exact: true })
+    await chooser.evaluate((element) => { element.style.width = '180px' })
+    await chooser.click()
+    const list = page.getByRole('listbox')
+    const fieldBounds = (await chooser.boundingBox())!
+    const listBounds = (await page.locator('.dinkster-select-list').boundingBox())!
+    expect(Math.abs(listBounds.width - fieldBounds.width)).toBeLessThanOrEqual(1)
+    const portable = list.getByRole('option').filter({ hasText: 'Portable models' })
+    await expect(portable).toContainText('/media/portable/models')
+    await expect(portable).toContainText('200 MB free')
+    await portable.click()
+    await expect(chooser).toHaveText('Portable models')
+    await expect(list).toHaveCount(0)
+  }
+})
+
 test('folder choices keep names closed, show whole paths open and copy through a separate plain path', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const unix = '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints'

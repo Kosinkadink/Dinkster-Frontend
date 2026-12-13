@@ -79,7 +79,7 @@ export function UploadDestination(props: {
   <Show when={props.picker} keyed fallback={<section class="runtime-settings-body upload-destination" data-testid="upload-destination">
     <ProductField controlId={`${id}-mount`} label={message('uploadDestination.folder')} layout="stack"
       description={props.multipleMachines ? message('uploadDestination.machine', { machine: props.machine }) : undefined}>
-      <div class="dinkster-field-slot"><div class="dinkster-path-choice">
+      <div class="dinkster-path-choice">
         <Show when={!page.error()} fallback={mountProblem()}>
           <Show when={page.value() !== undefined} fallback={<span class="dinkster-description">{message('uploadDestination.checking')}</span>}>
             <ProductSelect id={`${id}-mount`} testId="upload-destination-mount" selectedId={props.value.mount ?? ''}
@@ -93,7 +93,7 @@ export function UploadDestination(props: {
             <Show when={selected()?.path}>{(path) => <ProductPath plain value={path()} />}</Show>
           </Show>
         </Show>
-      </div></div>
+      </div>
     </ProductField>
     <ProductField controlId={`${id}-folder`} label={message('uploadDestination.subfolder')} layout="stack">
       <ProductTextInput id={`${id}-folder`} data-testid="upload-destination-folder" value={props.value.folder ?? ''}
@@ -111,7 +111,7 @@ export function UploadDestination(props: {
     <Show when={picker.expanded}>
       <div class="asset-destination-settings" data-testid="upload-destination">
         <ProductPanel fill="quiet">
-          <SharedField label={message('uploadDestination.mountLabel')} layout="inline">{(attributes) => <div class="dinkster-field-slot"><div class="dinkster-path-choice">
+          <SharedField label={message('uploadDestination.mountLabel')} layout="inline">{(attributes) => <div class="dinkster-path-choice">
             <Show when={!page.error()} fallback={mountProblem()}>
               <Show when={page.value() !== undefined} fallback={<span class="dinkster-description">{message('uploadDestination.checking')}</span>}>
                 <ProductSelect id={attributes.id}
@@ -122,7 +122,7 @@ export function UploadDestination(props: {
                 <Show when={selected()?.path}>{(path) => <ProductPath plain value={path()} />}</Show>
               </Show>
             </Show>
-          </div></div>}</SharedField>
+          </div>}</SharedField>
           <SharedField label={message('uploadDestination.folderLabel')} layout="inline" {...(folderError() ? { error: folderError()! } : {})}>
             {(attributes) => <SharedTextInput {...attributes} data-testid="upload-destination-folder" value={props.value.folder ?? ''}
               disabled={props.disabled === true} onInput={(event) => props.onChange({ ...props.value, folder: event.currentTarget.value })} />}
