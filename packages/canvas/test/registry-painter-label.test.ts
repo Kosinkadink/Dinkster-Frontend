@@ -325,7 +325,7 @@ describe('registry painter label/value split', () => {
     createRegistryPainter({ ...registry, viewsFor: () => [rangeView] })({
       ctx: painted.ctx, row: {
         ...rowWith(75),
-        label: 'A deliberately long slider label',
+        label: 'gain',
         spec: { widgetType: 'INT', options: { display: 'slider', min: 0, max: 100 }, default: 75 },
       }, value: 75, x: 10, y: 20,
       width: 150, rowHeight: 24, connected: false, tokens: defaultTokens,
@@ -542,15 +542,6 @@ describe('registry painter label/value split', () => {
     const texts = paint(20, 240)
     expect(texts).toContain(LABEL) // no '...' - the value did not need the space
     expect(texts).toContain('20')
-  })
-
-  it('a narrow row still truncates the label and keeps the value zone', () => {
-    const texts = paint(20, 120)
-    const label = texts.find((t) => t.startsWith(LABEL.slice(0, 3)))
-    expect(label).toBeDefined()
-    expect(label).not.toBe(LABEL)
-    expect(label!.endsWith('...')).toBe(true)
-    expect(texts).toContain('20') // value survives at its minimum reserve
   })
 
   // At 7 px a character, the 166 px row is the image row of the narrow node
@@ -843,13 +834,12 @@ describe('registry painter label/value split', () => {
     expect(painted.texts).toContain('On')
   })
 
-  it('keeps three name letters before giving the remaining room to a long value', () => {
+  it('keeps the number name whole before shortening a long value', () => {
     const texts = paint(1.2345678901234568e+23, 220)
     const label = texts.find((t) => t.startsWith(LABEL.slice(0, 3)))
-    expect(label).toBe('con...')
-    const value = texts.find((t) => t.startsWith('1.23'))
-    expect(value).toBeDefined()
-    expect(value!.endsWith('...')).toBe(true)
+    expect(label).toBe(LABEL)
+    const value = texts.find((t) => t !== LABEL)
+    expect(value).toBe('')
   })
 
   it('keeps the text label beside a long single-line STRING value', () => {

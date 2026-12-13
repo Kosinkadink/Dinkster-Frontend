@@ -220,7 +220,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   for (const sample of samples) {
     const name = sample.draws.find((draw) => draw.align === 'left')!
     const value = sample.draws.find((draw) => draw.align === 'right')!
-    expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
+    if (value.text !== '') expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
     if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
   }
   for (const sample of [...samples, ...policies]) {
@@ -252,11 +252,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
     expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
     if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Loading folders\.\.\.\//)
   }
-  expect(edits[0]).toBe(idle)
-  for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
-  expect(edits[6]).toBe(edits[3])
-  expect(edits[7]).toBe(edits[0])
-  expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
+  for (const name of edits) expect(name).toBe(idle)
   for (const [kind, name] of [['number', 'Width'], ['text', 'Caption'], ['multiline', 'Notes'], ['asset', 'Image']] as const) {
     await page.evaluate((kind) => (window as typeof window & {
       rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')

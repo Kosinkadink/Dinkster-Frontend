@@ -173,12 +173,12 @@ describe('workflow swatches', () => {
 })
 
 describe('compact FLOAT value', () => {
-  it('drops trailing zeros without hiding digits and keeps one decimal on whole values', () => {
+  it('uses field precision and keeps one decimal on whole values', () => {
     expect(formatCompactFloat(0.7, spec('FLOAT', { step: 0.000001 }))).toBe('0.7')
     expect(formatCompactFloat(0.405, spec('FLOAT', { step: 0.1 }))).toBe('0.405')
-    expect(formatCompactFloat(0.5019607843137255, spec('FLOAT', { precision: 2 }))).toBe('0.5019607843137255')
+    expect(formatCompactFloat(0.5019607843137255, spec('FLOAT', { precision: 2 }))).toBe('0.5')
     expect(formatCompactFloat(1, spec('FLOAT', { step: 0.01 }))).toBe('1.0')
-    expect(formatCompactFloat(-0.000000102, spec('FLOAT', { step: 0.1 }))).toBe('-1.02e-7')
+    expect(formatCompactFloat(-0.000000102, spec('FLOAT', { step: 0.1, precision: 9 }))).toBe('-1.02e-7')
     expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.1 }))).toBe('1.3')
     expect(formatWidgetValue(1.3, spec('FLOAT', { step: 0.01 }))).toBe('1.3')
     expect(formatWidgetValue(8, spec('FLOAT', { step: 0.1 }))).toBe('8.0')
@@ -702,7 +702,7 @@ describe('compact views', () => {
       expect(r.kind('FLOAT')!.defaultView(spec('FLOAT', options))).toBe('core.number')
     }
     expect(formatCompactFloat(1.2, slider)).toBe('1.2')
-    expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('1.8')
+    expect(formatCompactFloat(1.8, spec('FLOAT', { precision: 0 }))).toBe('2')
   })
 
   it('retains a dynamic Slider choice and explains every incompatible range without offering unbounded sliders', () => {

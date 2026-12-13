@@ -654,6 +654,7 @@
   "runs.chosen.backend": "后端",
   "runs.chosen.submittedBy": "提交者",
   "runs.chosen.nodesProgress": "已完成 {done}/{total}",
+  "runs.progress.nodesText": "{percent}%，已完成 {done}/{total} 个节点",
   "runs.chosen.started": "开始于",
   "runs.chosen.delete": "删除记录",
   "runs.chosen.workflow": "工作流",
