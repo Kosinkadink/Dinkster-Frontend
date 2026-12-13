@@ -1708,7 +1708,7 @@ function planReplacementForCase(
   const dropLinks: string[] = []
   if (rule.migration !== undefined) dropLinks.push(...migrationInvalidTapLinks)
   const droppedSinkPorts = new Set<string>()
-  const describedDiscards = new Set(matched.warning?.trim() ? matched.discardInputs : [])
+  const describedDiscards = new Set(matched.warningInputs ?? [])
   for (const [input, linkIds] of state.linksIn) {
     if (consumedConnections.has(input)) continue
     if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))

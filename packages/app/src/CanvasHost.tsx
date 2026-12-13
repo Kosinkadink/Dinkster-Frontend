@@ -4278,12 +4278,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       read()
       const stop = connection.onMountsChanged(read)
       const stopPrincipal = connection.principalGeneration.subscribe(read)
+      const stopStatus = connection.status.subscribe(read)
       const stopError = connection.mountError.subscribe((error) => {
         const recovered = mountReadFailed() && error === undefined
         setMountReadFailed(error !== undefined)
         if (recovered) read()
       })
-      onCleanup(() => { live = false; stop(); stopPrincipal(); stopError() })
+      onCleanup(() => { live = false; stop(); stopPrincipal(); stopStatus(); stopError() })
     })
     const secretNames = createMemo(() => {
       sceneVersion()
@@ -8408,9 +8409,15 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const { previewFolded: _folded, ...open } = node
         const measured = renderer.sceneWithBodyRegions({ ...scene, nodes: [open] }, previews, nodeOutputTexts).nodes[0]!
         if (measured.layout.preview === undefined) continue
+        const graphId = node.source?.graphId ?? gid
+        const nodeId = node.source?.nodeId ?? node.id
+        const position = tab.store.doc.view.graphs[graphId]?.nodes[nodeId]?.position
         props.app.dispatchTo(tab, { command: 'view.initializePreviewSize', params: {
-          graphId: node.source?.graphId ?? gid, nodeId: node.source?.nodeId ?? node.id,
-          size: { width: measured.layout.width, height: measured.layout.height }, position: { x: node.x, y: node.y },
+          graphId, nodeId,
+          size: { width: measured.layout.width, height: measured.layout.height },
+          ...(position === undefined ? { position: {
+            x: node.x - (node.source?.offsetX ?? 0), y: node.y - (node.source?.offsetY ?? 0),
+          } } : {}),
           previewHeight: measured.layout.preview.height,
         } }, undefined, 'automatic')
       }

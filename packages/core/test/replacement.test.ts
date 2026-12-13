@@ -811,32 +811,40 @@ describe('planReplacement rewires', () => {
     expect(out.diagnostics.every((d) => d.severity === 'warning')).toBe(true)
   })
 
-  it('reviews an explicitly discarded wire through its sentence without duplicating developer diagnostics', () => {
-    for (const discardInputs of [[], ['in_image']]) {
-      for (const warning of ['', '   ', 'The unused image wire is not kept.']) {
-        const before = wiredDoc()
-        const graph = before.graphs.g0!
-        const withNet = { ...before, graphs: { ...before.graphs, g0: { ...graph,
-          nets: { incoming: net('incoming', port('src', 'out'), [port('old', 'in_image'), port('dst', 'in')]) },
-        } } }
-        const rule: ReplacementRule = { from: 'OldNode', cases: [{ to: 'NewNode', discardInputs, warning }] }
-        const out = planReplacement(withNet, 'g0', 'old', rule, resolve)
-        const described = discardInputs.length > 0 && warning.trim().length > 0
-        expect(out.diagnostics.some((d) => d.code === 'replace.link.dropped')).toBe(!described)
-        expect(out.diagnostics.some((d) => d.code === 'replace.net.sinkDropped')).toBe(!described)
-        expect(out.diagnostics.some((d) => d.code === 'replace.output.dropped')).toBe(true)
-        if (described) expect(out.diagnostics).toContainEqual(expect.objectContaining({
-          code: 'replace.case.warning', message: warning,
-        }))
-        const store = new DocumentStore(withNet, coreCommandRegistry())
-        expect(store.dispatch({ command: 'node.replace', params: { plan: out.plan! } as unknown as Record<string, Json> }).ok).toBe(true)
-        expect(store.doc.graphs.g0!.links).toEqual({})
-        expect(store.doc.graphs.g0!.nets.incoming!.sinks).toEqual([port('dst', 'in')])
-        expect(store.undo()).toBe(true)
-        expect(store.doc).toEqual(withNet)
-        expect(store.redo()).toBe(true)
-        expect(store.doc.graphs.g0!.nets.incoming!.sinks).toEqual([port('dst', 'in')])
-      }
+  it('keeps unrelated discarded-wire notices and suppresses only explicitly covered inputs', () => {
+    for (const warningInputs of [undefined, [], ['in_image']]) {
+      const covered = warningInputs?.includes('in_image') ?? false
+      const warning = covered ? 'The unused image wire is not kept.' : 'The transparency mask was not kept.'
+      const rule: ReplacementRule = { from: 'OldNode', cases: [{
+        to: 'NewNode', discardInputs: ['in_image', 'other'], warning,
+        ...(warningInputs === undefined ? {} : { warningInputs }),
+      }] }
+      const original = wiredDoc()
+      const g = original.graphs.g0!
+      const before = doc({ g0: graph({ ...g,
+        links: { ...g.links, l4: link('l4', port('src', 'out'), port('old', 'other')) },
+        nets: { incoming: net('incoming', port('src', 'out'), [
+          port('old', 'in_image'), port('old', 'other'), port('dst', 'in'),
+        ]) },
+      }) })
+      expect(isReplacementRule(rule)).toBe(true)
+      const out = planReplacement(before, 'g0', 'old', rule, resolve)
+      const lostInputs = covered ? ['other'] : ['in_image', 'other']
+      expect(out.diagnostics.filter((d) => d.code === 'replace.link.dropped').map((d) => d.message))
+        .toEqual(lostInputs.map((id) => `replace: connection into '${id}' has no mapping and will be removed`))
+      expect(out.diagnostics.filter((d) => d.code === 'replace.net.sinkDropped').map((d) => d.message))
+        .toEqual(lostInputs.map((id) => `replace: net sink on '${id}' has no mapping and will be removed`))
+      expect(out.diagnostics.filter((d) => d.code === 'replace.case.warning').map((d) => d.message)).toEqual([warning])
+      expect(out.diagnostics.some((d) => d.code === 'replace.output.dropped')).toBe(true)
+      const store = new DocumentStore(before, coreCommandRegistry())
+      expect(store.dispatch({ command: 'node.replace', params: { plan: out.plan! } as unknown as Json }).ok).toBe(true)
+      expect(store.doc.graphs.g0!.links).toEqual({})
+      expect(store.doc.graphs.g0!.nets.incoming!.sinks).toEqual([port('dst', 'in')])
+      const after = store.doc
+      expect(store.undo()).toBe(true)
+      expect(store.doc).toEqual(before)
+      expect(store.redo()).toBe(true)
+      expect(store.doc).toEqual(after)
     }
   })
 

@@ -362,11 +362,14 @@ describe('native open-time replacement', () => {
     ])
   })
 
-  it.each([false, true].flatMap((available) => [false, true].map((described) => ({ available, described }))))(
-    'applies lossy plans together with schemas initially available=$available, described=$described', async ({ available, described }) => {
+  it.each([false, true].flatMap((available) => ['none', 'unrelated', 'covered'].map((coverage) => ({ available, coverage }))))(
+    'applies lossy plans together with schemas initially available=$available, coverage=$coverage', async ({ available, coverage }) => {
+    const warning = coverage === 'covered' ? 'The unused color wire is not kept.'
+      : coverage === 'unrelated' ? 'The transparency mask was not kept.' : ''
     const catalog = { ...payload, nodes: { Current: { ...payload.nodes.Current!, replacements: [{ from: 'Previous', cases: [{
       to: 'Current', inputs: { amount: { kind: 'copy' as const, input: 'oldAmount' } },
-      ...(described ? { discardInputs: ['font_color'], warning: 'The unused color wire is not kept.' } : {}),
+      discardInputs: ['font_color'], warning,
+      ...(coverage === 'covered' ? { warningInputs: ['font_color'] } : {}),
     }] }] } } }
     expect(app.registry.get()).toBeUndefined()
     if (available) loadSchemas(app, catalog)
@@ -387,9 +390,12 @@ describe('native open-time replacement', () => {
     const notice = app.adjustmentNotices.get().get(tab.id)!
     expect(notice.adjustments).toHaveLength(2)
     expect(notice.adjustments.map((entry) => entry.anchor?.occurrence?.node)).toEqual(['first', 'second'])
-    expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual(described ? [
-      'The unused color wire is not kept.', 'Its wire from discarded was removed.', 'The unused color wire is not kept.',
-    ] : ['Its wire from discarded was removed.', 'Its wire into font color was removed.'])
+    expect(notice.adjustments.flatMap((entry) => entry.details)).toEqual([
+      ...(warning ? [warning] : []),
+      'Its wire from discarded was removed.',
+      ...(warning ? [warning] : []),
+      ...(coverage === 'covered' ? [] : ['Its wire into font color was removed.']),
+    ])
     expect(JSON.stringify(app.exportDocument(tab.id))).not.toContain('was removed')
     expect(tab.store.undo()).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes.first!.type).toBe('Previous')
