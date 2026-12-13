@@ -380,7 +380,8 @@
 .modal-surface .asset-chooser-picture img.asset-preview { width: 100%; height: auto; min-height: 0; max-height: 220px; border: 0; background: var(--dinkster-surface-field); }
 .asset-chooser-picture > :is(.asset-video-preview, .audio-transport) { width: 100%; }
 .asset-chooser-picture[data-resizable='true'] { position: relative; flex: none; min-height: var(--asset-preview-min-height); }
-.asset-chooser-picture > .dinkster-resize-handle[data-axis='vertical'] { bottom: calc(-1 * var(--dinkster-space-8)); }
+/* The picture ends 4px above the grip; its expanded target cannot cover the picture. */
+.asset-chooser-picture > .dinkster-resize-handle[data-axis='vertical'] { bottom: calc(-1 * var(--dinkster-space-12)); clip-path: inset(var(--dinkster-space-4) 0 0); }
 .asset-chooser-picture[data-resized='true'] > .asset-picture { height: 100%; aspect-ratio: auto; }
 .modal-surface .asset-chooser-picture[data-resized='true'] img.asset-preview { height: 100%; max-height: none; object-fit: contain; }
 .asset-chooser-picture[data-resized='true'] > .asset-video-preview { height: 100%; }
