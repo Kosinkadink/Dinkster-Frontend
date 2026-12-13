@@ -51,6 +51,14 @@ test('Show all opens a section in place, a command runs, and a switch row flips'
   await expect(toggle).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('search-typed-chosen')).toHaveText('Nothing chosen yet')
 
+  await page.setViewportSize({ width: 390, height: 700 })
+  await switchRow.scrollIntoViewIfNeeded()
+  const location = switchRow.getByText('Runs', { exact: true })
+  expect(await location.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
+  await toggle.click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await page.setViewportSize({ width: 1280, height: 900 })
+
   const before = example(page, 'search-before')
   await field(before).focus()
   for (let step = 0; step < 3; step += 1) await page.keyboard.press('ArrowDown')

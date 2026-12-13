@@ -1,4 +1,5 @@
-import { For, Match, Show, Switch, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, onMount, type JSX } from 'solid-js'
+import { fitCanvasEditorBox } from './canvas-media.js'
 import { ProductContextMenu } from './menu.js'
 
 /** A position in a frame, in the frame's pixels. */
@@ -28,15 +29,17 @@ function layoutSize(element: () => Element, fallback: CanvasShapeSize) {
 }
 
 /** A frame of the given size that fits its parent; the picture and the shape sit in it. */
-export function CanvasShapeFrame(props: { size: CanvasShapeSize; children?: JSX.Element }) {
+export function CanvasShapeFrame(props: { size: CanvasShapeSize; inset?: number; children?: JSX.Element }) {
   let frame!: HTMLDivElement
   const resize = () => {
     const parent = frame.parentElement
     if (!parent) return
-    const ratio = props.size.width / props.size.height
-    const width = Math.min(parent.clientWidth, parent.clientHeight * ratio)
+    const ratio = props.size.width / props.size.height, inset = props.inset ?? 0
+    const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
     frame.style.width = `${width}px`
     frame.style.height = `${width / ratio}px`
+    frame.style.top = `${inset}px`
+    frame.style.bottom = `${inset}px`
   }
   onMount(() => {
     const observer = new ResizeObserver(resize)
@@ -162,6 +165,15 @@ export function CanvasShapePoints(props: {
   const size = layoutSize(() => svg, { width: 1000, height: 1000 })
   const sx = () => size().width / props.frame.width, sy = () => size().height / props.frame.height
   const [hover, setHover] = createSignal<{ index: number; point: CanvasShapePoint }>()
+  const points = createMemo(() => {
+    if (props.disabled || !props.points.length) return props.points
+    const x = Math.min(...props.points.map((point) => point.x)), y = Math.min(...props.points.map((point) => point.y))
+    const right = Math.max(...props.points.map((point) => point.x)), bottom = Math.max(...props.points.map((point) => point.y))
+    if (x >= 0 && y >= 0 && right <= props.frame.width && bottom <= props.frame.height) return props.points
+    const width = Math.max(1, right - x), height = Math.max(1, bottom - y)
+    const box = fitCanvasEditorBox({ x, y, width, height }, props.frame)
+    return props.points.map((point) => ({ x: box.x + (point.x - x) * box.width / width, y: box.y + (point.y - y) * box.height / height }))
+  })
   let drag: { id: number; index: number; moved: boolean } | undefined
   const local = (event: MouseEvent) => {
     const rect = svg.getBoundingClientRect()
@@ -171,19 +183,19 @@ export function CanvasShapePoints(props: {
   }
   const pointAt = (at: ReturnType<typeof local>) => {
     let nearest: number | undefined, distance = REACH * at.per
-    props.points.forEach((point, index) => {
+    points().forEach((point, index) => {
       const away = Math.hypot(point.x - at.x, point.y - at.y)
       if (away <= distance) { nearest = index; distance = away }
     })
     return nearest
   }
   const edgeAt = (at: ReturnType<typeof local>) => {
-    if (props.look === 'line' || props.points.length < 2) return undefined
+    if (props.look === 'line' || points().length < 2) return undefined
     let found: { index: number; point: CanvasShapePoint } | undefined, distance = REACH * at.per
-    props.points.forEach((a, index) => {
+    points().forEach((a, index) => {
       // A path of points does not close: its last point has no edge after it.
-      if (props.look === 'points' && index === props.points.length - 1) return
-      const b = props.points[(index + 1) % props.points.length]!
+      if (props.look === 'points' && index === points().length - 1) return
+      const b = points()[(index + 1) % points().length]!
       const dx = b.x - a.x, dy = b.y - a.y, span = dx * dx + dy * dy
       if (span === 0) return
       const along = Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / span))
@@ -217,7 +229,7 @@ export function CanvasShapePoints(props: {
     if (drag && drag.id === event.pointerId) {
       drag.moved = true
       const index = drag.index
-      props.onMove(props.points.map((point, at2) => at2 === index ? whole(at) : point))
+      props.onMove(points().map((point, at2) => at2 === index ? whole(at) : point))
       return
     }
     setHover(pointAt(at) === undefined ? edgeAt(at) : undefined)
@@ -232,7 +244,7 @@ export function CanvasShapePoints(props: {
     const index = props.selected
     if (index !== undefined && props.onRemove) props.onRemove(index)
   }
-  const polygon = () => props.points.map((point) => `${point.x * sx()},${point.y * sy()}`).join(' ')
+  const polygon = () => points().map((point) => `${point.x * sx()},${point.y * sy()}`).join(' ')
   return <ProductContextMenu label={props.label} items={props.onRemove && props.selected !== undefined
     ? [{ label: props.removeLabel, intent: 'remove', onSelect: remove }] : []}>
     <svg ref={svg} class="dinkster-shape-points" viewBox={`0 0 ${size().width} ${size().height}`}
@@ -257,11 +269,11 @@ export function CanvasShapePoints(props: {
       <Switch>
         <Match when={props.look === 'polygon'}><polygon class="dinkster-shape-outline" points={polygon()} stroke={props.color} /></Match>
         <Match when={props.look === 'points'}><polyline class="dinkster-shape-outline" points={polygon()} stroke={props.color} /></Match>
-        <Match when={props.points.length === 2}>
-          <line class="dinkster-shape-line" x1={props.points[0]!.x * sx()} y1={props.points[0]!.y * sy()} x2={props.points[1]!.x * sx()} y2={props.points[1]!.y * sy()} />
+        <Match when={points().length === 2}>
+          <line class="dinkster-shape-line" x1={points()[0]!.x * sx()} y1={points()[0]!.y * sy()} x2={points()[1]!.x * sx()} y2={points()[1]!.y * sy()} />
         </Match>
       </Switch>
-      <For each={props.points}>{(point, index) => <circle class="dinkster-shape-handle" data-own-menu={props.onRemove ? '' : undefined}
+      <For each={points()}>{(point, index) => <circle class="dinkster-shape-handle" data-own-menu={props.onRemove ? '' : undefined}
         data-selected={index() === props.selected ? 'true' : undefined}
         data-hollow={props.look === 'line' && index() === 1 ? 'true' : undefined}
         cx={point.x * sx()} cy={point.y * sy()} r={index() === props.selected ? 6 : 5} />}</For>

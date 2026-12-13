@@ -94,15 +94,16 @@ import { executionAtIterations } from './region-iteration.js'
 import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type ButtonState } from './button-presses.js'
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
+import { inspectBoardMediaMetadata } from './board-media.js'
 import { VideoPreview } from './VideoPreview.js'
-import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
+import { fileVideoInspection, videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
 import type { ExecutedImage } from './executed-image-inventory.js'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { colorFieldHasOpacity, colorKind, isCurveValue, isProjectDefaultTarget, isSaveTarget, resolveColorText, saveTargetDraft, type CurveValue } from '@dinkster/widgets'
-import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductCopyButton, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, type CanvasCropBox } from '@dinkster/ui'
+import { copyText, CanvasColorArriving, CanvasEditorNote, CanvasEditorSpace, CanvasFileCopy, CanvasItemStrip, CanvasRegionsPicture, CanvasRowAbsence, CanvasSeedModeIcon, canvasSideText, createProductMenuPresence, retainedPageValue, retainPageValue, ProductCanvasHint, ProductConfirmationDialog, ProductCopyButton, ProductDisclosure, ProductLoading, ProductPanelMessage, ProductPath, ProductPointerChoice, ProductRefusal, ProductSecretDialog, ProductScrollbar, ProductTooltip, type CanvasCropBox } from '@dinkster/ui'
 import { secretNamesRead } from './secret-names.js'
 import {
   activeLocale,
@@ -5840,6 +5841,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               ...slot.variants.map((variant) => ({
                 id: `core.slot.specialize.${variant.key}`,
                 label: `Set up for ${variant.key.toLowerCase()}`,
+                socketType: variant.type,
                 checked: slot.selected === variant.key,
                 action: { kind: 'command' as const, invocation: selectKind(variant.key) },
               })),
@@ -7504,9 +7506,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           hideCanvasTooltips()
           setSceneVersion((version) => version + 1)
         }
+        renderer.setScenePending(displayedScenePending)
         return
       }
       displayedScenePending = false
+      renderer.setScenePending(false)
       if (sceneBuildInput !== undefined) {
         const captured = sceneBuildInput
         retainFrameSceneInput(built, () => ({ ...captured,
@@ -11344,6 +11348,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const at = valueTarget()
           return at && JSON.stringify([at.tab.id, at.tab.store.doc.lineage, at.target.graphId, at.target.nodeId])
         }
+        const editorPlayback = () => props.app.videoPlayback.for(JSON.stringify(['editor', pictureOwner(), pictureSource()?.src, pictureSource()?.media]))
         let pictureKey: string | undefined
         let pictureIdentity: string | undefined
         let pictureRequest = 0
@@ -11473,8 +11478,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (!graph || !resolve || !inputId || backend.protocol !== 'dinkster') return
           const source = mediaBeforeRun(graph, resolve, { nodeId: at.target.nodeId, inputId })
           const owner = pictureOwner()!
-          const generated = at.current.row.viewId !== 'core.trim'
-          const runtime = !source && generated ? props.app.executionForTab(at.tab) : undefined
+          const runtime = !source ? props.app.executionForTab(at.tab) : undefined
           const identity = JSON.stringify([owner, backend.id, source, runtime?.key, runtime?.status,
             runtime ? at.tab.store.revision : undefined])
           const key = JSON.stringify([identity, backend.fileFacts.generation.get()])
@@ -11486,11 +11490,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           if (identity !== pictureIdentity) setPictureSource(undefined)
           pictureIdentity = identity
           if (!source) {
-            if (generated) {
-              void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
-                if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
-              }).catch(() => { /* An expired input leaves the picture unknown. */ })
-            }
+            void openEditorPicture(props.app, at.tab, { ...at.target, inputId }, pictureAbort.signal).then((picture) => {
+              if (request === pictureRequest && picture) setPictureSource({ ...picture, owner })
+            }).catch(() => { /* An expired input leaves the picture unknown. */ })
             return
           }
           void backend.fileFacts.ensure(source.asset.digest).then(() => {
@@ -11500,9 +11502,28 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height, ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, source.edits, source.rendition === 'video')
             if (typeof media === 'string') return
             const count = media.frames?.length ?? facts.frames
-            const duration = count !== undefined && media.fps ? count / media.fps : facts.duration
-            const picture = { owner, src: backend.connection.assetUrl(source.asset.digest), video: source.rendition === 'video', media,
-              ...(source.rendition === 'video' ? { fallbackSrc: `${backend.connection.assetUrl(source.asset.digest)}/video` } : {}),
+            const duration = media.frames !== undefined && media.fps ? media.frames.length / media.fps : facts.duration
+            const url = backend.connection.assetUrl(source.asset.digest)
+            const renditionUrl = `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}`
+            const picture: MediaPictureSource & { owner: string } = { owner, src: url, video: source.rendition === 'video', media,
+              ...(source.rendition === 'video' ? { fallbackSrc: `${url}/video`,
+                inspection: fileVideoInspection({ ...facts, width: media.width, height: media.height,
+                  ...(media.fps === undefined ? {} : { fps: media.fps }),
+                  ...(count === undefined ? {} : { frames: count }), ...(duration === undefined ? {} : { duration }) }, { url: renditionUrl }),
+                resolvePlayback: async (signal: AbortSignal) => {
+                  const response = await fetch(renditionUrl, { signal })
+                  if (!response.ok) throw new Error(`Incoming video request failed (${response.status})`)
+                  const blob = await response.blob()
+                  signal.throwIfAborted()
+                  if (blob.size > 32 * 1024 * 1024) throw new Error('Incoming video exceeds the playback size limit')
+                  const src = URL.createObjectURL(blob)
+                  signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
+                  try {
+                    const decoded = await inspectBoardMediaMetadata(src, 'video/mp4', signal)
+                    if (!decoded.width || !decoded.height) throw new Error('Incoming video picture is unavailable')
+                    return { src, sourceBox: { x: 0, y: 0, width: decoded.width, height: decoded.height } }
+                  } catch (error) { URL.revokeObjectURL(src); throw error }
+                } } : {}),
               sourceFps: facts.fps, count, duration }
             if (JSON.stringify(untrack(pictureSource)) !== JSON.stringify(picture)) setPictureSource(picture)
           })
@@ -11592,18 +11613,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               : ['node.setValue', 'node.setValues', 'dynamic.selectOption'].includes(invocation.command)
                 && params['graphId'] === graphId && params['nodeId'] === nodeId
           }
-          // What feeds the node's inputs: removing or replacing its wire is an edit of the node too.
-          const feeds = (document: WorkflowDocument): string => {
-            const graph = document.graphs[graphId]
-            return JSON.stringify([
-              Object.values(graph?.links ?? {}).filter((link) => isPortEndpoint(link.to) && link.to.node === nodeId).map((link) => [link.from, link.to]),
-              Object.values(graph?.nets ?? {}).filter((net) => net.sinks.some((sink) => sink.node === nodeId)).map((net) => [net.source, net.sinks.filter((sink) => sink.node === nodeId)]),
-            ])
-          }
           const companion = (tab: Tab, invocation: CommandInvocation, after: WorkflowDocument): CommandInvocation | undefined => {
             // A deleted node keeps nothing; writing to it would refuse the whole delete.
             if (tab !== at.tab || after.graphs[graphId]?.nodes[nodeId] === undefined
-              || !(edits(invocation) || feeds(after) !== feeds(tab.store.doc))) return undefined
+              || !edits(invocation)) return undefined
             const writes = at.current.field.parts?.writes ?? {}
             const values = Object.fromEntries(Object.entries(facts).flatMap(([part, value]) =>
               value !== undefined && writes[part] !== undefined && value !== editor.field(part) && !editor.fixed(part) ? [[writes[part]!, value]] : []))
@@ -11733,9 +11746,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
                 </Match>
                 <Match when={true}><Show when={item()?.row.viewId === 'core.crop'} fallback={
-                <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit}
+                <TrimSpace source={pictureSource()} playback={editorPlayback()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit} preview={at().preview}
                   measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
-              }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit} preview={at().preview}
+              }><CropSpace source={pictureSource()} playback={editorPlayback()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit} preview={at().preview}
                 measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show></Match>
               </Switch>}</Show>
               <Show when={compare()?.owner} keyed>
@@ -12413,19 +12426,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
 
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
-        {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
-          {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
-            ...(notice.labels.length === 0 ? [] : [message(notice.refused ? 'canvas.conversion.refused' : notice.labels.length === 1
-            ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
-              fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
-            })]),
-            ...notice.kept.map(({ labels, reason }) => message(labels.length === 1
-              ? 'canvas.conversion.kept.one' : 'canvas.conversion.kept.many', {
-                fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(labels), reason,
-              })),
-          ].join(' ') }}
-            under={rect()} testId="edit-conversion-note" />}
-        </Show>}
+        {(notice) => {
+          const timer = setTimeout(() => props.app.dismissConversionNotices([notice]), 2_000)
+          onCleanup(() => clearTimeout(timer))
+          const rect = () => {
+            sceneVersion()
+            const source = buttonNodeOf({ ...notice, button: '', menu: true })
+            const node = source === undefined ? undefined : paintedNodeFor(source.id)
+            const row = node?.layout.rows.find(row => row.kind === 'widget' && row.valueKey === notice.field)
+            return node === undefined || row === undefined ? undefined
+              : mediaScreenRect({ x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
+                { x: 0, y: row.y, width: node.layout.width, height: row.height }, editorViewport(), canvasClientRect())
+          }
+          const label = () => notice.refused ? message('canvas.conversion.refused', {
+            fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
+          }) : message('canvas.conversion.unavailable')
+          return <Show when={rect()}>{(at) => <ProductTooltip label={label()}
+            tip={{ x: at().x, y: at().y, detailed: false, lines: [label()],
+              paintedRect: () => new DOMRect(at().x, at().y, at().width, at().height) }} />}</Show>
+        }}
       </For>
       <For each={[...buttonPresses.states().values()].filter((state) => state.box !== undefined && shownOnThisGraph(state.place))}>
         {(state) => (

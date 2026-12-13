@@ -3219,9 +3219,9 @@ export class AppState {
   readonly adjustmentNotices = createSignal<ReadonlyMap<string, AdjustmentNotice>>(new Map())
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
+    readonly field: string
     readonly labels: readonly string[]
     readonly refused?: boolean
-    readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
     readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
   private conversionNoticeDismissals = 0
@@ -4096,6 +4096,7 @@ export class AppState {
     this.persistPendingEdits()
     this.disposed = true
     this.cancelPendingDocumentOpen?.()
+    for (const cancel of this.queueCatalogWaits) cancel()
     for (const controller of this.projectNeedsChecks.values()) controller.abort()
     this.projectNeedsChecks.clear()
     this.flushPersistTabs(true)
@@ -8728,22 +8729,22 @@ export class AppState {
           problem.refs?.some((ref) => ref.graphId === target.graphId && ref.nodeId === target.nodeId))
       unconverted = [...unconverted, ...parts.map((part) => ({ target: part, label: part.label }))].filter(({ target }) => !invalid(target))
     }
-    const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
+    const grouped = new Map<string, { field: string; labels: string[]; owners: { graphId: string; nodeId: string }[] }>()
     for (const { target, label, reason } of unconverted) {
+      if (reason !== undefined) continue
       const path = target.instancePath ?? []
       const nodeId = path[instancePath.length] ?? target.nodeId
-      const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
-      const labels = reason === undefined ? entry.labels : entry.kept.get(reason) ?? []
-      if (!labels.includes(label)) labels.push(label)
-      if (reason !== undefined) entry.kept.set(reason, labels)
+      const field = parts.find(part => part.graphId === target.graphId && part.nodeId === target.nodeId)?.field
+      if (field === undefined) continue
+      const entry = grouped.get(nodeId) ?? { field, labels: [], owners: [{ graphId, nodeId }] }
+      if (!entry.labels.includes(label)) entry.labels.push(label)
       entry.owners.push({ graphId: target.graphId, nodeId: target.nodeId })
       grouped.set(nodeId, entry)
     }
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
       ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
-      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+      ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, field: entry.field, labels: entry.labels,
         ...(refused ? { refused: true } : {}),
-        kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
         owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
       })),
     ])
@@ -13596,14 +13597,43 @@ export class AppState {
     }
   }
 
+  private readonly queueCatalogWaits = new Set<() => void>()
+
   private hasPendingQueueSettle(tab: Tab): boolean {
-    return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
+    return this.workflowCatalogPending(tab) || this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
       this.pendingSchemaProcessing.has(tab.id) || this.pendingStartStateProcessing.has(tab.id)
   }
 
-  /** Wait for schema processing, promotion and edit corrections before consuming the completed workflow. */
+  /** Wait for catalog readiness, schema processing, promotion and edit corrections before consuming the completed workflow. */
   async settleWorkflow(tab: Tab): Promise<Tab | undefined> {
     while (true) {
+      if (this.workflowCatalogPending(tab)) {
+        await new Promise<void>((resolve) => {
+          const subscriptions: (() => void)[] = []
+          const finish = (): void => {
+            subscriptions.forEach((unsubscribe) => unsubscribe())
+            this.queueCatalogWaits.delete(finish)
+            resolve()
+          }
+          const check = (): void => {
+            const current = this.liveTabContinuing(tab.store)
+            if (this.disposed || current === undefined) { finish(); return }
+            const backend = this.backendForTab(current)
+            const state = backend.supervisor.get()?.state
+            if (!this.workflowCatalogPending(current) || backend.schemaState.get().status === 'error' ||
+              state === 'failed' || state === 'stopped') finish()
+          }
+          this.queueCatalogWaits.add(finish)
+          subscriptions.push(this.backendsTick.subscribe(check), this.backends.subscribe(check),
+            this.tabs.subscribe(check), this.tabTargets.subscribe(check))
+          check()
+        })
+        if (this.disposed) return undefined
+        const current = this.liveTabContinuing(tab.store)
+        if (current === undefined || this.workflowCatalogPending(current)) return undefined
+        tab = current
+        continue
+      }
       const schemas = this.pendingStartStateProcessing.get(tab.id) ?? this.pendingSchemaProcessing.get(tab.id)
       if (schemas !== undefined) {
         await schemas
