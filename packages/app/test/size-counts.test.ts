@@ -108,7 +108,7 @@ const NO_SAMPLE: readonly string[] = [
   'boundary.setBinding', 'boundary.setKeepUnusedPins', 'boundary.setLimits', 'boundary.setTooltip', 'boundary.setVisible', 'boundary.setWireHidden',
   'boundary.showButton', 'boundary.showOnAncestor', 'boundary.showOnSubgraphNode', 'boundary.unbind', 'clipboard.paste', 'dynamic.compact',
   'dynamic.labelMember', 'dynamic.labelMembers', 'dynamic.materialize', 'dynamic.moveMember', 'dynamic.removeMember', 'dynamic.selectOption',
-  'dynamic.setOptions', 'dynamic.specializeSlot', 'dynamic.storeStartState', 'graph.deleteItems', 'image.applyAsset', 'image.compositorApply',
+  'dynamic.setOptions', 'dynamic.specializeSlot', 'dynamic.storeStartState', 'graph.deleteItems', 'image.applyAsset', 'image.compositorApply', 'import.complete',
   'link.rewire', 'link.rewireSource', 'net.connectInput', 'net.create', 'net.disconnectInput', 'net.remove', 'net.rename',
   'net.resetView', 'net.setSource', 'node.joinOutputs', 'node.move', 'node.replace', 'node.setController', 'node.setNumberChain', 
   'occurrence.link.connect', 'occurrence.link.disconnect', 'occurrence.link.restore', 'occurrence.link.rewire',
