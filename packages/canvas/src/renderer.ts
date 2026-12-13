@@ -3785,28 +3785,40 @@ export class CanvasRenderer {
     layer: 'all' | 'tile-merged' | 'static' | 'dynamic' = 'all',
     dynamicIds?: ReadonlySet<string>,
   ): void {
-    if (!scenePaintOrder(this.scene).hasFrames) {
+    const order = scenePaintOrder(this.scene)
+    const held = new Set(layer === 'static' ? [] : this.overlay.dragOffsets?.keys())
+    if (!order.hasFrames && held.size === 0) {
       this.drawGraphContents(ctx, view, scale, scene, layer, dynamicIds, undefined, () => {})
       if (layer === 'all') this.drawTopGraphOverlays(ctx, scale)
       return
     }
+    if (held.size > 0) {
+      for (const node of order.nodes) {
+        if (node.source !== undefined && held.has(node.source.frameId)) held.add(node.id)
+      }
+    }
     const nodes = new Map(scene.nodes.map(node => [node.id, node]))
     const owners = new Map(this.scene.nodes.map(node => [node.id, node.source?.frameId]))
-    const paint = (frameId?: string): void => {
+    const paint = (frameId?: string, holding = false): void => {
+      const frameHeld = frameId !== undefined && held.has(frameId)
+      const inLayer = (owner?: string): boolean => holding && frameId === undefined
+        ? owner === undefined || !held.has(owner) : owner === frameId
       const contents: Scene = {
         ...scene,
-        nodes: this.scene.nodes.filter(node => node.source?.frameId === frameId &&
+        nodes: this.scene.nodes.filter(node => held.has(node.id) === holding && inLayer(node.source?.frameId) &&
           (nodes.has(node.id) || node.frame !== undefined)),
-        links: scene.links.filter(link => link.source?.frameId === frameId),
-        groups: scene.groups.filter(group => group.source?.frameId === frameId),
-        reroutes: scene.reroutes.filter(reroute => reroute.source?.frameId === frameId),
-        netStubs: scene.netStubs.filter(stub => owners.get(stub.nodeId) === frameId),
-        boundaryNodes: frameId === undefined ? scene.boundaryNodes : [],
+        links: scene.links.filter(link => link.source?.frameId === frameId && frameHeld === holding),
+        groups: scene.groups.filter(group => group.source?.frameId === frameId && frameHeld === holding),
+        reroutes: scene.reroutes.filter(reroute => reroute.source?.frameId === frameId && frameHeld === holding),
+        netStubs: scene.netStubs.filter(stub => held.has(stub.nodeId) === holding && inLayer(owners.get(stub.nodeId))),
+        boundaryNodes: frameId === undefined ? scene.boundaryNodes.filter(node => held.has(boundarySceneId(node.side)) === holding) : [],
       }
       this.drawGraphContents(ctx, view, scale, contents, layer, dynamicIds,
-        frameId === undefined ? undefined : nodes.get(frameId), paint)
+        frameId === undefined ? undefined : nodes.get(frameId), id => paint(id, holding))
     }
     paint()
+    // A held child leaves its parent's paint layer; a held frame keeps its contents together.
+    if (held.size > 0) paint(undefined, true)
     if (layer === 'all') this.drawTopGraphOverlays(ctx, scale)
   }
 
