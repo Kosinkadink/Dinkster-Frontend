@@ -142,7 +142,8 @@ export default defineConfig({
       reuseExistingServer: false,
       env: {
         // Forced optimizers must not replace another live server's dependencies.
-        DINKSTER_TEST_CACHE_DIR: `node_modules/.vite/e2e-${devPort}`,
+        // Browser fixtures import the primary server's conventional cache URLs.
+        DINKSTER_TEST_CACHE_DIR: 'node_modules/.vite',
         DINKSTER_NATIVE_BACKEND:
           process.env['DINKSTER_NATIVE_BACKEND'] ?? 'http://127.0.0.1:8765',
       },
