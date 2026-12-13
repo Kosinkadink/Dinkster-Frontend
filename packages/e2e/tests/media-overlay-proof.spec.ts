@@ -318,6 +318,29 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   }
 })
 
+test('file drops over node players stay in the app and ignore nodes without file inputs', async ({ page }, testInfo) => {
+  await installMediaProof(page)
+  const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+  for (const id of ['mp4', 'audio']) {
+    const player = page.locator(`.node-media-overlay[data-node-id="${id}"]`).locator('video, audio')
+    const accepted = await player.evaluate((element) => {
+      const overlay = element.closest('.node-media-overlay')!
+      const rect = overlay.getBoundingClientRect()
+      const transfer = new DataTransfer()
+      transfer.items.add(new File(['video'], 'dropped.mp4', { type: 'video/mp4' }))
+      return ['dragenter', 'dragover', 'drop'].map((type) => {
+        const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
+          clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 })
+        element.dispatchEvent(event)
+        return event.defaultPrevented
+      })
+    })
+    expect(accepted).toEqual([true, true, true])
+  }
+  expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
+  await page.screenshot({ path: testInfo.outputPath('node-file-drop.png') })
+})
+
 test('sound controls fit the node and retain playback, seeking, looping and volume without diagnostic lines', async ({ page }, testInfo) => {
   const waveform = Buffer.from(await page.evaluate(() => {
     const canvas = document.createElement('canvas')

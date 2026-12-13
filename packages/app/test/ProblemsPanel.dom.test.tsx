@@ -20,6 +20,7 @@ import { AppState, type DiagnosticFocusRequest, type Tab } from '../src/app-stat
 import { ProblemsPanel } from '../src/ProblemsPanel.js'
 import { NodeProblemBox } from '../src/NodeProblemBox.js'
 import { problemBoxLines } from '../src/problem-box.js'
+import type { ProblemFix } from '../src/problem-fixes.js'
 import { ModelReviewDialogs } from '../src/ModelReviewDialogs.js'
 import { shortcutSuppressed } from '../src/settings.js'
 import { useSignal } from '../src/solid-adapter.js'
@@ -112,6 +113,38 @@ afterEach(() => {
 })
 
 describe('ProblemsPanel browser interactions', () => {
+  it('keeps declared fix buttons short and shows their full words only through help', () => {
+    for (const [label, description, buttonLabel, help] of [
+      ['Use the project default.', undefined, 'Use the project default.', undefined],
+      ['Use the project defaults.', undefined, 'Fix', 'Use the project defaults.'],
+      ['Use 12', 'Keeps the field inside its range.', 'Use 12', 'Keeps the field inside its range.'],
+      ['Use the project defaults.', 'Keeps the field inside its range.', 'Fix', 'Use the project defaults.\nKeeps the field inside its range.'],
+    ] as const) {
+      const fix: ProblemFix = { key: 'rule', state: 'offered', offered: {
+        kind: 'rule', rule: 0, label, ...(description === undefined ? {} : { description }),
+        message: 'Outside the range.', severity: 'warning', fields: [], cause: '', stamp: '',
+        part: { graphId: 'g0', nodeId: 'n1', prefix: '', steps: [] },
+      } }
+      const root = document.createElement('div')
+      document.body.append(root)
+      const unmount = render(() => <NodeProblemBox nodeId="n1" nodeTitle="Sampler" x={0} y={0} maxWidth={300} minWidth={200}
+        lines={[{ key: 'rule', kind: 'warning', message: 'Outside the range.', actions: [], fix }]}
+        onPointLine={() => {}} onAction={() => {}} />, root)
+      try {
+        expect(root.querySelector('[data-testid="problem-box-apply-problem-fix"]')?.textContent).toBe(buttonLabel)
+        const info = root.querySelector<HTMLButtonElement>('button[aria-label="Context help"]')
+        expect(info === null).toBe(help === undefined)
+        expect(root.querySelector('[role="tooltip"]')).toBeNull()
+        if (help !== undefined) {
+          info!.click()
+          expect(root.querySelector('[role="tooltip"]')?.textContent).toBe(help.replace('\n', ''))
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+          expect(root.querySelector('[role="tooltip"]')).toBeNull()
+        }
+      } finally { unmount(); root.remove() }
+    }
+  })
+
   it('groups engine and shared-session notices above missing files and keeps the failed check action', () => {
     const panel = mountPanel(() => [
       diag('error', 'compile', 'compile.schema.unknown', 'Missing node'),
