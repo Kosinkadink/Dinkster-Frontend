@@ -154,6 +154,8 @@ export interface ReplacementCase {
   readonly when?: ReplacementPredicate
   /** A loss the matched replacement must show without blocking execution. */
   readonly warning?: string
+  /** Discarded inputs explained by the warning; omitted means none. */
+  readonly warningInputs?: readonly string[]
   /** Exact source pass-through outputs not produced by the target. */
   readonly joins?: readonly ReplacementJoin[]
   /** Source connections intentionally ignored by this case; still shown for review. */
@@ -448,7 +450,7 @@ const isIndexedInputChain = (v: unknown): v is IndexedInputChain =>
 
 const isCase = (v: unknown): v is ReplacementCase => {
   if (!isObj(v)) return false
-  const allowed = new Set(['when', 'warning', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies', 'indexedInputs'])
+  const allowed = new Set(['when', 'warning', 'warningInputs', 'joins', 'discardInputs', 'to', 'nodes', 'slotVariants', 'inputs', 'inputFamilies', 'links', 'outputs', 'outputFamilies', 'indexedInputs'])
   if (Object.keys(v).some((key) => !allowed.has(key))) return false
   if (v.indexedInputs !== undefined && (
     !isIndexedInputChain(v.indexedInputs) ||
@@ -463,6 +465,12 @@ const isCase = (v: unknown): v is ReplacementCase => {
     Array.isArray(v.discardInputs) &&
     v.discardInputs.every((id) => typeof id === 'string' && id.split('.').every((part) => STRUCTURAL_ID.test(part))) &&
     new Set(v.discardInputs).size === v.discardInputs.length
+  )) return false
+  if (v.warningInputs !== undefined && !(
+    Array.isArray(v.warningInputs) &&
+    v.warningInputs.every((id) => typeof id === 'string' &&
+      (v.discardInputs as readonly string[] | undefined)?.includes(id)) &&
+    new Set(v.warningInputs).size === v.warningInputs.length
   )) return false
   if (
     v.nodes !== undefined &&

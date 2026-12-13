@@ -159,6 +159,8 @@ export interface NodeReplacePlan {
   readonly viewRewires?: ReadonlyArray<{ readonly from: string; readonly to: string; readonly node?: string }>
   /** Connections no mapping consumes - removed explicitly (review-visible). */
   readonly dropLinks: readonly string[]
+  /** Source inputs whose lost wires the case warning already explains. */
+  readonly describedDiscards?: readonly string[]
   /** Net source rewires, including output-family member identity. */
   readonly netSourceRewires: ReadonlyArray<{
     readonly net: string
@@ -1706,9 +1708,10 @@ function planReplacementForCase(
   const dropLinks: string[] = []
   if (rule.migration !== undefined) dropLinks.push(...migrationInvalidTapLinks)
   const droppedSinkPorts = new Set<string>()
+  const describedDiscards = new Set(matched.warningInputs ?? [])
   for (const [input, linkIds] of state.linksIn) {
     if (consumedConnections.has(input)) continue
-    if (!migrationHistoricalInputs.has(input))
+    if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))
       warnings.push(
         diag('warning', 'replace.link.dropped', `replace: connection into '${input}' has no mapping and will be removed`),
       )
@@ -1716,7 +1719,7 @@ function planReplacementForCase(
   }
   for (const [input] of state.netsIn) {
     if (consumedConnections.has(input)) continue
-    if (!migrationHistoricalInputs.has(input))
+    if (!migrationHistoricalInputs.has(input) && !describedDiscards.has(input))
       warnings.push(
         diag('warning', 'replace.net.sinkDropped', `replace: net sink on '${input}' has no mapping and will be removed`),
       )
@@ -2363,6 +2366,7 @@ function planReplacementForCase(
       ...(tapGuards.length > 0 ? { tapGuards } : {}),
       ...(viewRewires.length > 0 ? { viewRewires } : {}),
       dropLinks,
+      ...(describedDiscards.size > 0 ? { describedDiscards: [...describedDiscards] } : {}),
       netSourceRewires,
       netSinks,
       ...(netSinkEdits.length > 0 ? { netSinkEdits } : {}),

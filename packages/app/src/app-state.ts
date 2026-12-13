@@ -7124,7 +7124,8 @@ export class AppState {
               if (link === undefined) continue
               if ('node' in link.from && link.from.node === item.nodeId)
                 wire('output', 'port' in link.from ? link.from.port : link.from.tap, 'tap' in link.from)
-              if ('node' in link.to && link.to.node === item.nodeId && 'port' in link.to)
+              if ('node' in link.to && link.to.node === item.nodeId && 'port' in link.to &&
+                  !plan.describedDiscards?.includes(link.to.port))
                 wire('input', link.to.port)
             }
             for (const id of plan.dropNets) {
@@ -7134,7 +7135,9 @@ export class AppState {
             for (const edit of plan.netSinkEdits ?? []) {
               if (edit.from.node !== item.nodeId) continue
               const port = sinkPorts.get(JSON.stringify([edit.net, edit.from.port])) ?? edit.from.port
-              if (edit.to === undefined) wire('input', port)
+              if (edit.to === undefined) {
+                if (!plan.describedDiscards?.includes(edit.from.port)) wire('input', port)
+              }
               else sinkPorts.set(JSON.stringify([edit.net, edit.to.port]), port)
             }
           }
