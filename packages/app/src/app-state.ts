@@ -203,7 +203,7 @@ import {
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
-import { videoTiming } from './video-preview.js'
+import { VideoPlaybackMemory, videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
@@ -816,6 +816,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
         kind: 'log', execution, timestamp,
         level: value['level'], message: value['message'], seq: value['seq'],
         ...(value['code'] === undefined ? {} : { code: value['code'] as string }),
+        ...(value['level'] === 'info' && value['logOnly'] === true ? { logOnly: true as const } : {}),
         ...(value['runtimeNodeId'] === undefined ? {} : { runtimeNodeId: value['runtimeNodeId'] as string }),
         ...(value['emittedAt'] === undefined ? {} : { emittedAt: value['emittedAt'] as number }),
         ...(value['origin'] === undefined ? {} : { origin: value['origin'] as 'stdout' | 'stderr' | 'logging' | 'capture' }),
@@ -2726,6 +2727,7 @@ export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
   readonly connection: Backend['connection']
   readonly store = new ExecutionStore()
+  readonly videoPlayback = new VideoPlaybackMemory()
   readonly iterationSelections = createSignal<Readonly<Record<string, Readonly<Record<string, number>>>>>({})
 
   selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
