@@ -1,9 +1,8 @@
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
 import Save from 'lucide-solid/icons/save'
-import Trash2 from 'lucide-solid/icons/trash-2'
-import RotateCw from 'lucide-solid/icons/rotate-cw'
+import LogIn from 'lucide-solid/icons/log-in'
 import type { AccountProjectChoices, AccountStatus, DinksterConnection, LibraryProject } from '@dinkster/client'
-import { createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductButton, ProductConfirmation, ProductDialog, ProductErrorBanner, ProductField, ProductNotice, ProductSelect } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, ProductPageLoad, ProductButton, ProductDialog, ProductField, ProductInlineProblem, ProductPanel, ProductSelect } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
@@ -13,6 +12,7 @@ type AccountProjectConnection = Pick<DinksterConnection, 'getProject' | 'account
 export function ProjectAccountLink(props: {
   readonly connection: AccountProjectConnection
   readonly projectId: string
+  readonly onSignIn?: (() => void) | undefined
   readonly onClose: () => void
   readonly onSaved: (project: LibraryProject) => void
 }) {
@@ -29,8 +29,10 @@ export function ProjectAccountLink(props: {
         const [project, status] = await Promise.all([connection.getProject(id, controller.signal), connection.accountStatus(controller.signal)])
         const choices = status.available && status.signedIn && status.signIn !== 'pending'
           ? await connection.accountProjects(controller.signal) : undefined
+        const refreshed = choices && project.accountProject
+          ? await connection.getProject(id, controller.signal) : project
         controller.signal.throwIfAborted()
-        return { project, status, choices }
+        return { project: refreshed, status, choices }
       } catch (cause) { throw pageLoadFailure(cause, message('request.projectsLoadFailed')) }
     })
     return { connection, controller, read, page: createPageLoad<Awaited<ReturnType<typeof read>>>() }
@@ -41,7 +43,6 @@ export function ProjectAccountLink(props: {
   const [selection, setSelection] = createSignal('')
   const loading = () => load().page.pending()
   const [saving, setSaving] = createSignal(false)
-  const [removing, setRemoving] = createSignal(false)
   const [error, setError] = createSignal(false)
 
   createEffect(() => {
@@ -50,7 +51,6 @@ export function ProjectAccountLink(props: {
     setStatus(undefined)
     setChoices(undefined)
     setSelection('')
-    setRemoving(false)
     setSaving(false)
     setError(false)
     untrack(() => { void owner.page.load(owner.read) })
@@ -64,8 +64,7 @@ export function ProjectAccountLink(props: {
     setChoices(answer.choices)
     if (first) {
       const link = answer.project.accountProject
-      const listed = answer.choices
-      setSelection(link && link.issuer === listed?.issuer && listed.projects.some((item) => item.id === link.id) ? link.id : '')
+      setSelection(link?.id ?? '')
     }
   })
 
@@ -80,54 +79,62 @@ export function ProjectAccountLink(props: {
     try {
       const current = await connection.getProject(record.id, controller.signal)
       if (controller.signal.aborted) return
-      if (!record.uid || current.uid !== record.uid || current.revision !== record.revision) throw new Error('Project changed')
+      if (!record.uid || current.uid !== record.uid) throw new Error('Project changed')
+      if (current.revision !== record.revision) {
+        setProject(current)
+        throw new Error('Project changed')
+      }
       const saved = await connection.setProjectAccountLink(record.id, accountProject, record.revision, controller.signal)
       invalidatePageReads(connection)
       if (!controller.signal.aborted) props.onSaved(saved)
     } catch {
-      if (!controller.signal.aborted) {
-        setError(true)
-        if (!removing()) setProject(undefined)
-      }
+      if (!controller.signal.aborted) setError(true)
     } finally {
       if (!controller.signal.aborted) setSaving(false)
     }
   }
   const changed = () => {
     const link = project()?.accountProject
-    return selection() !== '' && (link?.id !== selection() || link.issuer !== choices()?.issuer)
+    const listed = choices()
+    return selection() === '' ? link != null : link?.id !== selection() || (listed !== undefined && link?.issuer !== listed.issuer)
+  }
+  const signedIn = () => status()?.signedIn && status()?.signIn !== 'pending'
+  const options = () => {
+    const projects = choices()?.projects ?? []
+    const link = project()?.accountProject
+    return [
+      ...(link && !projects.some((item) => item.id === link.id)
+        ? [{ value: link.id, label: link.displayName ?? message('projectAccount.current') }] : []),
+      ...projects.map((item) => ({ value: item.id, label: item.displayName ?? message('projectAccount.current') })),
+      { value: '', label: message('projectAccount.unlinked') },
+    ]
   }
 
   // The nested dialog must not trigger the Projects dialog's backdrop or shortcuts.
   return <div onPointerDown={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}><ProductDialog title={message('projectAccount.title')} pending={saving()} onDismiss={props.onClose}
-    action={project() !== undefined && !removing() && choices()?.projects.length
-      ? <ProductButton icon={Save} intent="add" fill="solid" pending={saving()} disabled={loading() || !changed() || !project()?.uid} onClick={() => { void save(selection()) }}>{message('projectAccount.save')}</ProductButton>
-      : undefined}>
-    <Show when={error() && !removing()}><ProductErrorBanner onDismiss={() => setError(false)}>{message('projectAccount.error')}</ProductErrorBanner></Show>
-    <ProductPageLoad page={load().page} read={load().read} loadingLabel={message('projectAccount.loading')}>
+    action={<ProductButton icon={Save} intent="add" fill="solid" pending={saving()} disabled={loading() || !changed() || !project()?.uid || error()} onClick={() => { void save(selection() || null) }}>{message('projectAccount.save')}</ProductButton>}>
+    <ProductPageLoad page={load().page} read={load().read} presentation="inline" loadingLabel={message('projectAccount.loading')}>
       <Show when={project()}>{(record) => <>
-        <p class="dinkster-description">{message('projectAccount.project', { name: record().name })}</p>
-        <ProductNotice>{message('projectAccount.notice')}</ProductNotice>
-        <Show when={record().accountProject} fallback={<p class="dinkster-description">{message('projectAccount.unlinked')}</p>}>
-          <div class="dinkster-stack"><p class="dinkster-description">{message('projectAccount.current')}</p></div>
-        </Show>
-        <Show when={removing()} fallback={<>
-          <Show when={status()?.signedIn && status()?.signIn !== 'pending'} fallback={<ProductNotice>{message('projectAccount.signIn')}</ProductNotice>}>
-            <Show when={choices()?.projects.length} fallback={<ProductNotice>{message('projectAccount.empty')}</ProductNotice>}>
-              <ProductField label={message('projectAccount.choice')}>{(attributes) =>
-                <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={setSelection}
-                  options={[{ value: '', label: message('projectAccount.choose'), disabled: true }, ...(choices()?.projects ?? []).map((item) => ({ value: item.id, label: item.displayName ?? item.id }))]} />
-              }</ProductField>
+        <p class="dinkster-description">{record().name}</p>
+        <ProductPanel fill="quiet">
+          <ProductField label={message('projectAccount.choice')} layout={signedIn() || record().accountProject ? 'inline' : 'responsive'}>{(attributes) =>
+            <Show when={signedIn() || record().accountProject} fallback={
+              <div class="dinkster-actions">
+                <span>{message('projectAccount.signIn')}</span>
+                <ProductButton icon={LogIn} disabled={!props.onSignIn || !status()?.canStartSignIn} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
+              </div>
+            }>
+              <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={(value) => { setSelection(value); setError(false) }} options={options()} />
+            </Show>
+          }</ProductField>
+          <Show when={signedIn()}>
+            <Show when={choices()?.projects.length} fallback={<p class="dinkster-description">{message('projectAccount.empty')}</p>}>
+              <div><p class="dinkster-description">{message('projectAccount.notice')}</p><p class="dinkster-description">{message('projectAccount.files')}</p></div>
             </Show>
           </Show>
-          <div class="dinkster-actions">
-            <Show when={record().accountProject}><ProductButton icon={Trash2} intent="remove" disabled={loading() || saving() || !record().uid} onClick={() => setRemoving(true)}>{message('projectAccount.unlink')}</ProductButton></Show>
-          </div>
-        </>}>
-          <ProductConfirmation actionIcon={Trash2} title={message('projectAccount.unlinkTitle', { name: record().name })} consequence={message('projectAccount.unlinkNotice')} error={error() ? message('projectAccount.error') : undefined} actionLabel={message('projectAccount.unlink')} intent="remove" pending={saving()} onCancel={() => { setError(false); setRemoving(false) }} onConfirm={() => { void save(null) }} />
-        </Show>
+        </ProductPanel>
+        <Show when={error()}><ProductInlineProblem message={message('projectAccount.error')} retryPending={saving()} onRetry={() => save(selection() || null)} /></Show>
       </>}</Show>
-      <div class="dinkster-actions"><ProductButton icon={RotateCw} disabled={saving()} onClick={() => { void load().page.load(load().read) }}>{message('projectAccount.refresh')}</ProductButton></div>
     </ProductPageLoad>
   </ProductDialog></div>
 }

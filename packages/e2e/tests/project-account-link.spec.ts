@@ -7,6 +7,7 @@ const accountId = '48bb018e-5b17-4e68-bd81-c6412c4bcd72'
 const issuer = 'https://identity.example.test'
 
 async function openProjects(page: Page): Promise<void> {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.waitForFunction(() => window.__dinksterTest?.app.backends.get().length)
   await page.evaluate(async () => {
     const componentPath = '/src/projects-page/ProjectsPage.tsx'
@@ -36,6 +37,7 @@ async function openProjects(page: Page): Promise<void> {
         openProject: () => {}, showProjects: () => {}, returnToEditor: () => {}, cancelOpening: () => {},
       },
       accountConnection: status.available ? connection : undefined,
+      onSignIn: () => { host.dataset['signInRequested'] = 'true' },
       onOpenWindow: (id: string) => { host.dataset['opened'] = id },
     }), host)
   })
@@ -80,30 +82,30 @@ async function accountFixture(page: Page) {
     await page.getByRole('button', { name: 'Project actions', exact: true }).click()
     await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: 'Account link', exact: true })
-    await expect(dialog.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
+    await expect(dialog.getByText('Film', { exact: true })).toBeVisible()
     return dialog
   }
   return { state, sibling, open }
 }
 
-test('links one library project, keeps unchanged Save disabled and confirms signed-out unlink', async ({ page }, info) => {
+test('links one library project and saves Not linked while signed out without a second question', async ({ page }, info) => {
   const { state, sibling, open } = await accountFixture(page)
   await page.goto('/?dinksterProject=default')
   await openProjects(page)
   await expect(page.getByTestId('projects-content')).toContainText('Other project')
   await page.screenshot({ path: info.outputPath('configured-list.png') })
   let dialog = await open()
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await page.screenshot({ path: info.outputPath('unlinked.png') })
   await chooseOption(dialog.getByRole('combobox', { name: 'Account project', exact: true }), 'Film cloud')
-  await dialog.getByRole('button', { name: 'Save link', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   expect(state.link).toEqual({ issuer, id: accountId })
   expect(sibling.accountProject).toBeNull()
   const projects = page.getByTestId('projects-content')
   await expect(projects).toContainText('Account link saved.')
   dialog = await open()
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await expect(dialog).not.toContainText(accountId)
   await expect(dialog).not.toContainText(issuer)
   await page.screenshot({ path: info.outputPath('linked.png') })
@@ -111,45 +113,48 @@ test('links one library project, keeps unchanged Save disabled and confirms sign
   await expect.poll(() => dialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('linked-narrow.png') })
   state.signedIn = false
-  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(dialog).toContainText('Sign in using the account control')
-  await expect(dialog.getByRole('combobox')).toHaveCount(0)
+  await page.reload()
+  await openProjects(page)
+  dialog = await open()
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await page.screenshot({ path: info.outputPath('signed-out.png') })
-  await dialog.getByRole('button', { name: 'Remove link', exact: true }).click()
+  await chooseOption(dialog.getByRole('combobox'), 'Not linked')
   expect(state.writes).toBe(1)
-  await expect(dialog).toContainText('New runs from this project')
-  await page.screenshot({ path: info.outputPath('unlink-confirmation.png') })
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-  expect(state.writes).toBe(1)
-  await dialog.getByRole('button', { name: 'Remove link', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Remove link', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   expect(state.link).toBeNull()
   expect(state.writes).toBe(2)
   expect(sibling.accountProject).toBeNull()
+  dialog = await open()
+  await expect(dialog).toContainText('Sign in to choose')
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await page.screenshot({ path: info.outputPath('signed-out-unlinked.png') })
+  await dialog.getByRole('button', { name: 'Sign in', exact: true }).click()
+  await expect(page.getByTestId('projects-fixture')).toHaveAttribute('data-sign-in-requested', 'true')
 })
 
-test('refuses a replaced project and requires fresh review after a save refusal', async ({ page }, info) => {
+test('refuses a replaced project and retries save failure without discarding the selection', async ({ page }, info) => {
   const { state, open } = await accountFixture(page)
   await page.goto('/?dinksterProject=default')
   const dialog = await open()
   await chooseOption(dialog.getByRole('combobox'), 'Film cloud')
   state.uid = 'ffffffff-ffff-4fff-bfff-ffffffffffff'
-  await dialog.getByRole('button', { name: 'Save link', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('Refresh to review its current state')
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Could not save.')
   expect(state.writes).toBe(0)
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toHaveCount(0)
-  await expect(dialog.getByRole('combobox')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('combobox')).toHaveText('Film cloud')
   await page.screenshot({ path: info.outputPath('refused.png') })
-  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await chooseOption(dialog.getByRole('combobox'), 'Film cloud')
+  state.uid = '7b42c8d9-2f8b-4ce9-9d87-82fc78a31457'
   state.refuse = true
-  await dialog.getByRole('button', { name: 'Save link', exact: true }).click()
-  await expect(dialog.getByRole('alert')).toContainText('Refresh to review its current state')
+  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('Could not save.')
   expect(state.writes).toBe(1)
   await expect(dialog).not.toContainText('do-not-show-private-detail')
-  await dialog.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
+  state.refuse = false
+  await dialog.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(state.writes).toBe(2)
 })
 
 test('retains the editor and prevents duplicate writes while a save is pending', async ({ page }, info) => {
@@ -164,14 +169,14 @@ test('retains the editor and prevents duplicate writes while a save is pending',
     app.backendsTick.update((value) => value + 1)
   })
   await expect(dialog.getByRole('combobox')).toHaveText('Film cloud')
-  await dialog.getByRole('button', { name: 'Save link', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click()
   await expect.poll(() => state.writes).toBe(1)
   await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await expect(dialog.getByRole('combobox')).toBeDisabled()
   await page.keyboard.press('Escape')
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'Refresh', exact: true })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: 'Refresh', exact: true })).toHaveCount(0)
   await page.screenshot({ path: info.outputPath('pending.png') })
   finish()
   await expect(dialog).toHaveCount(0)
@@ -183,8 +188,8 @@ test('offers no default link for an empty account list and Escape returns to Pro
   await page.route('/api/account/projects', (route) => route.fulfill({ json: { issuer, projects: [] } }))
   await page.goto('/?dinksterProject=default')
   const dialog = await open()
-  await expect(dialog).toContainText('No account projects are available to link.')
-  await expect(dialog.getByRole('button', { name: 'Save link', exact: true })).toHaveCount(0)
+  await expect(dialog).toContainText('Your account has no projects yet.')
+  await expect(dialog.getByRole('button', { name: 'Save', exact: true })).toBeDisabled()
   await page.screenshot({ path: info.outputPath('empty-choices.png') })
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
