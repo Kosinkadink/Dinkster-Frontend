@@ -2,12 +2,13 @@ import { prepareWorkflowApp } from './fixtures/workflow-app.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildDinksterRegistry, type MountSettings } from '@dinkster/client'
 import { buildScene, defaultTokens } from '@dinkster/canvas'
-import { connectSharedSession, coreCommandRegistry, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
+import { connectSharedSession, coreCommandRegistry, messagePlainText, resolveImportedNodePacks, storedSaveTargetFixes, serializeSelection, type CommandOutcome, type DinksterNodesPayload, type JsonObject } from '@dinkster/core'
 import { pasteClipboardIntoTab } from '../src/clipboard-paste.js'
 import { AppState, restoreNavigation } from '../src/app-state.js'
 import { createActionHost } from '../src/button-presses.js'
 import { createWorkflowApp } from './fixtures/workflow-app.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
+import { compilerProblemMessage, uniqueProblemDiagnostics } from '../src/problem-display.js'
 
 ;(globalThis as { location?: unknown }).location = { protocol: 'http:', host: 'test' }
 
@@ -46,6 +47,99 @@ describe('native open-time replacement', () => {
   let app: AppState
   beforeEach(() => { app = createWorkflowApp(null) })
   afterEach(() => { app.dispose(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+  it('names an unconverted source node and explains its declined rule instead of asking for installation', async () => {
+    const backend = app.backends.get()[0]!
+    backend.registry.set(buildDinksterRegistry(backend.id, { ...payload, nodes: {
+      Paste: { displayName: 'Paste back', body: [], replacements: [{
+        from: 'BatchUncropAdvanced', fromVersion: 'obsolete',
+        cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'old_selector', value: false } }],
+      }, {
+        from: 'BatchUncropAdvanced', sourceBody: [{ kind: 'input', id: 'use_combined_mask',
+          type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false,
+        }], cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'use_combined_mask', value: false } }],
+      }, ...[false, true].map((mask) => ({ from: 'AlternativeSource', sourceBody: [{ kind: 'input' as const,
+        id: 'use_combined_mask', type: { kind: 'concrete' as const, types: ['BOOLEAN'] }, default: false,
+      }], cases: [{ to: 'Paste', when: { kind: 'valueEquals' as const, input: 'use_combined_mask', value: mask } }],
+      })), { from: 'AmbiguousSource', cases: [{ to: 'Paste', warning: 'Review this conversion.' }] }] },
+      Other: { displayName: 'Other native', body: [], replacements: [{
+        from: 'AmbiguousSource', cases: [{ to: 'Other', warning: 'Review this conversion.' }],
+      }] },
+      Composite: { displayName: 'Composite', body: [
+        { kind: 'input', id: 'left', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'input', id: 'top', type: { kind: 'concrete', types: ['INT'] } },
+      ], replacements: [{ from: 'ImageCompositeMasked', cases: [{ to: 'Composite', inputs: {
+        left: { kind: 'copy', input: 'x' }, top: { kind: 'copy', input: 'y' },
+      } }] }] },
+    } }))
+    const imported = (mask: boolean) => ({ nodes: [{ id: 1, type: 'BatchUncropAdvanced', title: 'Batch Uncrop Advanced',
+      pos: [100, 120], inputs: [{ name: 'use_combined_mask', type: 'BOOLEAN' }], widgets_values: { use_combined_mask: mask },
+    }], links: [] })
+    expect(await app.openDocument(imported(true), 'Combined mask')).toEqual([])
+    const tab = app.activeTab()!
+    const problem = app.problems.get().find((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')!
+    expect(problem.refs).toEqual([{ graphId: 'g0', nodeId: 'n1' }])
+    expect(problem.blocksExecution).toBe(true)
+    expect(problem.data?.['nodeName']).toBe('Batch Uncrop Advanced')
+    expect(messagePlainText(compilerProblemMessage(problem, tab.store.doc, backend.registry.get())!))
+      .toBe('Not converted: no match while use_combined_mask is on.')
+    expect(uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === tab.id), tab.store.doc)).toEqual([problem])
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    for (const unavailable of [true, false]) {
+      backend.comfyTranslationsUnavailable.set(unavailable)
+      expect(await app.openDocument({ nodes: Array.from({ length: 10 }, (_, index) => ({
+        id: index + 1, type: 'UnknownSource', title: `Unknown source ${index + 1}`,
+        pos: [100 + index * 200, 120], widgets_values: { amount: 17 },
+      })), links: [] }, 'Unknown sources')).toEqual([])
+      const unknown = app.activeTab()!
+      const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unknown.id), unknown.store.doc)
+      expect(lines.map((entry) => messagePlainText(compilerProblemMessage(entry, unknown.store.doc, backend.registry.get())!)))
+        .toEqual(Array(10).fill(unavailable ? 'Not converted: conversion rules could not be loaded.' : 'Not converted: Dinkster has no node for this.'))
+      expect(lines.map((entry) => entry.data?.['nodeName']))
+        .toEqual(Array.from({ length: 10 }, (_, index) => `Unknown source ${index + 1}`))
+    }
+    expect(await app.openDocument(imported(false), 'Separate mask')).toEqual([])
+    const converted = app.activeTab()!
+    expect(converted.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === converted.id && entry.code === 'schema.unresolvedType')).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'AlternativeSource', pos: [100, 120],
+      widgets_values: { use_combined_mask: true },
+    }], links: [] }, 'Alternative rule')).toEqual([])
+    const alternative = app.activeTab()!
+    expect(alternative.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === alternative.id)).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'ImageCompositeMasked', pos: [100, 120],
+      widgets_values: [17, 9],
+    }], links: [] }, 'Unmarked saved values')).toEqual([])
+    const unmarked = app.activeTab()!
+    expect(unmarked.store.doc.graphs.g0!.nodes.n1!.type).toBe('ImageCompositeMasked')
+    expect(unmarked.store.doc.graphs.g0!.nodes.n1!.ext?.['importer.rawWidgetValues']).toEqual([17, 9])
+    const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unmarked.id), unmarked.store.doc)
+    expect(lines.map((entry) => [entry.data?.['nodeName'],
+      messagePlainText(compilerProblemMessage(entry, unmarked.store.doc, backend.registry.get())!)]))
+      .toEqual([['ImageCompositeMasked', 'Not converted: its saved values could not be matched to fields.']])
+    app.settings.set('execution.reviewUpgrades', true)
+    expect(await app.openDocument(imported(false), 'Review conversion')).toEqual([])
+    const review = app.activeTab()!
+    const reviewLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === review.id), review.store.doc)
+    expect(reviewLines.map((entry) => messagePlainText(compilerProblemMessage(entry, review.store.doc, backend.registry.get())!)))
+      .toEqual(['Not converted: waiting for your review.'])
+    expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    const plans = app.scanTabReplacements(review)
+    expect(plans).toHaveLength(1)
+    expect(plans[0]?.safe).toBe(true)
+    expect(await app.applyReplacements(review, plans)).toBe(true)
+    expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === review.id)).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'AmbiguousSource', title: 'Ambiguous source',
+      pos: [100, 120], widgets_values: {},
+    }], links: [] }, 'Competing conversions')).toEqual([])
+    const ambiguous = app.activeTab()!
+    const ambiguousLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === ambiguous.id), ambiguous.store.doc)
+    expect(ambiguousLines.map((entry) => messagePlainText(compilerProblemMessage(entry, ambiguous.store.doc, backend.registry.get())!)))
+      .toEqual(['Not converted: more than one conversion fits.'])
+    expect(ambiguous.store.doc.graphs.g0!.nodes.n1!.type).toBe('AmbiguousSource')
+  })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
     const backend = app.backends.get()[0]!
