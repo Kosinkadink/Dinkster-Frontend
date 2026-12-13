@@ -29,10 +29,13 @@ async function installAssetDocument(page: Page, multi: boolean): Promise<void> {
     }, 'File acquisition proof')
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, { multi })
-  await page.waitForFunction(() => {
+  await page.waitForFunction((multi) => {
     const tab = window.__dinksterTest!.app.activeTab()
-    return tab !== undefined && 'status' in tab.store
-  })
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'asset')
+    return tab?.store.doc.lineage === `file-proof-${multi ? 'multi' : 'scalar'}` && 'status' in tab.store
+      && node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'image')
+      && (multi ? Array.isArray(node.node.values.image) : node.node.values.image === null)
+  }, multi)
 }
 
 async function openAsset(page: Page): Promise<void> {
@@ -80,6 +83,7 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   await page.route('/api/mounts/locations*', (route) => route.fulfill({ json: new URL(route.request().url()).searchParams.has('digest')
     ? { locations: [] } : { mounts: [], activeMounts: [], importMount: null } }))
   await page.route('/api/assets/*', (route) => route.fulfill({ status: 200, contentType: 'image/png', body: '' }))
+  await page.route('/api/assets/*/thumbnail', (route) => route.fulfill({ status: 404 }))
   await page.route('/api/assets/*/metadata?scope=local', (route) => {
     expect(route.request().method()).toBe('GET')
     return route.fulfill({ status: 404 })
@@ -241,5 +245,5 @@ test('proves product upload control and hidden workflow picker lifecycle', async
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().length)).toBe(problemsBeforeOpenFailure + 1)
   expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().some((problem) =>
     problem.code === 'workflow.importFailed' && problem.message.includes('failed to open workflow file picker: picker blocked by proof')))).toBe(true)
-  await expect(page.locator('.dinkster-toast-message').filter({ hasText: 'picker blocked by proof' })).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'picker blocked by proof' })).toBeVisible()
 })

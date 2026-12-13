@@ -285,7 +285,8 @@ export class ProblemFixes {
 
   diagnostics(tab: Tab): readonly Diagnostic[] {
     const registry = this.app.registryForTab(tab)
-    return this.scan(tab).flatMap((fix): readonly Diagnostic[] => {
+    const defaults = typeof Worker === 'undefined' ? this.app.scanTabDefaultNumberProblems(tab) : this.backgroundScan(tab).defaultNumbers ?? []
+    return [...defaults, ...this.scan(tab).flatMap((fix): readonly Diagnostic[] => {
       const { offered } = fix
       if (offered.kind === 'import-join') return []
       if (offered.kind === 'save-targets') {
@@ -316,7 +317,7 @@ export class ProblemFixes {
         })
       return [offered.kind === 'rule'
         ? { ...diagnostic, refs: ruleProblemRefs(diagnostic, offered.part.graphId, offered.part.nodeId) } : diagnostic]
-    })
+    })]
   }
 
   recheck(tab: Tab, key: string): void {

@@ -175,7 +175,7 @@ test('unavailable run actions explain the refusal without submitting a run', asy
     const hover = await page.getByRole('tooltip').innerText()
     await page.screenshot({ path: testInfo.outputPath(`${kind}-hover.png`) })
     await page.mouse.click(point.x, point.y)
-    await expect(page.locator('.dinkster-toast-stack').getByText(reason, { exact: true })).toBeVisible()
+    await expect(page.locator('.dinkster-toast-stack').getByText(reason, { exact: true }).filter({ visible: true })).toBeVisible()
     expect(hover).toContain(reason)
     await page.mouse.move(5, 5)
     await page.screenshot({ path: testInfo.outputPath(`${kind}-toast.png`), animations: 'disabled' })

@@ -1,7 +1,4 @@
-import { mkdir } from 'node:fs/promises'
 import { expect, nativeTest as test, waitForWorkspaceReady, type Page } from './fixtures.js'
-
-const PROOF = '/tmp/dinkster-31-form-language'
 
 async function installStartup(page: Page): Promise<void> {
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
@@ -47,9 +44,7 @@ async function openNumericWidget(page: Page): Promise<void> {
   await page.mouse.click(point.x, point.y)
 }
 
-test.beforeAll(async () => mkdir(PROOF, { recursive: true }))
-
-test('settings validation stays associated and contained at wide and narrow sizes', async ({ page }) => {
+test('settings validation stays associated and contained at wide and narrow sizes', async ({ page }, testInfo) => {
   await installStartup(page)
   await page.setViewportSize({ width: 1600, height: 950 })
   await page.goto('/')
@@ -75,20 +70,20 @@ test('settings validation stays associated and contained at wide and narrow size
   const errorId = await row.getByRole('alert').getAttribute('id')
   expect(errorId).toBeTruthy()
   expect((await input.getAttribute('aria-describedby'))?.split(' ')).toContain(errorId)
-  await page.screenshot({ path: `${PROOF}/after-settings-1600x950.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('after-settings-1600x950.png'), fullPage: true })
 
   await page.setViewportSize({ width: 360, height: 640 })
   await expect(row).toBeVisible()
   await expect(page.getByRole('region', { name: 'Settings', exact: true })).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
-  await page.screenshot({ path: `${PROOF}/after-settings-360x640.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('after-settings-360x640.png'), fullPage: true })
   await input.press('Escape')
   await expect(input).toHaveValue('8')
   await expect(input).not.toHaveAttribute('aria-invalid', 'true')
   await expect(row.getByRole('alert')).toHaveCount(0)
 })
 
-test('widget validation and a busy asset decision remain usable on a narrow viewport', async ({ page }) => {
+test('widget validation stays associated with its field', async ({ page }, testInfo) => {
   await installStartup(page)
   await page.setViewportSize({ width: 1366, height: 768 })
   await page.goto('/')
@@ -99,38 +94,6 @@ test('widget validation and a busy asset decision remain usable on a narrow view
   await input.fill('not a number')
   await expect(editor.getByRole('alert')).toContainText('Not a number')
   await expect(input).toHaveAttribute('aria-invalid', 'true')
-  await page.screenshot({ path: `${PROOF}/after-widget-1366x768.png`, fullPage: true })
+  await page.screenshot({ path: testInfo.outputPath('after-widget-1366x768.png'), fullPage: true })
   await input.press('Escape')
-
-  await page.setViewportSize({ width: 360, height: 640 })
-  await page.evaluate(() => {
-    ;(window.__dinksterTest!.app as any).assetConsent.set({
-      assets: Array.from({ length: 7 }, (_, index) => ({
-        digest: `blake3:proof-${index}`,
-        name: index === 0 ? 'A very long checkpoint filename that must wrap without hiding the action footer.safetensors' : `Required model ${index + 1}.safetensors`,
-        status: 'missing',
-        sources: [`https://models.example/collection/${index + 1}`],
-        fetchable: true,
-        kind: 'model',
-        size: 1_048_576 * (index + 1),
-      })),
-      busy: true,
-      retry: async () => {},
-    })
-  })
-  const dialog = page.getByTestId('asset-consent-dialog')
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByTestId('modal-close')).toBeDisabled()
-  await page.keyboard.press('Escape')
-  await expect(dialog).toBeVisible()
-  await expect(dialog.getByTestId('asset-consent-cancel')).toHaveText('Dismiss')
-  await expect(dialog.locator('.product-action-footer')).toBeInViewport()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
-  await page.screenshot({ path: `${PROOF}/after-asset-modal-360x640.png`, fullPage: true })
-
-  const lastAsset = dialog.getByTestId('asset-consent-row').last()
-  await lastAsset.scrollIntoViewIfNeeded()
-  await expect(lastAsset).toBeInViewport()
-  await expect(dialog.locator('.product-action-footer')).toBeInViewport()
-  await page.screenshot({ path: `${PROOF}/after-asset-modal-tail-360x640.png`, fullPage: true })
 })

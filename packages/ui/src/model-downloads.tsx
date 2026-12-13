@@ -20,6 +20,7 @@ import {
   ProductCheckbox,
   ProductIcon,
   ProductIconButton,
+  ProductRetryButton,
 } from './controls.js'
 import { ProductProgress } from './messages.js'
 import { ProductMenu } from './menu.js'
@@ -30,6 +31,7 @@ interface RowAction {
   readonly icon: LucideIcon
   readonly onClick: () => void
   readonly disabled?: boolean
+  readonly pending?: boolean
 }
 
 export type ProductModelDownloadRow = {
@@ -250,14 +252,8 @@ function ModelRow(props: { readonly row: ProductModelDownloadRow }) {
         {(entry) => (
           <div class="dinkster-model-download-failure" role="alert">
             <span>{entry().reason}</span>
-            <ProductButton
-              density="panel"
-              icon={entry().action.icon}
-              disabled={entry().action.disabled === true}
-              onClick={() => entry().action.onClick()}
-            >
-              {entry().action.label}
-            </ProductButton>
+            <ProductRetryButton pending={entry().action.pending} disabled={entry().action.disabled === true}
+              onClick={() => entry().action.onClick()} />
           </div>
         )}
       </Show>
@@ -418,13 +414,7 @@ export function ProductModelDownloads(props: {
                       </span>
                       <Show when={status().retry}>
                         {(retry) => (
-                          <ProductButton
-                            density="panel"
-                            icon={retry().icon}
-                            onClick={retry().onClick}
-                          >
-                            {retry().label}
-                          </ProductButton>
+                          <ProductRetryButton pending={retry().pending} onClick={retry().onClick} />
                         )}
                       </Show>
                     </div>

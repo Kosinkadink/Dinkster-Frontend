@@ -903,6 +903,46 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
   }
 })
 
+test('a filtered menu retains its keyboard choice when catalog facts arrive', async ({ page }) => {
+  await page.goto('/?theme=dark#menu-filter')
+  const result = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/menu-refresh.tsx', import.meta.url)),
+      name: 'menuRefresh', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing menu refresh bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing menu refresh script')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    const fixture = window as typeof window & {
+      menuRefresh: { mount: () => { refresh: () => void } }
+      refreshMenu: () => void
+    }
+    fixture.refreshMenu = fixture.menuRefresh.mount().refresh
+  })
+  const trigger = page.getByRole('button', { name: 'Choose a source', exact: true })
+  await trigger.click()
+  const input = page.getByRole('textbox', { name: 'Filter sources', exact: true })
+  const active = page.getByRole('menu').locator('[data-active]')
+  await input.press('ArrowDown')
+  await expect(active).toHaveAccessibleName('Audio')
+  await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
+  await expect(page.getByRole('menuitem', { name: 'Audio', exact: true })).toHaveAccessibleDescription('Catalog ready')
+  await expect(active).toHaveAccessibleName('Audio')
+  await expect(input).toBeFocused()
+  await input.fill('Image')
+  await expect(active).toHaveAccessibleName('Image')
+  await input.press('Escape')
+  await trigger.click()
+  await expect(input).toHaveValue('')
+  await expect(active).toHaveAccessibleName('Image')
+})
+
 test('described menu choices keep separate accessible descriptions, checks and ordinary item behavior', async ({ page }) => {
   for (const theme of ['dark']) {
     for (const width of [1280, 390]) {
@@ -1083,7 +1123,7 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
   await page.clock.runFor(300)
   await expect(page.getByRole('menu')).toHaveCount(0)
-  const toast = page.locator('.dinkster-toast-message')
+  const toast = page.getByRole('alert')
   await expect(toast).toHaveText('Copy failed')
   await expect(toast.getByRole('button')).toHaveCount(1)
   await page.clock.runFor(10000)
@@ -1642,9 +1682,13 @@ test('secret form masks credentials, retains failed edits, and clears them after
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
   const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
-  expect(await actionWidth(retry)).toBe(width)
+  const retryBounds = await retry.boundingBox()
   await expect(retry.locator('svg[aria-hidden="true"]')).toBeVisible()
   await retry.click()
+  await expect(retry).toHaveAttribute('aria-busy', 'true')
+  await expect(retry.locator('.dinkster-spinner')).toBeVisible()
+  expect(await retry.boundingBox()).toEqual(retryBounds)
+  await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await page.clock.fastForward(601)
   await expect(dialog).toHaveCount(0)
   await open.click()

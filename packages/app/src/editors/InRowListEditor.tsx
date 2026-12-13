@@ -68,7 +68,7 @@ const FAILURE_REASON: Readonly<Record<RowListLookupFailure, string>> = {
 export interface RowListLookup {
   readonly state: () => RowListLookupState
   /** The one request behind Refresh and Try again. */
-  readonly refresh: () => void
+  readonly refresh: () => unknown
 }
 
 type LookupProvider = (props: WidgetEditorImplementationProps) => RowListLookup | undefined
@@ -125,8 +125,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
 
   const declared = comboOptions(spec)
   const [authoredOptions, setAuthoredOptions] = createSignal<readonly ComboOption[]>()
-  // A press's Pick brings its list's state with it; Try again asks the
-  // press's lookup again, which opens the list anew with its answer.
+  // A press's Pick updates its list in place so retry keeps the filter and focus.
   const pickList = ed.target.kind === 'local' ? ed.target.list : undefined
   const [selectedValues, setSelectedValues] = createSignal<Json[]>(Array.isArray(ed.initial) ? ed.initial : [])
   let selectionGeneration = 0
@@ -153,10 +152,19 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   }) ?? lookupProvider?.(props) ?? (pickList === undefined ? undefined : {
     state: () => pickList.state === 'failed'
       ? { kind: 'unavailable', reason: 'failed', refreshing: false }
-      : pickList.state === 'paused' ? { kind: 'paused', options: declared } : { kind: 'stale', options: declared, refreshing: false },
-    refresh: () => { pickList.retry?.(); props.close() },
+      : pickList.state === 'paused' ? { kind: 'paused', options: pickList.options } : { kind: pickList.state, options: pickList.options, refreshing: false },
+    refresh: () => pickList.retry?.(),
   })
-  const lookupState = (): RowListLookupState | undefined => lookup?.state()
+  const [retryState, setRetryState] = createSignal<RowListLookupState>()
+  const lookupState = (): RowListLookupState | undefined => retryState() ?? lookup?.state()
+  const retryLookup = async () => {
+    if (retryState() || !lookup) return
+    const state = lookup.state()
+    if (state.kind !== 'stale' && state.kind !== 'unavailable') return
+    setRetryState({ ...state, refreshing: true })
+    try { await lookup.refresh() }
+    finally { setRetryState(undefined) }
+  }
   const stored = mount ? ed.initial ?? '' : ed.initial
   const options = createMemo<readonly ComboOption[]>(() => {
     if (mount) {
@@ -308,7 +316,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       list.push({ id: 'clear', label: message('choiceList.clearFilter'), icon: X, onClick: () => { setQuery(''); setHighlight(savedIndex() ?? 0) } })
     const state = lookupState()
     // After a failure, Try again stands where Refresh stood.
-    const tryAgain = (state?.kind === 'stale' || state?.kind === 'unavailable') && !state.refreshing
+    const tryAgain = state?.kind === 'stale' || state?.kind === 'unavailable'
     if (lookup !== undefined && state?.kind !== 'waiting' && state?.kind !== 'off' && !tryAgain &&
       !refreshing() && (remote === undefined || spec.remote?.refreshButton === true))
       list.push({ id: 'refresh', label: message('choiceList.refresh'), icon: RotateCw, onClick: () => lookup.refresh() })
@@ -317,18 +325,18 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
   })
   const status = createMemo<CanvasListStatus | undefined>(() => {
     if (mount) return mounts.error() !== undefined
-      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, onClick: loadMounts } }
+      ? { tone: 'error', text: message('mountWidget.loadFailed'), action: { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, retry: true, pending: mounts.pending(), onClick: loadMounts } }
       : mounts.loading() ? { tone: 'busy', text: message('mountWidget.loading') } : undefined
     const state = lookupState()
     if (state === undefined || lookup === undefined) return undefined
-    const tryAgain = { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, disabled: refreshing(), onClick: () => lookup.refresh() }
+    const tryAgain = { id: 'retry', label: message('common.tryAgain'), icon: RotateCcw, retry: true, pending: refreshing(), onClick: retryLookup }
     switch (state.kind) {
       case 'waiting': return { tone: 'notice', text: message(state.check === true ? 'choiceList.checking' : 'choiceList.waiting', { input: state.input }) }
       case 'loading': return remote !== undefined && !remote.loading() ? undefined : { tone: 'busy', text: message('choiceList.loading') }
       case 'off': return { tone: 'notice', text: message('choiceList.preview') }
       case 'paused': return { tone: 'notice', text: message('choiceList.paused') }
-      case 'unavailable': return state.refreshing ? { tone: 'busy', text: message('choiceList.loading') } : { tone: 'error', text: message(FAILURE_TEXT[state.reason]), action: tryAgain }
-      case 'stale': return state.refreshing ? { tone: 'busy', text: message('choiceList.refreshing') } : { tone: 'warning', text: message('choiceList.refreshFailed'), action: tryAgain }
+      case 'unavailable': return { tone: 'error', text: message(FAILURE_TEXT[state.reason]), action: tryAgain }
+      case 'stale': return { tone: 'warning', text: message('choiceList.refreshFailed'), action: tryAgain }
       case 'ready': return state.refreshing ? { tone: 'busy', text: message('choiceList.refreshing') } : undefined
     }
   })
