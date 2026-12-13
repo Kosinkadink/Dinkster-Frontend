@@ -1,22 +1,23 @@
-import { ProductLoading, ProductScrollbar } from '@dinkster/ui'
-import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show } from 'solid-js'
-import { Portal } from 'solid-js/web'
 import { semanticDesignTokens } from '@dinkster/core'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { createEffect, createSignal, createUniqueId, For, onCleanup, onMount, Show } from 'solid-js'
+import { Portal } from 'solid-js/web'
+import { ProductLoading } from './layout.js'
+import { ProductScrollbar } from './scroll.js'
 
-export interface SuggestionSurfaceItem {
+export interface ProductSuggestionItem {
   readonly id: string
   readonly label: string
   readonly detail?: string
 }
 
-export type SuggestionSurfaceState<T extends SuggestionSurfaceItem> =
+export type ProductSuggestionsState<T extends ProductSuggestionItem> =
   | { readonly status: 'loading' }
   | { readonly status: 'ready'; readonly items: readonly T[] }
   | { readonly status: 'empty' }
   | { readonly status: 'error'; readonly message: string }
 
-export interface SuggestionInteraction<T extends SuggestionSurfaceItem> {
+export interface ProductSuggestionInteraction<T extends ProductSuggestionItem> {
   readonly listboxId: string
   readonly statusId: string
   readonly activeIndex: () => number
@@ -45,7 +46,7 @@ const restoreFocus = (anchor: HTMLElement): void => {
   })
 }
 
-export function createSuggestionInteraction<T extends SuggestionSurfaceItem>(): SuggestionInteraction<T> {
+export function createProductSuggestionInteraction<T extends ProductSuggestionItem>(): ProductSuggestionInteraction<T> {
   const instanceId = createUniqueId()
   const listboxId = `suggestion-listbox-${instanceId}`
   const [activeIndex, setActiveIndex] = createSignal(0)
@@ -109,23 +110,23 @@ export function createSuggestionInteraction<T extends SuggestionSurfaceItem>(): 
   }
 }
 
-export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
+export function ProductSuggestions<T extends ProductSuggestionItem>(props: {
   readonly ariaLabel: string
   readonly anchor: HTMLElement
   readonly boundary?: HTMLElement
-  readonly state: SuggestionSurfaceState<T>
-  readonly interaction: SuggestionInteraction<T>
+  readonly state: ProductSuggestionsState<T>
+  readonly interaction: ProductSuggestionInteraction<T>
   readonly alert?: { readonly id: string; readonly message: string } | undefined
   readonly onAccept: (item: T, index: number) => void
 }) {
   const margin = semanticDesignTokens.space[8]
   const gap = semanticDesignTokens.space[4]
-  const [position, setPosition] = createSignal<{
+  let position: {
     readonly left: number
     readonly top: number
     readonly width: number
     readonly maxHeight: number
-  }>({ left: margin, top: margin, width: 0, maxHeight: 0 })
+  } = { left: margin, top: margin, width: 0, maxHeight: 0 }
   let surface!: HTMLDivElement
   let resizeObserver: ResizeObserver | undefined
   let placementFrame: number | undefined
@@ -148,10 +149,14 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
       maxHeight: heightLimit,
       preferredHeight,
     })
-    const current = position()
+    const current = position
     if (current.left !== placed.left || current.top !== placed.top || current.width !== placed.width ||
       current.maxHeight !== placed.maxHeight) {
-      setPosition(placed)
+      position = placed
+      surface.style.left = `${placed.left}px`
+      surface.style.top = `${placed.top}px`
+      surface.style.width = `${placed.width}px`
+      surface.style.maxHeight = `${placed.maxHeight}px`
     }
   }
 
@@ -213,12 +218,6 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
         ref={surface}
         class="suggestion-surface floating-surface"
         data-testid="suggestion-surface"
-        style={{
-          left: `${position().left}px`,
-          top: `${position().top}px`,
-          width: `${position().width}px`,
-          'max-height': `${position().maxHeight}px`,
-        }}
       >
         <Show when={props.alert}>{(alert) => (
           <div id={alert().id} class="suggestion-surface-alert" role="alert">
@@ -238,7 +237,6 @@ export function SuggestionSurface<T extends SuggestionSurfaceItem>(props: {
             <div
               id={props.interaction.optionId(index())}
               class="suggestion-surface-option"
-              classList={{ active: index() === props.interaction.activeIndex() }}
               data-testid="suggestion-option"
               role="option"
               aria-selected={index() === props.interaction.activeIndex()}

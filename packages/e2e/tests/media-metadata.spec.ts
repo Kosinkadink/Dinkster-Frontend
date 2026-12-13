@@ -80,6 +80,7 @@ test(`shows transparent pixels without changing source bytes, server conversion 
     store.apply({ kind: 'completed', execution: ref, timestamp: Date.now() })
     window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
   }, { converted: colorTransform !== undefined || video, descriptor })
+  await page.waitForFunction(() => 'previewHeight' in window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.image!)
   const revision = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)
   const outputs = await page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'transparent-media-run')!.outputs)
   await page.locator('.dock-zone').getByRole('tab', { name: 'Runs', exact: true }).click()
