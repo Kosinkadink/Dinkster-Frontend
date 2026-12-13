@@ -517,7 +517,7 @@ test('run outputs distinguish lifecycle, errors, and unavailable owners', async 
   await installState('disconnected-owner')
   const disconnected = page.getByRole('list', { name: 'Configured disconnected owner', exact: true }).getByTestId('execution-row')
   const disconnectedState = disconnected.locator('.runs-output-thumbnails > [data-state]')
-  await expect(disconnectedState).toHaveText('Could not load outputs: the backend is not connected')
+  await expect(disconnectedState).toHaveText('Could not load outputs. The engine is not connected.')
   await expect(disconnectedState).not.toHaveAttribute('data-tooltip-label')
   await executionDetails(disconnected)
   await expect(disconnected).toContainText('Configured disconnected owner')

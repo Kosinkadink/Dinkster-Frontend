@@ -30,13 +30,19 @@ test('suggestions keep typing focus through navigation, composition, acceptance 
   for (const [label, message] of [
     ['Loading', 'Loading suggestions...'],
     ['Empty', 'No suggestions.'],
-    ['Error', 'Suggestions unavailable: Suggestions could not be loaded.'],
+    ['Error', 'Suggestions could not be loaded.'],
   ] as const) {
     await example.click()
     await page.getByRole('option', { name: label, exact: true }).click()
     await prompt.click()
     await expect(list).toHaveAttribute('aria-busy', String(label === 'Loading'))
     await expect(page.getByTestId('suggestion-surface')).toContainText(message)
+    if (label === 'Error') {
+      const status = page.getByTestId('suggestion-surface').getByRole('status')
+      await expect(status).toMatchAriaSnapshot('- status: Suggestions could not be loaded.')
+      await expect(status.locator('svg[aria-hidden="true"]')).toBeVisible()
+      await expect(page.getByTestId('suggestion-surface').getByRole('button')).toHaveCount(0)
+    }
     await expect(prompt).toBeFocused()
     await prompt.press('Escape')
   }

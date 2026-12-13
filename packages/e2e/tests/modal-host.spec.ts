@@ -23,7 +23,7 @@ test('workspace state renders through the modal host and closes via button, back
   await openWorkspaceState(page)
   const surface = page.getByTestId('modal-surface')
   await expect(surface).toHaveAttribute('data-modal', 'collab')
-  await expect(page.getByRole('dialog', { name: 'Workspace state' })).toBeVisible()
+  await expect(page.getByRole('dialog', { name: 'Sharing' })).toBeVisible()
 
   // Host chrome close button (accessible name derives from the panel title).
   await page.getByTestId('modal-close').click()

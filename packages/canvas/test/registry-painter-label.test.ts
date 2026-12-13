@@ -610,12 +610,12 @@ describe('registry painter label/value split', () => {
   })
 
   it.each([
-    ['cat.png', 166],
-    ['design-test-tone-2s.wav', 240],
-    ['design-test-tone-2s.wav', 166],
-    ['clip_00001.mp4', 166],
-    ['clip_00002.mp4', 166],
-    ['to\u{1f600}-with-a-long-name.wav', 180],
+    ['cat.png', 230],
+    ['design-test-tone-2s.wav', 304],
+    ['design-test-tone-2s.wav', 230],
+    ['clip_00001.mp4', 230],
+    ['clip_00002.mp4', 230],
+    ['to\u{1f600}-with-a-long-name.wav', 244],
   ] as const)('keeps both ends and the extension of stored file %s readable at width %s', (name, width) => {
     const assetKind: WidgetKind = {
       ...stubKind, type: 'ASSET', defaultValue: () => null, defaultView: () => 'core.asset',
@@ -636,9 +636,9 @@ describe('registry painter label/value split', () => {
     })
     const call = painted.textCalls.find((call) => call.align === 'right')!
     const drawn = call.text
+    expect(painted.textCalls.find((call) => call.align === 'left')!.text).toBe('reference image')
     if (name === 'cat.png') {
       expect(drawn).toBe(name)
-      expect(painted.textCalls.find((call) => call.align === 'left')!.text).toMatch(/^ref.*\.\.\.$/)
     } else {
       expect(drawn).not.toBe(name)
       expect(drawn).toContain('...')

@@ -3,7 +3,7 @@ import { Portal } from 'solid-js/web'
 import Download from 'lucide-solid/icons/download'
 import PanelTop from 'lucide-solid/icons/panel-top'
 import Wrench from 'lucide-solid/icons/wrench'
-import CircleHelp from 'lucide-solid/icons/circle-help'
+import CircleHelp from 'lucide-solid/icons/circle-question-mark'
 import {
   defaultTokens, presentedType, typeColor, typeExprCanonicalLabel, typeIdDisplayLabel,
   type LinkDropContext, type LinkDoubleClickContext,

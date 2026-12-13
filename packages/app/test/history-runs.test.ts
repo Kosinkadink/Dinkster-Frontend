@@ -87,6 +87,7 @@ afterEach(() => {
   app.dispose()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 /** A native backend with live schemas and an open tab targeted at it. */
@@ -317,13 +318,15 @@ describe('runsSource', () => {
 
 describe('openRunWorkflow', () => {
   it.each([
-    { sourceTitle: 'Source title', workflowName: 'Recorded name', expected: 'Source title' },
-    { sourceTitle: undefined, workflowName: 'Recorded name', expected: 'Recorded name' },
-    { sourceTitle: undefined, workflowName: undefined, expected: undefined },
-    { sourceTitle: '  ', workflowName: '', expected: undefined },
-  ])('opens the exact source on its backend without ids in its title: $sourceTitle / $workflowName', async ({ sourceTitle, workflowName, expected }) => {
+    { sourceTitle: 'Source title', workflowName: 'Recorded name', year: 2026, expected: 'Source title' },
+    { sourceTitle: undefined, workflowName: 'Recorded name', year: 2026, expected: 'Recorded name' },
+    { sourceTitle: undefined, workflowName: undefined, year: 2026, expected: 'Run, Dec 22, 10:45 PM' },
+    { sourceTitle: '  ', workflowName: '', year: 2026, expected: 'Run, Dec 22, 10:45 PM' },
+    { sourceTitle: undefined, workflowName: undefined, year: 2025, expected: 'Run, Dec 22, 2025, 10:45 PM' },
+  ])('opens the exact source on its backend without ids in its title: $sourceTitle / $workflowName / $year', async ({ sourceTitle, workflowName, year, expected }) => {
     const { backend } = (await nativeSetup())
-    const submittedAt = Date.UTC(2026, 11, 12, 21, 15) / 1000
+    vi.setSystemTime(new Date(2026, 11, 25, 12))
+    const submittedAt = new Date(year, 11, 22, 22, 45).getTime() / 1000
     vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(run({
       ...(workflowName === undefined ? {} : { workflowName }), submittedAt,
     }))
@@ -334,10 +337,7 @@ describe('openRunWorkflow', () => {
     expect(await app.openRunWorkflow('run-1', backend.id)).toBe(true)
     expect(fetchAsset).toHaveBeenCalledWith(DIGEST)
     const tab = app.activeTab()!
-    const date = new Intl.DateTimeFormat('en', {
-      year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit',
-    }).format(submittedAt * 1000)
-    expect(tab.title).toBe(expected ?? `Run from ${date}`)
+    expect(tab.title).toBe(expected)
     expect(app.backendForTab(tab).id).toBe(backend.id)
   })
 

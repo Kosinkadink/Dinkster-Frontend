@@ -31,6 +31,27 @@ const line = (kind: 'error' | 'warning', code: string, row?: string): NodeProble
 })
 
 describe('problemBoxLines', () => {
+  it('shows ordinary Python warning messages without changing their full log lines', () => {
+    const logs = [
+      { origin: 'stderr' as const, message: 'WARNING:root:The source image has no color profile.' },
+      { origin: 'stderr' as const, message: 'WARNING:outside.pack:The source image is smaller than requested.' },
+      { origin: 'stderr' as const, message: 'ERROR:outside.pack:Could not read metadata: missing profile.' },
+      { origin: 'stderr' as const, message: 'CRITICAL:outside.pack:Metadata unavailable.' },
+      { origin: 'stderr' as const, message: 'A plain stderr warning: keep this colon.' },
+      { origin: 'logging' as const, message: 'WARNING:root:This is the structured message itself.' },
+      { origin: 'stdout' as const, message: 'WARNING:outside.pack:This is printed text.' },
+    ].map((entry, seq) => ({ ...entry, seq, timestamp: 1, level: 'warning' as const }))
+    const original = logs.map((entry) => entry.message)
+    expect(runtimeProblemBoxLines([], logs, 'warning', []).map((line) => line.message)).toEqual([
+      'The source image has no color profile.',
+      'The source image is smaller than requested.',
+      'Could not read metadata: missing profile.',
+      'Metadata unavailable.',
+      ...original.slice(4),
+    ])
+    expect(logs.map((entry) => entry.message)).toEqual(original)
+  })
+
   it('names file inputs with their content pin kind in the Problems panel', () => {
     const schema: NodeSchema = {
       type: 'MediaFiles', displayName: 'Media files', category: 'test', source: 'v3', isOutputNode: false,

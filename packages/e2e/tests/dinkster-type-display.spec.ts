@@ -60,6 +60,10 @@ test('tuple pins retain positional types in the tooltip', async ({ page }, testI
       ] } }],
     }] as never)
   }, schema)
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === 'native')!
+    return node?.layout.pins.some((pin) => pin.direction === 'out' && pin.portId === 'tuple') ?? false
+  })).toBe(true)
   const point = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'native')!

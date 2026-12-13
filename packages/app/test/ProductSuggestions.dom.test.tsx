@@ -127,7 +127,8 @@ describe('ProductSuggestions', () => {
 
     mounted.setState({ status: 'error', message: 'Catalog unavailable' })
     await flush()
-    expect(status.textContent).toContain('Suggestions unavailable: Catalog unavailable')
+    expect(status.textContent).toContain('Catalog unavailable')
+    expect(status.textContent).not.toContain('Suggestions unavailable:')
 
     const dismiss = vi.fn()
     const escape = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })

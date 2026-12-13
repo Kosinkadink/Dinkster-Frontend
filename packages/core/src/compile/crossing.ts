@@ -205,7 +205,9 @@ export function projectConstructs(
   const dynamic = new Map<NodeId, Record<string, DynamicPortState>>()
   const values = new Map<NodeId, Record<string, Json>>()
   const owners = new Map<NodeId, Map<string, string>>()
-  const projectedConstructs: { target: NodeData; schema: NodeSchema; outer: (itemId: string, port: string) => string | undefined; itemId: string }[] = []
+  const projectedConstructs: { target: NodeData; schema: NodeSchema; bindings: {
+    outer: (itemId: string, port: string) => string | undefined; itemId: string
+  }[] }[] = []
   const schema = deriveBoundarySchema(child, () => undefined, undefined, resolveNode).schema
   const unavailable = new Set(scopeRowsOf(schema?.body ?? []).flatMap((row) =>
     (row.kind === 'input' || row.kind === 'output') && row.unavailable !== undefined && !row.unavailable.inactive ? [row.id] : []))
@@ -302,21 +304,33 @@ export function projectConstructs(
       // Every row of the construct is the subgraph node's, stored there or
       // not: an edit inside writes it outside, never into the definition.
       if (row.kind !== 'group') own(target, binding.port, item.id)
-      projectedConstructs.push({ target, schema, outer: found.outer, itemId: item.id })
+      const previous = projectedConstructs.at(-1)
+      const projected = { outer: found.outer, itemId: item.id }
+      if (previous?.target === target && previous.schema === schema) previous.bindings.push(projected)
+      else projectedConstructs.push({ target, schema, bindings: [projected] })
     }
   }
-  for (const { target, schema, outer, itemId } of projectedConstructs) {
-    const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
-    const shown = elaborateInterface(schema, {
-      id: target.id,
-      values: values.get(target.id) ?? target.values,
-      ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
-      ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
-    })
-    for (const key of [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]) {
-      const address = outer(itemId, key)
-      if (address !== undefined) own(target, key, address)
+  let ownersResolved = false
+  return { dynamic, values, get owners() {
+    // Compilation needs projected state, not the editor's write-back addresses.
+    if (!ownersResolved) {
+      // Consecutive bindings read the same final node state; preserve their ownership order.
+      for (const { target, schema, bindings } of projectedConstructs) {
+        const dynamicNow = dynamic.get(target.id) ?? base.get(target.id) ?? target.dynamic
+        const shown = elaborateInterface(schema, {
+          id: target.id,
+          values: values.get(target.id) ?? target.values,
+          ...(dynamicNow !== undefined ? { dynamic: dynamicNow } : {}),
+          ...(target.additionalInputs !== undefined ? { additionalInputs: target.additionalInputs } : {}),
+        })
+        const keys = [...elabInputsOf(shown).map((input) => input.address.port), ...shown.constructs]
+        for (const { outer, itemId } of bindings) for (const key of keys) {
+          const address = outer(itemId, key)
+          if (address !== undefined) own(target, key, address)
+        }
+      }
+      ownersResolved = true
     }
-  }
-  return { dynamic, values, owners }
+    return owners
+  } }
 }

@@ -395,8 +395,8 @@ export function TemplatesPage(props: {
               size: model.size === undefined ? undefined : formatByteSize(model.size) })),
           }}
           facts={[
-            { label: message('templatesPage.pack'), value: backend()?.registry.get()?.packs?.get(ref(entry()).template.pack)?.displayName ?? ref(entry()).template.pack },
-            { label: message('templatesPage.from'), value: message(ref(entry()).kind === 'remote' ? 'templateGallery.source.remote' : 'templateGallery.source.builtIn') },
+            { label: message('templatesPage.pack'), value: ref(entry()).packDisplayName ?? ref(entry()).template.pack },
+            { label: message('templatesPage.from'), value: message(ref(entry()).kind === 'remote' ? 'templateGallery.source.remote' : 'templateGallery.source.installed') },
           ]}
           actions={<>
             <span class="templates-page-folder-status">
