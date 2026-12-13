@@ -215,10 +215,12 @@ const TILE = 72
 type Kind = 'picture' | 'video' | 'sound'
 const kindOf = (mediaType: string): Kind => mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'sound' : 'picture'
 const kindIcon = (kind: Kind): LucideIcon => kind === 'video' ? Film : kind === 'sound' ? AudioLines : ImageIcon
+const originalVideoDownload = (image: ExecutedImage, inspection = (image.media as VideoNodePreview | undefined)?.videoInspection): NodePreview['download'] =>
+  inspection?.download !== undefined ? inspection.download(inspection.index)
+    : image.media?.download?.previewOnly === true ? undefined : image.media?.download
 const format = (image: ExecutedImage, inspection = (image.media as VideoNodePreview | undefined)?.videoInspection): string => {
   if (!image.mediaType.startsWith('video/')) return image.mediaType.split('/').at(-1)?.toUpperCase() ?? ''
-  const original = inspection?.download !== undefined ? inspection.download(inspection.index)
-    : image.media?.download?.previewOnly === true ? undefined : image.media?.download
+  const original = originalVideoDownload(image, inspection)
   const container = image.media === undefined ? image.mediaType : original !== undefined
     ? original.mediaType : inspection?.container
   switch (container?.toLowerCase()) {
@@ -754,7 +756,11 @@ export function ViewerBody(props: ViewerResults & {
     return image.url ? { src: image.url, name } : undefined
   }
 
-  const title = (image: ExecutedImage) => image.name ?? props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT
+  const title = (image: ExecutedImage) => {
+    const name = image.mediaType.startsWith('video/') && image.media !== undefined
+      ? originalVideoDownload(image, inspections().get(image.key))?.name : image.name
+    return name ?? props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT
+  }
   const facts = createMemo(() => {
     const image = current()
     if (image === undefined) return []

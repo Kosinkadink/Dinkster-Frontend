@@ -289,6 +289,9 @@ describe('ExecutedImageViewer', () => {
         expect(viewer.facts()).toBe(`${expected}${media === undefined ? '' : '6 fps'}`)
         viewer.button('Details')!.click()
         expect(viewer.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
+        const name = media === undefined || media.download?.previewOnly !== true ? 'misleading.mp4' : 'Save image'
+        expect(viewer.root.querySelector('.viewer-name')?.textContent).toBe(name)
+        expect(viewer.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe(name)
         viewer.dispose()
       }
     }
@@ -306,15 +309,19 @@ describe('ExecutedImageViewer', () => {
       select: async (selected) => ({ bytes: new Uint8Array([1]).buffer, mime: 'image/png', node: 'node-3', output: 'video', inspection: inspection(selected) }),
     })
     const listed = mount([{ key: 'list', runtimeId: 'node-3', outputId: 'video', descriptorIndex: 0,
-      url: 'blob:playback', kind: 'asset', mediaType: 'video/mp4',
+      url: 'blob:playback', name: 'result.png', kind: 'asset', mediaType: 'video/mp4',
       media: { kind: 'video', mime: 'image/png', src: 'blob:playback', download: saved, videoInspection: inspection(0) } as VideoNodePreview }])
     listed.button('Details')!.click()
     expect(listed.facts()).toBe('MKV')
+    expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('misleading.mp4')
+    expect(listed.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe('misleading.mp4')
     for (const [position, expected] of [['2 / 3', 'MOV'], ['3 / 3', '']] as const) {
       listed.button('Next video')!.click()
       await vi.waitFor(() => expect(listed.root.querySelector('.video-preview-position')?.textContent).toBe(position))
       expect(listed.facts()).toBe(expected)
       expect(listed.root.querySelector('.output-facts div:nth-child(2) dd')?.textContent).toBe(expected ? `${expected} video` : 'Video')
+      expect(listed.root.querySelector('.viewer-name')?.textContent).toBe('Save image')
+      expect(listed.root.querySelector('.output-facts div:first-child dd')?.textContent).toBe('Save image')
     }
     listed.dispose()
   })
