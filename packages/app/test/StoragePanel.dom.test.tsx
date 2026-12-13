@@ -479,10 +479,10 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   const root = document.createElement('div'); document.body.append(root)
   let selectedModelLocation: string | undefined
   disposers.push(render(() => <StorageFolders connection={connection} backendUrl="" onOpenAssets={() => {}} onOpenModels={(id) => { selectedModelLocation = id }} focus={{ modelLocationId: 'models' }} />, root))
-  await vi.waitFor(() => expect(root.textContent).toContain('Other sub-folders'))
-  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('Other sub-folders'))!
+  await vi.waitFor(() => expect(root.textContent).toContain('4 sub-folders Dinkster did not recognize'))
+  const otherFolders = () => [...root.querySelectorAll<HTMLButtonElement>('button')].find((row) => row.textContent?.includes('sub-folders Dinkster did not recognize'))!
   expect(otherFolders().getAttribute('aria-expanded')).toBe('false')
-  expect(otherFolders().textContent).toContain('4')
+  expect(otherFolders().textContent).toBe('4 sub-folders Dinkster did not recognize')
   expect(root.querySelector('[data-model-child]')).toBeNull()
   expect(root.textContent).not.toContain('Show these models')
   otherFolders().click()

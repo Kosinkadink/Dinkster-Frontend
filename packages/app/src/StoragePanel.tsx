@@ -773,7 +773,7 @@ export function StorageFolders(props: {
           <Show when={otherChildren().length > 0 && !childrenError() && location.readError === undefined}>
             <section class="storage-other-children" aria-label={message('storagePanel.otherChildren')}>
               <ProductList label={message('storagePanel.otherChildren')} variant="plain">
-                <ProductListRow title={message('storagePanel.otherChildren')} trailing={otherChildren().length}
+                <ProductListRow title={message('storagePanel.unrecognizedChildren', { count: otherChildren().length })}
                   expanded={openedOtherChildren().includes(observationKey)}
                   onToggle={(expanded) => setOpenedOtherChildren((keys) => expanded ? [...keys, observationKey] : keys.filter((key) => key !== observationKey))}>
                   <For each={otherChildren().map((entry) => entry.name)}>{(name) => {
