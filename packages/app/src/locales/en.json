@@ -3374,6 +3374,8 @@
   "projects.setup.title": "Set up Dinkster",
   "setup.editorTitle": "Set up Dinkster",
   "setup.loading": "Checking this computer",
+  "setup.checking": "Checking",
+  "setup.checkFailed": "Could not check",
   "setup.loadFailed": "Could not check this computer",
   "wsl.checking": "Checking WSL2",
   "wsl.unavailable": "WSL2 is not ready on this computer.",

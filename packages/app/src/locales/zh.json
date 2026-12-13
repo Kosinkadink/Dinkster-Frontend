@@ -3367,6 +3367,8 @@
   "projects.setup.title": "设置 Dinkster",
   "setup.editorTitle": "设置 Dinkster",
   "setup.loading": "正在检查此计算机",
+  "setup.checking": "正在检查",
+  "setup.checkFailed": "无法检查",
   "setup.loadFailed": "无法检查此计算机",
   "wsl.checking": "正在检查 WSL2",
   "wsl.unavailable": "此计算机上的 WSL2 尚未就绪。",
