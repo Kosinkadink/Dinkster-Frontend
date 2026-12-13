@@ -68,6 +68,8 @@ import {
   ProductConfirmation,
   ProductConfirmationDialog,
   ProductDialog,
+  ProductModalSurface,
+  focusOnArrival,
   ProductErrorBanner,
   ProductField,
   ProductForm,
@@ -257,6 +259,8 @@ function Gallery() {
   const [dialog, setDialog] = createSignal(false)
   const [confirmationCase, setConfirmationCase] = createSignal<'one' | 'several' | 'safe' | 'folder' | 'tracking' | 'working' | 'failed'>('one')
   const [wideDialog, setWideDialog] = createSignal(false)
+  const [modalSurface, setModalSurface] = createSignal<'ordinary' | 'bare' | 'blocked' | 'late'>()
+  const [modalControlReady, setModalControlReady] = createSignal(false)
   const [pending, setPending] = createSignal(false)
   const [fail, setFail] = createSignal(false)
   const [invalid, setInvalid] = createSignal(false)
@@ -1944,6 +1948,13 @@ function Gallery() {
                   />
                 </ProductStringsProvider>
               </Section>
+              <Section title="App modal surface" components="ProductModalSurface">
+                <For each={['ordinary', 'bare', 'blocked', 'late'] as const}>{(kind) =>
+                  <ProductButton onClick={() => { setModalControlReady(false); setModalSurface(kind) }}>
+                    {kind === 'ordinary' ? 'Open ordinary modal' : kind === 'bare' ? 'Open bare modal' : kind === 'blocked' ? 'Open blocked modal' : 'Open late-content modal'}
+                  </ProductButton>
+                }</For>
+              </Section>
             </Match>
           </Switch>
         </Show>
@@ -1957,6 +1968,24 @@ function Gallery() {
         notification={toast()}
         onDismiss={() => setToast(undefined)}
       />
+      <Show when={modalSurface()} keyed>{(kind) =>
+        <ProductModalSurface title={kind === 'ordinary' ? 'Ordinary modal' : kind === 'bare' ? 'Bare modal' : kind === 'blocked' ? 'Blocked modal' : 'Late-content modal'}
+          modalId={`gallery-${kind}`} bare={kind === 'bare'} dismissBlocked={kind === 'blocked'}
+          focusArrives={kind === 'late'} onRequestClose={() => setModalSurface(undefined)}>
+          <div class="dinkster-gallery-modal-body dinkster-stack">
+            <Show when={kind === 'bare'}><h2 class="dinkster-heading">Bare modal</h2></Show>
+            <p class="dinkster-description">{kind === 'bare' ? 'The content supplies its own heading and close action.' : kind === 'blocked' ? 'Escape, the backdrop and the header close button cannot dismiss this modal.' : kind === 'late' ? 'The dialog holds focus until its first field arrives, unless you move focus.' : 'Escape, the backdrop and the header close button dismiss this modal.'}</p>
+            <Show when={kind === 'late'} fallback={
+              <ProductField label="Name">{(attributes) => <ProductTextInput id={attributes.id} value="Portrait" />}</ProductField>
+            }>
+              <Show when={modalControlReady()} fallback={<ProductButton onClick={() => setModalControlReady(true)}>Load field</ProductButton>}>
+                <ProductField label="Arrived name">{(attributes) => <ProductTextInput id={attributes.id} ref={focusOnArrival} value="Portrait" />}</ProductField>
+              </Show>
+            </Show>
+            <ProductButton onClick={() => setModalSurface(undefined)}>{kind === 'blocked' ? 'Finish' : 'Close modal'}</ProductButton>
+          </div>
+        </ProductModalSurface>
+      }</Show>
       <Show when={dialog()}>
         <ProductConfirmationDialog
           title={confirmationCase() === 'several' ? 'Close 3 other tabs?' : confirmationCase() === 'safe' ? 'Show "strength" on Portrait fix?' : confirmationCase() === 'folder' ? 'Delete folder "archive"?' : confirmationCase() === 'tracking' ? 'Remove "archive" from list?' : 'Remove "Studio B"?'}

@@ -102,7 +102,7 @@ import { templateCollectionSource, type TemplateCollectionRef } from '../collect
 import { RemoteTemplateCatalog } from '../template-catalog.js'
 import { CommandRegistry, KeybindingRegistry, SettingsRegistry, SETTINGS_STORAGE_KEY } from '../settings.js'
 import { registerAppSettings } from '../app-settings.js'
-import { ModalSurface } from '../ModalSurface.js'
+import { ProductModalSurface as ModalSurface } from '@dinkster/ui'
 import { SettingsDialog, type SettingsViewState } from '../SettingsDialog.js'
 import { TemplatePicker, type ProjectTemplateCatalog, type ProjectTemplateChoice } from './TemplatePicker.js'
 import { isLibraryPauseErrorText, type HomeRecovery } from '../home-recovery.js'

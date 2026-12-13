@@ -175,23 +175,7 @@
 }
 .body > .rail > .dock-zone { align-self: flex-end; }
 
-.dock-header {
-  display: flex;
-  align-items: center;
-  gap: var(--dinkster-space-8);
-  min-height: 40px;
-  padding: var(--dinkster-space-4) var(--dinkster-space-8) var(--dinkster-space-4) var(--dinkster-space-12);
-  color: var(--dinkster-text-secondary);
-  background: var(--dinkster-surface-panel);
-  font-size: var(--dinkster-type-body-size);
-  font-weight: var(--dinkster-weight-regular);
-  line-height: var(--dinkster-type-body-line);
-}
-
-.dock-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
-
 .shell-panel-header-action:not(.product-button),
-.dock-close,
 .shell-panel-close {
   min-height: var(--dinkster-control-compact-height);
   color: var(--dinkster-text-secondary);
@@ -202,12 +186,9 @@
 }
 
 .shell-panel-header-action:not(.product-button) { padding: var(--dinkster-space-4) var(--dinkster-space-8); font: inherit; }
-.dock-close,
 .shell-panel-close { display: inline-flex; align-items: center; justify-content: center; width: var(--dinkster-control-compact-height); padding: 0; }
 .shell-panel-header-action:not(.product-button):hover,
-.dock-close:hover,
 .shell-panel-close:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.dock-close:focus-visible,
 .shell-panel-header-action:not(.product-button):focus-visible,
 .shell-panel-close:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
 
@@ -543,7 +524,6 @@ body.panel-drag-not-allowed * { cursor: not-allowed !important; }
 }
 
 @media (max-width: 520px) {
-  .modal-surface { min-width: 0; max-width: calc(100vw - var(--dinkster-space-32)); }
   .product-field[data-layout='row'] { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: 'copy copy' 'control actions' 'message message'; }
   .product-field[data-layout='row'] .product-field-control { justify-content: flex-start; max-width: none; }
   .product-field[data-layout='row'] .product-field-actions { align-self: stretch; }

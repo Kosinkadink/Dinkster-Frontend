@@ -814,6 +814,20 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-fixes-notice[data-presentation='toast'] .dinkster-fixes-review { position: static; transform: none; width: 100%; min-width: 0; max-width: var(--dinkster-fixes-review-width); }
 @keyframes dinkster-toast-drain { to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .dinkster-toast-message { animation: none; } .dinkster-root .dinkster-toast-lifetime { animation-duration: DINKSTER_TOAST_TIMEOUT !important; } }
+.modal-surface { min-width: calc(var(--dinkster-space-32) * 10); max-width: 90vw; max-height: 86vh; margin: auto; padding: 0; pointer-events: auto; color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); border: 1px solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); box-shadow: var(--dinkster-elevation-high); }
+.modal-surface[open] { display: flex; flex-direction: column; }
+.modal-surface:focus { outline: none; }
+.modal-surface::backdrop { background: var(--dinkster-modal-backdrop); }
+.modal-content { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.dinkster-gallery-modal-body { width: min(480px, calc(100vw - var(--dinkster-space-32) - 2px)); padding: var(--dinkster-space-16); }
+.dock-header { display: flex; align-items: center; gap: var(--dinkster-space-8); min-height: 40px; padding: var(--dinkster-space-4) var(--dinkster-space-8) var(--dinkster-space-4) var(--dinkster-space-12); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-panel); font-size: var(--dinkster-type-body-size); font-weight: var(--dinkster-weight-regular); line-height: var(--dinkster-type-body-line); }
+.dock-title { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: inherit; }
+.dock-close { display: inline-flex; align-items: center; justify-content: center; width: var(--dinkster-control-compact-height); min-height: var(--dinkster-control-compact-height); padding: 0; color: var(--dinkster-text-secondary); background: transparent; border: 1px solid transparent; border-radius: var(--dinkster-radius-control); cursor: pointer; }
+.dock-close:hover { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
+.dock-header .dock-close:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: -1px; }
+@media (max-width: 520px) {
+  .modal-surface { min-width: 0; max-width: calc(100vw - var(--dinkster-space-32)); }
+}
 .dinkster-dialog { box-sizing: border-box; width: min(var(--dinkster-dialog-max-width), calc(100vw - var(--dinkster-space-32))); padding: var(--dinkster-space-16); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); color: var(--dinkster-text-primary); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-high); }
 .dinkster-dialog[data-size='wide'] { width: min(var(--dinkster-dialog-wide-max-width), calc(100vw - var(--dinkster-space-32))); }
 .dinkster-dialog[data-size='confirmation'] { width: min(var(--dinkster-confirmation-max-width), calc(100vw - var(--dinkster-space-32))); }

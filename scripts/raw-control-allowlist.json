@@ -93,7 +93,7 @@
     {
       "kind": "inlineStyle",
       "path": "packages/app/src/ExecutedImageViewer.tsx",
-      "count": 5,
+      "count": 3,
       "issue": 382
     },
     {
@@ -118,18 +118,6 @@
       "kind": "rawControl",
       "path": "packages/app/src/LibraryPanel.tsx",
       "count": 2,
-      "issue": 382
-    },
-    {
-      "kind": "rawControl",
-      "path": "packages/app/src/ModalSurface.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ModalSurface.tsx",
-      "count": 1,
       "issue": 382
     },
     {
