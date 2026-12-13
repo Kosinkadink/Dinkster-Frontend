@@ -1448,7 +1448,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
         ? route.fulfill({ status: 503, body: 'Session fixture unavailable' })
         : route.fulfill({ json: { sessions: mode === 'ready' ? [{
           protocolVersion: 1, sessionId: 'shared-workflow-session', scope: 'shared',
-          documentId: 'A workflow available for collaboration', revision: 17, snapshotRevision: 12,
+          documentId: 'private-workflow-id', title: 'Film, shot 12', revision: 17, snapshotRevision: 12,
         }] : [] } })
     }
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
@@ -1497,7 +1497,8 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
   await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
-  await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByTestId('collab-refresh')).toBeEnabled()
+  await expect(page.getByTestId('collab-refresh')).not.toHaveAttribute('aria-busy', 'true')
   await capture('error')
   mode = 'empty'
   await page.getByTestId('collab-refresh').click()
@@ -1505,8 +1506,8 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await expect(page.getByTestId('collab-list-error')).toHaveCount(0)
   mode = 'ready'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-session')).toContainText('A workflow available for collaboration')
-  await expect(page.getByTestId('collab-session')).toContainText('Revision 17')
+  await expect(page.getByTestId('collab-session')).toContainText('Film, shot 12')
+  await expect(page.getByTestId('collab-session')).not.toContainText(/private-workflow-id|Revision 17/)
   await expect(page.getByTestId('collab-join')).toBeEnabled()
   await capture('ready')
 })
