@@ -28,6 +28,7 @@ import { useSignal } from './solid-adapter.js'
 import { RemoteTemplateCatalog } from './template-catalog.js'
 import { workflowModelOccurrences } from './workflow-asset-locations.js'
 import { pageLoadFailure } from './request-failure.js'
+import { ProductEmptyState } from './ProductSurfaces.js'
 import Square from 'lucide-solid/icons/square'
 
 const makes = ['image', 'video', 'audio', '3d', 'tool'] as const
@@ -367,7 +368,9 @@ export function TemplatesPage(props: {
       onOpen={(id) => { void open(id) }}
       drawing={drawing}
       loadingLabel={message('templateGallery.loading')}
-      empty={message(entries().length === 0 ? 'templatesPage.empty' : 'templatesPage.noMatches')}
+      empty={entries().length === 0
+        ? <ProductEmptyState title={message('templatesPage.empty')} />
+        : message('templatesPage.noMatches')}
     >
       <Show when={current()}>
         {(entry) => <ProductTemplateDetail
