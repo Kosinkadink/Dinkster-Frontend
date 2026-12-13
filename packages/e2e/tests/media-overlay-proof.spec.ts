@@ -418,7 +418,33 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(preview).not.toContainText(reason)
   await expect(preview).not.toContainText('This video could not be played.')
   await expect(preview.locator('video')).toHaveCount(0)
+  await page.route(`**/api/assets/${encodeURIComponent(`blake3:${'d'.repeat(64)}`)}`, (route) =>
+    route.fulfill({ contentType: 'video/webm', body: webm }))
+  await page.evaluate(() => {
+    const store = window.__dinksterTest!.app.store as unknown as Pick<import('@dinkster/client').ExecutionStore, 'executions' | 'hydrateArtifacts'>
+    const execution = [...store.executions.get().values()][0]!
+    store.hydrateArtifacts(execution.ref, [...execution.artifacts, {
+      nodeId: 'mp4', digest: `blake3:${'d'.repeat(64)}`, name: 'refused-original.webm',
+      size: 4043, mediaType: 'video/webm', virtualPath: 'output/refused-original.webm',
+    }])
+  })
+  const original = preview.locator('a[download="refused-original.webm"]')
+  await expect(original).toHaveCount(1)
+  await preview.hover()
+  const originalDownload = page.waitForEvent('download')
+  await original.click()
+  const savedOriginal = await originalDownload
+  expect(savedOriginal.suggestedFilename()).toBe('refused-original.webm')
+  expect(readFileSync((await savedOriginal.path())!)).toEqual(webm)
   await page.screenshot({ path: testInfo.outputPath('refused-video-node-dark.png'), animations: 'disabled' })
+  await preview.getByRole('button', { name: 'Open video', exact: true }).click()
+  const originalViewer = page.getByTestId('output-viewer')
+  await expect(originalViewer).toContainText(stillFrame)
+  await expect(originalViewer.locator('video')).toHaveCount(0)
+  await expect(originalViewer.locator('a[download="refused-original.webm"]')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('refused-original-viewer-dark.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(originalViewer).toHaveCount(0)
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
     command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' },
   }))

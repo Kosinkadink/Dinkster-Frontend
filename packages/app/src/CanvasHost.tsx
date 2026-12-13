@@ -2736,7 +2736,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       title: current.title,
       item: {
         key: `media:${id}:${media.audio?.identity ?? media.src}`, runtimeId: id, outputId: 'preview', descriptorIndex: 0,
-        url: media.src, kind: 'asset', mediaType: media.mime ?? `${media.kind}/${media.kind === 'video' ? 'mp4' : 'wav'}`, media,
+        url: media.src, kind: 'asset',
+        mediaType: media.mime?.startsWith(`${media.kind}/`) === true ? media.mime : `${media.kind}/${media.kind === 'video' ? 'mp4' : 'wav'}`, media,
         ...(media.download === undefined ? {} : { name: media.download.name }),
       },
     }

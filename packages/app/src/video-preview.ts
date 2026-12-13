@@ -44,6 +44,8 @@ export interface VideoInspection {
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
   readonly notice?: string
+  /** Saved originals are independent of whether an item's browser rendition plays. */
+  download?(index: number): NodePreview['download']
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
   /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
@@ -106,6 +108,7 @@ export async function videoInspectionFor(
   candidates: readonly PeekCandidate[],
   validate?: Parameters<typeof fetchPeekRendition>[3],
   signal?: AbortSignal,
+  downloadFor?: (nodeId: string) => NodePreview['download'],
 ): Promise<VideoInspection | undefined> {
   if (initial.video === undefined) return undefined
   signal?.throwIfAborted()
@@ -152,6 +155,10 @@ export async function videoInspectionFor(
     return {
       ...videoTiming(result.video?.descriptor.meta),
       index, count,
+      download: (selected) => {
+        const place = placeOf(selected)
+        return place?.element.length === 0 ? downloadFor?.(place.candidate.node) : undefined
+      },
       ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),

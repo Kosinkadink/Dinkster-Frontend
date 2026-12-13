@@ -368,9 +368,14 @@ export function VideoPreview(props: {
   })
   const stepBack = holdToRepeat(() => step(-1), canStep)
   const stepForward = holdToRepeat(() => step(1), canStep)
-  createEffect(() => props.onDownload?.(props.media.download && src() && !decodeFailed()
-    ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}` }
-    : undefined))
+  createEffect(() => {
+    const known = inspection()
+    const original = !unavailable() ? undefined : known?.download !== undefined ? known.download(known.index)
+      : props.media.download?.previewOnly === true ? undefined : props.media.download
+    props.onDownload?.(original ?? (props.media.download && src() && !decodeFailed()
+      ? { src: frame() ?? src()!, name: `preview.${frame() || !canPlay() ? 'png' : mime() === 'video/webm' ? 'webm' : 'mp4'}`, previewOnly: true }
+      : undefined))
+  })
   const showThumbs = async (): Promise<void> => {
     setHovering(true)
     const source = inspection()
@@ -425,7 +430,8 @@ export function VideoPreview(props: {
         setSrc(undefined)
         setMime(undefined)
         setInspection({ index, count: source.count, canSelectFrame: false, notice: error.videoNotice,
-          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }) })
+          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }),
+          ...(source.download === undefined ? {} : { download: source.download }) })
         setPosition(0)
         setInspecting(false)
         setShownFrame(undefined)

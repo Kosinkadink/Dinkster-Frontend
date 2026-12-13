@@ -157,6 +157,7 @@ function ViewerMedia(props: {
   readonly onDuration: (seconds: number) => void
   readonly onFrameRate: (fps: number) => void
   readonly onError: (message?: string) => void
+  readonly onDownload: (download: NodePreview['download']) => void
   readonly videoFacts?: ViewerVideoFacts | undefined
 }) {
   const kind = () => props.item.mediaType.startsWith('video/') ? 'video' as const : 'audio' as const
@@ -195,7 +196,7 @@ function ViewerMedia(props: {
   })
   return <Show when={media()} keyed fallback={<span class="output-image-pending" aria-hidden="true" />}>
     {(current) => <Show when={kind() === 'video'} fallback={<AudioTransport media={current} interactive decodeWaveform={current.audio === undefined} onDuration={props.onDuration} />}>
-      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} />
+      <VideoPreview media={current} playback={props.videoPlayback.for(props.item.key)} initialIndex={props.initialIndex} autoplay={false} onDimensions={props.onDimensions} onDuration={props.onDuration} onDownload={props.onDownload} />
     </Show>}
   </Show>
 }
@@ -628,6 +629,7 @@ export function ViewerBody(props: ViewerResults & {
   const sameItem = (a: ExecutedImage | undefined, b: ExecutedImage | undefined) => a?.key === b?.key
   const current = createMemo(() => imageAt(clamp(index(), count())), undefined, { equals: sameItem })
   const kind = () => kindOf(current()?.mediaType ?? '')
+  const [videoDownload, setVideoDownload] = createSolidSignal<NodePreview['download']>()
   // Comparing lines up two pictures, so it is offered while a picture is shown and
   // another picture is among the results; videos and sounds are never A or B.
   const isPicture = (at: number) => kindOf(imageAt(at)?.mediaType ?? '') === 'picture'
@@ -729,6 +731,7 @@ export function ViewerBody(props: ViewerResults & {
   const copy = (image: ExecutedImage) =>
     navigator.clipboard.write([new ClipboardItem({ 'image/png': pictureBlob(image).then(pngOf) })])
   const download = (image: ExecutedImage): NonNullable<NodePreview['download']> | undefined => {
+    if (image.media !== undefined && image.mediaType.startsWith('video/')) return videoDownload()
     const name = image.name ?? `${props.provenance.nodeTitle(image.runtimeId) ?? UNNAMED_OUTPUT}.${(image.mediaType.split('/').at(-1) ?? 'png').replace(/^x-/, '')}`
     const media = image.media?.download
     if (media !== undefined) return media
@@ -875,6 +878,7 @@ export function ViewerBody(props: ViewerResults & {
             <Show when={kind() === 'picture'} fallback={
               <Show when={!failure(image)} fallback={<div class="output-viewer-unavailable" role="alert"><strong>{failure(image)}</strong><Show when={image.name}><span>{image.name}</span></Show></div>}>
                 <ViewerMedia item={image} videoPlayback={videoPlayback} initialIndex={props.initialVideoIndex}
+                  onDownload={setVideoDownload}
                   onDimensions={(size) => { if (size.width > 0 && size.height > 0) remember(setSizes, image.key, size) }}
                   onDuration={(seconds) => remember(setLengths, image.key, seconds)}
                   onFrameRate={(fps) => remember(setRates, image.key, fps)}
