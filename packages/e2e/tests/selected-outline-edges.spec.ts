@@ -105,7 +105,11 @@ async function selectionBorderSlices(page: Page, edge: Edge): Promise<{ inside: 
       prototype.fillText = () => {}
       return () => { prototype.fillText = fillText }
     })
-    const paint = renderer as unknown as { invalidate(): void; renderNow(): void }
+    const paint = renderer as unknown as {
+      invalidate(): void
+      renderNow(): void
+      setOverlay(overlay: ReturnType<typeof renderer.getOverlay>): void
+    }
     const node = renderer.getScene().nodes.find((candidate) => candidate.id === 'edge')!
     const viewport = renderer.getViewport()
     // Retained graph tiles use device density, not the rounded backing-size ratio.
@@ -120,11 +124,11 @@ async function selectionBorderSlices(page: Page, edge: Edge): Promise<{ inside: 
     const leading = edge === 'left' || edge === 'top'
     const overlay = renderer.getOverlay()
     try {
-      renderer.setOverlay({ ...overlay, selection: new Set([...overlay.selection ?? []].filter((id) => id !== 'edge')) })
+      paint.setOverlay({ ...overlay, selection: new Set([...overlay.selection ?? []].filter((id) => id !== 'edge')) })
       paint.invalidate()
       paint.renderNow()
       const unselected = ctx.getImageData(0, 0, canvas.width, canvas.height)
-      renderer.setOverlay(overlay)
+      paint.setOverlay(overlay)
       paint.invalidate()
       paint.renderNow()
       const selected = ctx.getImageData(0, 0, canvas.width, canvas.height)
@@ -135,6 +139,8 @@ async function selectionBorderSlices(page: Page, edge: Edge): Promise<{ inside: 
         const crossEnd = Math.min(vertical ? canvas.width : canvas.height, Math.floor(positive ? boundary + band : boundary))
         const alongStart = Math.max(0, Math.ceil((vertical ? y + 7 : x + 7) * density))
         const alongEnd = Math.min(vertical ? canvas.height : canvas.width, Math.floor((vertical ? y + height - 7 : x + width - 7) * density))
+        const interior = Math.max(0, Math.min((vertical ? canvas.width : canvas.height) - 1,
+          leading ? Math.ceil(boundary + band) : Math.floor(boundary - band)))
         let covered = 0
         for (let slice = 0; slice < 5; slice++) {
           const start = alongStart + Math.floor((alongEnd - alongStart) * slice / 5)
@@ -143,9 +149,12 @@ async function selectionBorderSlices(page: Page, edge: Edge): Promise<{ inside: 
           for (let along = start; along < end && !changed; along++) {
             for (let cross = crossStart; cross < crossEnd; cross++) {
               const offset = ((vertical ? along : cross) * canvas.width + (vertical ? cross : along)) * 4
+              const interiorOffset = ((vertical ? along : interior) * canvas.width + (vertical ? interior : along)) * 4
               // A one-step channel change is edge antialiasing, not selection paint.
+              // The inside must also brighten the fill; header tint alone is not a border.
               if ([0, 1, 2].some((channel) =>
-                selected.data[offset + channel]! - unselected.data[offset + channel]! > 1)) {
+                selected.data[offset + channel]! - unselected.data[offset + channel]! > 1 &&
+                (outside || selected.data[offset + channel]! - selected.data[interiorOffset + channel]! > 1))) {
                 changed = true
                 break
               }
@@ -157,7 +166,7 @@ async function selectionBorderSlices(page: Page, edge: Edge): Promise<{ inside: 
       }
       return { inside: coverage(false), outside: coverage(true) }
     } finally {
-      renderer.setOverlay(overlay)
+      paint.setOverlay(overlay)
       for (const reset of restore) reset()
       paint.invalidate()
       paint.renderNow()
