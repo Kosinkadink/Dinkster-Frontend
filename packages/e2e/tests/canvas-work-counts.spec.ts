@@ -108,10 +108,11 @@ test('select, context menu and drag release do not compile availability before t
       setNodeOutputTexts(texts: Record<string, { text: string }>): void
       setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
     }
-    const image = new OffscreenCanvas(19, 13)
-    const pixels = image.getContext('2d')!.createImageData(19, 13)
+    const source = new OffscreenCanvas(19, 13)
+    const pixels = source.getContext('2d')!.createImageData(19, 13)
     for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : i * 37 % 256
-    image.getContext('2d')!.putImageData(pixels, 0, 0)
+    source.getContext('2d')!.putImageData(pixels, 0, 0)
+    const image = source.transferToImageBitmap()
     renderer.setNodePreviews({ n1: { kind: 'image', image, width: 19, height: 13 } })
     renderer.setOverlay({ selection: new Set() })
     const prototype = OffscreenCanvasRenderingContext2D.prototype
@@ -128,7 +129,7 @@ test('select, context menu and drag release do not compile availability before t
       paints = 0
       renderer.setNodeOutputTexts({ n0: { text: 'Changed output' } })
       renderer.renderNow()
-      renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: -25.5, dy: -17.25 }]]) })
+      renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: 180.5, dy: 160.25 }]]) })
       renderer.renderNow()
       return { initial, unrelated: paints }
     } finally {

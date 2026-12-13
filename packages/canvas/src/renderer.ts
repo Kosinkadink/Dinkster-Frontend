@@ -1055,6 +1055,8 @@ export class CanvasRenderer {
   private readonly folds = new Map<string, { from: NodeLayout; to: NodeLayout; started: number; initial?: FoldPaint }>()
   private readonly foldPaint = new Map<string, FoldPaint>()
   private previewChecker: CanvasPattern | null | undefined
+  private readonly previewPixels = new Map<string, { readonly nodeId: string; readonly image: CanvasImageSource; readonly pixels: OffscreenCanvas; readonly left: number; readonly top: number }>()
+  private previewPixelCount = 0
   private readonly graphTiles = new Map<string, ImageBitmap | null>()
   /**
    * Tiles whose picture is right except inside the `dirty` areas (graph
@@ -2172,6 +2174,7 @@ export class CanvasRenderer {
     ctx: CanvasRenderingContext2D,
     image: CanvasImageSource,
     fit: { readonly x: number; readonly y: number; readonly width: number; readonly height: number },
+    pixelOwner?: SceneNode,
   ): void {
     const t = this.tokens
     if (this.partialTilePaint !== undefined && typeof ctx.getTransform === 'function') {
@@ -2181,6 +2184,29 @@ export class CanvasRenderer {
       const ys = [fit.x, fit.x + fit.width].flatMap(x => [fit.y, fit.y + fit.height].map(y => m.b * x + m.d * y + m.f))
       const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys)
       if (!this.partialTilePaint.some(area => right > area.left && left < area.right && bottom > area.top && top < area.bottom)) return
+    }
+    const m = ctx.getTransform()
+    // Reuse opaque device pixels, including their antialiased edges, rather than
+    // sampling an unchanged decoded picture again when nearby content changes.
+    const cacheKey = pixelOwner !== undefined && typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap && ctx.globalAlpha === 1 &&
+      this.previews[pixelOwner.id]?.animation === undefined &&
+      typeof OffscreenCanvas !== 'undefined' && ctx.canvas instanceof OffscreenCanvas && m.a > 0 && m.d > 0 && m.b === 0 && m.c === 0
+      ? JSON.stringify([pixelOwner.id, this.nodeBodyFill(pixelOwner),
+        m.a, m.d, m.e, m.f, fit.x, fit.y, fit.width, fit.height, ctx.canvas.width, ctx.canvas.height])
+      : undefined
+    const cached = cacheKey === undefined ? undefined : this.previewPixels.get(cacheKey)
+    if (cached !== undefined) {
+      this.previewPixels.delete(cacheKey!)
+      this.previewPixelCount -= cached.pixels.width * cached.pixels.height
+      if (cached.image === image) {
+        this.previewPixels.set(cacheKey!, cached)
+        this.previewPixelCount += cached.pixels.width * cached.pixels.height
+        ctx.save()
+        ctx.setTransform(1, 0, 0, 1, 0, 0)
+        ctx.drawImage(cached.pixels, cached.left, cached.top)
+        ctx.restore()
+        return
+      }
     }
     if (this.previewChecker === undefined) {
       const size = canvasPaintTokens.preview.checkerSize
@@ -2211,6 +2237,31 @@ export class CanvasRenderer {
     } catch {
       // A closed/detached ImageBitmap must never kill the frame loop.
     }
+    if (cacheKey !== undefined) {
+      const left = Math.max(0, Math.floor(m.a * fit.x + m.e) - 1)
+      const top = Math.max(0, Math.floor(m.d * fit.y + m.f) - 1)
+      const width = Math.min(ctx.canvas.width, Math.ceil(m.a * (fit.x + fit.width) + m.e) + 1) - left
+      const height = Math.min(ctx.canvas.height, Math.ceil(m.d * (fit.y + fit.height) + m.f) + 1) - top
+      const count = width * height
+      const budget = this.canvas.width * this.canvas.height
+      if (width <= 0 || height <= 0 || count > budget) return
+      try {
+        const snapshot = ctx.getImageData(left, top, width, height)
+        // Opaque node interiors can be copied exactly, without blending twice.
+        for (let index = 3; index < snapshot.data.length; index += 4) if (snapshot.data[index] !== 255) return
+        while (this.previewPixelCount + count > budget) {
+          const oldest = this.previewPixels.entries().next().value!
+          this.previewPixels.delete(oldest[0])
+          this.previewPixelCount -= oldest[1].pixels.width * oldest[1].pixels.height
+        }
+        const pixels = new OffscreenCanvas(width, height)
+        pixels.getContext('2d')!.putImageData(snapshot, 0, 0)
+        this.previewPixels.set(cacheKey, { nodeId: pixelOwner!.id, image, pixels, left, top })
+        this.previewPixelCount += count
+      } catch {
+        // Cross-origin pictures still paint when their pixels cannot be read.
+      }
+    }
   }
 
   /**
@@ -2232,6 +2283,7 @@ export class CanvasRenderer {
       readonly thumbnail?: CanvasImageSource
       readonly thumbnailSize?: { readonly width?: number; readonly height?: number }
       readonly hovered: boolean
+      readonly pixelOwner?: SceneNode | undefined
     },
   ): void {
     const t = this.tokens
@@ -2285,7 +2337,8 @@ export class CanvasRenderer {
     if (thumb) {
       const detailWidth = detail === '' ? 0 : measureWidth(ctx, detail) + paint.gap
       const box = { x: right - detailWidth - thumbWidth, y: cy - paint.thumbHeight / 2, width: thumbWidth, height: paint.thumbHeight }
-      this.paintPreviewPicture(ctx, caption.thumbnail!, size === undefined ? box : containRect(box, size))
+      this.paintPreviewPicture(ctx, caption.thumbnail!, size === undefined ? box : containRect(box, size),
+        caption.hovered ? undefined : caption.pixelOwner)
     }
     ctx.textAlign = 'left'
   }
@@ -2457,6 +2510,11 @@ export class CanvasRenderer {
 
   /** Preview imagery/placeholders per node, allocated inside the node body. */
   setNodePreviews(previews: PreviewMap): void {
+    for (const [key, entry] of this.previewPixels) {
+      if (previews[entry.nodeId]?.image === entry.image) continue
+      this.previewPixels.delete(key)
+      this.previewPixelCount -= entry.pixels.width * entry.pixels.height
+    }
     // Canvas/video pixels can change without replacing their source object;
     // immutable decoded images and status-only entries invalidate only when changed.
     const mutableIds = new Set<string>()
@@ -2950,6 +3008,8 @@ export class CanvasRenderer {
   }
 
   invalidate(): void {
+    this.previewPixels.clear()
+    this.previewPixelCount = 0
     this.clearGraphTiles()
     this.requestRender()
   }
@@ -3005,6 +3065,8 @@ export class CanvasRenderer {
     this.presentationListeners.clear()
     this.viewportListeners.clear()
     this.frameListeners.clear()
+    this.previewPixels.clear()
+    this.previewPixelCount = 0
     this.clearGraphTiles()
     this.graphTileSurface = undefined
     this.graphPatchSurface = undefined
@@ -5988,7 +6050,8 @@ export class CanvasRenderer {
             : undefined
           ctx.save()
           if (preview.dimmed === true) ctx.globalAlpha *= canvasPaintTokens.widget.inactiveOpacity
-          this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview))
+          this.paintPreviewPicture(ctx, animated ?? preview.image, containRect(mediaRect, preview),
+            node.frame === undefined && fold === undefined ? sceneNode : undefined)
           ctx.restore()
         } else if (preview.status !== undefined && preview.status !== 'loading' && contentDetail) {
           // Loading uses the shared DOM indicator; failures stay readable without a player.
@@ -6032,6 +6095,7 @@ export class CanvasRenderer {
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
           hovered: captionHovered && (panel !== undefined || folded),
+          pixelOwner: node.frame === undefined && fold === undefined ? sceneNode : undefined,
         })
       }
     } else if (outputText !== undefined && l.preview?.compact === true && contentDetail) {
