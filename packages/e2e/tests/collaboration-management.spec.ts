@@ -296,8 +296,8 @@ test('production watcher keeps remote close truthful when an in-flight end fails
 
   await page.getByTestId('collab-end').click()
   await expect(page.getByTestId('collab-end-confirm').getByRole('button', { name: 'Cancel', exact: true })).toBeFocused()
-  await page.getByRole('button', { name: 'End session for everyone', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'End session for everyone', exact: true })).toHaveAttribute('aria-busy', 'true')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toHaveAttribute('aria-busy', 'true')
   await page.evaluate(() => {
     const fixture = (window as unknown as {
       __collabAuthorityFixture: { emitClosed(): void }
@@ -412,7 +412,7 @@ test('production leave immediately rejoins a live session through a fresh connec
 
   await openCollaboration(page)
   await expect(page.getByTestId('collab-current-session')).toBeVisible()
-  await expect(page.getByTestId('collab-status')).toHaveText('Live')
+  await expect(page.getByTestId('collab-status')).toHaveText('Shared, 1 person here')
 })
 
 test('successful end invalidates in-flight discovery and preserves its announcement', async ({ page }) => {
@@ -447,7 +447,7 @@ test('successful end invalidates in-flight discovery and preserves its announcem
   await openCollaboration(page)
 
   await page.getByTestId('collab-end').click()
-  await page.getByRole('button', { name: 'End session for everyone', exact: true }).click()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(page.getByTestId('collab-unshared')).toBeFocused()
   await expect(page.getByTestId('collab-panel').getByRole('status').first()).toHaveText(
     'The collaboration session ended for everyone. The workflow is available locally.',
@@ -460,4 +460,40 @@ test('successful end invalidates in-flight discovery and preserves its announcem
   await expect(page.getByTestId('collab-panel').getByRole('status').first()).toHaveText(
     'The collaboration session ended for everyone. The workflow is available locally.',
   )
+})
+
+test('Sharing shows names and suggestions without program identifiers', async ({ page }, info) => {
+  await page.route((url) => url.pathname.endsWith('/api/sessions'), (route) => route.fulfill({ json: { sessions:
+    route.request().url().includes('shared%3Aboard') ? [] : [{ ...session(), title: 'Film, shot 12' }],
+  } }))
+  await appReady(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.renameTab(app.activeTab()!.id, 'Section audit')
+  })
+  await installCurrentSession(page)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    const entry = app.collabTabs.get().get(app.activeTab()!.id)!
+    ;(entry.presence.remotes as unknown as { set(value: Map<string, unknown>): void }).set(new Map([
+      ['agent-private-id', { actorId: 'agent-private-id', graph: app.activeTab()!.store.doc.root, selection: [], reroutes: [],
+        identity: { kind: 'agent', displayName: 'assist' }, proposals: [{ id: 'suggestion-private-id', settingId: 'canvas.grid.visible', value: false }] }],
+    ]))
+  })
+  await openCollaboration(page)
+  const panel = page.getByTestId('collab-panel')
+  await expect(page.getByRole('dialog', { name: 'Sharing', exact: true })).toBeVisible()
+  await expect(panel).toContainText('Section audit')
+  await expect(panel).toContainText('Film, shot 12')
+  await expect(panel).toContainText('assist')
+  await expect(page.getByTestId('collab-proposals')).toContainText('off')
+  await expect(panel).not.toContainText(/session-one|document-one|agent-private-id|canvas\.grid\.visible|Revision|Backend/)
+  await page.getByRole('dialog', { name: 'Sharing', exact: true }).screenshot({ path: info.outputPath('sharing-names.png') })
+  await page.getByTestId('collab-end').click()
+  await expect(page.getByTestId('collab-end-confirm')).toContainText('Everyone keeps their own copy.')
+  await page.getByRole('dialog', { name: 'Sharing', exact: true }).screenshot({ path: info.outputPath('sharing-stop.png') })
+  await page.getByTestId('collab-end-confirm').getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(page.getByTestId('collab-end-confirm')).toHaveCount(0)
+  await page.getByTestId('collab-proposal-dismiss').click()
+  await expect(page.getByTestId('collab-proposals')).toHaveCount(0)
 })
