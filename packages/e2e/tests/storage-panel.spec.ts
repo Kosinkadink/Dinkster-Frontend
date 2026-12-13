@@ -127,7 +127,7 @@ test('Storage shows engine file and byte reading progress on model folders and m
   await renders.getByRole('button', { name: 'Actions for renders' }).click()
   await expect(page.getByRole('menuitem', { name: 'Move up', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('storage-mount-menu-dark.png') })
-  await expect(page.getByRole('menuitem', { name: 'Read again', exact: true })).toBeVisible()
+  await expect(page.getByRole('menuitem', { name: 'Refresh', exact: true })).toBeVisible()
   await page.getByRole('menuitem', { name: 'Stop using', exact: true }).click()
   const stop = renders.getByRole('button', { name: 'Stop using', exact: true })
   await expect(stop).toBeDisabled()
