@@ -94,6 +94,7 @@ import {
   createPreviewLoader,
   deriveNodePreviewSurface,
   validateBrowserMediaRendition,
+  watchInputPreviewAvailability,
   type NodePreviewSurface,
 } from './node-previews.js'
 import { parseAppViewText } from './app-view-text.js'
@@ -479,6 +480,18 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     validateMediaRendition: validateBrowserMediaRendition,
   })
   onCleanup(() => previewLoader.dispose?.())
+
+  const previewConnection = createMemo(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    return backend.protocol === 'dinkster' ? backend.connection : undefined
+  })
+  createEffect(() => {
+    const connection = previewConnection()
+    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
+  })
 
   const frozen = (): boolean => isReadOnlyTab(activeTab())
 

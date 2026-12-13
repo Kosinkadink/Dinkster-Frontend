@@ -5,7 +5,7 @@ import {
   type CompanionSourceMap, type ElaborateOptions, type GraphDef, type Json, type MirrorEstimateMap, type NodeId,
   type NodeSchema, type WorkflowDocument,
 } from '@dinkster/core'
-import type { ViewRead } from './workflow-view-worker.js'
+import { sameExecutionDocument, type ViewRead } from './workflow-view-worker.js'
 import { videoInputFacts } from './video-frames.js'
 import { mediaBeforeRun, type MediaBeforeRun } from './media-before-run.js'
 import { anyKindPreviewInput } from './value-preview.js'
@@ -29,6 +29,14 @@ export interface DisplayCompanionResult {
 
 export interface DisplayCompanionSnapshot extends DisplayCompanionResult {
   readonly pending: boolean
+}
+
+/** Engine refreshes may retain a picture, but authored inputs and drafts may not. */
+export function canRetainCompanionDisplay(previous: DisplayCompanionInput | undefined, current: DisplayCompanionInput): boolean {
+  return previous !== undefined && previous.document !== undefined && current.document !== undefined &&
+    sameExecutionDocument(previous.document, current.document) &&
+    previous.mirrorPreviews === current.mirrorPreviews && previous.hasExecution === current.hasExecution &&
+    JSON.stringify([previous.def, previous.instancePath]) === JSON.stringify([current.def, current.instancePath])
 }
 
 export function displayCompanionSources(input: DisplayCompanionInput, read?: (query: ViewRead) => unknown): DisplayCompanionResult {

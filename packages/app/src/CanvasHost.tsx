@@ -219,7 +219,7 @@ import { lastRunListCountChoices, lastRunListCounts, liveExactnessFor } from './
 import { drawnAnewInputs, RunStandingMemory, runStandingFor } from './run-problem-standing.js'
 import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
-import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
+import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, watchInputPreviewAvailability, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
 import { anyKindPreviewOutput, copyTextOf, regionMaskPicture } from './value-preview.js'
 import { ProductSlider } from './ProductSlider.js'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
@@ -231,7 +231,7 @@ import { applyNodeDecorations, deriveSceneOverlays, lastRunAutomaticDiagnostics,
 import { sameExecutionDocument, WorkflowViewWorker } from './workflow-view-worker.js'
 import { workflowScenes as buildWorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
-import { displayCompanionSources } from './display-companion-sources.js'
+import { canRetainCompanionDisplay, displayCompanionSources } from './display-companion-sources.js'
 import { compilerProblemMessage, composeCanvasProblemDiagnostics, deriveProblemProjection, executionProblemDiagnostics, problemDisplay, type NodeProblemKind, type NodeProblemMap } from './problem-display.js'
 import { problemBoxLines, problemBoxRows, runtimeProblemBoxLines, type ProblemBoxLine } from './problem-box.js'
 import { NodeProblemBox } from './NodeProblemBox.js'
@@ -3625,6 +3625,18 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     },
     onDecoded: () => setPreviewTick((v) => v + 1),
     validateMediaRendition: validateBrowserMediaRendition,
+  })
+
+  const previewConnection = createMemo(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    return backend.protocol === 'dinkster' ? backend.connection : undefined
+  })
+  createEffect(() => {
+    const connection = previewConnection()
+    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
   })
 
   // GPU image estimates for schema-declared glsl mirrors: one lazy WebGL2
@@ -8198,7 +8210,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }
       }
       const mirrorsOn = !frozen && props.app.settings.get<boolean>('execution.mirrorPreviews') === true
-      const fileFacts = frozen ? undefined : props.app.backendForTab(tab).fileFacts
+      const displayBackend = props.app.backendForTab(tab)
+      const fileFacts = frozen ? undefined : displayBackend.fileFacts
       const model = deriveSceneOverlays({
         scene,
         companionSources: (def, path, defaults, producerValue) => {
@@ -8211,20 +8224,21 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
             mirrorPreviews: mirrorsOn,
             hasExecution: exec !== undefined,
           }
-          const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults]), input,
+          const snapshot = displayCompanionWorker.snapshot(JSON.stringify([tab.id, gid, path, defaults, displayBackend.id,
+            displayBackend.protocol === 'dinkster' ? displayBackend.connection.principalGeneration.get() : null]), input,
             // A graph of the document is named by which object it is: writing all of it out for every refresh grows with it.
             JSON.stringify([path, def !== undefined && def === tab.store.doc.graphs[def.id] ? ['graph', companionGraphToken(def)] : def,
               mirrorsOn, fileFacts?.generation.get(), exec?.key ?? null, exec?.status ?? null,
               exec === undefined ? null : Object.keys(exec.nodes),
               input.automaticValues === undefined ? null : automaticValuesOf(scene).text]),
-            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.read(callArgs[0] as string)
+            ({ method, args: callArgs }) => method === 'file' ? fileFacts?.displayRead(callArgs[0] as string)
               : method === 'producer' ? producerValue?.(...callArgs as [string, string, (readonly string[])?]) : undefined)
           return {
             sources: snapshot.result?.sources ?? new Map(),
             ...(snapshot.result?.estimates === undefined ? {} : { estimates: snapshot.result.estimates }),
             // No media until the first answer: a waiting node can then tell "no answer yet" from "the last answer".
             ...(snapshot.result === undefined ? {} : { media: snapshot.result.media ?? new Map() }),
-            pending: snapshot.pending,
+            pending: snapshot.pending && !canRetainCompanionDisplay(snapshot.resultInput, input),
           }
         },
         exec,

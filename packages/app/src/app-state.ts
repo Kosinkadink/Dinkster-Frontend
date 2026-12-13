@@ -5,7 +5,7 @@
  * lineage id, NEVER "the active tab".
  */
 
-import { BlueprintIcon, invalidatePageReads, retainedPageValue, sharedPageRead } from '@dinkster/ui'
+import { BlueprintIcon, invalidatePageReads, retainPageValue, retainedPageValue, sharedPageRead } from '@dinkster/ui'
 import { classifyLibraryChange } from '@dinkster/client'
 import { gte, valid as validVersion } from '@renovatebot/pep440'
 import { desktopSaveBridge } from './desktop-bridge.js'
@@ -4765,6 +4765,7 @@ export class AppState {
     readonly status: ConnectionStatus
     readonly controller: AbortController
     completion: Promise<void>
+    retryMissing: (() => void) | undefined
   }>()
   private readonly workflowAssetLocations = new WeakMap<DocumentSession, Map<string, AssetLocationHint>>()
   private workflowOpenIntent = 0
@@ -5113,7 +5114,8 @@ export class AppState {
       return previous.completion
     }
     previous?.controller.abort()
-    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve() }
+    const check = { backend, registry, generation, document, unresolvedFiles, wiredOccurrences, signature, status, controller: new AbortController(), completion: Promise.resolve(),
+      retryMissing: undefined as (() => void) | undefined }
     this.workflowAssetChecks.set(tab.store, check)
     const isCurrent = (): boolean => !this.disposed && !check.controller.signal.aborted &&
       this.workflowAssetChecks.get(tab.store) === check && this.tabs.get().includes(tab) &&
@@ -5131,7 +5133,9 @@ export class AppState {
     const read = sharedPageRead(backend.connection,
       JSON.stringify(['asset-presence', backend.connection.principalGeneration.get(), 'local', digests]),
       () => backend.connection.checkAssetAvailability(digests, { scope: 'local', signal: AbortSignal.timeout(5000) }), () => !this.workflowCatalogPending(tab))
+    let latestRows = retainedPageValue(read)
     const publishRows = (rows: Awaited<ReturnType<typeof read>>): void => {
+      latestRows = rows
       const missing = new Set(rows.filter((row) => row.status === 'missing').map((row) => row.digest))
       publish(occurrences.filter(({ asset }) => missing.has(asset.digest)).map((occurrence) => {
         const { graph, node, input, index, asset } = occurrence
@@ -5160,6 +5164,31 @@ export class AppState {
         `Could not check workflow asset presence on ${backend.label}. No files were acquired.`)])
     }
     if (status !== 'connected') return check.completion
+    let retrying = true
+    let retryRequested = false
+    const finishPresenceRead = (): void => {
+      retrying = false
+      if (!retryRequested) return
+      retryRequested = false
+      check.retryMissing?.()
+    }
+    check.retryMissing = () => {
+      if (!isCurrent()) return
+      if (retrying) { retryRequested = true; return }
+      const missing = latestRows?.filter((row) => row.status === 'missing').map((row) => row.digest) ?? []
+      if (missing.length === 0) return
+      retrying = true
+      void requestWithDeadline((signal) => backend.connection.checkAssetAvailability(missing, { scope: 'local', signal }),
+        undefined, check.controller.signal).then((answers) => {
+        if (!isCurrent()) return
+        const byDigest = new Map(answers.map((answer) => [answer.digest, answer]))
+        const rows = latestRows!.map((row) => byDigest.get(row.digest) ?? row)
+        retainPageValue(read.retained, rows)
+        publishRows(rows)
+      }).catch(() => {
+        // An unanswered scan observation leaves the last presence answer visible.
+      }).finally(finishPresenceRead)
+    }
     const signal = AbortSignal.any([check.controller.signal, AbortSignal.timeout(5000)])
     const observation = read().then(async (rows) => {
       if (!isCurrent()) return
@@ -5185,7 +5214,7 @@ export class AppState {
             recordLocations(digest, paths)
           }).catch(() => undefined))) // Operator location access is optional; presence remains authoritative.
       }
-    }, unchecked)
+    }, unchecked).finally(finishPresenceRead)
     // Cancellation also settles saves when a transport ignores its signal.
     check.completion = new Promise<void>((resolve) => {
       signal.addEventListener('abort', () => resolve(), { once: true })
@@ -5806,6 +5835,10 @@ export class AppState {
         keepSchemas: (payload) => void keepSchemas(baseUrl, project, payload),
       })
       const fileFacts = new FileFacts((digest, signal) => connection.fetchAssetMetadata(digest, { scope: LIBRARY_SCOPE, signal }))
+      const availableFileDigests = async (digests: readonly string[], signal: AbortSignal): Promise<readonly string[]> => {
+        const assets = await connection.checkAssetAvailability(digests, { scope: LIBRARY_SCOPE, signal })
+        return assets.filter((asset) => asset.status === 'available').map((asset) => asset.digest)
+      }
       let previousFileFacts: ElaborateOptions['fileFacts'] = () => undefined
       const disposeFileFacts = fileFacts.generation.subscribe(() => queueMicrotask(() => {
         if (this.disposed || !this.backends.get().includes(nativeBackend)) return
@@ -5983,6 +6016,9 @@ export class AppState {
         return refreshing
       }
       const refreshForEpoch = (epoch: number): void => {
+        // Intermediate pack epochs cannot answer a catalog read. The completion
+        // event carries the final epoch; keep the last complete surface until then.
+        if (base.composition.get() !== undefined) return
         if (freshGen >= staleGen && (registry.get()?.epoch ?? 0) >= epoch) return
         // The ping itself retires choice authority. Do not wait for schema
         // refetch success: a failed refetch must not leave old choices live.
@@ -6027,14 +6063,16 @@ export class AppState {
       }
       const handleStatusChange = (status: ConnectionStatus): void => {
         if (status !== 'connected') {
+          base.composition.set(undefined)
           this.projectNeedsChecks.get(nativeBackend)?.abort()
           this.clearProjectNeedsFailure(nativeBackend)
         }
-        fileFacts.reset(status === 'connected', true)
+        fileFacts.setActive(status === 'connected')
         this.problemFixes.invalidateMounts(nativeBackend)
         this.assetConnectionGenerations.set(connection, (this.assetConnectionGenerations.get(connection) ?? 0) + 1)
         if (status === 'connected') {
           refreshOnConnect()
+          void fileFacts.retryAvailable(availableFileDigests)
         } else {
           if (status !== 'connecting') this.startingBackends.delete(nativeBackend)
           staleGen += 1
@@ -6085,8 +6123,8 @@ export class AppState {
       const disposeMountHealth = connection.mountError.subscribe(() => this.backendsTick.update((v) => v + 1))
       const disposeLookupChanges = connection.onLookupsChanged((functions) => lookups.invalidate(functions))
       const invalidateFiles = (additionsOnly = false): void => {
-        if (additionsOnly) fileFacts.retryUnknown()
-        else fileFacts.reset(undefined, true)
+        if (additionsOnly) void fileFacts.retryAvailable(availableFileDigests)
+        else void fileFacts.recheckAvailability(availableFileDigests)
         if (!additionsOnly) this.problemFixes.invalidateMounts(nativeBackend)
         lookups.filesChanged()
         for (const tab of this.tabs.get()) {
@@ -6098,7 +6136,10 @@ export class AppState {
       }
       const disposeLookupFiles = connection.onMountsChanged((progressOnly) => {
         if (progressOnly) {
-          fileFacts.retryUnknown()
+          for (const check of this.workflowAssetChecks.values()) {
+            if (check.backend === nativeBackend) check.retryMissing?.()
+          }
+          void fileFacts.retryAvailable(availableFileDigests)
           return
         }
         invalidatePageReads(connection, true)
@@ -6107,6 +6148,7 @@ export class AppState {
       const disposeLibraryChanges = connection.onLibraryChanged((kinds) => {
         invalidatePageReads(connection, true)
         if (classifyLibraryChange(kinds) === 'additions') invalidateFiles(true)
+        else if (classifyLibraryChange(kinds) === 'authority') fileFacts.reset(undefined, true)
       })
       let catalogPrefix = this.settings.get<string>('search.registryUrl')
       const disposeCatalogSetting = this.settings.changed.subscribe(() => {
