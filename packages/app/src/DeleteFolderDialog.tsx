@@ -51,7 +51,7 @@ export function DeleteFolderDialog(props: {
   }
   return <ProductConfirmationDialog title={message(props.trackingOnly ? 'storagePanel.forget.title' : 'storagePanel.delete.title', { folder: props.name })}
     consequence={<span class="dinkster-stack">
-      <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">{folder().path}</span>
+      <Show when={folder().path}>{(path) => <span class="dinkster-list-row-detail dinkster-mono" dir="ltr">{path()}</span>}</Show>
       <span>{props.trackingOnly ? message('storagePanel.forget.consequence') : page.value() && !blocked() ? message('storagePanel.delete.consequence', {
         count: folder().files ?? 0, bytes: formatByteSize(folder().bytes ?? 0),
       }) : message('storagePanel.delete.checking')}</span>

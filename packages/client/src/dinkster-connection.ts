@@ -1600,7 +1600,7 @@ export interface LibraryProject {
 
 export interface FolderRemovalPreview {
   readonly id: string
-  readonly path: string
+  readonly path?: string
   readonly name: string
   readonly writable: boolean
   readonly createdByProject: string | null
@@ -1637,7 +1637,8 @@ function decodeRemovalFolder(value: unknown): FolderRemovalPreview {
   const invalid = () => new Error('Malformed folder removal preview')
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw invalid()
   const row = value as Record<string, unknown>
-  if (!['id', 'path', 'name'].every((key) => typeof row[key] === 'string' && row[key] !== '') ||
+  if (!['id', 'name'].every((key) => typeof row[key] === 'string' && row[key] !== '') ||
+    row['path'] !== undefined && (typeof row['path'] !== 'string' || !row['path']) ||
     typeof row['writable'] !== 'boolean' || typeof row['available'] !== 'boolean' ||
     !(row['createdByProject'] === null || typeof row['createdByProject'] === 'string') ||
     !['files', 'bytes'].every((key) => row[key] === null || Number.isSafeInteger(row[key]) && Number(row[key]) >= 0) ||

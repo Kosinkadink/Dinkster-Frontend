@@ -106,9 +106,9 @@ it('uses current disk counts and sizes for used and unused folders instead of sc
   expect(size('archive')?.textContent ?? '').toBe('')
 })
 
-it('offers disk cleanup only for available made folders, guards use and access, and keeps partial failures listed', async () => {
+it.each([true, false])('offers safe disk cleanup and keeps partial failures listed with display paths %s', async (includePaths) => {
   let folders = ['user-folder', 'archive', 'missing', 'private', 'shared', 'read-only', 'output'].map((id) => ({
-    id, path: `/storage/${id}/input`, name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: ['user-folder', 'archive'].includes(id) ? null : 'project-uuid',
+    id, ...(includePaths ? { path: `/storage/${id}/input` } : {}), name: id === 'output' ? id : 'input', writable: id !== 'read-only', createdByProject: ['user-folder', 'archive'].includes(id) ? null : 'project-uuid',
     usedBy: id === 'shared' ? [{ id: 'harbour', name: 'Harbour at dawn' }] : [], files: 14, bytes: 96, available: id !== 'missing',
   }))
   let partial = true
@@ -121,9 +121,9 @@ it('offers disk cleanup only for available made folders, guards use and access, 
       if (path === '/api/mounts') return Response.json({ mounts: [], mountChangesAllowed: true })
       if (path === '/api/mounts/locations') return Response.json({ mounts })
       if (path === '/api/models/settings') {
-        const location = { id: 'archive', path: '/storage/user-folder/input', mode: 'readwrite', visibility: 'opt-in' }
+        const location = { id: 'archive', ...(includePaths ? { path: '/storage/user-folder/input' } : {}), mode: 'readwrite', visibility: 'opt-in' }
         return Response.json({ settings: { version: 1, locations: archiveTracked ? [location] : [], downloadLocation: null },
-          locations: archiveTracked ? [{ ...location, enabled: false, active: true, mounts: [] }] : [],
+          locations: archiveTracked ? [{ ...location, enabled: false, active: true, mounts: [], folderMounts: ['user-folder'] }] : [],
           changesAllowed: true, project: 'default', revision: 'models', restartRequired: false, pendingRemovals: [] })
       }
       if (path.endsWith('/removal')) {
@@ -178,7 +178,11 @@ it('offers disk cleanup only for available made folders, guards use and access, 
   menu('private'); item().click()
   await vi.waitFor(() => expect(button('Delete folder and files').disabled).toBe(false))
   expect(document.querySelector('dialog')?.textContent).toContain('Delete folder "private"?')
-  expect(document.querySelector('dialog')?.textContent).toContain('/storage/private/input')
+  if (includePaths) expect(document.querySelector('dialog')?.textContent).toContain('/storage/private/input')
+  else {
+    expect(document.querySelector('dialog')?.textContent).not.toContain('/storage/')
+    expect(document.querySelector('dialog .dinkster-mono')).toBeNull()
+  }
   expect(document.querySelector('dialog input')).toBeNull()
   button('Delete folder and files').click()
   await vi.waitFor(() => expect(document.body.textContent).toContain('3 files could not be removed. "private" stays listed'))
