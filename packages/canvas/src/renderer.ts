@@ -3446,8 +3446,9 @@ export class CanvasRenderer {
             target.rect(left, top, right - left, bottom - top)
             target.clip()
             target.clearRect(left, top, right - left, bottom - top)
-            const area = { minX: (left - originX) / (densityX * scale), minY: (top - originY) / (densityY * scale),
-              maxX: (right - originX) / (densityX * scale), maxY: (bottom - originY) / (densityY * scale) }
+            // Paint may spill past an item's bounds by up to the bleed, as it may past a tile's edge.
+            const area = { minX: (left - bleed - originX) / (densityX * scale), minY: (top - bleed - originY) / (densityY * scale),
+              maxX: (right + bleed - originX) / (densityX * scale), maxY: (bottom + bleed - originY) / (densityY * scale) }
             const inArea = (bounds: ReturnType<typeof linkBounds>): boolean =>
               !(bounds.maxX < area.minX || bounds.minX > area.maxX || bounds.maxY < area.minY || bounds.minY > area.maxY)
             painted = { ...tileScene, nodes: tileScene.nodes.filter(node => inArea(this.staticNodePaintBounds(node))),
