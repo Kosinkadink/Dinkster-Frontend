@@ -38,7 +38,7 @@ const number = (value: Json | undefined) => typeof value === 'number' && Number.
 const RECTANGLE = ['x', 'y', 'width', 'height'] as const
 const EDGES = ['left', 'top', 'right', 'bottom'] as const
 
-function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number; end: number }) {
+function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number; end: number; unit?: 'seconds' | 'frames' }) {
   const source = createMemo<VideoTransportSource | undefined>(() => {
     const incoming = props.source
     if (!incoming?.video || incoming.still || !incoming.sourceFps || !incoming.media.fps) return undefined
@@ -200,8 +200,7 @@ export function TrimSpace(props: MediaSpaceProps) {
   const fixed = () => start() === undefined || end() === undefined || !(total()! > 0) || !fps()
   const from = createMemo(() => draft()?.start ?? released()?.start ?? start() ?? 0)
   const to = createMemo(() => draft()?.end ?? released()?.end ?? end() ?? 0)
-  const range = createMemo(() => ({ start: frames() ? from() : Math.round(from() * (fps() ?? 1)),
-    end: frames() ? to() : Math.round(to() * (fps() ?? 1)) }))
+  const range = createMemo(() => ({ start: from(), end: to(), unit: frames() ? 'frames' as const : 'seconds' as const }))
   const video = createEditorVideo(props, range)
   const frameIndex = video.transport.frame
   createEffect(() => { if (video.transport.error() !== undefined) setFailed(true) })
@@ -212,7 +211,7 @@ export function TrimSpace(props: MediaSpaceProps) {
   })
   createEffect(() => preview?.(draftValues()))
   onCleanup(() => preview?.(undefined))
-  const seek = (value: number) => { video.transport.pause(); video.transport.seek(frames() ? value : Math.round(value * fps()!)) }
+  const seek = (value: number) => { video.transport.pause(); if (frames()) video.transport.seek(value); else video.transport.seekTime(value) }
   const format = (value: number) => frames() ? message('inNodeTrim.frames', { value: Math.round(value) }) : message('inNodeTrim.seconds', { value: value.toFixed(2) })
   const unit = createMemo(() => props.choice('unit'))
   createEffect(() => { props.source; unit(); setDraft(undefined); setReleased(undefined); setFailed(false); setThumbnails([]) })
@@ -231,7 +230,7 @@ export function TrimSpace(props: MediaSpaceProps) {
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}><Show when={props.source}>
       <CanvasTrimStrip start={from()} end={to()} total={total() ?? 0}
-        playhead={frames() ? frameIndex() : frameIndex() / (fps() ?? 1)}
+        playhead={frames() ? frameIndex() : video.transport.position()}
         thumbnails={thumbnails()} startFixed={props.fixed(startPart())} endFixed={props.fixed(lengthPart())}
         startKnown={start() !== undefined} endKnown={end() !== undefined}
         startColor={props.wireColor?.(startPart())} endColor={props.wireColor?.(lengthPart())}

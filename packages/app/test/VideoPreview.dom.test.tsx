@@ -278,10 +278,12 @@ it('steps saved files with decoded positions instead of their average frame rate
   })
   const times = [0, 0.08, 0.31, 0.36, 0.92]
   let lastFrame: Promise<void> | undefined
+  let delayedTime: string | undefined, timeResponse: Promise<void> | undefined
   const inspection = fileVideoInspection({ fps: 25, frames: 5, duration: 0.96 }, {
     url: '/api/assets/source/video?edits=%5B%5D',
     fetch: async (url) => {
       const selector = new URL(url, 'http://engine').searchParams.get('frame')!
+      if (selector === delayedTime) await timeResponse
       const index = selector.endsWith('s') ? times.filter((time) => time <= Number(selector.slice(0, -1))).length - 1 : Number(selector)
       if (index === 4) await lastFrame
       return new Response(new Uint8Array([index]), { headers: {
@@ -322,10 +324,11 @@ it('steps saved files with decoded positions instead of their average frame rate
     })
   })
   let transport!: VideoTransport
-  const [range, setRange] = createSignal({ start: 0, end: 5 })
+  const [range, setRange] = createSignal<{ start: number; end: number; unit?: 'frames' | 'seconds' } | undefined>({ start: 0, end: 5, unit: 'frames' })
+  const [incomingInspection, setIncomingInspection] = createSignal(inspection)
   disposers.push(render(() => {
     transport = createVideoTransport({ source: () => ({ src: '/incoming.mp4', sourceFps: 25, fps: 25,
-      sourceBox: { x: 0, y: 0, width: 96, height: 64 }, inspection }), playback: () => undefined, range })
+      sourceBox: { x: 0, y: 0, width: 96, height: 64 }, inspection: incomingInspection() }), playback: () => undefined, range })
     return null
   }, root))
   native.currentTime = 0.30
@@ -342,10 +345,17 @@ it('steps saved files with decoded positions instead of their average frame rate
   await transport.play()
   expect(native.currentTime).toBe(0.31)
   expect(native.paused).toBe(false)
+  const slowPosition = deferred<void>()
+  delayedTime = '0.6s'; timeResponse = slowPosition.promise
   native.currentTime = 0.6
   native.dispatchEvent(new Event('timeupdate'))
+  native.currentTime = 0.7
+  native.dispatchEvent(new Event('timeupdate'))
+  slowPosition.resolve()
+  native.currentTime = 0.6
   expect(native.currentTime).toBe(0.6)
   expect(native.paused).toBe(false)
+  await vi.waitFor(() => expect(transport.frame()).toBe(3))
   transport.setLoop(false)
   native.currentTime = 0.96
   native.dispatchEvent(new Event('timeupdate'))
@@ -365,6 +375,51 @@ it('steps saved files with decoded positions instead of their average frame rate
   transport.step(-1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.08))
   expect(transport.atFirst()).toBe(true)
+  setRange({ start: 0.08, end: 0.36, unit: 'seconds' })
+  transport.seekTime(0.08)
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  expect(transport.frame()).toBe(1)
+  expect(transport.position()).toBe(0.08)
+  const rangeResponse = deferred<void>()
+  delayedTime = `${0.35 - 1e-6}s`; timeResponse = rangeResponse.promise
+  setRange({ start: 0, end: 0.35, unit: 'seconds' })
+  transport.seekTime(0.31)
+  rangeResponse.resolve()
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  setRange({ start: 0.08, end: 0.36, unit: 'seconds' })
+  transport.seekTime(0.08)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.08))
+  transport.step(1)
+  await vi.waitFor(() => expect(transport.position()).toBe(0.31))
+  expect(transport.atLast()).toBe(true)
+  await transport.play()
+  native.currentTime = 0.36
+  native.dispatchEvent(new Event('timeupdate'))
+  expect(native.currentTime).toBe(0.31)
+  expect(native.paused).toBe(true)
+  lastFrame = undefined
+  setRange(undefined)
+  for (const count of [24, 1]) {
+    setIncomingInspection({ ...inspection, frameCount: count, frameCountKind: 'estimated' })
+    await vi.waitFor(() => expect(transport.pending()).toBe(false))
+    expect(transport.error()).toBeUndefined()
+    transport.seekTime(0.6)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.36))
+    expect(transport.frame()).toBe(3)
+    transport.step(1)
+    await vi.waitFor(() => expect(transport.position()).toBe(0.92))
+    expect(transport.atLast()).toBe(true)
+  }
+  const rejected = deferred<void>()
+  let obsoleteFailed = false
+  lastFrame = rejected.promise.then(() => { obsoleteFailed = true; throw new Error('Obsolete range refused') })
+  setIncomingInspection({ ...inspection })
+  setRange({ start: 1, end: 3 })
+  transport.seekTime(0.08)
+  await vi.waitFor(() => expect(transport.pending()).toBe(false))
+  rejected.resolve()
+  await vi.waitFor(() => expect(obsoleteFailed).toBe(true))
+  expect(transport.error()).toBeUndefined()
 })
 
 it('selects the first frame with Home when playback is already at zero', async () => {
