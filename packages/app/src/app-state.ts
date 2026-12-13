@@ -15,6 +15,7 @@ import { shapePairEdit } from './shape-pair-edit.js'
 import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
+import { formatCollectionDate } from './collections.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
@@ -11073,7 +11074,9 @@ export class AppState {
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined) return false
       const json = JSON.parse(text) as unknown
       const meta = (json as { meta?: { title?: unknown } }).meta
-      const title = typeof meta?.title === 'string' ? meta.title : `Run ${run.jobId.slice(0, 8)}`
+      const title = typeof meta?.title === 'string' && meta.title.trim() !== '' ? meta.title
+        : run.workflowName?.trim() ? run.workflowName
+          : t('runs.openedFrom', { date: formatCollectionDate(run.submittedAt * 1000) })
       const tab = await this.openDocumentOnBackend(json, title, backend, stillWanted)
       return this.ownerStillLive(backend) && tab !== undefined && this.tabs.get().includes(tab)
     } catch (e) {
