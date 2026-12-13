@@ -111,10 +111,9 @@ describe('exact asset location actions', () => {
     } finally { dispose() }
   })
 
-  it('offers native folder choice and a copyable full path with only the file bridge', async () => {
+  it('offers native folder choice and a complete confirmation path with only the file bridge', async () => {
     const path = '/native/selected-models/retained/checkpoints'
     const chooseDirectory = vi.fn(async () => path)
-    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory }
     const root = document.createElement('div')
     document.body.append(root)
@@ -123,10 +122,8 @@ describe('exact asset location actions', () => {
       await vi.waitFor(() => expect(root.textContent).toContain('Choose folder'))
       ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Choose folder')!.click()
       await vi.waitFor(() => expect(root.textContent).toContain(path))
-      ;[...root.querySelectorAll('button')].find((button) => button.getAttribute('aria-haspopup') === 'dialog' && button.textContent?.includes(path))!.click()
-      await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label]')?.getAttribute('aria-label')).toBe(path))
-      ;[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === 'Copy')!.click()
-      await vi.waitFor(() => expect(copy).toHaveBeenCalledWith(path))
+      expect(root.querySelector('code')?.textContent).toBe(path)
+      expect(root.querySelector('[aria-haspopup="dialog"]')).toBeNull()
       expect(chooseDirectory).toHaveBeenCalledWith(`${window.location.origin}/`)
       expect(desktopBridge()).toBeUndefined()
     } finally { dispose() }
@@ -166,21 +163,20 @@ describe('exact asset location actions', () => {
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Show file on this computer')!.click()
       await vi.waitFor(() => expect(root.textContent).toContain('Project authorization changed'))
       expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'p-film' })
-      ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Copy server path')!.click()
-      await vi.waitFor(() => expect(copy).toHaveBeenCalledWith(path))
+      expect(root.textContent).not.toContain('Copy server path')
       const disclosureButton = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-haspopup') === 'dialog' && button.textContent?.includes(path))!
       await vi.waitFor(() => expect(disclosureButton.disabled).toBe(false))
       disclosureButton.click()
       await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label]')?.getAttribute('aria-label')).toBe(path))
       const copyFullPath = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === 'Copy')!
       copyFullPath.click()
-      await vi.waitFor(() => expect(copy).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(copy).toHaveBeenCalledTimes(1))
       expect(copy).toHaveBeenLastCalledWith(path)
       await vi.waitFor(() => expect(copyFullPath.disabled).toBe(false))
       current = false
       copyFullPath.click()
       await vi.waitFor(() => expect(copyFullPath.disabled).toBe(false))
-      expect(copy).toHaveBeenCalledTimes(2)
+      expect(copy).toHaveBeenCalledTimes(1)
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Show file on this computer')!.click()
       expect(revealFile).toHaveBeenCalledTimes(1)
     } finally { dispose() }
@@ -198,7 +194,7 @@ describe('exact asset location actions', () => {
     const connection = locationConnection(async () => [{ storage: 'vault', path: '/server/only' }])
     const dispose = render(() => <AssetFileLocation connection={connection} backendUrl="http://remote.test:3639" digest={digest} project="default" />, root)
     try {
-      await vi.waitFor(() => expect(root.textContent).toContain('Copy server path'))
+      await vi.waitFor(() => expect(root.querySelector('[aria-haspopup="dialog"]')?.textContent).toContain('/server/only'))
       expect(root.textContent).not.toContain('Show file on this computer')
       expect(revealFile).not.toHaveBeenCalled()
     } finally { dispose() }

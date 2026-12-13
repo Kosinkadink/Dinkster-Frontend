@@ -40,7 +40,7 @@
 .desktop-mount-form input:focus { border-color: var(--dinkster-border-subtle); }
 :where(:scope[data-field-focus='pointer']) .desktop-mount-form input:focus { border-color: var(--dinkster-border-focus); }
 :scope[data-field-focus='pointer'] .desktop-mount-form input:focus-visible { outline: 0; }
-.desktop-mount-form > .dinkster-path-field { grid-column: 1 / -1; }
+.desktop-mount-form code { grid-column: 1 / -1; padding: var(--dinkster-space-8); color: var(--dinkster-text-secondary); background: var(--dinkster-surface-inset); border-radius: var(--dinkster-radius-control); overflow-wrap: anywhere; }
 
 @media (max-width: 720px) {
   .desktop-management-actions { justify-content: flex-start; }

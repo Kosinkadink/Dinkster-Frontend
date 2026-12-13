@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'sol
 import Folder from 'lucide-solid/icons/folder'
 import X from 'lucide-solid/icons/x'
 import type { MountDescriptor, MountGrantOptions } from '@dinkster/client'
-import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPath, ProductPathInput, ProductTextInput as SharedInput } from '@dinkster/ui'
+import { ProductButton as SharedButton, ProductSwitch, ProductField as SharedField, ProductPathInput, ProductTextInput as SharedInput } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 import { createFolderChooser } from './ChooseFolder.js'
 import { ProductButton, ProductCheckbox, ProductTextInput } from './ProductControls.js'
@@ -142,7 +142,7 @@ export function MountFolderForm(props: {
           <form class="desktop-mount-form" onSubmit={(event) => { event.preventDefault(); void addMount() }}>
             <label for="desktop-mount-id">{message('desktopManagement.folders.mountName')}</label>
             <ProductTextInput id="desktop-mount-id" value={mountId()} onInput={(event) => setMountId(event.currentTarget.value)} required />
-            <ProductPath value={mountPath()} />
+            <code>{mountPath()}</code>
             <ProductButton icon={Folder} type="submit" variant="primary" disabled={busy() || !mountId().trim()}>{message('desktopManagement.folders.grant')}</ProductButton>
           </form>
         </Show>

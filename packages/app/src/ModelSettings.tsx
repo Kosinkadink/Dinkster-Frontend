@@ -18,7 +18,7 @@ import { desktopFileBridge } from './desktop-bridge.js'
 import { ModelProvider, type ModelProviderConnection } from './ModelProvider.js'
 import { ModelLicenseSettings } from './ModelLicenseSettings.js'
 import { createFolderChooser } from './ChooseFolder.js'
-import { copyText, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCopyButton, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPath, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
+import { createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductInlineProblem, ProductReservedControl, ProductPageLoad, ProductButton as SharedButton, ProductField as SharedField, ProductPath, ProductPathInput, ProductSelect as SharedSelect, ProductSwitch, ProductTextInput as SharedInput, useProductStrings } from '@dinkster/ui'
 import { failureMessage, folderFailureMessage, pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
 import { engineRead } from './engine-reads.js'
@@ -339,7 +339,6 @@ export function ModelSettings(props: {
                 <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: folderName(locationId) })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: folderName(locationId) })}</label>
               </div>
               <div class="project-folder-actions">
-                <ProductCopyButton fill="outline" disabled={busy()} label={message('modelSettings.copy')} copy={() => copyText(location().path)} />
                 <Show when={props.backendUrl !== undefined && desktopFileBridge()?.revealModelLocation}>
                   <ProductReservedControl visible={nativeChoice()} fallback={
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>

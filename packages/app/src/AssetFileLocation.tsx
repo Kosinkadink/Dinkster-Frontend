@@ -128,7 +128,6 @@ export function AssetFileLocation(props: {
     </Show></Show>
     <Show when={props.compact} fallback={<For each={locations()}>{(location) => <div class="asset-file-location-path">
         <ProductPath value={location.path} disabled={busy()} copy={() => act(location.path)} />
-        <ProductCopyButton fill="outline" disabled={busy()} label={message('assetLocation.copy')} copy={() => act(location.path)} />
     </div>}</For>}>
       <Show when={locations().length > 0}>
         <Show when={locations().length > 1} fallback={<ProductCopyButton data-density="panel" fill="outline" disabled={busy()} label={message('assets.selection.copyPath')} copy={() => act(locations()[0]!.path)} />}>
