@@ -1,6 +1,6 @@
 import { buildSceneKept, defaultTokens, structuralEqual, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import {
-  asNodeId, changedWorkflowParts, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
+  asNodeId, changedAroundUses, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
   uncounted, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
@@ -59,9 +59,10 @@ interface HostRead {
 
 /**
  * The picture of each graph seen through a subgraph node, by its path. One
- * stands while nothing changed in the part of the workflow the first node
- * of its path is in, its graphs are laid out the same, and the host gives
- * every answer it gave before.
+ * stands while its graphs are the same and laid out the same, nothing
+ * changed in the group of wired nodes the first node of its path is in at
+ * the top level, no graph gained or lost a use, and the host gives every
+ * answer it gave before.
  */
 interface KeptUses {
   readonly graphs: WorkflowDocument['graphs']
@@ -150,13 +151,13 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     before.size === input.schemas.size && [...before].every(([type, schema]) => input.schemas.get(type) === schema)
   let uses = usesBefore !== undefined && usesBefore.whole.length === whole.length && usesBefore.whole.every((value, index) => value === whole[index]) &&
     sameSchemas(usesBefore.schemas) ? usesBefore : undefined
-  let changedParts = uses === undefined ? undefined : changedWorkflowParts(uses.graphs, input.document.graphs)
+  let changedParts = uses === undefined ? undefined : changedAroundUses(uses.graphs, input.document.graphs)
   let usesNow = keeping === undefined || input.onlyCurrent ? undefined : new Map<string, { entry: WorkflowScenes[number]; reads: readonly HostRead[] }>()
   // The graphs a picture of `graphId` can show: the graph and every graph used inside it.
   const laidOutSame = (graphId: string, seen = new Set<string>()): boolean => {
     if (seen.has(graphId)) return true
     seen.add(graphId)
-    if (uses?.views.graphs[graphId] !== input.document.view.graphs[graphId]) return false
+    if (uses?.views.graphs[graphId] !== input.document.view.graphs[graphId] || uses?.graphs[graphId] !== input.document.graphs[graphId]) return false
     return Object.values(input.document.graphs[graphId]?.nodes ?? {}).every((node) => {
       const child = subgraphDefIdOf(node.type)
       return child === undefined || laidOutSame(child, seen)
@@ -167,6 +168,8 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     let holder: string | undefined = input.document.root
     for (const id of path) {
       if (holder === undefined || uses?.views.graphs[holder]?.nodes[id] !== input.document.view.graphs[holder]?.nodes[id]) return false
+      // A graph between the top level and the one shown is itself shown by a kept picture only if it is the same graph.
+      if (holder !== input.document.root && uses?.graphs[holder] !== input.document.graphs[holder]) return false
       const type: string | undefined = input.document.graphs[holder]?.nodes[id]?.type
       holder = type === undefined ? undefined : subgraphDefIdOf(type)
     }
@@ -189,7 +192,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     }
     const key = JSON.stringify([graphId, path])
     const before = uses?.byPath.get(key)
-    if (before !== undefined && !changedParts!.has(input.document.root, path[0]!) &&
+    if (before !== undefined && !changedParts!.usesChanged && !changedParts!.groupChanged(input.document.root, path[0]!) &&
         uses!.views.occurrenceReroutes === input.document.view.occurrenceReroutes &&
         ownersLaidOutSame(path) && laidOutSame(graphId) &&
         before.reads.every(answersSame)) {

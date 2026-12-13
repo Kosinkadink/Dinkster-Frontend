@@ -246,3 +246,60 @@ export function changedWorkflowParts(before: WorkflowDocument['graphs'], after: 
   known.set(after, found = { has: (graphId, nodeId) => changed.has(nameOf(graphId, nodeId)) })
   return found
 }
+
+/** What one use of a graph can see change, short of the graphs it shows. */
+export interface ChangedAroundUses {
+  /** Whether the group of wired nodes `nodeId` is in, in `graphId`, holds a changed node or an end of a changed wire. */
+  readonly groupChanged: (graphId: string, nodeId: string) => boolean
+  /** Whether some graph gained, lost or retyped a node that uses a graph. */
+  readonly usesChanged: boolean
+}
+
+const aroundUses = new WeakMap<WorkflowDocument['graphs'], WeakMap<WorkflowDocument['graphs'], ChangedAroundUses>>()
+
+/**
+ * A narrower question than `changedWorkflowParts`, for what is seen through
+ * one subgraph node: that node's own group of wired nodes, without the
+ * other nodes that use the same graph. Their wires reach the graph they
+ * share but not one another, so what one use shows of the graph follows
+ * the graph itself, the wires around that use, and how many uses there are.
+ */
+export function changedAroundUses(before: WorkflowDocument['graphs'], after: WorkflowDocument['graphs']): ChangedAroundUses {
+  let known = aroundUses.get(before)
+  if (known === undefined) aroundUses.set(before, known = new WeakMap())
+  let found = known.get(after)
+  if (found !== undefined) return found
+  const whole = new Set<string>()
+  const groups = new Map<string, Set<string>>()
+  const nameOf = (def: GraphDef, nodeId: string): string => {
+    const group = wireGroupsOf(def).groupOf.get(nodeId)
+    return group === undefined ? `node ${nodeId}` : `group ${group}`
+  }
+  let usesChanged = Object.keys(before).length !== Object.keys(after).length
+  for (const def of Object.values(after)) {
+    const was = before[def.id]
+    if (was === def) continue
+    if (was === undefined || restOf(was).some((value, index) => value !== restOf(def)[index])) {
+      whole.add(def.id)
+      usesChanged ||= was === undefined || JSON.stringify(subgraphNodes(was)) !== JSON.stringify(subgraphNodes(def))
+      continue
+    }
+    const wires = wireTouchedNodes(graphWiresOf(was), def)
+    if (wires.all) whole.add(def.id)
+    const changed = new Set<string>()
+    for (const id of wires.nodes) if (def.nodes[id] !== undefined) changed.add(nameOf(def, id))
+    if (was.nodes !== def.nodes) {
+      for (const node of Object.values(def.nodes)) if (was.nodes[node.id] !== node) changed.add(nameOf(def, node.id))
+      usesChanged ||= JSON.stringify(subgraphNodes(was)) !== JSON.stringify(subgraphNodes(def))
+    }
+    groups.set(def.id, changed)
+  }
+  known.set(after, found = {
+    groupChanged: (graphId, nodeId) => {
+      const def = after[graphId]
+      return def === undefined || whole.has(graphId) || (groups.get(graphId)?.has(nameOf(def, nodeId)) ?? false)
+    },
+    usesChanged,
+  })
+  return found
+}
