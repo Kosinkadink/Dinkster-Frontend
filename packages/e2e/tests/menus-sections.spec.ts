@@ -456,6 +456,10 @@ documentTest('row-opened submenus align their first row and move only to stay in
 test('oversized root and child menus stay in a short viewport, flip left, and retain scroll identity', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }, testInfo) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
   if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
   // Dismiss the seed's migration notice before it can cover short-viewport controls.
