@@ -5,6 +5,7 @@ export interface ProductSelectOption<T> {
   readonly id: string
   readonly label: string
   readonly labelContent?: JSX.Element
+  readonly path?: string
   readonly value: T
   readonly disabled?: boolean
 }
@@ -49,7 +50,7 @@ export function ProductSelect<T>(props: {
     refresh={props.refresh}
     value={props.selectedId}
     selectedLabel={props.selectedLabel}
-    options={props.options.map((option) => ({ value: option.id, label: option.label, labelContent: option.labelContent, disabled: option.disabled === true }))}
+    options={props.options.map((option) => ({ value: option.id, label: option.label, labelContent: option.labelContent, ...(option.path === undefined ? {} : { path: option.path }), disabled: option.disabled === true }))}
     onSelect={(id) => {
       if (id === props.selectedId) props.onReselect?.()
       else if (!props.onSelectAsync) props.onSelect?.(byId().get(id)!)
