@@ -3179,7 +3179,7 @@ export class DinksterConnection {
             'submit.staleSchemas',
             registry === undefined
               ? 'schemas have not been fetched on this connection'
-              : `Compiled workflow: backend ${this.id} schemas have changed`,
+              : `Compiled workflow: engine ${this.id} schemas have changed`,
           ),
         ],
       }
@@ -3189,13 +3189,13 @@ export class DinksterConnection {
     if (placementNodeIds.length > 0 && !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_PLACEMENT)) {
       return {
         ok: false,
-        diagnostics: [diag('error', 'compile', 'submit.placementUnsupported', 'this backend does not advertise manual worker placement support')],
+        diagnostics: [diag('error', 'compile', 'submit.placementUnsupported', 'this engine does not advertise manual worker placement support')],
       }
     }
     if (artifact.dinksterGraph !== undefined && !registry.graphFeatures?.includes(DINKSTER_GRAPH_FEATURE_REGIONS)) {
       return {
         ok: false,
-        diagnostics: [diag('error', 'compile', 'compile.region.backendUnsupported', 'this backend no longer advertises first-class region execution support')],
+        diagnostics: [diag('error', 'compile', 'compile.region.backendUnsupported', 'this engine no longer advertises first-class region execution support')],
       }
     }
     const converted = artifact.dinksterGraph === undefined
@@ -3244,6 +3244,7 @@ export class DinksterConnection {
       jobId,
       targets,
       graph: graph as unknown as Json,
+      imageStorageFloat16: artifact.snapshot.imageStorageFloat16 === true,
       ...(options?.sourceDocument !== undefined ? { sourceDocument: options.sourceDocument } : {}),
       ...(options?.workflowName !== undefined ? { workflowName: options.workflowName } : {}),
       ...(options?.exportSnapshot !== undefined ? { exportSnapshot: options.exportSnapshot } : {}),

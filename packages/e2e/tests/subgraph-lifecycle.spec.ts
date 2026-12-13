@@ -43,6 +43,7 @@ nativeTest('typed drop refusals leave real workflow Problems unchanged', async (
     await openRailPanel(page, 'Problems')
     const panel = page.getByTestId('problems-panel')
     await expect.poll(() => panel.locator('.problem-box-line').count()).toBeGreaterThan(0)
+    await expect(panel).toContainText('Use image')
     await page.getByTestId('canvas-fit-view').click()
     const problems = () => panel.innerText()
     const real = await problems()
