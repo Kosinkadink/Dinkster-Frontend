@@ -1,6 +1,6 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
-import { ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
+import { ProductFullPath, ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
 import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
@@ -1052,7 +1052,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
           </header>
           <p>The imported reference is not available. Select an exact local asset below.</p>
           <dl class="widget-modal-metadata">
-            <dt>Requested</dt><dd>{unresolvedAsset}</dd>
+            <dt>Requested</dt><dd><ProductFullPath value={unresolvedAsset!} /></dd>
             <dt>File name</dt><dd>{unresolvedAssetBasename(unresolvedAsset!)}</dd>
             <dt>Expected kind</dt><dd>{assetKind() ?? 'unspecified'}</dd>
             <dt>Accepted types</dt><dd>{assetAccept().length > 0 ? assetAccept().join(', ') : 'unspecified'}</dd>
