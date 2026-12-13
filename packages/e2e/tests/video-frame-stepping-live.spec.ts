@@ -3,7 +3,7 @@ import { expect, nativeAppViewTest as test, waitForWorkspaceReady } from './fixt
 
 test.use({ video: { mode: 'on', size: { width: 1440, height: 900 } } })
 
-test('real video frame stepping follows playback and seeking and synchronizes the slider', async ({ page }, info) => {
+test('real video frame stepping follows playback, seeking and editor switches and synchronizes the slider', async ({ page }, info) => {
   const clip = readFileSync(new URL('../fixtures/media-overlay/frame-stepping.webm', import.meta.url))
   await page.addInitScript(() => {
     const stored = JSON.parse(localStorage.getItem('dinkster.settings') ?? 'null')
@@ -104,6 +104,14 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   await controls.getByRole('button', { name: 'Play video', exact: true }).click()
   await expect(controls.locator('.video-preview-frame')).toHaveCount(0)
 
+  await page.getByTestId('views-switcher').click()
+  await page.getByRole('menuitemradio', { name: 'Graph', exact: true }).click()
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await expect(page.getByTestId('app-view')).toHaveCount(0)
+  await page.getByTestId('views-switcher').click()
+  await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
+  await expect(controls).toBeVisible()
+
   const vfr = await page.request.post('/api/assets/media?scope=local&kind=media%2Fvideo&mount=output&name=vfr-frame-stepping.webm', {
     headers: { 'Content-Type': 'video/webm' },
     data: readFileSync(new URL('../fixtures/media-overlay/vfr-frame-stepping.webm', import.meta.url)),
@@ -157,4 +165,13 @@ test('real video frame stepping follows playback and seeking and synchronizes th
   await expect(slider).toHaveAttribute('aria-valuenow', '0.46')
   await expect(video).toHaveJSProperty('currentTime', 0.46)
   await controls.screenshot({ path: info.outputPath('trimmed-video-selected-frame.png') })
+  for (let round = 0; round < 2; round++) {
+    await page.getByTestId('views-switcher').click()
+    await page.getByRole('menuitemradio', { name: 'Graph', exact: true }).click()
+    await expect(page.getByTestId('graph-canvas')).toBeVisible()
+    await expect(page.getByTestId('app-view')).toHaveCount(0)
+    await page.getByTestId('views-switcher').click()
+    await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
+    await expect(controls).toBeVisible()
+  }
 })

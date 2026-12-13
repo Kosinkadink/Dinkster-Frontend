@@ -3425,6 +3425,23 @@ describe('node chrome paint on the live renderer', () => {
       expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], '2/3'))).toBe(true)
       expect(page.some((call) => call.method === 'fillText' && fitted(call.args[0], word))).toBe(status !== 'loading')
     }
+    const refusal = 'The preview cannot play this video.'
+    const refused = paintWith(scene, (renderer) => renderer.setNodePreviews({
+      [node.id]: { kind: 'video', typeId: 'VIDEO', status: 'unavailable', statusMessage: refusal },
+    }))
+    expect(refused.find((call) => call.method === 'fillText' && fitted(call.args[0], refusal))?.fillStyle)
+      .toBe(defaultTokens.colors.label)
+    const refusedPage = paintWith(scene, (renderer) => renderer.setNodePreviews({
+      [node.id]: { kind: 'video', typeId: 'VIDEO', status: 'unavailable', statusMessage: refusal, count: 3, index: 1 },
+    }))
+    expect(refusedPage.find((call) => call.method === 'fillText' && call.args[0] === '2/3')?.fillStyle)
+      .toBe(typeColor(defaultTokens, 'VIDEO'))
+    const picture = paintWith({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, layout: { ...item.layout, width: 400 } } : item) }, (renderer) => renderer.setNodePreviews({
+      [node.id]: { kind: 'video', typeId: 'VIDEO', image: {} as CanvasImageSource, width: 320, height: 240 },
+    }))
+    expect(picture.find((call) => call.method === 'fillText' && String(call.args[0]).includes('320'))?.fillStyle)
+      .toBe(typeColor(defaultTokens, 'VIDEO'))
     // A single executed output loading its picture keeps its panel too, so
     // its pager and an open output viewer stay; a bare loading preview folds.
     const projected = (preview: NodePreview) => {

@@ -51,6 +51,8 @@ export function VideoPreview(props: {
   let fallbackRequest: AbortController | undefined
   let fallbackUrl: string | undefined
   let playback: VideoPlaybackState | undefined
+  // Cleanup cannot refresh a departing editor's stale preference computations.
+  let playbackPreferences = DEFAULT_VIDEO_PREFERENCES
   let restoring: VideoPlaybackState['current']
   let closing = false
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
@@ -216,7 +218,7 @@ export function VideoPreview(props: {
     playback.current = {
       index: inspection()?.index ?? 0,
       position: inspecting() ? position() : video?.currentTime ?? position(),
-      playing: playing(), level: level(), preferences: { ...preferences() },
+      playing: playing(), level: level(), preferences: { ...playbackPreferences },
     }
   }
   createEffect(on([source, retainedPlayback], () => {
@@ -263,8 +265,9 @@ export function VideoPreview(props: {
     if (decodeFailed() || rendered()?.width === 0) useFallback()
   }))
   createEffect(() => {
+    playbackPreferences = preferences()
     if (video === undefined) return
-    video.loop = preferences().loop
+    video.loop = playbackPreferences.loop
     video.muted = muted()
     video.volume = level()
   })
