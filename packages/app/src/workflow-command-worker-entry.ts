@@ -49,7 +49,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
       const scanKey = `${task.input.document.lineage} ${'invocation' in task.input ? !task.input.checkItems : task.input.numbersOnly === true}`
       let scanKeep: ProblemScanKeep | undefined
       const scanKeeping = { prior: scanKeeps.get(scanKey), out: (keep: ProblemScanKeep) => { scanKeep = keep } }
-      const result = 'invocation' in task.input ? await workflowCommand(task.input, read, scanKeeping) : scanWorkflowProblems(task.input, {
+      const result = 'invocation' in task.input ? await workflowCommand(task.input, read, scanKeeping, () => missing.size > 0) : scanWorkflowProblems(task.input, {
         lookupAnswers: (lookup, args) => read({ key: lookupArgsJson(['lookup', lookup, args], true), method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ActionViewHost['lookupAnswers']>>,
         fileFacts: (digest) => read({ key: JSON.stringify(['file', [digest]]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ActionViewHost['fileFacts']>>,
       }, scanKeeping)

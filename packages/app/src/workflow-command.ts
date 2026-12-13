@@ -57,15 +57,20 @@ export type WorkflowCommandResult = Awaited<ReturnType<DocumentCommandEvaluator>
   readonly selection?: Omit<NonNullable<ReturnType<typeof planNodeDrop>>, 'invocation'>
 }
 
-/** Commands, start states, geometry and invariant checks run with captured host measurements. */
-export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown, scanKeeps?: ProblemScanKeeps): Promise<WorkflowCommandResult> {
+/**
+ * Commands, start states, geometry and invariant checks run with captured host measurements.
+ * `unanswered` says whether this call has asked the page something it has not answered yet: the caller then
+ * discards the result and calls again with the answers, so the call skips work that only refines it.
+ */
+export async function workflowCommand(input: WorkflowCommandInput, read?: (query: ViewRead) => unknown, scanKeeps?: ProblemScanKeeps,
+  unanswered?: () => boolean): Promise<WorkflowCommandResult> {
   setLocale(input.locale)
   // Each scan of this call starts from what the one before it remembered.
   let scanKeep = scanKeeps?.prior
   const scanKeeping: ProblemScanKeeps | undefined = scanKeeps && { get prior() { return scanKeep }, out: (keep) => { scanKeep = keep; scanKeeps.out(keep) } }
   if (input.beforeEdit !== undefined) {
     const { beforeEdit, groupGeometry: _groupGeometry, dropScene: _dropScene, ...current } = input
-    const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read, scanKeeping)
+    const applied = await workflowCommand({ ...current, document: beforeEdit, analyzeEdit: false, completeEdit: false }, read, scanKeeping, unanswered)
     if (!applied.ok) return applied
     const commandsOf = (command: CommandInvocation): readonly CommandInvocation[] =>
       command.command === 'batch' || command.command === 'view.navigate'
@@ -74,7 +79,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     const withCompanions = input.completionCommands?.length ? { ...input.invocation, command: 'batch',
       params: { invocations: [...leading, ...input.completionCommands] as unknown as Json[] } } : input.invocation
     const completed = await workflowCommand({ ...current, invocation: withCompanions,
-      document: beforeEdit, analyzeEdit: true, completeEdit: true }, read, scanKeeping)
+      document: beforeEdit, analyzeEdit: true, completeEdit: true }, read, scanKeeping, unanswered)
     if (!completed.ok) return completed
     const planned = completed.analysis?.edit?.invocation ?? completed.invocation ?? withCompanions
     const commands = commandsOf(planned)
@@ -87,7 +92,7 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     // allocate a second node or move a relative edit twice.
     const invocation: CommandInvocation = { ...planned, command: 'batch',
       params: { invocations: commands.slice(leading.length) as unknown as Json[] } }
-    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false, numberChainSource: 'steps' }, read, scanKeeping)
+    const corrected = await workflowCommand({ ...current, invocation, analyzeEdit: false, completeEdit: false, numberChainSource: 'steps' }, read, scanKeeping, unanswered)
     return { ...corrected, ...(completed.analysis === undefined ? {} : { analysis: completed.analysis }) }
   }
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
@@ -152,7 +157,8 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
       }
     }
     let result = createStore().dispatch(command)
-    if (result.ok) {
+    // Placement and frame growth measure the drawn result, so they wait for the page's answers.
+    if (result.ok && unanswered?.() !== true) {
       const params = command.params as JsonObject
       if (command.command === 'import.complete' && params.layout === undefined) {
         const repeatGeometry = importedRepeatGeometry((document, graphId) =>
