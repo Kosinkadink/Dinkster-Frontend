@@ -961,7 +961,7 @@ const NODE_SKIP_PAINT_KEYS = new Set([
   'x', 'y', 'elaborated', 'fieldRows', 'source', 'frame',
 ])
 
-/** One node's measured body, kept by node id and reused while every input it was measured from is the same object. */
+/** One node's measured body, kept by node id and reused while every input it was measured from is unchanged. */
 interface KeptBodyRegion {
   readonly node: SceneNode
   readonly preview: NodePreview | undefined
@@ -2509,8 +2509,11 @@ export class CanvasRenderer {
       const outputText = outputTexts[node.id]
       const previousText = outputText?.unknown === true ? previousLayouts.get(node.id)?.textOutput : undefined
       const entry = kept?.get(node.id)
-      const result = entry !== undefined && entry.node === node && entry.preview === preview && entry.outputText === outputText &&
-        entry.previousText === previousText && entry.canvas === canvas && entry.tokens === baseTokens
+      // The host rebuilds preview and text objects on every refresh, so they are compared by content, callbacks apart.
+      const result = entry !== undefined && entry.node === node && entry.canvas === canvas && entry.tokens === baseTokens &&
+        (entry.preview === preview || structuralEqual(stripPreviewCallbacks(entry.preview), stripPreviewCallbacks(preview))) &&
+        (entry.outputText === outputText || structuralEqual(entry.outputText, outputText)) &&
+        (entry.previousText === previousText || structuralEqual(entry.previousText, previousText))
         ? entry.result
         : ((body) => ({ ...body, layout: positionDeclaredPreview(body.layout, baseTokens) }))(bodyOf(node))
       if (kept !== undefined) measured.set(node.id, { node, preview, outputText, previousText, canvas, tokens: baseTokens, result })
