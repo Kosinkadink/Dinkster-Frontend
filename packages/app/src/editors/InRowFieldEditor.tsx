@@ -323,8 +323,6 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
         .map((fact) => ({
           key: message(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
-          transient: fact.key === 'range' ? lookups?.looked.min !== undefined || lookups?.looked.max !== undefined
-            : fact.key === 'step' && lookups?.looked.step !== undefined,
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined
