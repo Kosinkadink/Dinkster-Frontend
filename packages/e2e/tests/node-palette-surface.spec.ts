@@ -140,7 +140,7 @@ test('places a node in a fresh workflow before its first scene is ready', async 
   } finally {
     release()
   }
-  await expect(page.getByText('1 nodes, 1 selected', { exact: true })).toBeVisible()
+  await expect(page.getByText('1 node, 1 selected', { exact: true })).toBeVisible()
 })
 
 test('new file nodes choose the first compatible file in the placement undo step and allow empty catalogs', async ({ page }) => {
