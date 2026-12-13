@@ -435,8 +435,10 @@ export function ProblemsPanel(props: ProblemsPanelProps) {
     const unavailable = () => group()?.lines.some((line) => line.diagnostic.code === 'schema.unresolvedType' &&
       (line.diagnostic.data?.['conversionDecline'] as { kind?: string } | undefined)?.kind === 'registryUnavailable')
     return <><Show when={review()}>{(diagnostic) => <div class="dinkster-problem-details">
-      <SharedButton density="panel" icon={ArrowLeftRight}
-        onClick={() => activateProblem(props.app, diagnostic(), { openConversionReview: true })}>{message('conversion.review')}</SharedButton>
+      <div class="dinkster-actions">
+        <SharedButton density="panel" icon={ArrowLeftRight}
+          onClick={() => activateProblem(props.app, diagnostic(), { openConversionReview: true })}>{message('conversion.review')}</SharedButton>
+      </div>
     </div>}</Show><Show when={unavailable()}><Show keyed when={tabs().find((tab) => tab.id === activeTabId())}>{(tab) => {
       const backend = props.app.backendForTab(tab)
       const pending = useSignal(backend.comfyTranslationsLoading)
