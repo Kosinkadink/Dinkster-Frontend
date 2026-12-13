@@ -195,3 +195,38 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   await page.screenshot({ path: info.outputPath('rejoined.png') })
   expect(errors).toEqual([])
 })
+
+test('a stopped session keeps its workflow visible and opens an editable copy without replacing the original', async ({ page }) => {
+  await page.goto('/')
+  await ready(page)
+  await addNode(page)
+  await addNode(page)
+  const original = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    await app.settleWorkflow(tab)
+    const { id, store } = tab
+    if (!('close' in store) || typeof store.close !== 'function') throw new Error('The workflow has no shared session')
+    store.close()
+    return { id, root: store.doc.root, graphs: store.doc.graphs }
+  })
+  const canvas = page.getByTestId('graph-canvas')
+  const banner = page.getByTestId('workflow-session-recovery')
+  await expect(canvas).toBeVisible()
+  await expect(banner).toContainText('Editing stopped')
+  await expect(banner).toContainText('in this tab.')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  await banner.getByRole('button', { name: 'Open as copy', exact: true }).click()
+  await expect(banner).toHaveCount(0)
+  const copyId = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+    return app.activeTab()!.id
+  })
+  expect(copyId).not.toBe(original.id)
+  expect(await nodes(page, copyId)).toEqual(original.graphs[original.root]!.nodes)
+  await addNode(page)
+  expect(Object.keys(await nodes(page, copyId))).toHaveLength(3)
+  expect(await page.evaluate((id) => window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === id)!.store.doc.graphs,
+    original.id)).toEqual(original.graphs)
+})

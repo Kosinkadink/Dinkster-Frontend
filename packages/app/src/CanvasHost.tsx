@@ -2124,7 +2124,8 @@ function occurrenceValuesDef(def: GraphDef | undefined, scene: Scene): GraphDef 
   return nodes === undefined ? def : { ...def, nodes: nodes as GraphDef['nodes'] }
 }
 
-export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner }) {
+export function CanvasHost(props: { app: AppState; host?: EditorHostContext; tooltips?: TooltipController; occurrencePlanner?: OccurrenceMutationPlanner;
+  stoppedSession?: { readonly pending: boolean; readonly onCopy: () => void } }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const tooltipOwner = Symbol('canvas-host')
@@ -11919,6 +11920,20 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         onZoomTo={(scale) => zoomCanvasTo?.(scale)}
       />
 
+      <Show when={props.stoppedSession}>{(stopped) =>
+        <div ref={placeFrozenLine} class="frozen-banner" data-testid="workflow-session-recovery" role="status">
+          <span class="frozen-words">
+            <Icon icon={TriangleAlert} />
+            <strong class="frozen-label">{message('shell.workflow.recovery.failed')}</strong>
+            <span class="frozen-sync">{message('shell.workflow.recovery.description')}</span>
+          </span>
+          <span class="canvas-chrome-divider" aria-hidden="true" />
+          <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            loading={stopped().pending} data-tooltip-label={message('shell.workflow.recovery.tooltip')}
+            onClick={() => stopped().onCopy()}
+          >{message('frozen.openCopy')}</ProductButton>
+        </div>
+      }</Show>
       <Show when={missingModels().length > 0}>
         <div ref={placeFrozenLine} class="frozen-banner" data-testid="missing-models-banner" role="status">
           <span class="frozen-words">
