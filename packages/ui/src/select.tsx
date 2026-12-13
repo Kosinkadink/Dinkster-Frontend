@@ -19,6 +19,7 @@ import Film from 'lucide-solid/icons/film'
 import Image from 'lucide-solid/icons/image'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
+import { placeButtonDropdown } from './dropdown-placement.js'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
 import { ProductButton, ProductIcon, ProductRetryButton, ProductTextInput } from './controls.js'
@@ -226,7 +227,7 @@ export function ProductSelect(
     const width = detailed
       ? Math.max(rect.width, surface.offsetWidth)
       : rect.width
-    const placed = placeFloatingSurface({
+    const placed = (local.editable ? placeFloatingSurface : placeButtonDropdown.bind(null, trigger, surface))({
       anchor: rect,
       surface: {
         width,
@@ -242,8 +243,7 @@ export function ProductSelect(
       direction: 'block',
       margin: semanticDesignTokens.space[8],
       gap: semanticDesignTokens.space[4],
-      maxHeight: 280,
-      preferredHeight: 160,
+      ...(local.editable ? { maxHeight: 280, preferredHeight: 160 } : {}),
     })
     Object.assign(surface.style, {
       left: `${placed.left}px`,

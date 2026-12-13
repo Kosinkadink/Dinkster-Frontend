@@ -48,6 +48,7 @@
 .collab-panel > .dinkster-panel,
 .collab-current > .dinkster-panel { padding: var(--dinkster-space-16); }
 .collab-panel .product-list-row { padding: 0; border: 0; background: none; }
+.collab-panel .dinkster-panel-message { padding: 0; background: none; }
 .collab-panel .dinkster-panel[data-fill='quiet'] > .dinkster-disclosure { padding-top: 0; border-top: 0; }
 .collab-discovery-actions { display: flex; justify-content: flex-end; margin-inline-start: auto; }
 .collab-current-card:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 2px; }
@@ -121,13 +122,9 @@
 @media (max-width: 520px) {
   .modal-surface[data-modal='collab'] { width: calc(100vw - var(--dinkster-space-16)); max-width: calc(100vw - var(--dinkster-space-16)); max-height: calc(100vh - var(--dinkster-space-16)); }
   .collab-participants { max-height: calc(var(--dinkster-input-primary-height) * 3 + var(--dinkster-type-metadata-line) * 2 + var(--dinkster-space-4) * 4 + 2px); }
-  .collab-session-card-heading { flex-direction: column; }
+  .collab-session-card-heading { flex-direction: column; align-items: flex-start; }
   .collab-status { align-self: flex-start; }
   .collab-proposal-card > header { flex-direction: column; }
   .collab-proposal-card { grid-template-columns: minmax(0, 1fr); }
   .collab-proposal-actions { grid-column: 1; grid-row: auto; }
-  .collab-proposal-actions,
-  .collab-proposal-actions button { width: 100%; }
-  .collab-current-actions,
-  .collab-current-actions button { width: 100%; justify-self: stretch; }
 }

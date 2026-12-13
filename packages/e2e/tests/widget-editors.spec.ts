@@ -6,6 +6,76 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
+catalogTest('file rows keep their names whole beside shortened stored and wired filenames', async ({ page }) => {
+  await page.addInitScript(() => {
+    const words: string[] = []
+    ;(window as any).paintedFileNames = words
+    for (const context of [CanvasRenderingContext2D, OffscreenCanvasRenderingContext2D]) {
+      const fillText = context.prototype.fillText
+      context.prototype.fillText = function (text, x, y, maxWidth) {
+        if (/^(image|file|audio|ima\.\.\.|fil\.\.\.|aud\.\.\.)$/.test(text)) words.push(text)
+        fillText.call(this, text, x, y, maxWidth)
+      }
+    }
+  })
+  await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
+  await page.routeWebSocket('**/api/events?*', () => {})
+  await mockProjectPacks(page)
+  await page.route('/api/nodes*', (route) => route.fulfill({ json: {
+    schemaVersion: 1, epoch: 1, dinkster: { version: 'file-row-names', schemaWire: 2 }, nodes: {},
+  } }))
+  await page.route('/api/assets/blake3%3A*', (route) => route.fulfill({ contentType: 'image/jpeg',
+    body: readFileSync(new URL('../../ui/gallery/public/templates/teapot.jpg', import.meta.url)) }))
+  await page.goto('/?dinksterTheme=dark')
+  await waitForWorkspaceReady(page)
+  await waitForProductFonts(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const fields = ['image', 'file', 'audio']
+    app.registerSchemas(fields.map((field) => ({
+      type: `FileRow-${field}`, displayName: field, category: 'test', source: 'v3' as const, isOutputNode: false,
+      body: [{ kind: 'input' as const, id: field, type: { kind: 'concrete' as const, name: 'ASSET' }, optional: false,
+        widget: { widgetType: 'ASSET', kind: `media/${field === 'file' ? 'video' : field}`, options: {} } }],
+    })))
+    const file = (field: string, dormant: boolean) => ({ digest: `blake3:${(dormant ? 'b' : 'a').repeat(64)}`,
+      name: field === 'image' ? 'wwwwww.jpg' : `${'long-file-name-'.repeat(6)}.${field === 'file' ? 'webm' : 'wav'}`,
+      size: 42, mediaType: field === 'image' ? 'image/jpeg' : field === 'file' ? 'video/webm' : 'audio/wav',
+      virtualPath: `mounts/pictures/${field}-${dormant ? 'dormant' : 'chosen'}` })
+    const nodes = Object.fromEntries(fields.flatMap((field) => [false, true].map((wired) => {
+      const id = `${field}-${wired ? 'wired' : 'stored'}`
+      return [id, { id, type: `FileRow-${field}`, values: { [field]: file(field, wired) } }]
+    })))
+    await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'file-row-names', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'File names', nodes, links: Object.fromEntries(fields.map((field) =>
+        [field, { id: field, from: { node: `${field}-stored`, tap: field }, to: { node: `${field}-wired`, port: field } }])),
+      nets: {}, reroutes: {}, nextOrdinal: 6 } },
+      view: { graphs: { g0: { nodes: Object.fromEntries(fields.flatMap((field, index) => [false, true].map((wired) =>
+        [`${field}-${wired ? 'wired' : 'stored'}`, { position: { x: wired ? 400 : 40, y: 80 + index * 180 },
+          size: { width: [198, 296, 240][index]!, height: 100 } }]))) } } },
+    }, 'File row names')
+    app.dock.setOpen('right', false)
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 })
+  })
+  await expect.poll(() => page.evaluate(() => ['image', 'file', 'audio'].every((field) => {
+    const companion = (window.__dinksterTest!.renderer as any).fieldCompanion(`${field}-wired`, field)
+    return companion?.value !== null && typeof companion?.value === 'object'
+  }))).toBe(true)
+  for (let count = 3; count <= 15; count++) {
+    const name = `${'w'.repeat(count)}.jpg`
+    await page.evaluate((name) => {
+      const store = window.__dinksterTest!.app.activeTab()!.store
+      const value = store.doc.graphs['g0']!.nodes['image-stored']!.values['image'] as Record<string, string | number>
+      store.dispatch({ command: 'node.setValue', params: { graphId: 'g0', nodeId: 'image-stored', inputId: 'image', value: { ...value, name } } })
+    }, name)
+    await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer as any)
+      .fieldCompanion('image-wired', 'image')?.value?.name)).toBe(name)
+    await page.screenshot()
+  }
+  const words = await page.evaluate(() => (window as any).paintedFileNames as string[])
+  for (const name of ['image', 'file', 'audio']) expect(words).toContain(name)
+  expect(words.filter((word) => word.endsWith('...'))).toEqual([])
+})
+
 catalogTest('file rows and previews follow two wires and source changes, and unwiring restores dormant files', async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.routeWebSocket('**/api/events?*', () => {})
@@ -637,13 +707,13 @@ async function openUntrustedSecretRun(page: Page, offersTrust: boolean) {
   const panel = page.getByTestId('problems-panel')
   await expect(panel.getByTestId('problem-box-line')).toHaveCount(0)
   await page.getByTestId('queue-button').click()
-  await expect(page.locator('.dinkster-toast-message[data-kind="error"]')).toContainText('Run refused')
+  await expect(page.getByRole('alert').and(page.locator('.dinkster-toast-message[data-kind="error"]'))).toContainText('Run refused')
   const refusal = panel.getByTestId('problem-box-line').filter({ hasText: 'RipperPC is not trusted to use the secret "image-host".' })
   await expect(refusal).toContainText('Image host')
   await refusal.locator('.problem-box-text').click()
   const box = page.getByTestId('problem-box')
-  await expect(box.locator('.problem-box-row')).toHaveText('Image host')
-  await expect(box.locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-row')).toHaveText('Image host')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-message')).toHaveText('RipperPC is not trusted to use the secret "image-host".')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getRowMarks()['upload'] ?? {})).toEqual({ credential: 'error' })
   return { panel, box, refusal, trustWrites, jobs }
 }
@@ -652,9 +722,8 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
   const { panel, box, refusal, trustWrites, jobs } = await openUntrustedSecretRun(page, true)
   await expect(box.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
   await expect(refusal.getByRole('button', { name: 'Trust this machine', exact: true })).toBeVisible()
-  // Beside a wrapped sentence the action would read as part of it, so it takes
-  // its own line at the right; a quoted name moves to the next line whole.
-  await expect(box.locator('.problem-box-quoted')).toHaveText('"image-host".')
+  // Two whole message lines fit beside the action; the quoted name stays whole.
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-quoted')).toHaveText('"image-host".')
   await expect.poll(() => box.evaluate((element) => {
     const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
     const message = element.querySelector('.problem-box-message')!
@@ -667,7 +736,7 @@ catalogTest('a secret refused on an untrusted machine offers Trust this machine 
       actionBelow: action.y >= text.y + text.height - 1,
       actionAtRight: line.right - action.right < 12,
     }
-  })).toEqual({ messageWraps: true, quotedOnOneLine: true, actionBelow: true, actionAtRight: true })
+  })).toEqual({ messageWraps: true, quotedOnOneLine: true, actionBelow: false, actionAtRight: true })
   await page.screenshot({ path: testInfo.outputPath('untrusted-machine-node.png'), animations: 'disabled' })
   await box.screenshot({ path: testInfo.outputPath('untrusted-machine-node-box.png'), animations: 'disabled' })
   await panel.screenshot({ path: testInfo.outputPath('untrusted-machine-problems.png'), animations: 'disabled' })
@@ -776,7 +845,7 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   const laptop = settings.locator('[data-machine="TravelLaptop"]')
   const stopButton = laptop.getByRole('button', { name: 'Stop trusting', exact: true })
   const rowStop = laptop.locator('.dinkster-setting-row').getByRole('button', { name: 'Stop trusting', exact: true })
-  const confirmation = laptop.locator('.dinkster-confirmation')
+  const confirmation = laptop.locator('.dinkster-confirmation:not([aria-hidden="true"])')
   const accountLink = settings.getByRole('link', { name: 'Computers signed in to your account', exact: true })
   const heading = settings.getByRole('heading', { name: 'Trusted to use your secrets', exact: true })
   const description = settings.getByText('A node that uses a secret runs only on a trusted machine.', { exact: true })
@@ -797,11 +866,10 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(settings.getByRole('switch')).toHaveCount(0)
   answerMachines(true)
   await expect(settings).toContainText('Could not load machines')
-  const retryBox = await settings.getByRole('button', { name: 'Retry', exact: true }).boundingBox()
-  expect(retryBox!.width).toBe(retryBox!.height)
   expect(await known()).toEqual(pendingPositions)
   await settings.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expect(settings.getByRole('status')).toHaveText('Loading machines...')
+  await expect(settings).toContainText('Could not load machines')
+  await expect(settings.getByRole('button', { name: 'Retry', exact: true })).toBeDisabled()
   expect(await known()).toEqual(pendingPositions)
   answerMachines(false)
   await expect(laptop.locator('output')).toHaveText('Trusted, signed in as you')

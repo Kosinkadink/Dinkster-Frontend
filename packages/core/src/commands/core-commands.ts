@@ -21,6 +21,7 @@
 import { canonicalJson } from '../compile/hash.js'
 import { type Diagnostic, type DiagnosticRef } from '../diagnostics.js'
 import { PREVIEW_MODES, regionContractShapeProblems, type ControllerMode, type GraphDef, type LinkData, type NodeMode, type PreviewMode, type RegionContract, type WorkflowDocument } from '../format/document.js'
+import { importCompletionCommand } from '../format/import-litegraph.js'
 import { NET_VIEWS_EXT_KEY, removeNetViewPositions, updateNetViewPositions, type NetViewGeometry, type NetViewPosition } from '../format/net-views.js'
 import { allRowsOf, canonicalTypeIdOf, inputsOf, isImageAssetInput, type NodeSchema } from '../schema/model.js'
 import type { SchemaResolver } from '../schema/derive-boundary.js'
@@ -3407,6 +3408,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   ...SUBGRAPH_COMMANDS,
   ...REPLACE_COMMANDS,
   ...JOIN_COMMANDS,
+  importCompletionCommand(),
   ...CLIPBOARD_COMMANDS,
   ...EXPOSED_COMMANDS,
   ...EXPOSED_PREVIEW_COMMANDS,

@@ -24,6 +24,76 @@ const expectNoAxeViolations = async (page: Page) => {
   ).toEqual([])
 }
 
+test('button dropdowns prefer five measured rows below and keep the parent search clear', async ({ page }, testInfo) => {
+  const bundle = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/button-dropdown.tsx', import.meta.url)),
+      name: 'buttonDropdown', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing dropdown bundle')
+  const script = output.output.find(item => item.type === 'chunk')
+  if (!script) throw new Error('Missing dropdown script')
+  await page.setViewportSize({ width: 1440, height: 950 })
+  for (const kind of ['menu', 'select'] as const) {
+    for (const [count, detailed] of [[3, false], [9, false], [9, true]] as const) {
+      await page.goto('/#controls')
+      await waitForProductFonts(page)
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(({ kind, count, detailed }) => {
+        (window as typeof window & { buttonDropdown: typeof import('./fixtures/button-dropdown.js') }).buttonDropdown.mount(kind, count, detailed)
+        const anchor = document.querySelector<HTMLElement>('[data-testid="dropdown-trigger"]')!
+        Object.assign(anchor.style, { position: 'fixed', left: '400px', top: '200px', width: '240px' })
+        const search = document.querySelector<HTMLInputElement>('input[type="search"]')!
+        Object.assign(search.style, { position: 'fixed', left: '400px', top: '40px', width: '300px' })
+      }, { kind, count, detailed })
+      const trigger = page.getByTestId('dropdown-trigger').getByRole(kind === 'menu' ? 'button' : 'combobox', { name: 'Choices', exact: true })
+      const surface = page.locator(kind === 'menu' ? '.dinkster-menu-popover' : '.dinkster-select-list')
+      await trigger.click()
+      await expect(surface).toBeVisible()
+      const needed = await surface.evaluate(element => {
+        const rows = element.querySelectorAll('[role^="menuitem"], [role="option"]')
+        const last = rows[Math.min(5, rows.length) - 1]!.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return last.bottom - element.getBoundingClientRect().top + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth)
+      })
+      await page.keyboard.press('Escape')
+      await expect(surface).toHaveCount(0)
+      for (const spare of [1, -1]) {
+        const button = (await trigger.boundingBox())!
+        await page.getByTestId('dropdown-trigger').evaluate((element, top) => { element.style.top = `${top}px` }, 950 - 8 - 4 - needed - spare - button.height)
+        await trigger.click()
+        await expect(surface).toBeVisible()
+        const [list, anchor, search] = await Promise.all([surface.boundingBox(), trigger.boundingBox(), page.getByRole('searchbox', { name: 'Panel search' }).boundingBox()])
+        expect(list!.y).toBeGreaterThanOrEqual(search!.y + search!.height)
+        if (spare > 0) expect(list!.y).toBeGreaterThanOrEqual(anchor!.y + anchor!.height)
+        else expect(list!.y + list!.height).toBeLessThanOrEqual(anchor!.y)
+        expect(list!.y + list!.height).toBeLessThanOrEqual(950)
+        if (spare < 0 && count === 9 && !detailed)
+          await page.screenshot({ path: testInfo.outputPath(`${kind}-above-search-clear.png`) })
+        await page.getByRole('searchbox', { name: 'Panel search' }).click()
+        await expect(surface).toHaveCount(0)
+      }
+      if (count === 9 && !detailed) {
+        const button = (await trigger.boundingBox())!
+        const top = 950 - 8 - 4 - 20 - button.height
+        await page.getByTestId('dropdown-trigger').evaluate((element, top) => { element.style.top = `${top}px` }, top)
+        await page.getByRole('searchbox', { name: 'Panel search' }).evaluate((element, top) => { element.style.top = `${top - 4 - 100 - 8 - element.getBoundingClientRect().height}px` }, top)
+        await trigger.click()
+        await expect(surface).toBeVisible()
+        const [list, search] = await Promise.all([surface.boundingBox(), page.getByRole('searchbox', { name: 'Panel search' }).boundingBox()])
+        expect(list!.y).toBe(search!.y + search!.height + 8)
+        expect(list!.height).toBe(100)
+        expect(list!.y + list!.height).toBeLessThanOrEqual(top)
+        await page.screenshot({ path: testInfo.outputPath(`${kind}-above-search-bound.png`) })
+      }
+    }
+  }
+})
+
 for (const control of [
   { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
   { name: 'switch', selector: '.dinkster-switch', route: '#settings-section', key: 'Space' },
@@ -89,6 +159,48 @@ for (const control of [
     }
   })
 }
+
+test('pressed buttons stay cyan while on and keep their labels and widths', async ({ page }) => {
+  await page.goto('/#controls')
+  for (const label of ['Loop media', 'Loop outlined media', 'Loop quiet media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    const width = (await button.boundingBox())!.width
+    await button.click()
+    await page.mouse.move(0, 0)
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(button).toHaveAccessibleName(label)
+    expect((await button.boundingBox())!.width).toBe(width)
+    await button.hover()
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await button.focus()
+    await page.keyboard.press('Space')
+    await expect(button).toHaveAttribute('aria-pressed', 'false')
+    await expect(button).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  for (const label of ['Loop unavailable media', 'Loop pending media']) {
+    const button = page.getByRole('button', { name: label, exact: true })
+    await expect(button).toBeDisabled()
+    await expect(button).toHaveAttribute('aria-pressed', 'true')
+    await expect(button).toHaveCSS('color', 'rgb(50, 230, 197)')
+  }
+  await page.goto('/#segmented-states')
+  const desktop = page.getByRole('button', { name: 'Desktop', exact: true })
+  const mobile = page.getByRole('button', { name: 'Mobile', exact: true })
+  const widths = await Promise.all([desktop, mobile].map(async (button) => (await button.boundingBox())!.width))
+  for (const [selected, other] of [[desktop, mobile], [mobile, desktop], [desktop, mobile]] as const) {
+    await selected.click()
+    await page.mouse.move(0, 0)
+    await expect(selected).toHaveAttribute('aria-pressed', 'true')
+    await expect(selected).toHaveCSS('color', 'rgb(50, 230, 197)')
+    await expect(other).toHaveAttribute('aria-pressed', 'false')
+    await expect(other).not.toHaveCSS('color', 'rgb(50, 230, 197)')
+    for (const [index, button] of [desktop, mobile].entries()) {
+      expect((await button.boundingBox())!.width).toBe(widths[index])
+    }
+  }
+})
 
 test('resource history stays named for assistive technology without browser tooltip titles', async ({ page }) => {
   await page.goto('/#resource-usage')
@@ -2026,6 +2138,8 @@ test('dialog contains focus, Escape restores its opener and removal requires con
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   await expect(page).toHaveScreenshot('dialog-open-390.png')
 })
 
@@ -2140,7 +2254,7 @@ test('a refused save and an open dialog have no accessibility violations', async
   await page.goto('/#confirmations')
   await page.getByRole('button', { name: 'Keep the key' }).click()
   await expect(page.getByText('Key kept').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(1)
+  await expect(page.locator('.dinkster-confirmation[data-surface="filled"]').getByRole('button', { name: 'Cancel' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Review removal' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expectNoAxeViolations(page)

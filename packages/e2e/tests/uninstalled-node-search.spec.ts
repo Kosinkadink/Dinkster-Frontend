@@ -162,13 +162,14 @@ test('managed host commands copy exactly without HTTP apply and refresh permits 
   const proof = process.env['DINKSTER_SEARCH_PROOF_DIR']
   if (proof) { mkdirSync(proof, { recursive: true }); await page.screenshot({ path: join(proof, 'terminal-review.png') }) }
   await prompt.getByRole('button', { name: 'Copy', exact: true }).first().click()
-  await expect(prompt).toContainText('Could not copy')
+  await expect(prompt.getByRole('button', { name: 'Copy failed', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => (window as unknown as { copiedCommands?: string }).copiedCommands)).toBeUndefined()
   await expect(prompt.getByTestId('node-install-commands').locator('code')).toHaveText(commands)
   if (proof) await page.screenshot({ path: join(proof, 'terminal-copy-failed.png') })
-  await prompt.getByRole('button', { name: 'Copy', exact: true }).first().click()
+  await prompt.getByRole('button', { name: 'Copy failed', exact: true }).click()
   await expect(prompt.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { copiedCommands: string }).copiedCommands)).toBe(commands[0])
-  await expect(prompt).not.toContainText('Could not copy')
+  await expect(prompt.getByRole('button', { name: 'Copy failed', exact: true })).toHaveCount(0)
   await page.setViewportSize({ width: 620, height: 820 })
   await expect(prompt.getByTestId('node-install-commands')).toBeInViewport({ ratio: 1 })
   await expect(prompt.getByRole('button', { name: 'Copied', exact: true })).toBeInViewport({ ratio: 1 })
