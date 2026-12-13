@@ -1029,6 +1029,63 @@ describe('AppState multi-window workspace', () => {
     expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
   })
 
+  it.each(['ready', 'closed', 'disposed'] as const)('settles a queue interrupted by catalog refresh when the workflow is %s', async (outcome) => {
+    const app = createEditableApp()
+    const backend = app.backends.get()[0]!
+    backend.registry.set(undefined)
+    await app.openDocument(workflow(), 'Historical workflow')
+    const tab = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = app.prepareEditInBackground.bind(app)
+    let hold = true
+    vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+      const result = await prepare(...args)
+      if (hold && args[1].command !== 'dynamic.storeStartState') {
+        hold = false
+        began()
+        await held
+      }
+      return result
+    })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+        Current: { outputNode: true, body: [], replacements: [{ from: 'X', cases: [{ to: 'Current' }] }] },
+      },
+    }))
+    await started
+    const ref = { connection: backend.id, prompt: asPromptId('refreshed-workflow') }
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(`blake3:${'1'.repeat(64)}`)
+    vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: true, execution: ref })
+    let settled = false
+    const queued = app.queue(tab).then(() => { settled = true })
+    backend.schemaState.set({ status: 'loading' })
+    release()
+    await drainTasks()
+    expect(settled).toBe(false)
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
+    backend.composition.set({ done: 1, total: 2, phase: 'packs' })
+    backend.schemaState.set({ status: 'ready' })
+    await drainTasks()
+    expect(settled).toBe(false)
+    if (outcome !== 'ready') {
+      if (outcome === 'closed') app.closeTab(tab.id)
+      else app.dispose()
+      await queued
+      backend.composition.set(undefined)
+      await drainTasks()
+      expect(app.store.get(ref)).toBeUndefined()
+      return
+    }
+    backend.composition.set(undefined)
+    await queued
+    expect(app.queueRefusal.get()).toBeUndefined()
+    expect(app.store.get(ref)?.artifact?.prompt.n1?.class_type).toBe('Current')
+    expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('Current')
+  })
+
   it('queues required start choices after workspace promotion interrupts their preparation', async () => {
     const app = createEditableApp()
     const backend = app.backends.get()[0]!
