@@ -336,7 +336,7 @@ export function BoardCardsGallery() {
                     onDraftActive={() => undefined}
                     combo={
                       <ProductSelect
-                        class="app-view-control"
+                        context="app-view-control"
                         ariaLabelledBy={labelId}
                         selectedId={String(row().value)}
                         options={comboOptions(row().spec!).map((option) => ({

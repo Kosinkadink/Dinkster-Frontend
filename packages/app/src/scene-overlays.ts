@@ -1520,7 +1520,9 @@ export function deriveSceneOverlays(args: {
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
-      selectedAsset: mirrorsOn && viewedSnapshot.pending ? undefined
+      // An edit anywhere makes the answer pending. Until the new one arrives every node keeps
+      // what it showed under the last answer; nodes show nothing only before the first answer.
+      selectedAsset: mirrorsOn && viewedSnapshot.pending && viewedSnapshot.media === undefined ? undefined
         : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
       loader: args.loader,
       ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),

@@ -1,4 +1,17 @@
-import { beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach, expect, vi } from 'vitest'
+import { sharedClasses, watchSharedClasses } from '../../e2e/shared-classes.js'
+
+export let classes: ReturnType<typeof watchSharedClasses>
+if (typeof document !== 'undefined') {
+  beforeEach(() => {
+    classes = watchSharedClasses(sharedClasses)
+  })
+  afterEach(() => {
+    const errors = classes.flush()
+    classes.dispose()
+    expect(errors).toEqual([])
+  })
+}
 
 // Unrelated DOM checks use reduced motion; motion checks opt into animated frames.
 beforeEach(() => {
