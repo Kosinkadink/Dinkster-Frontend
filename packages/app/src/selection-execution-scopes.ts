@@ -54,7 +54,25 @@ export type ComparisonCompileInput = Omit<SelectionScopesInput, 'nodeIds'>
 /** A workflow to compile, with an earlier version of it to compare against. */
 export type AvailabilityStandsInput = ComparisonCompileInput & { readonly beforeEdit?: WorkflowDocument }
 
-function workerCompileContext(input: ComparisonCompileInput, read?: (query: ViewRead) => unknown) {
+const documentHashes = new WeakMap<WorkflowDocument, { readonly resolve: unknown; readonly hash: string }>()
+
+/** The semantic hash of a whole document, as its compile gives it; one per document while the virtual schemas stay the same. */
+function documentHash(document: WorkflowDocument, input: ComparisonCompileInput, resolve: CompileInput['resolve']): string {
+  const known = documentHashes.get(document)
+  if (known !== undefined && known.resolve === input.virtualSchemas) return known.hash
+  const resolveDocument = documentResolver(document, resolve)
+  const hash = semanticHashOf(document, (type) => resolveDocument(type)?.virtual === true)
+  documentHashes.set(document, { resolve: input.virtualSchemas, hash })
+  return hash
+}
+
+/**
+ * What the compiles of some parts of a workflow are given: whether the whole workflow has the semantic hash of the last
+ * run, which only the whole document tells.
+ */
+type SameAsRun = () => boolean
+
+function workerCompileContext(input: ComparisonCompileInput, read?: (query: ViewRead) => unknown, sameAsRun?: SameAsRun) {
   setLocale(input.locale)
   const document = input.document
   const base = Object.assign((type: string) => input.schemas.get(type), {
@@ -75,8 +93,39 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     lookupAnswers: (...args: Parameters<NonNullable<CompileInput['lookupAnswers']>>) => ask('lookup', args) as ReturnType<NonNullable<CompileInput['lookupAnswers']>>,
     fileFacts: (...args: Parameters<NonNullable<CompileInput['fileFacts']>>) => ask('file', args) as ReturnType<NonNullable<CompileInput['fileFacts']>>,
   }
-  let comparison: ReturnType<typeof compile> | undefined
-  let compared = false
+  // A producer's recipe upstream lies in its own wired part, so its standing against the last run is compiled for that
+  // part alone, once per part.
+  let partOf: Map<string, WorkflowPart> | undefined
+  let askedRun = false
+  const comparisons = new Map<WorkflowPart, Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined>()
+  const runComparison = (execution: NonNullable<ComparisonCompileInput['execution']>, graphId: string, nodeId: string) => {
+    askedRun = true
+    if (execution.artifact.dinksterGraph && !(sameAsRun ?? (() => documentHash(document, input, compileResolve) === execution.artifact.semanticHash))()) return undefined
+    if (partOf === undefined) {
+      partOf = new Map()
+      for (const part of workflowPartsWith(document, () => true)) {
+        for (const graph of part.graphs) for (const node of graph.nodes) partOf.set(`${graph.id}\u0000${node.id}`, part)
+      }
+    }
+    const part = partOf.get(`${graphId}\u0000${nodeId}`)
+    if (part === undefined) return undefined
+    if (comparisons.has(part)) return comparisons.get(part)
+    const alone = { ...compileInput, document: documentOfParts(document, [part]), inputFacts: () => undefined }
+    const scope = execution.artifact.scope
+    let comparison: Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined
+    if (scope.kind === 'full') {
+      // A run of the whole workflow had an output node, so the rest of the workflow is taken to hold one.
+      const recipe = compilePart({ ...alone, scope }, true).recipe
+      comparison = recipe && { schemaHash: compileInput.schemaHash, prompt: recipe.prompt }
+    } else {
+      const held = new Set(part.graphs.find((graph) => graph.id === document.root)?.nodes.map((node) => node.id as string) ?? [])
+      const targets = scope.targets.filter((target) => held.has(target.instancePath[0] ?? target.node))
+      const result = targets.length === 0 ? undefined : compile({ ...alone, scope: { kind: 'partial', targets } })
+      comparison = result?.ok ? result.artifact : undefined
+    }
+    comparisons.set(part, comparison)
+    return comparison
+  }
   const inputFacts: NonNullable<CompileInput['inputFacts']> = (graphId, nodeId, path) => {
     if (!input.heldFacts) return undefined
     const graph = document.graphs[graphId]
@@ -93,16 +142,12 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
       return schema ? defaultValuesOf(schema)[valueKey] as Json | undefined : undefined
     }, base).get(nodeId)?.get(path)
     if (source?.kind !== 'producer') return chosen
-    if (!compared) {
-      compared = true
-      comparison = compile({ ...compileInput, scope: execution.artifact.scope, inputFacts: () => undefined })
-      if (comparison.ok && execution.artifact.dinksterGraph && comparison.artifact.semanticHash !== execution.artifact.semanticHash) comparison = undefined
-    }
-    if (!comparison?.ok) return chosen
+    const comparison = runComparison(execution, graphId, source.node)
+    if (comparison === undefined) return chosen
     const ids = occurrencesForView({ instancePath: input.path.slice(0, depth), runtimeIds: new Set(execution.runtimeIds),
       toSource: execution.artifact.provenance.toSource }).own.get(asNodeId(source.node)) ?? []
     const runtimeId = ids.length === 1 ? ids[0] : undefined
-    if (!runtimeId || liveExactnessFor(comparison.artifact, execution.artifact)?.(runtimeId) !== true) return chosen
+    if (!runtimeId || liveExactnessFor(comparison, execution.artifact)?.(runtimeId) !== true) return chosen
     const descriptor = execution.outputs[runtimeId]?.[execution.artifact.provenance.outputAliases?.[runtimeId]?.[source.output] ?? source.output]
     const picture = pictureDescriptorFacts(descriptor)
     if (picture) return picture
@@ -112,7 +157,21 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     const { frameCount, frameCountKind: _kind, ...numeric } = videoTiming(value['meta'] as Record<string, unknown>)
     return { ...numeric, ...(frameCount === undefined ? {} : { frames: frameCount }) }
   }
-  return { document, base, compileInput, inputFacts, readLastRun: () => compared }
+  return { document, base, compileInput, inputFacts, askedRun: () => askedRun }
+}
+
+/**
+ * Whether the whole workflow has the last run's semantic hash, before and after an edit, for the compiles of the parts
+ * that differ, which cannot tell from their part alone. When it changes, the facts the last run gives stop or start for
+ * every part that asks for them.
+ */
+function sameAsRunBothSides(input: ComparisonCompileInput, before: WorkflowDocument, beforeHash?: string): { readonly was?: SameAsRun; readonly now?: SameAsRun; readonly changes: boolean } {
+  const ran = input.execution?.artifact
+  if (!input.heldFacts || ran?.dinksterGraph === undefined) return { changes: false }
+  const { compileInput } = workerCompileContext(input)
+  const now = documentHash(input.document, input, compileInput.resolve) === ran.semanticHash
+  const was = (beforeHash ?? documentHash(before, input, compileInput.resolve)) === ran.semanticHash
+  return { was: () => was, now: () => now, changes: now !== was }
 }
 
 /** Full-scope comparison compile for nonblocking availability and live-recipe checks. */
@@ -135,14 +194,16 @@ export function comparisonCompile(input: ComparisonCompileInput, read?: (query: 
  */
 export function availabilityStands(input: ComparisonCompileInput, before: WorkflowDocument, read?: (query: ViewRead) => unknown): boolean {
   const after = input.document
-  // The last run is compared through a second compile of the whole workflow.
-  if (input.execution !== undefined) return false
   const sides = changedSides(before, after)
   if (sides === 'same') return true
   if (sides === undefined) return false
+  // Whether any part outside the changed ones asks for the last run's facts is not known here.
+  const run = sameAsRunBothSides(input, before)
+  if (run.changes) return false
   const { was, now } = sides
   const summaryOf = (side: typeof was, outputsElsewhere: boolean) => {
-    const { compileInput, inputFacts } = workerCompileContext({ ...input, document: documentOfParts(side.document, side.parts) }, read)
+    const { compileInput, inputFacts } = workerCompileContext({ ...input, document: documentOfParts(side.document, side.parts) }, read,
+      side === was ? run.was : run.now)
     const summary = compilePart({ ...compileInput, scope: { kind: 'full' }, inputFacts, pickCandidate: () => 0 }, outputsElsewhere)
     return { stage: summary.stage, hasOutputs: summary.hasOutputs, problems: summary.diagnostics.filter(isAvailabilityProblem) }
   }
@@ -208,6 +269,8 @@ export interface KeptLiveRecipe {
   readonly result: SentLiveRecipe
   /** How many output nodes the workflow holds. */
   readonly outputNodes: number
+  /** Whether a node's compile asked for facts the last run gives. */
+  readonly asksLastRun: boolean
 }
 
 /**
@@ -234,21 +297,20 @@ function liveRecipeJson(result: SentLiveRecipe): string {
   return canonicalJson({ ...rest, provenance: { ...provenance, controllerInputs } } as unknown as Json)
 }
 
-function partCompileOf(input: LiveRecipeInput, document: WorkflowDocument, outputsElsewhere: boolean, read?: (query: ViewRead) => unknown) {
-  const { compileInput, inputFacts, readLastRun } = workerCompileContext({ ...input, document }, read)
+function partCompileOf(input: LiveRecipeInput, document: WorkflowDocument, outputsElsewhere: boolean, read?: (query: ViewRead) => unknown, sameAsRun?: SameAsRun) {
+  const { compileInput, inputFacts, askedRun } = workerCompileContext({ ...input, document }, read, sameAsRun)
   const summary = compilePart({ ...compileInput, scope: { kind: 'full' }, inputFacts, pickCandidate: () => 0 }, outputsElsewhere)
-  return { summary, compileInput, readLastRun: readLastRun() }
+  return { summary, compileInput, askedRun: askedRun() }
 }
 
 function wholeLiveRecipe(input: LiveRecipeInput, read?: (query: ViewRead) => unknown): KeptLiveRecipe {
-  const { summary, compileInput } = partCompileOf(input, input.document, false, read)
+  const { summary, compileInput, askedRun } = partCompileOf(input, input.document, false, read)
   const recipe = summary.recipe
-  if (recipe === undefined) return { input, result: { ok: false, diagnostics: summary.diagnostics }, outputNodes: 0 }
-  return { input, result: liveRecipeResult(input, compileInput.resolve, recipe), outputNodes: recipe.outputNodes }
+  if (recipe === undefined) return { input, result: { ok: false, diagnostics: summary.diagnostics }, outputNodes: 0, asksLastRun: askedRun }
+  return { input, result: liveRecipeResult(input, compileInput.resolve, recipe), outputNodes: recipe.outputNodes, asksLastRun: askedRun }
 }
 
 function liveRecipeResult(input: LiveRecipeInput, resolve: CompileInput['resolve'], recipe: Pick<PartRecipe, 'prompt' | 'provenance' | 'listCountChoices'>): SentLiveRecipe {
-  const isVirtual = documentResolver(input.document, resolve)
   return {
     ok: true,
     artifact: {
@@ -257,7 +319,7 @@ function liveRecipeResult(input: LiveRecipeInput, resolve: CompileInput['resolve
       ...(Object.keys(recipe.listCountChoices).length > 0 ? { listCountChoices: recipe.listCountChoices } : {}),
       connection: input.connection,
       schemaHash: input.schemaHash,
-      semanticHash: semanticHashOf(input.document, (type) => isVirtual(type)?.virtual === true),
+      semanticHash: documentHash(input.document, input, resolve),
     },
   }
 }
@@ -269,14 +331,17 @@ function patchedLiveRecipe(input: LiveRecipeInput, kept: KeptLiveRecipe, read?: 
   const sides = changedSides(kept.input.document, input.document)
   if (sides === 'same') return { ...kept, input }
   if (sides === undefined) return undefined
+  const run = sameAsRunBothSides(input, kept.input.document, kept.result.artifact.semanticHash)
+  if (run.changes && kept.asksLastRun) return undefined
   // A part without an output node puts nothing in the whole compile while the rest holds one, and everything while
   // nothing does; the count of output nodes outside the changed parts tells which.
-  const compiled = (side: ChangedSide, outputsElsewhere: boolean) => partCompileOf(input, documentOfParts(side.document, side.parts), outputsElsewhere, read)
+  const compiled = (side: ChangedSide, outputsElsewhere: boolean) =>
+    partCompileOf(input, documentOfParts(side.document, side.parts), outputsElsewhere, read, side === sides.was ? run.was : run.now)
   const was = compiled(sides.was, kept.outputNodes > 0)
-  if (was.summary.recipe === undefined || was.readLastRun) return undefined
+  if (was.summary.recipe === undefined) return undefined
   const rest = kept.outputNodes - was.summary.recipe.outputNodes
   const now = compiled(sides.now, rest > 0)
-  if (now.summary.recipe === undefined || now.readLastRun) return undefined
+  if (now.summary.recipe === undefined) return undefined
   const outputNodes = rest + now.summary.recipe.outputNodes
   if ((outputNodes > 0) !== (kept.outputNodes > 0)) return undefined
   const old = was.summary.recipe, fresh = now.summary.recipe, artifact = kept.result.artifact
@@ -305,7 +370,7 @@ function patchedLiveRecipe(input: LiveRecipeInput, kept: KeptLiveRecipe, read?: 
     provenance,
     listCountChoices: merged(artifact.listCountChoices, old.listCountChoices, fresh.listCountChoices),
   }
-  return { input, result: liveRecipeResult(input, now.compileInput.resolve, recipe), outputNodes }
+  return { input, result: liveRecipeResult(input, now.compileInput.resolve, recipe), outputNodes, asksLastRun: kept.asksLastRun || now.askedRun }
 }
 
 /** Full would-run projection without compiling on the page's rendering path. */

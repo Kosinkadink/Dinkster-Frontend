@@ -374,14 +374,19 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
 })
 
 describe('the live compile after an edit', () => {
-  it('compiles only the wired parts the edit changed, whatever the size of the workflow', () => {
+  it.each([false, true])('compiles only the wired parts the edit changed, whatever the size of the workflow (last run: %s)', (lastRun) => {
     const countsAt = (nodes: number): readonly Readonly<WorkCounts>[] => {
       const document = generated(nodes)
-      // The worker is sent again only what is a different object, so everything but the document stays the same object.
-      const fixed = { schemas, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance, connection: asConnectionId('test'), schemaHash: 'test',
-        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: false, graphStack: [document.root], path: [], signature: 'test' }
-      const input = (now: WorkflowDocument, revision: number): LiveRecipeInput => ({ ...fixed, document: now, revision })
       const store = new DocumentStore(document, coreCommandRegistry())
+      // The worker is sent again only what is a different object, so everything but the document stays the same object.
+      const connection = asConnectionId('test')
+      const plain = { schemas, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance, connection, schemaHash: 'test',
+        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: lastRun, graphStack: [document.root], path: [], signature: 'test' }
+      const ran = lastRun ? comparisonCompile({ ...plain, document: store.doc, revision: 0 }) : undefined
+      if (ran !== undefined && !ran.ok) throw new Error('The workflow of the last run does not compile')
+      const fixed = ran === undefined ? plain
+        : { ...plain, execution: { artifact: ran.artifact, connection, runtimeIds: Object.keys(ran.artifact.prompt), outputs: {} } }
+      const input = (now: WorkflowDocument, revision: number): LiveRecipeInput => ({ ...fixed, document: now, revision })
       let kept: KeptLiveRecipe = liveRecipe(input(store.doc, 0), undefined)
       return edits(document, true).map(([name, invocation], index) => {
         expect(store.dispatch(invocation).ok, name).toBe(true)
