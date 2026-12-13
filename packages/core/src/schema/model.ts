@@ -695,6 +695,8 @@ export interface InputSpec extends PortSpecBase {
   readonly readOnly?: Formulated<boolean>
   readonly disabled?: Formulated<boolean>
   readonly disabledReason?: Formulated<string>
+  /** Presentation-only explanation of the known incoming value in the field's facts box. */
+  readonly valueNote?: Formulated<string>
   /**
    * The value used while nothing is stored for this field: a formula the
    * editor works out, or a lookup. A field that declares one of those always

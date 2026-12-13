@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 import type { GraphDef, WorkflowDocument } from '../src/format/document.js'
 import { asGraphDefId, asLineageId, asNodeId } from '../src/ids.js'
-import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
+import { buildGraphConnectivity, elabInputsOf, elabOutputsOf, elaborateInterface, ElaborationMemory, EMPTY_CONNECTIVITY, inGoneMember, lookupAnswerFits, lookupSitesOf, valueNoteText, type Connectivity, type FormulaContext, type LookupAnswerState } from '../src/schema/elaborate.js'
 import { UNKNOWN } from '../src/mirror/formula.js'
 import { checkBody, initialDynamicStateOf } from '../src/schema/body.js'
 import { resolveWidgetRepresentation } from '../src/schema/model.js'
@@ -1914,6 +1914,18 @@ describe('formula properties', () => {
     expect(suffix({ formula: '""' })).toBeUndefined()
     expect(suffix({ formula: 'str(pick.under)' }, {}, { pick: { selected: 'b' } })).toBeUndefined()
     expect(suffix({ formula: 'str(1 // 0)' })).toBeUndefined()
+  })
+
+  it('explains known incoming values without substituting a stored value for an unreadable wire', () => {
+    const length = intInput('length', {
+      valueNote: { formula: "'Makes ' + str(((length - 1) // 4) * 4 + 1) + ' frames from ' + str(length) + '.'" },
+    })
+    const row = elabInputsOf(elaborateInterface(schemaOf([length]),
+      { values: { length: 81 } }, connectedInputs('length')))[0]!
+    const note = (literal?: number) => valueNoteText(row.valueNote, 'length', literal)
+    expect(note(16)).toBe('Makes 13 frames from 16.')
+    expect(note(17)).toBe('Makes 17 frames from 17.')
+    expect(note()).toBeUndefined()
   })
 
   it('works out input access without changing sent values, and allows editing while a flag is unknown or failed', () => {

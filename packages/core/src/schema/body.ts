@@ -774,7 +774,7 @@ function checkFormulaProperties(
           else if (['value', 'low', 'high', 'options', 'url'].includes(key)) child = 'value'
         } else if (context === 'values') child = 'value'
         walk(entry, false, locals, child, (context === 'rule' && key === 'message') || (context === 'declaration' &&
-          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'titleSuffix'].includes(key)))
+          ['displayName', 'labelFormula', 'label', 'tooltip', 'text', 'placeholder', 'memberLabel', 'disabledReason', 'valueNote', 'titleSuffix'].includes(key)))
       }
     }
   }

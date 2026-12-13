@@ -299,6 +299,7 @@ export interface ElaboratedInput {
   /** Display-only unavailable row: no focus, activation or hover explanation. */
   readonly inert?: true
   readonly disabledReason?: string
+  readonly valueNote?: string | ScopedFormula
   /** Keys of the boxes the node draws around this row, outermost first. */
   readonly boxes?: readonly string[]
   /** The rows its widget's `writes` and `reads` name, when it names any. */
@@ -920,6 +921,18 @@ export interface ScopedFormula {
   readonly context: FormulaContext
   /** The selected key a choice leader must reproduce. */
   readonly value?: FormulaValue
+}
+
+/** Work out a field's explanation using its current, non-stale arriving value. */
+export function valueNoteText(note: string | ScopedFormula | undefined, path: string, value: Json | undefined): string | undefined {
+  if (value === undefined || note === undefined) return undefined
+  if (typeof note === 'string') return note
+  const values = new Map(note.context.values.values)
+  for (const [name, input] of note.context.paths) if (input === path) {
+    values.set(name, formulaValueOf(value, note.context.scope.names.get(name) ?? 'opaque'))
+  }
+  const result = Formula.parse(note.formula, note.context.scope).evaluate({ ...note.context.values, values })
+  return result.kind === 'value' && typeof result.value === 'string' ? result.value : undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -2545,6 +2558,8 @@ function elaboratePass(
     const readOnly = answer(row.readOnly, scope, 'boolean') === true
     const disabled = answer(row.disabled, scope, 'boolean') === true
     const disabledReason = disabled ? answer(row.disabledReason, scope, 'string') : undefined
+    const valueNote = isFormulaSpec(row.valueNote)
+      ? { formula: row.valueNote.formula, context: contextOf(scope) } : row.valueNote
     // A census also visits rows not chosen; they never replace a chosen row's entry.
     if (!scope.dormant || !unsetReads.has(path)) unsetReads.set(path, readWhenUnset(sent ? sentSpecOf(spec, hiddenByScope) : { ...spec, sent: false }))
     if (!scope.ghost && !scope.dormant && scope.kept === undefined) formulaDefaults.set(path, unsetReads.get(path))
@@ -2560,6 +2575,7 @@ function elaboratePass(
       ...(readOnly ? { readOnly: true as const } : {}),
       ...(disabled ? { disabled: true as const } : {}),
       ...(disabledReason ? { disabledReason } : {}),
+      ...(valueNote ? { valueNote } : {}),
       ...(parts !== undefined ? { parts } : {}),
       ...(scope.kept !== undefined ? { kept: scope.kept } : {}),
       ...(row.unavailable !== undefined ? { kept: row.unavailable.message } : {}),

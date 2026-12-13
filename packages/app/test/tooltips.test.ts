@@ -542,6 +542,23 @@ describe('canvas tooltip provider', () => {
     ])
   })
 
+  it('shows a worked-out value note only in the wired field facts box', () => {
+    const row = { inputId: 'length', valueKey: 'length', label: 'length',
+      spec: { widgetType: 'INT', options: {} }, valueNote: 'Makes 13 frames from 16.' }
+    const target = { kind: 'widget', connected: true,
+      hit: { node: { node: { type: 'Video', values: { length: 81 } } }, row },
+      companion: { value: 16, state: 'expected' } }
+    expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([
+      'Arriving: 16', 'Stored: 81. Used again when the wire is removed.', 'Makes 13 frames from 16.',
+    ])
+    expect(resolveCanvasTooltip({ ...target, connected: false }, { detailed: false })?.lines)
+      .toEqual(['Arriving: 16'])
+    for (const state of ['unknown', 'stale', 'nothing']) {
+      expect(resolveCanvasTooltip({ ...target, companion: { value: 16, state } }, { detailed: false })?.lines)
+        .not.toContain('Makes 13 frames from 16.')
+    }
+  })
+
   it.each([
     ['FLOAT', {}, -11, 0, '-11.0', '0.0'],
     ['INT', {}, -11, 8, '-11', '8'],

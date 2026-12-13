@@ -299,6 +299,7 @@ export type LayoutRow = (
       readonly disabled?: true
       readonly inert?: true
       readonly disabledReason?: string
+      readonly valueNote?: ElaboratedInput['valueNote']
       /** Wire-22 execution binding retained from the elaborated input. */
       readonly sourceFilename?: SourceFilenameSpec
       readonly fileReader?: InputSpec['fileReader']
@@ -1893,6 +1894,7 @@ export function layoutNode(
         ...(item.disabled ? { disabled: true as const } : {}),
         ...(item.inert ? { inert: true as const } : {}),
         ...(item.disabledReason !== undefined ? { disabledReason: item.disabledReason } : {}),
+        ...(item.valueNote !== undefined ? { valueNote: item.valueNote } : {}),
         // A menu's state lives under its flattened id, members included.
         ...(representation.spec.editableOptions === true ? { optionsTarget: { construct: item.address.port } } : {}),
         ...(selector !== undefined ? { selector, lead: true as const } : {}),

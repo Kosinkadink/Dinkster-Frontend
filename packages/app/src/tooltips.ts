@@ -1,5 +1,5 @@
 import { defaultTokens, presentedType, type PinLayout } from '@dinkster/canvas'
-import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, t as translate } from '@dinkster/core'
+import { canonicalTypeIdOf, effectiveAbsentPolicy, effectiveWidgetDefault, elaborateInterface, formatReadOnlyWidgetValue, formatWidgetDisplayValue, isIntegerWidgetValue, isNumberWidget, recordTypeLabel, typeExprFromTypeId, typeIdOwner, typeListOwners, valueNoteText, t as translate } from '@dinkster/core'
 import { storedNumberNote } from './widget-commit.js'
 import { wireDescription } from './wire-description.js'
 import type { Diagnostic, InputSpec, Json, NodeData, NodeSchema, OutputSpec, RegionContract, RegionOutputMetadata, TypeExpr, TypeDisplayNames, WidgetSpec } from '@dinkster/core'
@@ -287,9 +287,12 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     ]
     const note = t.keptNumberNote === undefined ? undefined
       : isIntegerWidgetValue(value) ? storedNumberNote(row.spec, value) ?? t.keptNumberNote : t.keptNumberNote
+    const valueNote = t.connected && t.companion?.stale !== true && t.companion?.state !== 'stale' && t.companion?.state !== 'unknown' && t.companion?.state !== 'nothing'
+      ? valueNoteText(row.valueNote, row.valueKey, t.companion?.value) : undefined
     const measure = context.measureLine ?? (() => 1)
     const room = (context.tooltipLines ?? Infinity) - measure(row.name ?? row.label) -
       (note === undefined ? 0 : measure(note)) -
+      (valueNote === undefined ? 0 : measure(valueNote)) -
       (opts.detailed ? detail.reduce((sum, line) => sum + measure(line), 0) : 0)
     const state = t.companion?.state ?? (t.companion?.stale ? 'stale' : t.companion ? 'expected' : undefined)
     const absence = state === 'nothing' ? translate('canvas.hover.widget.nothing')
@@ -327,7 +330,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
     return {
       title: row.name ?? row.label,
       ...(note === undefined ? {} : { note }),
-      lines: [...incoming, ...stored, ...(!t.connected && saveTarget ? [
+      lines: [...incoming, ...stored, ...(valueNote === undefined ? [] : [valueNote]), ...(!t.connected && saveTarget ? [
         ...(input?.tooltip ? [input.tooltip] : []),
         typeof options['suffix'] === 'string' && options['suffix'].trim() !== ''
           ? translate('saveTargetWidget.namingWithSuffix', { suffix: options['suffix'].trim() })

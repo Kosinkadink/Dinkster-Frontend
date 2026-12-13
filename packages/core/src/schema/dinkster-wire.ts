@@ -1817,7 +1817,7 @@ const COMMON_FIELDS = ['label', 'tooltip', 'visible'] as const
 const INPUT_FIELDS = [
   'kind', 'id', 'type', 'required', 'default', 'onAbsent', 'widget', 'tooltip', 'label', 'pinFirst', 'pin',
   'afterRun', 'onEdit', 'hidden', 'lazy', 'acceptsStorage', 'acceptsStream', 'acceptsList', 'acceptsEdits', 'sourceFilename', 'fileReader', 'seed',
-  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'secret', 'listCountOf',
+  'alphaPolicy', 'maskPolarity', 'maskSemantic', 'visible', 'automatic', 'automaticFallbackSafe', 'sent', 'readOnly', 'disabled', 'disabledReason', 'valueNote', 'secret', 'listCountOf',
 ]
 
 /** A port's label, literal or worked out by formula, and whether it shows. */
@@ -1931,6 +1931,9 @@ function decodeBodyInput(nodeType: string, entry: Record<string, unknown>, where
     ...(entry['disabled'] !== undefined ? { disabled: wireFormulated<boolean>(entry['disabled'], `${where}.disabled`, 'boolean') } : {}),
     ...(entry['disabledReason'] !== undefined
       ? { disabledReason: wireFormulated<string>(entry['disabledReason'], `${where}.disabledReason`, 'string') }
+      : {}),
+    ...(entry['valueNote'] !== undefined
+      ? { valueNote: wireFormulated<string>(entry['valueNote'], `${where}.valueNote`, 'string') }
       : {}),
     ...(automatic !== undefined ? { automatic } : {}),
     ...(entry['listCountOf'] !== undefined ? { listCountOf: wireRowId(entry['listCountOf'], `${where}.listCountOf`) } : {}),
