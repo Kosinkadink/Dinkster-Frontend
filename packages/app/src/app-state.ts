@@ -7323,7 +7323,8 @@ export class AppState {
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
       const metadata = node.ext?.['importer.inputs']
       const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
-      if (typeof imported?.['type'] === 'string' && imported['type'] !== node.type && registry.resolve(node.type)?.type === node.type)
+      if (typeof imported?.['type'] === 'string' && registry.resolve(node.type)?.type === node.type ||
+          node.type.startsWith('#') && tab.store.doc.graphs[node.type.slice(1)] !== undefined)
         converted.add(JSON.stringify([graph.id, node.id]))
       const message = this.unreadableNodeMessage(registry, node.type)
       if (message !== undefined) {

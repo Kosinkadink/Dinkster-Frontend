@@ -194,6 +194,8 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.view).toEqual(before.view)
     expect(app.problems.get().filter((entry) => entry.owner === tab.id && entry.code === 'schema.unresolvedType')
       .map((entry) => entry.refs?.[0]?.nodeId)).toEqual(['n3', 'n4'])
+    expect(app.problems.get().filter((entry) => entry.owner === tab.id &&
+      entry.refs?.some((ref) => ref.nodeId === 'n1' || ref.nodeId === 'n2'))).toEqual([])
     expect(backend.comfyTranslationsLoading.get()).toBe(false)
     expect(app.undoAdjustments(tab.id)).toBe(true)
     expect(tab.store.doc.graphs.g0!.nodes).toEqual(edited.graphs.g0!.nodes)
@@ -289,8 +291,8 @@ describe('native open-time replacement', () => {
     fetch.mockResolvedValueOnce([repeat])
     await app.retryComfyTranslations(backend)
     await app.settleWorkflow(lateLoop)
-    expect(lateLoop.store.doc, JSON.stringify({ logs: app.logs.get(), problems: app.problems.get().filter((entry) => entry.owner === lateLoop.id) }))
-      .toEqual(initialLoop.store.doc)
+    expect(lateLoop.store.doc).toEqual(initialLoop.store.doc)
+    expect(app.problems.get().filter((entry) => entry.owner === lateLoop.id)).toEqual([])
   })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
