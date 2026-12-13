@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import {
-  applyOpsToDocument, coreCommandRegistry, countWork, countWorkUntilDone, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
+  applyOpsToDocument, asConnectionId, coreCommandRegistry, countWork, countWorkUntilDone, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
   syntheticWorkflow, typeAcceptanceFromDinksterWire,
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
+import { availabilityStands, comparisonCompile, type ComparisonCompileInput } from '../src/selection-execution-scopes.js'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
 
@@ -331,4 +332,42 @@ it('solves the graph around a subgraph once, however many times the subgraph is 
   }
   // Each further use is one more picture, which solves its own inside as that use sees it and as the definition declares it.
   expect(solvesWith(8) - solvesWith(0)).toBeLessThanOrEqual(8 * 2)
+})
+
+describe('whether the problems of nodes that cannot run stand after an edit', () => {
+  const unavailable = 'test.unavailable'
+  const asked = (document: WorkflowDocument) => {
+    const valued = Object.values(document.graphs[document.root]!.nodes).find((node) => Object.values(node.values).some((value) => typeof value === 'number'))!
+    const all = new Map([...schemas, [unavailable, { ...schemas.get(valued.type)!, type: unavailable, unavailableReason: 'No engine here serves this node.' }]])
+    const input = (now: WorkflowDocument): ComparisonCompileInput => ({ document: now, schemas: all, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance,
+      revision: 1, connection: asConnectionId('test'), schemaHash: 'test', locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'],
+      heldFacts: false, graphStack: [now.root], path: [] })
+    const withNode = (node: typeof valued): WorkflowDocument => {
+      const graph = document.graphs[document.root]!
+      return { ...document, graphs: { ...document.graphs, [graph.id]: { ...graph, nodes: { ...graph.nodes, [node.id]: node } } } }
+    }
+    const [inputId, value] = Object.entries(valued.values).find(([, held]) => typeof held === 'number')!
+    return { input, valueChanged: withNode({ ...valued, values: { ...valued.values, [inputId]: (value as number) + 1 } }), typeChanged: withNode({ ...valued, type: unavailable }) }
+  }
+
+  it('compiles only the wired part the edit is in, whatever the size of the workflow', () => {
+    const countsAt = (nodes: number): Readonly<WorkCounts> => {
+      const document = generated(nodes)
+      const { input, valueChanged } = asked(document)
+      const { result, counts } = countWork(() => availabilityStands(input(valueChanged), document))
+      expect(result).toBe(true)
+      return counts
+    }
+    const small = countsAt(100)
+    expect(countsAt(2000)).toEqual(small)
+    expect(small.interfaceRequests).toBeGreaterThan(0)
+  })
+
+  it('does not stand when the edit gives a node a type no engine here serves', () => {
+    const document = generated(100)
+    const { input, typeChanged } = asked(document)
+    expect(availabilityStands(input(typeChanged), document)).toBe(false)
+    const whole = comparisonCompile(input(typeChanged))
+    expect(whole.ok ? [] : whole.diagnostics.map((diagnostic) => diagnostic.code)).toContain('dinksterGraph.nodeUnavailable')
+  })
 })
