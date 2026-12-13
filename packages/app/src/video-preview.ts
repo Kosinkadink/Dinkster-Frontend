@@ -118,6 +118,8 @@ export function createVideoTransport(options: {
     let boundsKey = '', boundsReady: Promise<void> | undefined
     const frameTimes = new Map<number | `${number}s`, Promise<{ index: number; time: number }>>()
     let loading = true, closed = false, initialized = false, revision = 0, request: number | undefined, fallback: string | undefined
+    let boundaryTimer: ReturnType<typeof setTimeout> | undefined
+    const clearBoundary = () => { clearTimeout(boundaryTimer); boundaryTimer = undefined }
     setFrame(saved?.frame ?? Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
     setPosition(saved?.position ?? 0)
     const rate = () => playable === undefined ? source.sourceFps : source.fps
@@ -160,7 +162,7 @@ export function createVideoTransport(options: {
       if (element.readyState >= 1) element.currentTime = time(at)
       remember()
     }
-    pause = () => { intent++; wanted = false; positionRequest?.abort(); element.pause(); setPlaying(false); remember() }
+    pause = () => { intent++; wanted = false; clearBoundary(); positionRequest?.abort(); element.pause(); setPlaying(false); remember() }
     inspect = async (selector, delta = 0) => {
       const inspection = source.inspection
       if (!inspection?.canSelectFrame) {
@@ -283,6 +285,16 @@ export function createVideoTransport(options: {
       setPlaying(!element.paused)
       remember()
     }
+    const scheduleBoundary = () => {
+      clearBoundary()
+      if (closed || loading || element.paused || element.seeking || timedRange === undefined) return
+      // Sparse video frames and timeupdate events can both arrive after the audio crosses the kept end.
+      boundaryTimer = setTimeout(() => {
+        boundaryTimer = undefined
+        sync()
+        scheduleBoundary()
+      }, Math.max(1, (timedRange.end - element.currentTime) / element.playbackRate * 1000))
+    }
     const present: VideoFrameRequestCallback = (_now, metadata) => {
       // A decoded frame can reach the compositor before the playback clock reaches its timestamp.
       sync(metadata.mediaTime)
@@ -359,9 +371,10 @@ export function createVideoTransport(options: {
       if (wanted) void play().catch(() => {})
     }
     element.onloadeddata = paint
-    element.onseeked = () => { sync(); paint() }
+    element.onseeked = () => { sync(); paint(); scheduleBoundary() }
     element.ontimeupdate = () => {
       sync()
+      scheduleBoundary()
       const inspection = source.inspection
       if (options.range?.()?.unit !== 'frames' || !inspection?.canSelectFrame || inspected !== undefined || element.paused || element.seeking
         || positionRequest && !positionRequest.signal.aborted) return
@@ -371,8 +384,8 @@ export function createVideoTransport(options: {
         if (!closed && !pending.signal.aborted && inspected === undefined && result.available && result.frameIndex !== undefined) setFrame(result.frameIndex)
       }).catch(() => {}).finally(() => { if (positionRequest === pending) positionRequest = undefined })
     }
-    element.onplay = () => { setPlaying(true); remember() }
-    element.onpause = () => { if (!loading && !element.ended) wanted = false; setPlaying(false); remember() }
+    element.onplay = () => { setPlaying(true); remember(); scheduleBoundary() }
+    element.onpause = () => { clearBoundary(); if (!loading && !element.ended) wanted = false; setPlaying(false); remember() }
     element.onended = () => sync()
     element.onerror = () => {
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
@@ -396,6 +409,7 @@ export function createVideoTransport(options: {
       loop: (loop) => { preferences = { ...preferences, loop }; setLoop(loop); remember() } }
     onCleanup(() => {
       remember(); closed = true; controller.abort()
+      clearBoundary()
       inspectionRequest?.abort()
       positionRequest?.abort()
       if (inspectionUrl) URL.revokeObjectURL(inspectionUrl)

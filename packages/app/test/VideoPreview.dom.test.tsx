@@ -392,11 +392,24 @@ it('steps saved files with decoded positions instead of their average frame rate
   transport.step(1)
   await vi.waitFor(() => expect(transport.position()).toBe(0.31))
   expect(transport.atLast()).toBe(true)
-  await transport.play()
-  native.currentTime = 0.36
-  native.dispatchEvent(new Event('timeupdate'))
-  expect(native.currentTime).toBe(0.31)
-  expect(native.paused).toBe(true)
+  vi.useFakeTimers()
+  try {
+    await transport.play()
+    native.currentTime = 0.34
+    await vi.advanceTimersByTimeAsync(51)
+    expect(native.paused).toBe(false)
+    native.currentTime = 0.36
+    await vi.advanceTimersByTimeAsync(21)
+    expect(native.currentTime).toBe(0.31)
+    expect(native.paused).toBe(true)
+    transport.setLoop(true)
+    await transport.play()
+    native.currentTime = 0.36
+    await vi.advanceTimersByTimeAsync(51)
+    expect(native.currentTime).toBe(0.08)
+    expect(native.paused).toBe(false)
+    transport.pause()
+  } finally { vi.useRealTimers() }
   lastFrame = undefined
   setRange(undefined)
   for (const count of [24, 1]) {
