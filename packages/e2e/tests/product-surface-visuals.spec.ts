@@ -2116,6 +2116,11 @@ test('Projects page preserves names, rename drafts and per-project actions', asy
         await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
         await expect(page.getByRole('menuitem')).toHaveText(['Open in new window', 'Rename', 'Account link', 'Delete'])
       }
+      for (const text of ['No workflows yet', 'No outputs yet']) {
+        const empty = fixture.getByRole('status').filter({ hasText: text })
+        await expect(empty).toBeVisible()
+        expect(await empty.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+      }
       const bounds = await fixture.boundingBox()
       for (const control of await fixture.locator('button:visible, input:visible').all()) {
         const box = await control.boundingBox()

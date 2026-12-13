@@ -78,6 +78,7 @@ import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
+import { ProductEmptyState } from '../ProductSurfaces.js'
 import { setupInProgress } from '../setup-job.js'
 import { AccountControl, createAccountSession } from '../AccountControl.js'
 import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../ShellChrome.js'
@@ -1009,10 +1010,11 @@ export function ProjectsView(props: {
               when={(workflows()?.length ?? 0) > 0}
               fallback={
                 <Show when={!workflowPage.error() || workflows() !== undefined}>
-                  <ProductPanelMessage
-                    message={message(workflows() === undefined ? 'projects.workflows.loading'
-                      : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
-                  />
+                  <Show when={workflows() !== undefined} fallback={<ProductPanelMessage message={message('projects.workflows.loading')} />}>
+                    <ProductEmptyState
+                      title={message(unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                    />
+                  </Show>
                 </Show>
               }
             >
@@ -1085,9 +1087,11 @@ export function ProjectsView(props: {
           <Show
             when={(outputs()?.length ?? 0) > 0}
             fallback={
-              <ProductPanelMessage
-                message={outputPage.error() && outputs() === undefined ? '' : message(outputs() === undefined ? 'projects.outputs.loading' : 'projects.outputs.empty')}
-              />
+              <Show when={outputs() !== undefined} fallback={
+                <ProductPanelMessage message={outputPage.error() ? '' : message('projects.outputs.loading')} />
+              }>
+                <ProductEmptyState title={message('projects.outputs.empty')} />
+              </Show>
             }
           >
             <Show when={!outputsHidden(project().id)}>
