@@ -1315,6 +1315,7 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   await feedback.getByRole('button', { name: 'Copy path', exact: true }).click()
   await feedback.getByRole('button', { name: 'Copy image', exact: true }).click()
   await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toHaveAttribute('data-tooltip-label', 'Could not copy')
+  await page.mouse.move(0, 0)
   await feedback.getByRole('button', { name: 'Copy image', exact: true }).hover()
   await page.clock.runFor(500)
   await expect(page.getByRole('tooltip').filter({ hasText: 'Could not copy' })).toBeVisible()
