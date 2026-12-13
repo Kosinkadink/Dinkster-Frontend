@@ -195,3 +195,65 @@ test('repeated detach and rejoin preserves foreign edits and remains editable', 
   await page.screenshot({ path: info.outputPath('rejoined.png') })
   expect(errors).toEqual([])
 })
+
+test('a stopped session keeps its workflow visible and opens an editable copy without replacing the original', async ({ page }) => {
+  await page.route('**/api/settings', route => route.fulfill({ json: {
+    features: { templates: { enabled: true } }, categories: { granted: [], available: [] }, settings: {},
+  } }))
+  await page.route('**/api/models/presence', route => route.fulfill({ json: {
+    models: route.request().postDataJSON().models.map((model: Record<string, unknown>) => ({ ...model, status: 'missing', plannable: true })),
+  } }))
+  await page.goto('/')
+  await ready(page)
+  await page.evaluate(() => window.__dinksterTest!.app.registerSchemas([{
+    type: 'TestNode', displayName: 'Test node', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'input', id: 'model', optional: true, type: { kind: 'concrete', name: 'ASSET' },
+      widget: { widgetType: 'ASSET', kind: 'model/vae', options: {} } }],
+  }]))
+  await addNode(page)
+  await addNode(page)
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app, tab = app.activeTab()!
+    const nodeId = Object.keys(tab.store.doc.graphs[tab.store.doc.root]!.nodes)[0]!
+    const result = tab.store.dispatch({ command: 'node.setValue', params: { graphId: tab.store.doc.root, nodeId, inputId: 'model', value: 'missing.safetensors' } })
+    if (!result.ok) throw new Error('The missing-model value was refused')
+    await app.settleWorkflow(tab)
+  })
+  await expect(page.getByTestId('missing-models-banner')).toBeVisible()
+  const original = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const tab = app.activeTab()!
+    await app.settleWorkflow(tab)
+    const { id, store } = tab
+    if (!('close' in store) || typeof store.close !== 'function') throw new Error('The workflow has no shared session')
+    store.close()
+    return { id, title: tab.title, root: store.doc.root, graphs: store.doc.graphs }
+  })
+  const canvas = page.getByTestId('graph-canvas')
+  const banner = page.getByTestId('workflow-session-recovery')
+  await expect(canvas).toBeVisible()
+  await expect(banner).toContainText('Editing stopped')
+  await expect(banner).toContainText('in this tab.')
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  await page.setViewportSize({ width: 900, height: 1000 })
+  await banner.getByRole('button', { name: 'Open as copy', exact: true }).click()
+  await expect(banner).toHaveCount(0)
+  const copyId = await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+    return app.activeTab()!.id
+  })
+  expect(copyId).not.toBe(original.id)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.title)).toBe(`${original.title} copy`)
+  expect(await nodes(page, copyId)).toEqual(original.graphs[original.root]!.nodes)
+  await addNode(page)
+  expect(Object.keys(await nodes(page, copyId))).toHaveLength(3)
+  for (const ordinal of [2, 3]) {
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), original.id)
+    await banner.getByRole('button', { name: 'Open as copy', exact: true }).click()
+    await expect(banner).toHaveCount(0)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.title)).toBe(`${original.title} copy ${ordinal}`)
+  }
+  expect(await page.evaluate((id) => window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === id)!.store.doc.graphs,
+    original.id)).toEqual(original.graphs)
+})
