@@ -277,7 +277,7 @@ import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from '.
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { isAvailabilityProblem } from './availability-problems.js'
 import type { LiveRecipeResult } from './companion-display.js'
-import { availabilityStands, comparisonCompile, fullScopeClosure, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
+import { availabilityStands, fullScopeClosure, liveRecipe, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type LiveRecipeInput, type SentLiveRecipe, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -1002,6 +1002,19 @@ export interface AdvancementPlan {
   /** Per-input value mutation generation captured with the queue-time snapshot. */
   readonly generations: ReadonlyMap<string, number>
   readonly modeGenerations: ReadonlyMap<string, number>
+}
+
+/** A compile of a tab's document in the background, with what it was compiled against. */
+interface ComparisonCompileEntry<Result> {
+  readonly store: DocumentSession
+  readonly revision: number
+  readonly document: WorkflowDocument
+  readonly connection: ConnectionId
+  readonly registry: SchemaRegistry
+  readonly extensions: number
+  readonly facts: number
+  readonly execution: ExecutionState | undefined
+  readonly result: Result
 }
 
 interface BoardAdvancementPlan {
@@ -4646,6 +4659,12 @@ export class AppState {
         // artifact: the cached store remains the predecessor for full compiles.
         this.comparisonCompiles.set(replacement, { ...comparison, document: session.doc })
       }
+      const recipe = this.liveRecipes.get(current)
+      if (sameDocument && recipe && sameExecutionDocument(recipe.document, current.store.doc) &&
+        recipe.registry === this.registryForTab(current) && recipe.connection === backend.id &&
+        recipe.extensions === this.extensionRevision.get()) {
+        this.liveRecipes.set(replacement, { ...recipe, document: session.doc })
+      }
       // The swap strands in-flight advancement plans keyed to the old store
       // identity (combo refresh responses, queued run completions); record
       // the continuation so they follow the live session instead of dying,
@@ -4893,7 +4912,7 @@ export class AppState {
     const backend = this.backendForTab(tab)
     if (isReadOnlyTab(tab) || check?.backend !== backend) return { files: 0, models: 0, diagnostics: [] }
     const currentResult = this.previewComparisonCompile(tab)
-    const cached = this.comparisonCompiles.get(tab)
+    const cached = this.liveRecipes.get(tab) ?? this.comparisonCompiles.get(tab)
     const held = cached?.connection === backend.id ? cached : undefined
     const result = currentResult ?? held?.result
     if (result === undefined) return { files: 0, models: 0, diagnostics: [] }
@@ -12120,15 +12139,14 @@ export class AppState {
    * only; the originating store identity still forces full artifacts to refresh.
    * Closed tabs collect without bookkeeping.
    */
-  private comparisonCompiles = new WeakMap<
-    Tab,
-    { store: DocumentSession; revision: number; document: WorkflowDocument; connection: ConnectionId; registry: SchemaRegistry; extensions: number; facts: number; execution: ExecutionState | undefined; result: CompileResult }
-  >()
+  private comparisonCompiles = new WeakMap<Tab, ComparisonCompileEntry<CompileResult>>()
+  /** Live compiles from the comparison worker, which hold only what the readers of the current document's recipe use. */
+  private liveRecipes = new WeakMap<Tab, ComparisonCompileEntry<LiveRecipeResult>>()
 
   readonly comparisonCompilesChanged = createSignal(0)
-  private readonly comparisonCompileWorker = new WorkflowViewWorker<ComparisonCompileInput, CompileResult>(
+  private readonly comparisonCompileWorker = new WorkflowViewWorker<LiveRecipeInput, SentLiveRecipe>(
     () => new Worker(new URL('./comparison-compile-worker-entry.ts', import.meta.url), { type: 'module' }),
-    comparisonCompile,
+    (input, read) => liveRecipe(input, undefined, read).result,
     () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
     { executionOnly: true },
   )
@@ -12212,28 +12230,23 @@ export class AppState {
     const connection = backend.id
     const facts = backend.lookupGeneration.get()
     const execution = this.executionForTab(tab)
-    const cached = this.comparisonCompiles.get(tab)
-    if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
-      cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) return cached.result
+    for (const cached of [this.liveRecipes.get(tab), this.comparisonCompiles.get(tab)]) {
+      if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
+        cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) return cached.result
+    }
     if (typeof Worker !== 'undefined') {
       const input = this.selectionScopesInput(tab, [], tab.store.doc)
       if (!input) return undefined
       const { nodeIds: _nodeIds, ...compileInput } = input
-      const snapshot = this.comparisonCompileWorker.snapshot(
-        tab.id,
-        compileInput,
-        JSON.stringify([connection, registry.hash, extensions, compileInput.locale,
-          backend.lookupGeneration.get(), backend.fileFacts.generation.get(), tab.execution]),
-        this.selectionScopesReads(tab),
-      )
+      const signature = JSON.stringify([connection, registry.hash, extensions, compileInput.locale,
+        backend.lookupGeneration.get(), backend.fileFacts.generation.get(), tab.execution])
+      const snapshot = this.comparisonCompileWorker.snapshot(tab.id, { ...compileInput, signature }, signature, this.selectionScopesReads(tab))
       if (snapshot.pending || snapshot.result === undefined) return undefined
-      let result = snapshot.result
-      if (result.ok) {
-        const artifact = Object.freeze({ ...result.artifact, snapshot: tab.store.doc, revision: tab.store.revision })
-        this.retainedRegistries.set(artifact, registry)
-        result = { ok: true, artifact }
-      }
-      this.comparisonCompiles.set(tab, {
+      const sent = snapshot.result
+      const result: LiveRecipeResult = sent.ok
+        ? { ok: true, artifact: Object.freeze({ ...sent.artifact, snapshot: tab.store.doc, revision: tab.store.revision }) }
+        : sent
+      this.liveRecipes.set(tab, {
         store: tab.store,
         revision: tab.store.revision,
         document: tab.store.doc,
@@ -12413,18 +12426,43 @@ export class AppState {
     if (!input || !registry) return undefined
     const backend = this.backendForTab(tab)
     const execution = tab.execution === undefined && backend.protocol === 'dinkster' ? this.executionForTab(tab) : undefined
+    const ran = execution?.status === 'completed' ? this.lastRunInput(execution) : undefined
     return { document, schemas: registry.schemas,
-      virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])),
+      virtualSchemas: this.virtualSchemas(),
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
       revision: input.revision, connection: input.connection, schemaHash: input.schemaHash,
       graphFeatures: input.graphFeatures, nodeIds, locale: activeLocale.get().tag,
       ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
       ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
       heldFacts: tab.execution === undefined, graphStack: tab.graphStack.get(), path: viewInstancePath(tab),
-      ...(execution?.status === 'completed' && execution.artifact ? { execution: {
-        artifact: execution.artifact, connection: execution.ref.connection,
-        runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs,
-      } } : {}) }
+      ...(ran === undefined ? {} : { execution: ran }) }
+  }
+
+  /**
+   * The schemas of the virtual node kinds and what the workers read of a run, each one object until it changes: a worker
+   * is sent again only what is a different object, and the comparison worker patches its last compile only while
+   * everything but the document is the same object.
+   */
+  private virtualSchemaMap: { readonly revision: number; readonly schemas: ReadonlyMap<string, NodeSchema> } | undefined
+  private virtualSchemas(): ReadonlyMap<string, NodeSchema> {
+    const revision = this.extensionRevision.get()
+    if (this.virtualSchemaMap?.revision !== revision) {
+      this.virtualSchemaMap = { revision, schemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])) }
+    }
+    return this.virtualSchemaMap.schemas
+  }
+  private readonly lastRunInputs = new WeakMap<ExecutionState, { readonly from: readonly unknown[]; readonly input: NonNullable<SelectionScopesInput['execution']> }>()
+  private lastRunInput(execution: ExecutionState): SelectionScopesInput['execution'] {
+    if (execution.artifact === undefined) return undefined
+    const from = [execution.artifact, execution.ref.connection, execution.nodes, execution.outputs]
+    const known = this.lastRunInputs.get(execution)
+    if (known !== undefined && known.from.every((value, index) => value === from[index])) return known.input
+    const input = {
+      artifact: execution.artifact, connection: execution.ref.connection,
+      runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs,
+    }
+    this.lastRunInputs.set(execution, { from, input })
+    return input
   }
 
   private selectionScopesReads(tab: Tab): (query: ViewRead) => unknown {

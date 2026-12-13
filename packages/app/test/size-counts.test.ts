@@ -7,7 +7,7 @@ import {
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
-import { availabilityStands, comparisonCompile, type ComparisonCompileInput } from '../src/selection-execution-scopes.js'
+import { availabilityStands, comparisonCompile, liveRecipe, type ComparisonCompileInput, type KeptLiveRecipe, type LiveRecipeInput } from '../src/selection-execution-scopes.js'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
 
@@ -370,5 +370,31 @@ describe('whether the problems of nodes that cannot run stand after an edit', ()
     expect(availabilityStands(input(typeChanged), document)).toBe(false)
     const whole = comparisonCompile(input(typeChanged))
     expect(whole.ok ? [] : whole.diagnostics.map((diagnostic) => diagnostic.code)).toContain('dinksterGraph.nodeUnavailable')
+  })
+})
+
+describe('the live compile after an edit', () => {
+  it('compiles only the wired parts the edit changed, whatever the size of the workflow', () => {
+    const countsAt = (nodes: number): readonly Readonly<WorkCounts>[] => {
+      const document = generated(nodes)
+      // The worker is sent again only what is a different object, so everything but the document stays the same object.
+      const fixed = { schemas, virtualSchemas: new Map(), typeDisplayNames: undefined, typeAcceptance, connection: asConnectionId('test'), schemaHash: 'test',
+        locale: 'en-US', graphFeatures: ['typedLiteral', 'decimalInt', 'absentInput', 'regions'], heldFacts: false, graphStack: [document.root], path: [], signature: 'test' }
+      const input = (now: WorkflowDocument, revision: number): LiveRecipeInput => ({ ...fixed, document: now, revision })
+      const store = new DocumentStore(document, coreCommandRegistry())
+      let kept: KeptLiveRecipe = liveRecipe(input(store.doc, 0), undefined)
+      return edits(document, true).map(([name, invocation], index) => {
+        expect(store.dispatch(invocation).ok, name).toBe(true)
+        const before = kept
+        const { result, counts } = countWork(() => liveRecipe(input(store.doc, index + 1), before))
+        kept = result
+        expect(kept.result.ok, name).toBe(true)
+        // How many interfaces are worked out from nothing depends on what earlier work left remembered.
+        return { ...counts, interfacesFromNothing: 0 }
+      })
+    }
+    const small = countsAt(100)
+    expect(countsAt(2000)).toEqual(small)
+    expect(small[0]!.interfaceRequests).toBeGreaterThan(0)
   })
 })
