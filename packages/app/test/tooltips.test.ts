@@ -119,6 +119,12 @@ describe('canvas tooltip provider', () => {
     const text = 'Result: 512 x 768, 128 images\nfrom the selected batch'
     expect(resolveCanvasTooltip({ kind: 'note', row: { text } }, { detailed: false })).toEqual({ lines: [text] })
     expect(resolveCanvasTooltip({ kind: 'note', row: { text: '' } }, { detailed: false })).toBeUndefined()
+    const lookup = { tone: 'warning', text: 'Could not load note' }
+    expect(resolveCanvasTooltip({ kind: 'note', row: { text: 'Counting...', unknown: true, lookup } }, { detailed: false }))
+      .toEqual({ lines: ['Could not load note'] })
+    expect(resolveCanvasTooltip({ kind: 'note', row: { text: '17 choices', lookup } }, { detailed: false }))
+      .toEqual({ lines: ['17 choices'] })
+    expect(resolveCanvasTooltip({ kind: 'lookupRetry' }, { detailed: false })).toEqual({ lines: ['Retry'] })
   })
 
   it('shows toolbox labels and disabled reasons', () => {
