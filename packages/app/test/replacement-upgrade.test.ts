@@ -61,7 +61,10 @@ describe('native open-time replacement', () => {
       }, ...[false, true].map((mask) => ({ from: 'AlternativeSource', sourceBody: [{ kind: 'input' as const,
         id: 'use_combined_mask', type: { kind: 'concrete' as const, types: ['BOOLEAN'] }, default: false,
       }], cases: [{ to: 'Paste', when: { kind: 'valueEquals' as const, input: 'use_combined_mask', value: mask } }],
-      }))] },
+      })), { from: 'AmbiguousSource', cases: [{ to: 'Paste', warning: 'Review this conversion.' }] }] },
+      Other: { displayName: 'Other native', body: [], replacements: [{
+        from: 'AmbiguousSource', cases: [{ to: 'Other', warning: 'Review this conversion.' }],
+      }] },
       Composite: { displayName: 'Composite', body: [
         { kind: 'input', id: 'left', type: { kind: 'concrete', types: ['INT'] } },
         { kind: 'input', id: 'top', type: { kind: 'concrete', types: ['INT'] } },
@@ -115,6 +118,27 @@ describe('native open-time replacement', () => {
     expect(lines.map((entry) => [entry.data?.['nodeName'],
       messagePlainText(compilerProblemMessage(entry, unmarked.store.doc, backend.registry.get())!)]))
       .toEqual([['ImageCompositeMasked', 'Not converted: its saved values could not be matched to fields.']])
+    app.settings.set('execution.reviewUpgrades', true)
+    expect(await app.openDocument(imported(false), 'Review conversion')).toEqual([])
+    const review = app.activeTab()!
+    const reviewLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === review.id), review.store.doc)
+    expect(reviewLines.map((entry) => messagePlainText(compilerProblemMessage(entry, review.store.doc, backend.registry.get())!)))
+      .toEqual(['Not converted: a conversion is available for review.'])
+    expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
+    const plans = app.scanTabReplacements(review)
+    expect(plans).toHaveLength(1)
+    expect(plans[0]?.safe).toBe(true)
+    expect(await app.applyReplacements(review, plans)).toBe(true)
+    expect(review.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === review.id)).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'AmbiguousSource', title: 'Ambiguous source',
+      pos: [100, 120], widgets_values: {},
+    }], links: [] }, 'Competing conversions')).toEqual([])
+    const ambiguous = app.activeTab()!
+    const ambiguousLines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === ambiguous.id), ambiguous.store.doc)
+    expect(ambiguousLines.map((entry) => messagePlainText(compilerProblemMessage(entry, ambiguous.store.doc, backend.registry.get())!)))
+      .toEqual(['Not converted: more than one replacement is available.'])
+    expect(ambiguous.store.doc.graphs.g0!.nodes.n1!.type).toBe('AmbiguousSource')
   })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {

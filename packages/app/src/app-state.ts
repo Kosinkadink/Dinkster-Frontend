@@ -7316,7 +7316,8 @@ export class AppState {
       if (imported !== undefined) {
         const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
         const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()))
-        if (results.filter((result) => result.plan !== undefined).length < 2)
+        const available = results.filter((result) => result.plan !== undefined).length
+        if (available < 2)
           unambiguous.add(JSON.stringify([graph.id, node.id]))
         const decline = results.map((result) => result.decline).find((result) => result !== undefined)
         const labels = imported['labels']
@@ -7327,6 +7328,7 @@ export class AppState {
           refs: [{ graphId: graph.id, nodeId: node.id }], data: {
             nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
             conversionDecline: node.ext?.['importer.unmarkedWidgets'] === true ? { kind: 'unmarkedWidgets' }
+              : available > 0 ? { kind: available > 1 ? 'ambiguous' : 'review' }
               : decline === undefined ? { kind: rules.length === 0
               ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
               : 'unavailable' }
