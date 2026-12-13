@@ -122,8 +122,15 @@ export function BadgePopover(props: {
               )}</Show>
               <Show when={props.anchor.badge.id === 'core.deprecated'}>
                 <p class="badge-popover-line" data-testid="badge-replace-pointer">
-                  {info().pointer === undefined ? message('conversion.noReplacement')
-                    : message(info().pointer!.status === 'dangling' ? 'conversion.notInstalled' : 'conversion.manual', { name: info().pointerName! })}
+                  <Show when={info().pointer} fallback={message('conversion.noReplacement')}>{(pointer) =>
+                    <Show when={pointer().status === 'ok' || pointer().status === 'dangling'} fallback={<>
+                      Successor: '{pointer().terminal}'
+                      {pointer().path.length > 1 ? ` (via ${pointer().path.slice(0, -1).join(' -> ')})` : ''}
+                      {' - successor chain is unresolved - no automatic migration.'}
+                    </>}>
+                      {message(pointer().status === 'dangling' ? 'conversion.notInstalled' : 'conversion.manual', { name: info().pointerName! })}
+                    </Show>
+                  }</Show>
                 </p>
               </Show>
             </>
