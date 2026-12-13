@@ -1,0 +1,47 @@
+import { Show, type JSX } from 'solid-js'
+import { ProductIconButton } from '@dinkster/ui'
+import Pause from 'lucide-solid/icons/pause'
+import Play from 'lucide-solid/icons/play'
+import Repeat from 'lucide-solid/icons/repeat'
+import StepBack from 'lucide-solid/icons/step-back'
+import StepForward from 'lucide-solid/icons/step-forward'
+import { MediaVolume, holdToRepeat } from './MediaVolume.js'
+import { useAppMessage } from './locale.js'
+
+export function VideoControls(props: {
+  readonly playing: boolean
+  readonly disabled: boolean
+  readonly time: JSX.Element
+  readonly onPlayPause: () => void
+  readonly step?: {
+    readonly ready: boolean
+    readonly previousDisabled: boolean
+    readonly nextDisabled: boolean
+    readonly onStep: (delta: -1 | 1) => void
+  } | undefined
+  readonly loop: boolean
+  readonly onLoop: () => void
+  readonly volume?: number | undefined
+  readonly unmutedVolume: number
+  readonly onVolumeInput?: ((value: number) => void) | undefined
+}) {
+  const message = useAppMessage()
+  const previous = holdToRepeat(() => props.step?.onStep(-1), () => props.step?.ready === true)
+  const next = holdToRepeat(() => props.step?.onStep(1), () => props.step?.ready === true)
+  return <div class="media-player-row">
+    <ProductIconButton fill="outline" disabled={props.disabled} icon={props.playing ? Pause : Play}
+      label={message(props.playing ? 'videoPreview.pauseLabel' : 'videoPreview.playLabel')} onClick={props.onPlayPause} />
+    <span class="media-player-time" data-testid="video-timing">{props.time}</span>
+    <span class="media-player-gap" />
+    <Show when={props.step}>
+      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
+        disabled={props.step?.previousDisabled} onPointerDown={previous.onPointerDown} onClick={previous.onClick} />
+      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
+        disabled={props.step?.nextDisabled} onPointerDown={next.onPointerDown} onClick={next.onClick} />
+    </Show>
+    <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={props.loop} onClick={props.onLoop} />
+    <Show when={props.onVolumeInput}>{(onInput) =>
+      <MediaVolume value={props.volume ?? 0} unmutedValue={props.unmutedVolume} onInput={onInput()} />
+    }</Show>
+  </div>
+}

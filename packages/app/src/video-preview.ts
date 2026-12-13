@@ -57,6 +57,9 @@ export interface VideoTransport {
   readonly picture: Accessor<VideoTransportPicture | undefined>
   readonly frame: Accessor<number>
   readonly playing: Accessor<boolean>
+  readonly volume: Accessor<number>
+  readonly muted: Accessor<boolean>
+  readonly loop: Accessor<boolean>
   readonly ready: Accessor<boolean>
   readonly error: Accessor<unknown>
   play(): Promise<void>
@@ -80,6 +83,7 @@ export function createVideoTransport(options: {
   const source = createMemo(options.source), playback = createMemo(options.playback)
   const [picture, setPicture] = createSignal<VideoTransportPicture>()
   const [frame, setFrame] = createSignal(0), [playing, setPlaying] = createSignal(false)
+  const [volume, setVolume] = createSignal(1), [muted, setMuted] = createSignal(true), [loop, setLoop] = createSignal(true)
   const [ready, setReady] = createSignal(false), [error, setError] = createSignal<unknown>()
   let video: HTMLVideoElement | undefined
   let controls: { volume(value: number): void; muted(value: boolean): void; loop(value: boolean): void } | undefined
@@ -93,6 +97,7 @@ export function createVideoTransport(options: {
     const controller = new AbortController(), saved = playback?.current
     let preferences = { ...DEFAULT_VIDEO_PREFERENCES, ...saved?.preferences }
     let level = saved?.level ?? 1, wanted = saved?.playing ?? options.autoplay?.() ?? false
+    setVolume(level); setMuted(preferences.muted); setLoop(preferences.loop)
     let playable: VideoPlayableSource | undefined, resolving: Promise<void> | undefined
     let loading = true, closed = false, revision = 0, request: number | undefined, fallback: string | undefined
     setFrame(Math.max(0, Math.floor((saved?.position ?? 0) * source.fps)))
@@ -208,10 +213,11 @@ export function createVideoTransport(options: {
     element.load()
     const volume = (value: number) => {
       if (value > 0) level = Math.max(0, Math.min(1, value))
-      preferences = { ...preferences, muted: value <= 0 }; configure(); remember()
+      preferences = { ...preferences, muted: value <= 0 }
+      setVolume(level); setMuted(preferences.muted); configure(); remember()
     }
-    controls = { volume, muted: (muted) => { preferences = { ...preferences, muted }; configure(); remember() },
-      loop: (loop) => { preferences = { ...preferences, loop }; remember() } }
+    controls = { volume, muted: (muted) => { preferences = { ...preferences, muted }; setMuted(muted); configure(); remember() },
+      loop: (loop) => { preferences = { ...preferences, loop }; setLoop(loop); remember() } }
     onCleanup(() => {
       remember(); closed = true; controller.abort()
       if (request !== undefined) element.cancelVideoFrameCallback?.(request)
@@ -225,7 +231,7 @@ export function createVideoTransport(options: {
     })
   }))
   createEffect(on(() => options.range?.(), () => applyRange()))
-  return { picture, frame, playing, ready, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
+  return { picture, frame, playing, volume, muted, loop, ready, error, play: () => video === undefined ? Promise.reject(new Error('No video source')) : play(),
     pause: () => pause(), seek: (frame) => seek(frame), setVolume: (level) => controls?.volume(level),
     setMuted: (muted) => controls?.muted(muted), setLoop: (loop) => controls?.loop(loop) }
 }
