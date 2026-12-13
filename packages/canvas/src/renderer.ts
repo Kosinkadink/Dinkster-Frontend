@@ -2548,13 +2548,12 @@ export class CanvasRenderer {
     }
     // Body regions follow which nodes have a preview and what each minimized
     // node has to show; caption contents do not change the node's width.
-    const layouts = new Map(this.baseScene.nodes.map((node) => [node.id, node.layout]))
     const regionSignature = (map: PreviewMap): string => [
-      ...Object.keys(map).sort().map((id) => {
-        const preview = map[id]!
-        const layout = layouts.get(id)
-        const row = layout !== undefined && CanvasRenderer.valueRowText(preview, layout, this.canvas, this.tokens) !== undefined
-        return `${id}:${row ? 'row' : previewHasPanel(preview) ? 'panel' : 'caption'}`
+      ...this.baseScene.nodes.map((node) => {
+        const preview = map[node.id]
+        if (preview === undefined && node.previewCapable !== true) return ''
+        const row = CanvasRenderer.valueRowText(preview, node.layout, this.canvas, this.tokens) !== undefined
+        return `${node.id}:${row ? 'row' : preview !== undefined && previewHasPanel(preview) ? 'panel' : 'caption'}`
       }),
       ...this.baseScene.nodes
         .filter((node) => node.layout.minimized === true)

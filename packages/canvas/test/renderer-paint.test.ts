@@ -3320,6 +3320,13 @@ describe('node chrome paint on the live renderer', () => {
         return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
       }
       expect(words()).toContain('no picture yet')
+      const replaced: Scene[] = []
+      renderer.onSceneReplaced((scene) => replaced.push(scene))
+      renderer.setNodePreviews({ [source.id]: { status: 'loading' } })
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({})
+      expect(words()).toContain('no picture yet')
+      expect(replaced).toEqual([])
       renderer.setScenePending(true)
       expect(words()).toContain('loading...')
       expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
@@ -3334,6 +3341,7 @@ describe('node chrome paint on the live renderer', () => {
       expect(words()).toContain('loading...')
       renderer.setNodePreviews({ [source.id]: { image: {} as CanvasImageSource, width: 320, height: 192 } })
       expect(words()).toContain('320 x 192')
+      expect(replaced.at(-1)).toBe(renderer.getScene())
       renderer.setNodePreviews({ [source.id]: { status: 'unavailable', statusMessage: 'Not kept' } })
       expect(words()).toContain('Not kept')
     } finally {
