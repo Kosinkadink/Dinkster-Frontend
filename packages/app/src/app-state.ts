@@ -12,7 +12,6 @@ import { desktopSaveBridge } from './desktop-bridge.js'
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from './adjustment-replay.js'
 import { answerListCountValueEdits } from './list-count-offers.js'
 import { shapePairEdit } from './shape-pair-edit.js'
-import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
@@ -276,7 +275,7 @@ import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowRepl
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
 import { isAvailabilityProblem } from './availability-problems.js'
-import type { LiveRecipeResult } from './companion-display.js'
+import { lastRunListCountChoices, lastRunListCounts, type LiveRecipeResult } from './companion-display.js'
 import { availabilityStands, fullScopeClosure, liveRecipe, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type LiveRecipeInput, type SentLiveRecipe, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
@@ -12049,7 +12048,11 @@ export class AppState {
     readonly fallback: ReturnType<typeof lastRunListCountChoices>
   }>()
 
-  compileInputForTab(tab: Tab, scope: ExecutionScope): CompileInput | undefined {
+  /**
+   * Without `lastRunEstimates` the last run's list counts are left out: the workers work them out for each wired part,
+   * where the page would compile the whole workflow for them.
+   */
+  compileInputForTab(tab: Tab, scope: ExecutionScope, lastRunEstimates = true): CompileInput | undefined {
     const backend = this.backendForTab(tab)
     const registry = backend.registry.get()
     if (!registry) return undefined
@@ -12070,6 +12073,7 @@ export class AppState {
     }
     if (tab.execution !== undefined) return { ...input,
       listCountChoices: this.executionForTab(tab)?.artifact?.listCountChoices ?? {} }
+    if (!lastRunEstimates) return input
     const execution = this.executionForTab(tab)
     const hasListCounts = execution?.artifact !== undefined && (execution.artifact.listCountChoices !== undefined || Object.values(execution.nodes).some(node =>
       Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
@@ -12421,7 +12425,7 @@ export class AppState {
 
   private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
     if (this.workflowCatalogPending(tab)) return undefined
-    const input = this.compileInputForTab(tab, { kind: 'full' })
+    const input = this.compileInputForTab(tab, { kind: 'full' }, false)
     const registry = this.registryForTab(tab)
     if (!input || !registry) return undefined
     const backend = this.backendForTab(tab)
@@ -12433,7 +12437,6 @@ export class AppState {
       revision: input.revision, connection: input.connection, schemaHash: input.schemaHash,
       graphFeatures: input.graphFeatures, nodeIds, locale: activeLocale.get().tag,
       ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
-      ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
       heldFacts: tab.execution === undefined, graphStack: tab.graphStack.get(), path: viewInstancePath(tab),
       ...(ran === undefined ? {} : { execution: ran }) }
   }
@@ -12459,7 +12462,7 @@ export class AppState {
     if (known !== undefined && known.from.every((value, index) => value === from[index])) return known.input
     const input = {
       artifact: execution.artifact, connection: execution.ref.connection,
-      runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs,
+      runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs, nodes: execution.nodes,
     }
     this.lastRunInputs.set(execution, { from, input })
     return input
@@ -12469,11 +12472,9 @@ export class AppState {
     const backend = this.backendForTab(tab)
     const lookup = tab.execution === undefined ? lookupAnswersOf({ entry: backend.lookups.snapshot() }) : undefined
     const file = tab.execution === undefined ? backend.fileFacts.snapshot() : undefined
-    const count = this.compileInputForTab(tab, { kind: 'full' })?.listCountEstimateOf
     return ({ method, args }) => method === 'lookup'
       ? lookup?.(...args as Parameters<NonNullable<CompileInput['lookupAnswers']>>)
-      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>)
-      : method === 'listCount' ? count?.(...args as Parameters<NonNullable<CompileInput['listCountEstimateOf']>>) : undefined
+      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>) : undefined
   }
 
   /** Availability is advisory; queue actions still validate the current document. */

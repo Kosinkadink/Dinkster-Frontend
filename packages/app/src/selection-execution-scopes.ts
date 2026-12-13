@@ -2,13 +2,13 @@ import {
   analyzeSelectionExecution, asNodeId, boundaryItems, canonicalJson, changedWorkflowParts, companionSourcesOf, compile, compilePart, defaultValuesOf,
   documentOfParts, documentResolver, uncounted, workflowPartsWith,
   occurrencesForView, parseOccurrenceKey, schemaForEditorRole, scopeClosure, setLocale, subgraphDefIdOf, t,
-  semanticHashOf,
-  type CompileArtifact, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
+  occurrenceKey, semanticHashOf,
+  type CompileArtifact, type NodeProgress, type CompileInput, type CompileResult, type ExecutionScope, type Json, type NodeId, type NodeSchema, type Occurrence,
   type PartRecipe, type Provenance, type SchemaResolver, type SelectionExecutionAnalysis, type WorkflowDocument, type WorkflowPart,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
 import { isAvailabilityProblem } from './availability-problems.js'
-import { liveExactnessFor, type LiveRecipe } from './companion-display.js'
+import { lastRunListCounts, liveExactnessFor, type LiveRecipe } from './companion-display.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
 import { videoTiming } from './video-preview.js'
 
@@ -41,12 +41,12 @@ export interface SelectionScopesInput {
   readonly graphStack: readonly string[]
   readonly path: readonly string[] | undefined
   readonly listCountChoices?: CompileInput['listCountChoices']
-  readonly listCountFallback?: CompileInput['listCountFallback']
   readonly execution?: {
     readonly artifact: CompileArtifact
     readonly connection: CompileInput['connection']
     readonly runtimeIds: readonly string[]
     readonly outputs: Readonly<Record<string, Readonly<Record<string, unknown>>>>
+    readonly nodes: Readonly<Record<string, NodeProgress>>
   }
 }
 
@@ -84,30 +84,53 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
     forEditorRole: (role: string) => schemaForEditorRole(input.virtualSchemas.values(), role) ?? base.forEditorRole(role),
   })
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
-  const compileInput = { document, revision: input.revision, connection: input.connection,
-    schemaHash: input.schemaHash, resolve: compileResolve,
-    ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
-    ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
-    listCountEstimateOf: (...args: Parameters<NonNullable<CompileInput['listCountEstimateOf']>>) => ask('listCount', args) as ReturnType<NonNullable<CompileInput['listCountEstimateOf']>>,
-    ...(input.graphFeatures ? { graphFeatures: input.graphFeatures } : {}),
-    lookupAnswers: (...args: Parameters<NonNullable<CompileInput['lookupAnswers']>>) => ask('lookup', args) as ReturnType<NonNullable<CompileInput['lookupAnswers']>>,
-    fileFacts: (...args: Parameters<NonNullable<CompileInput['fileFacts']>>) => ask('file', args) as ReturnType<NonNullable<CompileInput['fileFacts']>>,
-  }
-  // A producer's recipe upstream lies in its own wired part, so its standing against the last run is compiled for that
-  // part alone, once per part.
+  // A frozen view of a run, or a tab that is running, reads no facts of the last run.
+  const lastRun = input.heldFacts ? input.execution : undefined
+  const isSameAsRun = sameAsRun ?? (() => lastRun !== undefined && documentHash(document, input, compileResolve) === lastRun.artifact.semanticHash)
   let partOf: Map<string, WorkflowPart> | undefined
-  let askedRun = false
-  const comparisons = new Map<WorkflowPart, Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined>()
-  const runComparison = (execution: NonNullable<ComparisonCompileInput['execution']>, graphId: string, nodeId: string) => {
-    askedRun = true
-    if (execution.artifact.dinksterGraph && !(sameAsRun ?? (() => documentHash(document, input, compileResolve) === execution.artifact.semanticHash))()) return undefined
+  const partFor = (graphId: string, nodeId: string): WorkflowPart | undefined => {
     if (partOf === undefined) {
       partOf = new Map()
       for (const part of workflowPartsWith(document, () => true)) {
         for (const graph of part.graphs) for (const node of graph.nodes) partOf.set(`${graph.id}\u0000${node.id}`, part)
       }
     }
-    const part = partOf.get(`${graphId}\u0000${nodeId}`)
+    return partOf.get(`${graphId}\u0000${nodeId}`)
+  }
+  const compileBase = { document, revision: input.revision, connection: input.connection,
+    schemaHash: input.schemaHash, resolve: compileResolve,
+    ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
+    ...(input.graphFeatures ? { graphFeatures: input.graphFeatures } : {}),
+    lookupAnswers: (...args: Parameters<NonNullable<CompileInput['lookupAnswers']>>) => ask('lookup', args) as ReturnType<NonNullable<CompileInput['lookupAnswers']>>,
+    fileFacts: (...args: Parameters<NonNullable<CompileInput['fileFacts']>>) => ask('file', args) as ReturnType<NonNullable<CompileInput['fileFacts']>>,
+  }
+  // The last run's list counts stand in while the workflow is the one that ran, and a producer's counts while its own
+  // recipe is the one that ran, which a compile of its wired part without those counts tells, once per part.
+  const estimates = new Map<WorkflowPart, ReturnType<typeof lastRunListCounts>>()
+  const listCountEstimateOf: NonNullable<CompileInput['listCountEstimateOf']> = (instancePath, node, port) => {
+    if (lastRun === undefined) return undefined
+    const part = partFor(document.root, instancePath[0] ?? node)
+    if (part === undefined) return undefined
+    if (!estimates.has(part)) {
+      const recipe = compilePart({ ...compileBase, document: documentOfParts(document, [part]), scope: { kind: 'full' }, inputFacts, pickCandidate: () => 0 }, true).recipe
+      estimates.set(part, recipe && lastRunListCounts(
+        { prompt: recipe.prompt, provenance: recipe.provenance, connection: input.connection, schemaHash: input.schemaHash, snapshot: { lineage: document.lineage } },
+        { artifact: lastRun.artifact, ref: { connection: lastRun.connection }, nodes: lastRun.nodes }))
+    }
+    return estimates.get(part)?.[occurrenceKey({ instancePath, node })]?.[port]
+  }
+  const fallback = lastRun?.artifact.listCountChoices === undefined || input.connection !== lastRun.connection ||
+    lastRun.artifact.connection !== lastRun.connection || lastRun.artifact.snapshot.lineage !== document.lineage ||
+    lastRun.artifact.schemaHash !== input.schemaHash || !isSameAsRun() ? undefined : lastRun.artifact.listCountChoices
+  const compileInput = { ...compileBase, ...(fallback === undefined ? {} : { listCountFallback: fallback }), listCountEstimateOf }
+  // A producer's recipe upstream lies in its own wired part, so its standing against the last run is compiled for that
+  // part alone, once per part.
+  let askedRun = false
+  const comparisons = new Map<WorkflowPart, Pick<CompileArtifact, 'schemaHash' | 'prompt'> | undefined>()
+  const runComparison = (execution: NonNullable<ComparisonCompileInput['execution']>, graphId: string, nodeId: string) => {
+    askedRun = true
+    if (execution.artifact.dinksterGraph && !isSameAsRun()) return undefined
+    const part = partFor(graphId, nodeId)
     if (part === undefined) return undefined
     if (comparisons.has(part)) return comparisons.get(part)
     const alone = { ...compileInput, document: documentOfParts(document, [part]), inputFacts: () => undefined }
@@ -167,7 +190,7 @@ function workerCompileContext(input: ComparisonCompileInput, read?: (query: View
  */
 function sameAsRunBothSides(input: ComparisonCompileInput, before: WorkflowDocument, beforeHash?: string): { readonly was?: SameAsRun; readonly now?: SameAsRun; readonly changes: boolean } {
   const ran = input.execution?.artifact
-  if (!input.heldFacts || ran?.dinksterGraph === undefined) return { changes: false }
+  if (!input.heldFacts || ran === undefined || (ran.dinksterGraph === undefined && ran.listCountChoices === undefined)) return { changes: false }
   const { compileInput } = workerCompileContext(input)
   const now = documentHash(input.document, input, compileInput.resolve) === ran.semanticHash
   const was = (beforeHash ?? documentHash(before, input, compileInput.resolve)) === ran.semanticHash
@@ -332,7 +355,8 @@ function patchedLiveRecipe(input: LiveRecipeInput, kept: KeptLiveRecipe, read?: 
   if (sides === 'same') return { ...kept, input }
   if (sides === undefined) return undefined
   const run = sameAsRunBothSides(input, kept.input.document, kept.result.artifact.semanticHash)
-  if (run.changes && kept.asksLastRun) return undefined
+  // The last run's list counts stand in for every part while the workflow is the one that ran.
+  if (run.changes && (kept.asksLastRun || input.execution?.artifact.listCountChoices !== undefined)) return undefined
   // A part without an output node puts nothing in the whole compile while the rest holds one, and everything while
   // nothing does; the count of output nodes outside the changed parts tells which.
   const compiled = (side: ChangedSide, outputsElsewhere: boolean) =>

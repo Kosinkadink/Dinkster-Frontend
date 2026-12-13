@@ -385,7 +385,7 @@ describe('the live compile after an edit', () => {
       const ran = lastRun ? comparisonCompile({ ...plain, document: store.doc, revision: 0 }) : undefined
       if (ran !== undefined && !ran.ok) throw new Error('The workflow of the last run does not compile')
       const fixed = ran === undefined ? plain
-        : { ...plain, execution: { artifact: ran.artifact, connection, runtimeIds: Object.keys(ran.artifact.prompt), outputs: {} } }
+        : { ...plain, execution: { artifact: ran.artifact, connection, runtimeIds: Object.keys(ran.artifact.prompt), outputs: {}, nodes: {} } }
       const input = (now: WorkflowDocument, revision: number): LiveRecipeInput => ({ ...fixed, document: now, revision })
       let kept: KeptLiveRecipe = liveRecipe(input(store.doc, 0), undefined)
       return edits(document, true).map(([name, invocation], index) => {
