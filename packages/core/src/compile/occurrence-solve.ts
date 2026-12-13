@@ -303,7 +303,11 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       }),
     }
   }
-  return { constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf }
+  return {
+    /** No file facts, held estimates or last-run counts: its answers follow from the document and resolver alone. */
+    fromDocumentAlone: options.fileFacts === undefined && options.estimateOf === undefined && options.fallbackCounts === undefined,
+    constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf,
+  }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
