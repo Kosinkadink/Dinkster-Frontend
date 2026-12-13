@@ -100,6 +100,46 @@ test('select, context menu and drag release do not compile availability before t
   await check()
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0?.nodes?.n0?.position)).toEqual({ x: 240, y: 230 })
 
+  const picturePaints = await page.evaluate(() => {
+    const current = window.__dinksterTest!.renderer!
+    const renderer = current as typeof current & {
+      invalidate(): void
+      renderNow(): void
+      setNodeOutputTexts(texts: Record<string, { text: string }>): void
+      setOverlay(overlay: { selection: Set<string>; dragOffsets?: Map<string, { dx: number; dy: number }> }): void
+    }
+    const image = new OffscreenCanvas(19, 13)
+    const pixels = image.getContext('2d')!.createImageData(19, 13)
+    for (let i = 0; i < pixels.data.length; i++) pixels.data[i] = i % 4 === 3 ? 255 : i * 37 % 256
+    image.getContext('2d')!.putImageData(pixels, 0, 0)
+    renderer.setNodePreviews({ n1: { kind: 'image', image, width: 19, height: 13 } })
+    renderer.setOverlay({ selection: new Set() })
+    const prototype = OffscreenCanvasRenderingContext2D.prototype
+    const drawImage = prototype.drawImage
+    let paints = 0
+    prototype.drawImage = new Proxy(drawImage, { apply(target, context, args) {
+      if (args[0] === image) paints++
+      return Reflect.apply(target, context, args)
+    } })
+    try {
+      renderer.invalidate()
+      renderer.renderNow()
+      const initial = paints
+      paints = 0
+      renderer.setNodeOutputTexts({ n0: { text: 'Changed output' } })
+      renderer.renderNow()
+      renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: -25.5, dy: -17.25 }]]) })
+      renderer.renderNow()
+      return { initial, unrelated: paints }
+    } finally {
+      prototype.drawImage = drawImage
+      renderer.setOverlay({ selection: new Set() })
+      renderer.renderNow()
+    }
+  })
+  expect(picturePaints.initial).toBeGreaterThan(0)
+  expect(picturePaints.unrelated).toBe(0)
+
   // Accepted worker scenes replace objects even when their painted content is unchanged.
   for (const scale of [0.5, 1]) {
     const differences = await page.evaluate((scale) => {
