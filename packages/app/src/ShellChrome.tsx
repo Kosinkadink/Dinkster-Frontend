@@ -14,11 +14,10 @@ import {
   type DockZoneId,
 } from './dock-layout.js'
 import { aggregatePanelIndicators, type PanelDescriptor, type PanelIndicator } from './panels.js'
-import { ProductTabs, type ProductTab } from './ProductTabs.js'
 import type { ShellRegion } from './shell-layout.js'
 import type { PanelDragModel, PanelDragTabFit } from './panel-drag.js'
 import { useAppMessage } from './locale.js'
-import { createProductMenuPresence, ProductResizeHandle, ProductTooltip, scrollTabRow, type VisibleTooltip, ProductScrollbar } from '@dinkster/ui'
+import { createProductMenuPresence, ProductResizeHandle, ProductTabs, type ProductTab, ProductTooltip, scrollTabRow, type VisibleTooltip, ProductScrollbar } from '@dinkster/ui'
 
 export function ShellTooltip(props: { readonly tip: VisibleTooltip }) {
   const message = useAppMessage()

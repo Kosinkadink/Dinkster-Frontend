@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProductTabs, type ProductTab } from '../src/ProductTabs.js'
+import { ProductTabs, type ProductTab } from '@dinkster/ui'
 
 afterEach(() => document.body.replaceChildren())
 
