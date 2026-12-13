@@ -489,6 +489,7 @@ export function VideoPreview(props: {
           time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${clock(position())} / ${clock(total())}`}
           onPlayPause={() => { if (playing()) video?.pause(); else void play() }}
           step={{
+            timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,
             ready: canStep(), previousDisabled: !stepAvailable() || atFirstFrame(), nextDisabled: !stepAvailable() || atLastFrame(), onStep: step,
           }}
           loop={preferences().loop} onLoop={() => changePreference('loop', !preferences().loop)}

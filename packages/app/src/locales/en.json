@@ -3525,6 +3525,7 @@
   "videoPreview.playLabel": "Play video",
   "videoPreview.previousFrame": "Previous frame",
   "videoPreview.nextFrame": "Next frame",
+  "videoPreview.noFrameSteps": "No frame steps: this video does not give its frame rate.",
   "videoPreview.loopLabel": "Loop video",
   "videoPreview.outputs": "Video outputs",
   "videoPreview.previousVideo": "Previous video",

@@ -15,6 +15,7 @@ export function VideoControls(props: {
   readonly onPlayPause: () => void
   readonly step?: {
     readonly ready: boolean
+    readonly timingKnown: boolean | undefined
     readonly previousDisabled: boolean
     readonly nextDisabled: boolean
     readonly onStep: (delta: -1 | 1) => void
@@ -34,9 +35,13 @@ export function VideoControls(props: {
     <span class="media-player-time" data-testid="video-timing">{props.time}</span>
     <span class="media-player-gap" />
     <Show when={props.step}>
-      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack} data-tooltip-shortcut=","
+      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.previousFrame')} icon={StepBack}
+        data-tooltip-label={message(props.step?.timingKnown === false ? 'videoPreview.noFrameSteps' : 'videoPreview.previousFrame')}
+        data-tooltip-shortcut={props.step?.timingKnown ? ',' : undefined}
         disabled={props.step?.previousDisabled} onPointerDown={previous.onPointerDown} onClick={previous.onClick} />
-      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward} data-tooltip-shortcut="."
+      <ProductIconButton fill="outline" data-frame-step="" label={message('videoPreview.nextFrame')} icon={StepForward}
+        data-tooltip-label={message(props.step?.timingKnown === false ? 'videoPreview.noFrameSteps' : 'videoPreview.nextFrame')}
+        data-tooltip-shortcut={props.step?.timingKnown ? '.' : undefined}
         disabled={props.step?.nextDisabled} onPointerDown={next.onPointerDown} onClick={next.onClick} />
     </Show>
     <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={props.loop} onClick={props.onLoop} />

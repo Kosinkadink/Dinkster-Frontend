@@ -53,7 +53,7 @@ function createEditorVideo(props: MediaSpaceProps, range?: () => { start: number
   return { source, transport }
 }
 
-function EditorVideoControls(props: { transport: VideoTransport; fps: number; start: number; end: number; duration: number; scrub?: boolean }) {
+function EditorVideoControls(props: { transport: VideoTransport; fps: number; timingKnown: boolean; start: number; end: number; duration: number; scrub?: boolean }) {
   const message = useAppMessage()
   const video = props.transport
   const available = () => video.picture() !== undefined && video.error() === undefined
@@ -65,7 +65,7 @@ function EditorVideoControls(props: { transport: VideoTransport; fps: number; st
     <VideoControls playing={video.playing()} disabled={!available()}
       time={`${clock(video.frame() / props.fps)} / ${clock(props.duration)}`}
       onPlayPause={() => { if (video.playing()) video.pause(); else void video.play().catch(() => {}) }}
-      step={{ ready: available(), previousDisabled: !available() || video.frame() <= props.start,
+      step={{ ready: available(), timingKnown: props.timingKnown, previousDisabled: !available() || video.frame() <= props.start,
         nextDisabled: !available() || video.frame() >= props.end - 1, onStep: (delta) => seek(video.frame() + delta) }}
       loop={video.loop()} onLoop={() => video.setLoop(!video.loop())}
       volume={video.muted() ? 0 : video.volume()} unmutedVolume={video.volume()} onVolumeInput={video.setVolume} />
@@ -163,6 +163,7 @@ export function CropSpace(props: MediaSpaceProps) {
     </CanvasEditorPicture>
     <CanvasEditorControls measured={props.measured}>
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport} fps={props.source?.media.fps ?? 1} start={0}
+        timingKnown={Boolean(props.source?.sourceFps && props.source?.media.fps)}
         end={props.source?.count ?? (props.source?.duration ?? 0) * (props.source?.media.fps ?? 1)} duration={props.source?.duration ?? 0} scrub /></Show>
       <CanvasMediaSummary incoming={props.source ? message('inNodeCrop.incoming', size()) : ''} kept={props.source ? note() : ''} />
     </CanvasEditorControls>
@@ -251,6 +252,7 @@ export function TrimSpace(props: MediaSpaceProps) {
           void Promise.resolve(accepted).then(settle, settle)
         }} />
       <Show when={props.source?.video}><EditorVideoControls transport={video.transport} fps={props.source?.media.fps ?? 1}
+        timingKnown={Boolean(props.source?.sourceFps && props.source?.media.fps)}
         start={range().start} end={range().end} duration={props.source?.duration ?? 0} /></Show>
       <CanvasMediaSummary incoming={total() === undefined ? '' : message('inNodeTrim.incoming', { value: format(total()!) })} kept={note()} />
     </Show></CanvasEditorControls>

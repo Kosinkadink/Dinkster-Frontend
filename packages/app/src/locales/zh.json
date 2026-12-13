@@ -3518,6 +3518,7 @@
   "videoPreview.playLabel": "播放视频",
   "videoPreview.previousFrame": "上一帧",
   "videoPreview.nextFrame": "下一帧",
+  "videoPreview.noFrameSteps": "无法逐帧步进：此视频未提供帧率。",
   "videoPreview.loopLabel": "循环播放视频",
   "videoPreview.outputs": "视频输出",
   "videoPreview.previousVideo": "上一个视频",

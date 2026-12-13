@@ -239,11 +239,18 @@ it('keeps frame-step controls visible but disabled without frame timing or selec
   const { root, setMedia } = mount(inspection)
   const steps = () => root.querySelectorAll('[aria-label="Previous frame"], [aria-label="Next frame"]')
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([true, true])
+  expect([...steps()].map((step) => step.getAttribute('data-tooltip-label'))).toEqual(['Previous frame', 'Next frame'])
   const video = root.querySelector('video')!
+  video.dispatchEvent(new Event('loadedmetadata'))
+  expect([...steps()].map((step) => step.getAttribute('data-tooltip-label'))).toEqual([
+    'No frame steps: this video does not give its frame rate.',
+    'No frame steps: this video does not give its frame rate.',
+  ])
   video.currentTime = 1.25
   video.dispatchEvent(new Event('timeupdate'))
   setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: { ...inspection, fps: 24, frameCount: 48, frameCountKind: 'exact' } })
   expect([...steps()].map((step) => (step as HTMLButtonElement).disabled)).toEqual([false, false])
+  expect([...steps()].map((step) => step.getAttribute('data-tooltip-label'))).toEqual(['Previous frame', 'Next frame'])
   expect(root.querySelector('video')).toBe(video)
   expect(video.currentTime).toBe(1.25)
   setMedia({ kind: 'video', src: 'blob:initial', mime: 'video/mp4', videoInspection: inspection })
