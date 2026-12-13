@@ -204,7 +204,7 @@ describe('historySource', () => {
       sampler: { state: 'done' }, firstCache: { state: 'cached' }, secondCache: { state: 'cached' },
     } })
     const measured = await historySource(app).page({ query: '', limit: 10 })
-    expect(measured.items[0]!.details).toContainEqual({ label: 'nodes', text: '1 nodes ran, 2 from cache' })
+    expect(measured.items[0]!.details).toContainEqual({ label: 'nodes', text: '1 node ran, 2 from cache' })
   })
 
   it('shows failed state and keeps errors in the copied diagnostics', async () => {

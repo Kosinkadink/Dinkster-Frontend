@@ -185,11 +185,14 @@ export function RunProgress(props: {
   readonly class: string
   readonly testId?: string | undefined
 }) {
+  const message = useAppMessage()
   return (
     <div class={`run-progress ${props.class}`}>
       <ProductProgress data-testid={props.testId} value={props.progress.value}
         label={props.label}
-        aria-valuetext={`${Math.round(props.progress.value * 100)}%, ${props.progress.finished} of ${props.progress.total} nodes`} />
+        aria-valuetext={message('runs.progress.nodesText', {
+          percent: Math.round(props.progress.value * 100), done: props.progress.finished, total: props.progress.total,
+        })} />
       <ProductProgress data-part="node" data-testid={props.testId === undefined ? undefined : `${props.testId}-node`}
         value={props.progress.node ?? 0} label={props.nodeLabel}
         aria-hidden={props.progress.node === undefined ? 'true' : undefined} />
