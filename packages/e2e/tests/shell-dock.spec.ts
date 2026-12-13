@@ -300,7 +300,7 @@ test('left bar uses square icon-only actions and each toggle activates or closes
   await expect(dock).toHaveAttribute('data-active-panel', 'backends')
   await expect(page.getByTestId('backends-panel')).toBeVisible()
   await expect(page.getByTestId('library-overlay')).not.toBeVisible()
-  await expect(zone.getByRole('heading', { name: 'Backends', exact: true })).toBeVisible()
+  await expect(zone.getByRole('heading', { name: 'Machines', exact: true })).toBeVisible()
   await expect(page.getByTestId('library-overlay')).toHaveCount(1)
 
   // Status opens Backends idempotently; its sidebar toggle closes the zone.
