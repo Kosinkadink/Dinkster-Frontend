@@ -443,6 +443,10 @@ test('refused video renditions show plain wording with or without a poster while
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
   await expect(list).not.toContainText(reason)
+  const navigation = list.getByRole('group', { name: 'Video outputs', exact: true })
+  const goodNavigation = await navigation.boundingBox()
+  expect(goodNavigation).not.toBeNull()
+  await page.screenshot({ path: testInfo.outputPath('refused-video-list-good-dark.png'), animations: 'disabled' })
   posterAvailable = false
   await list.getByRole('button', { name: 'Previous video', exact: true }).click()
   await expect(list).toContainText(notice)
@@ -451,8 +455,18 @@ test('refused video renditions show plain wording with or without a poster while
   await expect(list.locator('.video-preview-picture img')).toHaveCount(0)
   await expect(list.locator('video')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('refused-video-list-no-poster-dark.png'), animations: 'disabled' })
+  const refusedNavigation = await navigation.boundingBox()
+  expect(refusedNavigation).not.toBeNull()
+  expect(refusedNavigation!.x).toBeCloseTo(goodNavigation!.x, 0)
+  expect(refusedNavigation!.y).toBeCloseTo(goodNavigation!.y, 0)
+  expect(refusedNavigation!.width).toBeCloseTo(goodNavigation!.width, 0)
+  await expect(list.getByTestId('media-heading-facts')).toHaveCount(0)
+  const emptyMessage = list.getByRole('status').filter({ hasText: notice })
+  await expect(emptyMessage).toBeVisible()
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await expect(list.getByTestId('media-heading-facts')).toContainText('96 x 64')
+  await expect(emptyMessage).toHaveCount(0)
   posterAvailable = true
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
