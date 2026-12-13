@@ -3524,6 +3524,8 @@
   "videoPreview.frameOfAbout": "第 {frame} 帧，共约 {count} 帧",
   "videoPreview.fps": "{rate} 帧/秒",
   "videoPreview.cannotPlay": "无法播放此视频。",
+  "videoPreview.cannotPreview": "预览无法播放此视频。",
+  "videoPreview.stillFrame": "预览无法播放此视频。正在显示静帧。",
   "videoPreview.cannotShowFrame": "无法显示此帧。",
   "videoPreview.cannotLoadVideo": "无法加载视频 {index}。",
   "videoPreview.controls": "视频预览控件",

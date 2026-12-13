@@ -376,8 +376,11 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   expect(colored, 'a visible video excluded by the player cap keeps its poster').toBeGreaterThan(200)
 })
 
-test('refused video renditions show their poster and reason while supported videos keep playing', async ({ page }, testInfo) => {
+test('refused video renditions show plain wording with or without a poster while supported videos keep playing', async ({ page }, testInfo) => {
   const reason = 'video cannot be represented by the browser preview codec'
+  const notice = 'The preview cannot play this video.'
+  const stillFrame = `${notice} Showing a still frame.`
+  let posterAvailable = true
   const silent = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
   const supportedAv = readFileSync(resolve(fixtureDir, 'supported-audio-video.mp4'))
   await page.route('**/api/values*', async (route) => {
@@ -394,7 +397,8 @@ test('refused video renditions show their poster and reason while supported vide
     if (rendition === 'preview') {
       await route.fulfill({ status: 406, json: { available: false, reason: 'rendition_unavailable', error: reason } })
     } else if (rendition === 'poster') {
-      await route.fulfill({ contentType: 'image/png', body: png })
+      if (posterAvailable) await route.fulfill({ contentType: 'image/png', body: png })
+      else await route.fulfill({ status: 404, json: { available: false, reason: 'rendition_unavailable', error: 'No still frame' } })
     } else {
       await route.fulfill({ json: {
         available: true, descriptor: { typeId: 'VIDEO', fingerprint: 'proof-mp4' },
@@ -409,11 +413,12 @@ test('refused video renditions show their poster and reason while supported vide
   await installMediaProof(page)
   const preview = page.locator('.node-media-overlay[data-node-id="mp4"]')
   await expect(preview).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('refused-video-node-dark.png'), animations: 'disabled' })
   await expect(preview.locator('img')).toBeVisible()
-  await expect(preview).toContainText(reason)
+  await expect(preview).toContainText(stillFrame)
+  await expect(preview).not.toContainText(reason)
   await expect(preview).not.toContainText('This video could not be played.')
   await expect(preview.locator('video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-node-dark.png'), animations: 'disabled' })
   await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
     command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' },
   }))
@@ -431,20 +436,54 @@ test('refused video renditions show their poster and reason while supported vide
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect(list.locator('img')).toBeVisible()
-  await expect(list).toContainText(reason)
+  await expect(list).toContainText(stillFrame)
+  await expect(list).not.toContainText(reason)
   await expect(list.locator('video')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('refused-video-list-dark.png'), animations: 'disabled' })
   await list.getByRole('button', { name: 'Next video', exact: true }).click()
   await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
   await expect(list).not.toContainText(reason)
+  posterAvailable = false
+  await list.getByRole('button', { name: 'Previous video', exact: true }).click()
+  await expect(list).toContainText(notice)
+  await expect(list).not.toContainText('Showing a still frame.')
+  await expect(list).not.toContainText(reason)
+  await expect(list.locator('.video-preview-picture img')).toHaveCount(0)
+  await expect(list.locator('video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-list-no-poster-dark.png'), animations: 'disabled' })
+  await list.getByRole('button', { name: 'Next video', exact: true }).click()
+  await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  posterAvailable = true
   await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     app.setTabEditorKind(app.activeTab()!.id, 'app')
   })
-  const appPoster = page.getByTestId('app-preview-surface').filter({ hasText: reason })
+  const appPoster = page.getByTestId('app-preview-surface').filter({ hasText: stillFrame })
   await expect(appPoster.locator('img')).toBeVisible()
   await expect(appPoster.locator('video')).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('refused-video-app-dark.png'), animations: 'disabled' })
+  posterAvailable = false
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'graph')
+  })
+  await installGraph(page)
+  await expect(page.locator('.node-media-overlay[data-node-id="webm"] video')).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-node-no-poster-dark.png'), animations: 'disabled' })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.activeTab()!.store.dispatch({ command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' } })
+    app.setTabEditorKind(app.activeTab()!.id, 'app')
+  })
+  const appRefusal = page.getByTestId('app-preview-surface').filter({ hasText: notice })
+  await expect(appRefusal).toBeVisible()
+  await expect(appRefusal).not.toContainText('Showing a still frame.')
+  await expect(appRefusal).not.toContainText(reason)
+  await expect(appRefusal.locator('img, video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-app-no-poster-dark.png'), animations: 'disabled' })
 })
 
 test('node playback survives a discarded preview cache when returning from App view', async ({ page }, testInfo) => {
