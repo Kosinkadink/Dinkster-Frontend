@@ -11275,6 +11275,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           const at = valueTarget()
           return at && JSON.stringify([at.tab.id, at.tab.store.doc.lineage, at.target.graphId, at.target.nodeId])
         }
+        const editorPlayback = () => props.app.videoPlayback.for(JSON.stringify(['editor', pictureOwner(), pictureSource()?.src, pictureSource()?.media]))
         let pictureKey: string | undefined
         let pictureIdentity: string | undefined
         let pictureRequest = 0
@@ -11656,9 +11657,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                     measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
                 </Match>
                 <Match when={true}><Show when={item()?.row.viewId === 'core.crop'} fallback={
-                <TrimSpace source={pictureSource()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit} preview={at().preview}
+                <TrimSpace source={pictureSource()} playback={editorPlayback()} field={at().field} choice={at().choice} fixed={at().fixed} wireColor={at().wireColor} commit={at().commit} preview={at().preview}
                   measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} />
-              }><CropSpace source={pictureSource()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit} preview={at().preview}
+              }><CropSpace source={pictureSource()} playback={editorPlayback()} regions={cropRegions()} field={at().field} choice={at().choice} fixed={at().fixed} commit={at().commit} preview={at().preview}
                 measured={(height) => { const current = item(); if (current) measureEditorControls(current, height) }} /></Show></Match>
               </Switch>}</Show>
               <Show when={compare()?.owner} keyed>

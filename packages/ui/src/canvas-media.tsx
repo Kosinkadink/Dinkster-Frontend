@@ -277,6 +277,8 @@ export function CanvasMediaSurface(props: {
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   fallbackSrc?: string | undefined
+  /** Use the player's pixels instead of creating a second playback element. */
+  picture?: (() => { readonly image: HTMLVideoElement; readonly sourceBox: CanvasCropBox; readonly revision: number } | undefined) | undefined
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
   checker?: boolean
@@ -317,6 +319,7 @@ export function CanvasMediaPicture(props: {
     setPictureFrame((revision) => revision + 1)
   }
   createEffect(() => {
+    if (props.picture !== undefined) return
     const source = playbackSrc(), video = props.video
     const element = video ? document.createElement('video') : new Image()
     setMedia(element)
@@ -414,6 +417,7 @@ export function CanvasMediaPicture(props: {
     animation = requestAnimationFrame(tick)
     onCleanup(() => cancelAnimationFrame(animation))
   })
-  return <CanvasMediaSurface image={media()} sourceBox={props.sourceBox} frame={pictureFrame()}
+  return <CanvasMediaSurface image={props.picture?.()?.image ?? media()} sourceBox={props.picture?.()?.sourceBox ?? props.sourceBox}
+    frame={props.picture?.()?.revision ?? pictureFrame()}
     checker={props.checker} inset={props.inset}>{props.children}</CanvasMediaSurface>
 }
