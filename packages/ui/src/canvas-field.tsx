@@ -1175,6 +1175,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
 export function CanvasSideLink(props: {
   children: JSX.Element
   onClick: (event: MouseEvent) => void
+  label?: string | undefined
   ref?: (element: HTMLButtonElement) => void
   expanded?: boolean
   controls?: string | undefined
@@ -1184,6 +1185,7 @@ export function CanvasSideLink(props: {
       ref={props.ref}
       type="button"
       class="dinkster-canvas-side-link"
+      aria-label={props.label}
       aria-expanded={props.expanded}
       aria-controls={props.controls}
       onPointerDown={(event) => event.preventDefault()}

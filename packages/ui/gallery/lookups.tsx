@@ -32,7 +32,7 @@ import {
   registerCoreWidgets,
   widgetRegistrationDoors,
 } from '@dinkster/widgets'
-import { CanvasSidePart, ProductLink, ProductSection, ProductScrollbar } from '../src/index.js'
+import { CanvasSidePart, ProductLink, ProductLoading, ProductSection, ProductScrollbar } from '../src/index.js'
 
 const NODE_WIDTH = 300
 const MARGIN = 16
@@ -354,10 +354,9 @@ function RangeExampleView(props: { example: RangeExample }) {
             key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
             value: (
               <>
-                <Show when={fact.busy === true}>
-                  <span class="dinkster-spinner dinkster-canvas-side-spinner" aria-hidden="true" />
+                <Show when={fact.busy === true} fallback={fact.text}>
+                  <ProductLoading presentation="value" label={fact.text} />
                 </Show>
-                {fact.text}
                 <Show when={fact.note}>{(note) => <span class="dinkster-canvas-side-note">{note()}</span>}</Show>
               </>
             ),

@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMo
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
-import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductRetryButton, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
+import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductLoading, ProductRetryButton, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
@@ -289,9 +289,10 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
     ? <CanvasSideLink onClick={storeDefault}>{text}</CanvasSideLink>
     : (
         <span class="dinkster-canvas-side-loading">
-          {automatic().state === 'loading' ? <ProductSpinner /> : null}
-          <CanvasSideLink onClick={storeDefault}>
-            {automatic().state === 'worked-out'
+          <CanvasSideLink onClick={storeDefault} label={automatic().state === 'loading' ? message('fieldSide.loading') : undefined}>
+            {automatic().state === 'loading'
+              ? <ProductLoading presentation="value" label={message('fieldSide.loading')} />
+              : automatic().state === 'worked-out'
               ? message('automaticField.defaultLine', { value: automaticText()! })
               : message('automaticField.notKnown')}
           </CanvasSideLink>
@@ -328,8 +329,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined
               ? <>
-                  {fact.busy === true ? <span class="dinkster-spinner dinkster-canvas-side-spinner" aria-hidden="true" /> : null}
-                  {fact.text}
+                  {fact.busy === true ? <ProductLoading presentation="value" label={fact.text} /> : fact.text}
                   {fact.note !== undefined ? <span class="dinkster-canvas-side-note">{fact.note}</span> : null}
                 </>
               : fact.text,
