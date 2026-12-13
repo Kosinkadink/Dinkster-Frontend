@@ -1875,13 +1875,6 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#confirmations'}>
-              <Section title="App modal surface" components="ProductModalSurface">
-                <For each={['ordinary', 'bare', 'blocked', 'late'] as const}>{(kind) =>
-                  <ProductButton onClick={() => { setModalControlReady(false); setModalSurface(kind) }}>
-                    {kind === 'ordinary' ? 'Open ordinary modal' : kind === 'bare' ? 'Open bare modal' : kind === 'blocked' ? 'Open blocked modal' : 'Open late-content modal'}
-                  </ProductButton>
-                }</For>
-              </Section>
               <Section title="Popup" components="ProductConfirmation">
                 <div class="dinkster-gallery-message-host">
                   <ProductConfirmation surface="popup" consequence="Everyone keeps their own copy."
@@ -1954,6 +1947,13 @@ function Gallery() {
                     onCancel={() => complete('Key kept')}
                   />
                 </ProductStringsProvider>
+              </Section>
+              <Section title="App modal surface" components="ProductModalSurface">
+                <For each={['ordinary', 'bare', 'blocked', 'late'] as const}>{(kind) =>
+                  <ProductButton onClick={() => { setModalControlReady(false); setModalSurface(kind) }}>
+                    {kind === 'ordinary' ? 'Open ordinary modal' : kind === 'bare' ? 'Open bare modal' : kind === 'blocked' ? 'Open blocked modal' : 'Open late-content modal'}
+                  </ProductButton>
+                }</For>
               </Section>
             </Match>
           </Switch>
