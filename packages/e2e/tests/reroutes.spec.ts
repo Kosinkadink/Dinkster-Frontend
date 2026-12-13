@@ -431,7 +431,11 @@ test('frozen tabs reject reroute insertion like every other command', async ({ p
   await expect(page.getByTestId('tab-bar').locator('.tab[data-frozen="true"].active')).toHaveCount(1)
   await identityViewport(page)
 
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().links.map((link) => link.id),
+  )).toEqual(['l2'])
   await page.mouse.dblclick(...xy(await linkMidpoint(page, 'l2')))
+  await expect(page.getByTestId('link-double-click-menu')).not.toBeVisible()
 
   const g = await rootGraph(page)
   expect(Object.keys(g.reroutes)).toHaveLength(0)
