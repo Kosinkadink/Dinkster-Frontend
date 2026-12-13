@@ -2551,6 +2551,7 @@ export class CanvasRenderer {
     const regionSignature = (map: PreviewMap): string => [
       ...this.baseScene.nodes.map((node) => {
         const preview = map[node.id]
+        if (preview === undefined && this.outputTexts[node.id] !== undefined) return `${node.id}:text`
         if (preview === undefined && node.previewCapable !== true) return ''
         const row = CanvasRenderer.valueRowText(preview, node.layout, this.canvas, this.tokens) !== undefined
         return `${node.id}:${row ? 'row' : preview !== undefined && previewHasPanel(preview) ? 'panel' : 'caption'}`
