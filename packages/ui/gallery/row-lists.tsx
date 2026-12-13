@@ -315,26 +315,26 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
       {
         id: 'stale',
         title: 'Failed refresh, missing saved value',
-        caption: 'Could not refresh, under the list with Try again where Refresh stood: the earlier options stay selectable for these arguments. The saved value is missing from them and is never added as an option.',
+        caption: 'Could not refresh, under the list with Retry where Refresh stood: the earlier options stay selectable for these arguments. The saved value is missing from them and is never added as an option.',
         node: 'preset',
         values: { preset: 'portrait-old' },
         open: 'preset',
         list: {
           options: presets(null),
           highlight: 0,
-          status: { tone: 'warning', text: 'Could not refresh', action: 'Try again' },
+          status: { tone: 'warning', text: 'Could not refresh', action: 'Retry' },
         },
         side: missingSide,
       },
       {
         id: 'failed',
         title: 'Failed without an answer',
-        caption: 'A few words under the list and one sentence in the side part; the error itself goes to the doctor. Try again stands where Refresh stood, and no options come from other arguments.',
+        caption: 'A few words under the list and one sentence in the side part; the error itself goes to the doctor. Retry stands where Refresh stood, and no options come from other arguments.',
         node: 'preset',
         open: 'preset',
         list: {
           options: [],
-          status: { tone: 'error', text: 'Could not load options', action: 'Try again' },
+          status: { tone: 'error', text: 'Could not load options', action: 'Retry' },
         },
         side: { ...presetSide, problem: 'The pack could not provide this list.' },
       },
@@ -575,7 +575,7 @@ const groups: readonly { readonly title: string; readonly examples: readonly Lis
 /** Every example on the page, in page order. */
 export const rowListExamples: readonly ListExample[] = groups.flatMap((group) => group.examples)
 
-const listActionIcons: Readonly<Record<string, LucideIcon>> = { 'Clear filter': X, Refresh: RotateCw, 'Try again': RotateCcw, 'Edit options': Pencil }
+const listActionIcons: Readonly<Record<string, LucideIcon>> = { 'Clear filter': X, Refresh: RotateCw, Retry: RotateCcw, 'Edit options': Pencil }
 
 function actionsOf(list: ListContent): CanvasListAction[] {
   return (list.actions ?? []).map((item) =>
@@ -771,7 +771,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
                       text: list()!.status!.text,
                       ...(list()!.status!.action === undefined
                         ? {}
-                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, retry: list()!.status!.action === 'Try again', icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
+                        : { action: { id: list()!.status!.action!, label: list()!.status!.action!, retry: list()!.status!.action === 'Retry', icon: listActionIcons[list()!.status!.action!] ?? RotateCcw, onClick: () => undefined } }),
                     },
                   })}
               {...(list()!.empty === undefined ? {} : { empty: list()!.empty! })}

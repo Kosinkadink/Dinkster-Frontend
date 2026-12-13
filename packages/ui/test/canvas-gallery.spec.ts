@@ -41,8 +41,9 @@ test('canvas list retries stay compact and warnings align with the first text li
     await status.locator('.dinkster-canvas-list-status-text').evaluate((element) => {
       element.textContent = 'Could not refresh options for the selected model. The previous answer is still available.'
     })
-    const retry = status.getByRole('button', { name: 'Try again' })
+    const retry = status.getByRole('button', { name: 'Retry', exact: true })
     await expect(retry).toBeEnabled()
+    await expect(retry).toHaveAttribute('data-tooltip-label', 'Retry')
     const geometry = await status.evaluate((element) => {
       const text = element.querySelector('.dinkster-canvas-list-status-text')!
       const icon = element.querySelector('svg')!.getBoundingClientRect()

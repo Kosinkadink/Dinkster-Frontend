@@ -93,7 +93,7 @@ describe('Backend saved connections', () => {
     const row = root.querySelector(`[data-connection="${backend.id}"]`)!
     row.querySelector<HTMLButtonElement>('button[aria-controls]')!.click()
     const notice = row.querySelector('[role="alert"]')!
-    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Try again'])
+    expect([...notice.querySelectorAll('button')].map((action) => action.textContent)).toEqual(['Change access token', 'Retry'])
     notice.querySelector<HTMLButtonElement>('button')!.click()
     ;(root.querySelector('[data-testid="profile-token-clear"]') as HTMLButtonElement).click()
     await flush()

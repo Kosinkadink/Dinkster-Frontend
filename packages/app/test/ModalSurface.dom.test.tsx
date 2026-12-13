@@ -495,7 +495,7 @@ describe('ASSET widget modal integration', () => {
       await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not load files'))
       expect(mounted.root.textContent).not.toContain('No folders to browse')
       expect(mounted.root.textContent).not.toContain('No files found')
-      const retry = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!
+      const retry = [...mounted.root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!
       expect(retry).toBeDefined()
       retry.click()
       await vi.waitFor(() => expect(mounted.root.querySelectorAll('[data-testid="collection-entry"]')).toHaveLength(1))
@@ -1085,7 +1085,7 @@ describe('ASSET widget modal integration', () => {
     const mounted = catalogAssetEditor('model/checkpoint')
     const readEntries = mounted.connection.listMountEntries.getMockImplementation()!
     mounted.connection.listMountEntries.mockRejectedValue(new RequestFailure('GET', '/api/mounts/left/entries', 503, 'catalog unavailable'))
-    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not read models Try again'))
+    await vi.waitFor(() => expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not read models Retry'))
     expect(mounted.root.textContent).not.toContain('The engine reported an error')
 
     const refresh = () => optionItem(mounted.root, 'Refresh')
@@ -1103,7 +1103,7 @@ describe('ASSET widget modal integration', () => {
     })
     mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()
     await modelChoices(mounted.root, 1)
-    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left Try again')
+    expect(mounted.root.querySelector('[role="alert"]')?.textContent).toBe('Could not load models from left Retry')
     expect(mounted.root.textContent).toContain('shared.safetensors')
     mounted.connection.listMountEntries.mockImplementation(readEntries)
     mounted.root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click()

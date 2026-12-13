@@ -185,7 +185,7 @@ function SceneCard(props: {
             {...(props.example.pick!.state === 'ready' ? { highlight: 0 } : {})}
             listMaxHeight={156}
             {...(props.example.pick!.state === 'empty' ? { empty: 'No options available' } : {})}
-            {...(props.example.pick!.state === 'failed' ? { status: { tone: 'error' as const, text: 'Could not load options', action: { id: 'retry', label: 'Try again', retry: true, icon: RotateCcw, onClick: () => undefined } } } : {})}
+            {...(props.example.pick!.state === 'failed' ? { status: { tone: 'error' as const, text: 'Could not load options', action: { id: 'retry', label: 'Retry', retry: true, icon: RotateCcw, onClick: () => undefined } } } : {})}
           />
         )}</Show>
       </div>
