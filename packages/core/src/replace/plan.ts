@@ -232,6 +232,8 @@ export interface ReplacementPlanResult {
   readonly plan?: NodeReplacePlan
   /** Errors block apply entirely; warnings force review mode. */
   readonly diagnostics: readonly Diagnostic[]
+  /** A guarded rule can decline without making an ordinary migration an error. */
+  readonly decline?: { readonly input: string; readonly kind: 'wired' | 'controlled' | 'value'; readonly value?: Json }
 }
 
 export type ReplacementSchemaResolver = ((
@@ -1685,10 +1687,12 @@ function planReplacementForCase(
   const selectingInputs = new Set(rule.cases.flatMap((candidate) =>
     candidate.when === undefined ? [] : comparedPredicateInputs(candidate.when),
   ))
+  let decline: ReplacementPlanResult['decline']
   for (const input of selectingInputs) {
     const wired = isConnected(state, input) && !consumedConnections.has(input)
     const controlled = Object.hasOwn(node.controllers ?? {}, input) && !consumedControllers.has(input)
     if (!wired && !controlled) continue
+    decline ??= { input, kind: wired ? 'wired' : 'controlled' }
     errors.push({
       ...diag('error', 'replace.case.runtimeInput',
         `Not converted: ${input} is ${wired ? 'wired' : 'controlled'}, and the match depends on its value.`),
@@ -2309,7 +2313,7 @@ function planReplacementForCase(
       )]
     : []
   const diagnostics = [...errors, ...warnings, ...migrationInfo]
-  if (errors.length > 0) return { diagnostics }
+  if (errors.length > 0) return { diagnostics, ...(decline === undefined ? {} : { decline }) }
   if (matched.warning) diagnostics.push({
     ...diag('warning', 'replace.case.warning', matched.warning),
     refs: [{ graphId, nodeId }],

@@ -491,6 +491,7 @@ describe('planReplacement guards', () => {
         expect(Object.values(document.graphs.g0!.links).some((wire) => isPortEndpoint(wire.from) &&
           isPortEndpoint(wire.to) && wire.from.node === 'n1' && wire.to.port === 'loop_count')).toBe(true)
         expect(result.plan).toBeUndefined()
+        expect(result.decline).toEqual({ input: 'loop_count', kind: 'wired' })
         expect(result.diagnostics.some((diagnostic) => diagnostic.code === 'replace.case.runtimeInput' &&
           diagnostic.data?.input === 'loop_count')).toBe(true)
         expect(replacementInvocation(scanReplacements(document, registry, localResolve), document, localResolve)).toBeUndefined()
