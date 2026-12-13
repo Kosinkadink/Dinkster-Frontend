@@ -826,7 +826,7 @@ export interface PartCompileSummary {
 export function compilePart(input: CompileInput, outputsElsewhere: boolean): PartCompileSummary {
   const part: PartCompile = { outputsElsewhere, stage: 'done', hasOutputs: false }
   const { result } = compileImpl({ ...input, scope: { kind: 'full' } }, false, undefined, part)
-  return { stage: part.stage, hasOutputs: part.hasOutputs, diagnostics: result.ok ? [] : result.diagnostics }
+  return { stage: part.stage, hasOutputs: part.hasOutputs, diagnostics: part.stage === 'done' || result.ok ? [] : result.diagnostics }
 }
 
 /** A field a primitive's value reaches, found by the fed-fields query. */
@@ -3933,6 +3933,9 @@ function compileImpl(
     if (part !== undefined) part.stage = 'graph'
     return { result: { ok: false, diagnostics: diags } }
   }
+
+  // A part is compiled for its summary alone, and every stage is behind it: the artifact, which copies the document, is not made.
+  if (part !== undefined) return { result: { ok: false, diagnostics: [] } }
 
   const snapshot = deepFreeze(structuredClone(doc) as WorkflowDocument)
   const listCountChoices = Object.fromEntries([...flat.values()].flatMap(fn => {
