@@ -105,6 +105,7 @@ export const defaultProductStrings = {
   copy: 'Copy',
   copied: 'Copied',
   copyFailed: 'Copy failed',
+  couldNotCopy: 'Could not copy',
   statusSeparator: ', ',
   modelNotDownloaded: 'Not downloaded',
   modelDownloading: 'Downloading',

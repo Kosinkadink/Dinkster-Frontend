@@ -43,7 +43,7 @@ export function LogCopyButton(props: { readonly list: () => HTMLDivElement | und
     return copyText(lines.join('\n'))
   }
   return <ProductCopyButton data-log-copy="" data-testid="log-copy" label={message('log.copy')}
-    copiedLabel={message('log.copied')} copy={copy} />
+    copy={copy} />
 }
 
 export function ActivityLog(props: ActivityLogProps) {

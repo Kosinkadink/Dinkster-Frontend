@@ -1344,8 +1344,7 @@ export function NodeValueOverlay(props: {
           <Show when={props.state}>{(state) => <span class="node-output-heading-state">{state()}</span>}</Show>
           <Show when={props.caption}>{(text) => <span class="node-output-heading-detail" data-testid="value-heading-facts">{text()}</span>}</Show>
           <Show when={copy()}>{(text) =>
-            <ProductCopyButton iconOnly checkOnSuccess label={message('preview.value.copy')}
-              copiedLabel={message('viewer.copied')} copy={() => copyText(text())} />
+            <ProductCopyButton iconOnly label={message('preview.value.copy')} copy={() => copyText(text())} />
           }</Show>
         </div>
         <div class="node-media-body node-value-body">

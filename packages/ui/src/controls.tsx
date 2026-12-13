@@ -334,7 +334,6 @@ export function ProductIconButton(
   props: Omit<ButtonAttributes, 'children' | 'aria-label' | 'title'> & {
     label: string
     labelContent?: JSX.Element
-    labels?: readonly string[] | undefined
     icon: LucideIcon
     intent?: ProductRole
     /** outline: the dim filled body of its role, for a row of media transport controls. */
@@ -346,7 +345,6 @@ export function ProductIconButton(
   const [local, button] = splitProps(props, [
     'label',
     'labelContent',
-    'labels',
     'icon',
     'intent',
     'fill',
@@ -359,7 +357,6 @@ export function ProductIconButton(
       fill={local.fill ?? 'quiet'}
       pending={local.pending}
       icon={local.icon}
-      labels={local.labels}
       iconOnly={local.labelContent === undefined}
       aria-label={local.label}
       data-tooltip-label={button['data-tooltip-label'] ?? (local.labelContent === undefined ? local.label : undefined)}

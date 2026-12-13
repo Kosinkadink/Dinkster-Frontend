@@ -1760,11 +1760,11 @@ function Gallery() {
                 </div>
               </Section>
               <Section title="Copy feedback" components="ProductCopyButton">
-                <p>A refused copy changes only its own label for two seconds. Icon-only controls keep the copy icon and show their label without hover.</p>
+                <p>Copy keeps its word and ordinary width. For two seconds, its icon shows a check on success or an error mark on refusal, with a Could not copy tooltip.</p>
                 <div class="dinkster-actions">
                   <ProductCopyButton fill="outline" label="Copy path" copy={() => Promise.reject(new Error('Clipboard refused'))} />
-                  <ProductCopyButton fill="outline" label="Copy image" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.reject(new Error('Clipboard refused'))} />
-                  <ProductCopyButton fill="outline" label="Copy value" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.resolve()} />
+                  <ProductCopyButton fill="outline" label="Copy image" iconOnly copy={() => Promise.reject(new Error('Clipboard refused'))} />
+                  <ProductCopyButton fill="outline" label="Copy value" iconOnly copy={() => Promise.resolve()} />
                 </div>
               </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">

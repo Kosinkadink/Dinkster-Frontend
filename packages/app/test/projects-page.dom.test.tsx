@@ -636,13 +636,15 @@ it('shows sandbox repair commands separately and copies only the chosen command'
   const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
   secondCopy.click()
   await settle()
-  expect(secondCopy.getAttribute('aria-label')).toBe('Copy failed')
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy')
+  expect(secondCopy.getAttribute('data-tooltip-label')).toBe('Could not copy')
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.querySelector('button[aria-label="Copied"]')).toBeNull()
   secondCopy.click()
   await settle()
   expect(copy).toHaveBeenLastCalledWith(commands[1])
-  expect(secondCopy.getAttribute('aria-label')).toBe('Copied')
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy')
+  expect(secondCopy.getAttribute('data-tooltip-label')).toBe('')
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.body.textContent).toContain('Not available on this computer')
   available = true
