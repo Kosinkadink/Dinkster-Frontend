@@ -22,6 +22,7 @@ test('path disclosures preserve their label and copy the whole value without cha
     await trigger.press('Enter')
     const disclosure = page.getByRole('dialog', { name: full, exact: true })
     await expect(disclosure).toBeVisible()
+    await expect(trigger).toHaveCSS('border-color', 'rgb(50, 230, 197)')
     await expect(disclosure.locator('code')).toHaveText(full)
     await expect(disclosure.locator('code')).toHaveCSS('font-family', /Noto Sans Mono/)
     const copy = disclosure.getByRole('button', { name: 'Copy', exact: true })

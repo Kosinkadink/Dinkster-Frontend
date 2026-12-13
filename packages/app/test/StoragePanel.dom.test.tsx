@@ -1227,21 +1227,27 @@ it('orders places in the Order view: the downloads folder stays first, and only 
   expect(root.textContent).not.toContain('Move up')
   ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Order')!.click()
   const group = (label: string) => [...root.querySelectorAll(`ul[aria-label="${label}"] > li`)].map((row) => row.getAttribute('data-order-id'))
-  const press = (id: string, key: string) => root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] button`)!
-    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  const press = async (id: string, key: string) => {
+    const handle = await vi.waitFor(() => {
+      const button = root.querySelector<HTMLButtonElement>(`[data-order-id="${id}"] .storage-order-handle button`)
+      expect(button).not.toBeNull()
+      return button!
+    })
+    handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  }
   await vi.waitFor(() => expect(group('Model folders')).toEqual(['downloads', 'old', 'studio']))
   expect(root.querySelector('h2')?.textContent).toBe('Order')
   expect(root.querySelector('[data-order-id="downloads"]')?.textContent).toContain('Model downloads land here')
-  expect(root.querySelector('[data-order-id="downloads"] button')).toBeNull()
-  press('studio', 'ArrowUp')
-  await vi.waitFor(() => expect(root.querySelector('[data-order-id="studio"] button')).not.toBeNull())
+  expect(root.querySelector('[data-order-id="downloads"] .storage-order-handle button')).toBeNull()
+  await press('studio', 'ArrowUp')
+  await vi.waitFor(() => expect(root.querySelector('[data-order-id="studio"] .storage-order-handle button')).not.toBeNull())
   expect(group('Model folders')).toEqual(['downloads', 'studio', 'old'])
   expect(saved).toEqual(['hidden,old,downloads,studio'])
   expect(locations.map((row) => row.id)).toEqual(['hidden', 'studio', 'downloads', 'old'])
-  press('studio', 'ArrowUp')
+  await press('studio', 'ArrowUp')
   expect(group('Model folders')).toEqual(['downloads', 'studio', 'old'])
   expect(group('Other places')).toEqual(['alpha', 'beta'])
-  press('alpha', 'ArrowDown')
+  await press('alpha', 'ArrowDown')
   await vi.waitFor(() => expect(group('Other places')).toEqual(['beta', 'alpha']))
   expect(mounts.map((mount) => mount.id)).toEqual(['model-a', 'beta', 'model-b', 'alpha'])
   // Escape from inside the page goes back to the place list.

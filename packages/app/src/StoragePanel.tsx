@@ -745,6 +745,7 @@ export function StorageFolders(props: {
     return <Show when={leavingHere() || savingHere()} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id, 'data-mount-id': mount?.id }}
       title={placeTitle(place, color)}
       description={placeDescription(place)}
+      descriptionOutsideAction
       trailing={<Show when={progress()} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
         {(current) => readingLabel(current())}
       </Show>}
@@ -801,6 +802,7 @@ export function StorageFolders(props: {
     return <Show when={leaving()?.model === false && leaving()?.id === mount().id} fallback={<ProductListRow dataAttributes={{ 'data-mount-id': mount().id }}
       title={placeTitle(place(), color())} {...(used ? { onActivate: () => props.onOpenAssets(mount().id) } : {})}
       description={placeDescription(place())}
+      descriptionOutsideAction
       trailing={<Show when={reading([mount()])} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
         {(progress) => <>{readingLabel(progress())}</>}
       </Show>}
@@ -903,12 +905,12 @@ export function StorageFolders(props: {
         </div>
         <Show when={usedPlaces().length > 0} fallback={<Show when={settings() && models()}><ProductPanelMessage message={message('storagePanel.noPlaces')} /></Show>}>
           <ProductCountStrip label={message('storagePanel.places')} segments={placeBar()} legend={false} />
-          <ProductList label={message('storagePanel.places')} variant="plain">
+          <ProductList label={message('storagePanel.places')} variant="cards">
             <For each={usedPlaceKeys()}>{(key, index) => keyedPlaceRow(() => usedPlaceByKey().get(key), () => placeColor(index()), true)}</For>
           </ProductList>
         </Show>
         <Show when={unusedCount() > 0}><ProductDisclosure title={message('storagePanel.unused', { count: unusedCount() })}>
-          <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="plain"><For each={unusedPlaceKeys()}>{(key) => keyedPlaceRow(() => unusedPlaceByKey().get(key), () => undefined, false)}</For></ProductList>
+          <ProductList label={message('storagePanel.unused', { count: unusedCount() })} variant="cards"><For each={unusedPlaceKeys()}>{(key) => keyedPlaceRow(() => unusedPlaceByKey().get(key), () => undefined, false)}</For></ProductList>
         </ProductDisclosure></Show>
       </>}>
         {(editor) => <PanelPage title={message(pageTitles[editor()])} from={message(nested() ? pageTitles.models : 'storagePanel.title')}

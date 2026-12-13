@@ -1329,7 +1329,7 @@ function Gallery() {
               </Section>
               <Section title="Separate place cards" components="ProductList, ProductListRow, ProductPath">
                 <ProductList label="Storage places" variant="cards">
-                  <ProductListRow title="Outputs" description={<ProductPath value="/home/sam/Dinkster/Outputs" />} trailing="24 files" />
+                  <ProductListRow title="Outputs" description={<ProductPath value="/home/sam/Dinkster/Outputs" />} descriptionOutsideAction trailing="24 files" onActivate={() => complete('Outputs opened')} />
                   <ProductListRow title="Imports" description={<ProductPath value="/home/sam/Dinkster/Imports" />} trailing="7 files" />
                 </ProductList>
               </Section>
