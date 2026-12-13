@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { containRect, type NodePreview } from '@dinkster/canvas'
-import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
+import { CanvasItemStrip, formatMediaClock, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { ProductSlider } from '@dinkster/ui'
@@ -109,10 +109,6 @@ export function VideoPreview(props: {
     return count === undefined
       ? message('videoPreview.frame', { frame: frame + 1 })
       : message(approximateCount() ? 'videoPreview.frameOfAbout' : 'videoPreview.frameOf', { frame: frame + 1, count })
-  }
-  const clock = (seconds: number) => {
-    const whole = Math.max(0, Math.floor(seconds))
-    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`
   }
   const canSelectFrame = () => inspection()?.canSelectFrame === true && !busy()
   // Without frame pictures from the engine, a known frame rate steps the video element itself.
@@ -544,7 +540,7 @@ export function VideoPreview(props: {
         <ProductSlider ariaLabel={message('videoPreview.position')} min={0} max={total()} step={0.01} repeatBoundaryInput
           value={position()} disabled={busy() || total() <= 0} onInput={(value) => { void seek(`${value}s`) }} />
         <VideoControls playing={playing()} disabled={!canPlay() || busy()}
-          time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${clock(position())} / ${clock(total())}`}
+          time={inspecting() && shownFrame() !== undefined ? frameReadout(shownFrame()!) : `${formatMediaClock(position(), total())} / ${formatMediaClock(total(), total())}`}
           onPlayPause={() => { if (playing()) video?.pause(); else void play() }}
           step={{
             timingKnown: inspection()?.canSelectFrame === true || inspection()?.fps !== undefined ? true : rendered() === undefined ? undefined : false,

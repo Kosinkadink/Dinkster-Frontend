@@ -447,7 +447,7 @@ it('selects the first frame with Home when playback is already at zero', async (
   const timing = root.querySelector('[data-testid="video-timing"]')!
   const slider = root.querySelector<HTMLElement>('[role="slider"][aria-label="Video position"]')!
   expect(slider.getAttribute('aria-valuenow')).toBe('0')
-  expect(timing.textContent).toBe('0:00 / 0:00')
+  expect(timing.textContent).toBe('0:00.0 / 0:00.0')
   slider.focus()
   slider.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }))
   await vi.waitFor(() => expect(timing.textContent).toBe('frame 1'))
@@ -496,7 +496,7 @@ it('steps a picked file by its frame rate when the engine offers no frame pictur
   const timing = root.querySelector('[data-testid="video-timing"]')!
   const step = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)
   expect(step('Previous frame')!.disabled).toBe(true)
-  expect(timing.textContent).toBe('0:00 / 0:02')
+  expect(timing.textContent).toBe('0:00.0 / 0:02.0')
   step('Next frame')!.click()
   step('Next frame')!.click()
   expect(timing.textContent).toBe('frame 3 of 48')
@@ -729,7 +729,7 @@ it('keeps stepping while a step button is held and dims Previous at the first fr
     select: async () => { throw new Error('No second video') } })
   const button = (label: string) => root.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!
   expect(root.querySelector<HTMLButtonElement>('[aria-label="Previous frame"]')!.disabled).toBe(true)
-  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00 / 0:02')
+  expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('0:00.0 / 0:02.0')
   button('Next frame').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }))
   await vi.waitFor(() => expect(root.querySelector('[data-testid="video-timing"]')?.textContent).toBe('frame 4 of 48'), { timeout: 2000 })
   document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }))

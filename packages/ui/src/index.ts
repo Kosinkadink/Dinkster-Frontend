@@ -1,5 +1,6 @@
 export * from './about.js'
 export * from './byte-size.js'
+export * from './media-clock.js'
 export * from './color-input.js'
 export * from './clipboard.js'
 export * from './account.js'
