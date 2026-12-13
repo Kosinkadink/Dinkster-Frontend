@@ -45,6 +45,8 @@ export interface WorkflowSceneKeeps {
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
   factCache = new Map<string, ReturnType<typeof videoInputFacts>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
   setLocale(input.locale)
+  // The pictures hold functions made here. Those must not reach the last pictures, or each picture would hold the one before it.
+  let keeping = keeps
   const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
   const base = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
@@ -75,7 +77,7 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
   const build = (graphId: string, path: readonly string[], isCurrent: boolean): void => {
     const kept = buildSceneKept({
       document: input.document, graphId, resolve, schemasPending: input.schemasPending,
-      ...(keeps === undefined ? {} : { keepToken: JSON.stringify([input.locale, input.live, input.recordedInputFacts === true]) }),
+      ...(keeping === undefined ? {} : { keepToken: JSON.stringify([input.locale, input.live, input.recordedInputFacts === true]) }),
       ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
       ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
       listCountEstimateOf, solvers,
@@ -106,8 +108,8 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       } satisfies Partial<BuildSceneInput> : {}),
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
       occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
-    }, path.length === 0 ? keeps?.prior.get(graphId) : undefined)
-    if (kept.keep !== undefined) keeps?.next.set(graphId, kept.keep)
+    }, path.length === 0 ? keeping?.prior.get(graphId) : undefined)
+    if (kept.keep !== undefined) keeping?.next.set(graphId, kept.keep)
     const scene = kept.scene
     const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
       scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],
@@ -119,5 +121,6 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     result.push({ scene, path, ...(outputTexts === undefined ? {} : { outputTexts }) })
   }
   visit(input.onlyCurrent ? currentGraph : input.document.root, input.onlyCurrent ? input.current.path : [], new Set())
+  keeping = undefined
   return result
 }
