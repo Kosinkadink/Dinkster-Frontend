@@ -25,7 +25,7 @@ import type { AssetBrowserItem, AssetSourceAdapter } from './types.js'
 import { committableAssetRef, isBrowserPreviewable } from './helpers.js'
 import { inspectAssetMetadata, METADATA_INSPECTION_UNSUPPORTED } from './metadata.js'
 import { assetEntryKindOf, assetItemOf, assetKindOf } from './collection-adapter.js'
-import { AssetModifiedTime, DigestValue } from './presentation.js'
+import { AssetModifiedTime } from './presentation.js'
 
 const likelyModel = (item: AssetBrowserItem | undefined): boolean =>
   !!item?.digest && !!item?.kind?.startsWith('model/') && (item.mediaType?.includes('safetensors') || item.name.toLowerCase().endsWith('.safetensors'))
@@ -69,6 +69,7 @@ function AssetFacts(props: {
   readonly metadataState: string
   readonly inspect?: (() => void) | undefined
   readonly additionalFacts?: NonNullable<CollectionEntry['details']> | undefined
+  readonly locationFacts?: JSX.Element
 }): JSX.Element {
   const message = useAppMessage()
   const mountedFile = () => props.item.source.id.startsWith('mount:') && !props.item.kind?.startsWith('model/')
@@ -88,8 +89,9 @@ function AssetFacts(props: {
         <dt>{message('assets.fact.source')}</dt><dd>{props.item.source.id === 'all-assets' ? message('assets.source.all') : props.item.source.label}</dd>
         <Show when={props.item.source.id.startsWith('mount:')}><dt>{message('assets.fact.mount')}</dt><dd>{props.item.source.id.slice('mount:'.length)}</dd></Show>
         </Show>
-        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd><ProductPath value={path()} /></dd></>}</Show>
-        <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd class="asset-digest"><DigestValue digest={digest()} /></dd></>}</Show>
+        <Show when={props.item.virtualPath}>{(path) => <><dt>{message('assets.fact.virtualPath')}</dt><dd><ProductPath plain value={path()} /></dd></>}</Show>
+        {props.locationFacts}
+        <Show when={props.item.digest}>{(digest) => <><dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={digest()} /></dd></>}</Show>
         <For each={props.additionalFacts}>{(fact) => <><dt>{fact.label}</dt><dd>{fact.text}</dd></>}</For>
       </dl>
       <Show when={likelyModel(props.item) && props.inspect !== undefined}>
@@ -115,6 +117,7 @@ function AssetEntrySelectionContent(props: {
   readonly backendId: string
   readonly additionalFacts: NonNullable<CollectionEntry['details']>
   readonly actions: JSX.Element
+  readonly locationFacts?: JSX.Element
 }) {
   const message = useAppMessage()
   const [dimensions, setDimensions] = createSignal<AssetDimensions>()
@@ -136,14 +139,14 @@ function AssetEntrySelectionContent(props: {
         <Show when={dimensions()}>{(value) => <><dt>{message('assets.selection.picture')}</dt><dd data-testid="asset-preview-caption">{message('assets.selection.dimensions', { width: value().width, height: value().height })}</dd></>}</Show>
         <dt>{message('assets.fact.size')}</dt><dd>{props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}</dd>
         <Show when={props.item.modifiedAt !== undefined}><dt>{message('assets.selection.made')}</dt><dd><AssetModifiedTime value={props.item.modifiedAt!} /></dd></Show>
-        <dt>{message('assets.selection.folder')}</dt><dd class="asset-selection-folder"><Show when={props.item.virtualPath}>{(path) => <ProductPath value={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')} />}</Show></dd>
+        <dt>{message('assets.selection.folder')}</dt><dd class="asset-selection-folder"><Show when={props.item.virtualPath}>{(path) => <ProductPath plain value={path().replace(/^mounts\//, '').split('/').slice(0, -1).join('/')} />}</Show></dd>
       </dl>
       <div class="asset-selection-quiet-facts">
         <Show when={dimensions()}>{(value) => <span>{message('assets.selection.dimensions', { width: value().width, height: value().height })}, </span>}</Show>
         {props.item.size === undefined ? message('assets.value.unknown') : formatByteSize(props.item.size)}<Show when={props.item.modifiedAt !== undefined}>, <AssetModifiedTime value={props.item.modifiedAt!} /></Show>
       </div>
       {props.actions}
-      <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} />
+      <AssetSelectionDetails item={props.item} dimensions={dimensions()} adapters={props.adapters} backendId={props.backendId} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
     </>
   )
 }
@@ -249,11 +252,14 @@ export function AssetEntrySelection(props: {
                 })
               }}
               isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>
-            <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)}
-              actions={<Show when={committableAssetRef(selected)}>{(ref) => <AssetFileLocation compact
+            <Show when={committableAssetRef(selected)} fallback={<AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} actions={undefined} />}>
+              {(ref) => <AssetFileLocation compact
               connection={connection} backendUrl={backendUrl} backendLabel={props.backendLabel}
               digest={ref().digest} name={selected.name} project={project}
-              isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project} />}</Show>} />
+              isCurrent={() => props.connection === connection && props.backendUrl === backendUrl && activeProjectId() === project}>
+                {(paths, actions) => <AssetEntrySelectionContent item={selected} preview={isBrowserPreviewable(selected) ? props.entry : undefined} adapters={props.adapters} backendId={props.backendId} additionalFacts={selectionDetailsOf(props.entry)} actions={actions} locationFacts={paths} />}
+              </AssetFileLocation>}
+            </Show>
           </>
         }}
       </Show>
@@ -273,6 +279,7 @@ export function AssetSelectionDetails(props: {
   readonly adapters: readonly AssetSourceAdapter[]
   readonly backendId: string
   readonly additionalFacts?: NonNullable<CollectionEntry['details']> | undefined
+  readonly locationFacts?: JSX.Element
 }) {
   const message = useAppMessage()
   const [metadata, setMetadata] = createSignal<unknown>()
@@ -300,7 +307,7 @@ export function AssetSelectionDetails(props: {
   return (
     <div class="asset-rail-details" data-testid="asset-rail-details">
       <ProductDisclosure title={message('assets.details.title')}>
-      <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} />
+      <AssetFacts item={props.item} dimensions={props.dimensions} metadata={metadata()} metadataState={metadataState()} inspect={canInspect() ? inspect : undefined} additionalFacts={props.additionalFacts} locationFacts={props.locationFacts} />
       </ProductDisclosure>
     </div>
   )

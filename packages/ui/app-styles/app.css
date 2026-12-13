@@ -59,10 +59,6 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.project-folder-facts code {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .project-folder-actions, .project-folder-shared {
   display: flex;
   flex-wrap: wrap;
