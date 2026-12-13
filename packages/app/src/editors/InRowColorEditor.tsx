@@ -226,7 +226,7 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
     const layout = canvasColorLayout(row.screen, bounds(), panelHeight(), side, row.scale, row.node, opening())
     return { ...row, ...layout, screen: { ...row.screen, y: layout.rowTop }, layout }
   })
-  createEffect(on(() => [host.viewport(), bounds()], () => {
+  createEffect(on(() => [ed.rect, host.viewport(), bounds()], () => {
     setOpening(undefined)
   }))
   createEffect(() => {

@@ -565,7 +565,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       layout,
     }
   })
-  createEffect(on(() => [host.viewport(), bounds()], () => {
+  createEffect(on(() => [ed.rect, host.viewport(), bounds()], () => {
     setOpening(undefined)
     // Resolve opening measurements before holding the list and its side in place.
     const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement).layout, heading: untrack(headingSize) }))
