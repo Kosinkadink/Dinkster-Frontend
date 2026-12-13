@@ -307,6 +307,8 @@
 .asset-rail-details .dinkster-disclosure > summary > .dinkster-icon { display: block; }
 .asset-rail-details .dinkster-disclosure[open] > summary > .dinkster-icon { transform: rotate(90deg); }
 .asset-rail-details .dinkster-disclosure dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--dinkster-space-4) var(--dinkster-space-8); margin: 0; }
+.asset-rail-details dd:has(> .dinkster-path-field),
+.asset-selection-facts dd:has(> .dinkster-path-field) { grid-column: 1 / -1; }
 
 .asset-entry-fallback {
   display: grid;
