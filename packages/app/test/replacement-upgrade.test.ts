@@ -58,7 +58,10 @@ describe('native open-time replacement', () => {
         from: 'BatchUncropAdvanced', sourceBody: [{ kind: 'input', id: 'use_combined_mask',
           type: { kind: 'concrete', types: ['BOOLEAN'] }, default: false,
         }], cases: [{ to: 'Paste', when: { kind: 'valueEquals', input: 'use_combined_mask', value: false } }],
-      }] },
+      }, ...[false, true].map((mask) => ({ from: 'AlternativeSource', sourceBody: [{ kind: 'input' as const,
+        id: 'use_combined_mask', type: { kind: 'concrete' as const, types: ['BOOLEAN'] }, default: false,
+      }], cases: [{ to: 'Paste', when: { kind: 'valueEquals' as const, input: 'use_combined_mask', value: mask } }],
+      }))] },
     } }))
     const imported = (mask: boolean) => ({ nodes: [{ id: 1, type: 'BatchUncropAdvanced', title: 'Batch Uncrop Advanced',
       pos: [100, 120], inputs: [{ name: 'use_combined_mask', type: 'BOOLEAN' }], widgets_values: { use_combined_mask: mask },
@@ -86,6 +89,12 @@ describe('native open-time replacement', () => {
     const converted = app.activeTab()!
     expect(converted.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
     expect(app.problems.get().filter((entry) => entry.owner === converted.id && entry.code === 'schema.unresolvedType')).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'AlternativeSource', pos: [100, 120],
+      widgets_values: { use_combined_mask: true },
+    }], links: [] }, 'Alternative rule')).toEqual([])
+    const alternative = app.activeTab()!
+    expect(alternative.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
+    expect(app.problems.get().filter((entry) => entry.owner === alternative.id)).toEqual([])
   })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {

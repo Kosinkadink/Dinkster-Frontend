@@ -7290,7 +7290,12 @@ export class AppState {
     const missing = new Map<string, number>()
     const unreadable: Diagnostic[] = []
     const unconverted: Diagnostic[] = []
+    const converted = new Set<string>()
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
+      const metadata = node.ext?.['importer.inputs']
+      const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
+      if (typeof imported?.['type'] === 'string' && imported['type'] !== node.type && registry.resolve(node.type)?.type === node.type)
+        converted.add(JSON.stringify([graph.id, node.id]))
       const message = this.unreadableNodeMessage(registry, node.type)
       if (message !== undefined) {
         unreadable.push(diag('error', 'schema', 'schema.unreadableNode', message, {
@@ -7307,8 +7312,6 @@ export class AppState {
         registry.resolve(node.type)
       )
         continue
-      const metadata = node.ext?.['importer.inputs']
-      const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
       if (imported !== undefined) {
         const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
         const decline = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()).decline)
@@ -7333,8 +7336,10 @@ export class AppState {
     const backend = this.backendForTab(tab)
     batch(() => {
       this.problems.update((problems) => [
-        ...problems.filter((entry) => entry.owner !== tab.id || entry.origin !== 'schema' ||
-          !['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code)),
+        ...problems.filter((entry) => entry.owner !== tab.id ||
+          !(entry.origin === 'schema' && ['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code) ||
+            ['import.schema.missing', 'import.registry.unreachable', 'import.translation.ambiguous'].includes(entry.code) &&
+            entry.refs?.some((ref) => converted.has(JSON.stringify([ref.graphId, ref.nodeId]))))),
         ...unreadable.map((entry) => ({ ...entry, owner: tab.id })),
       ])
       this.reportProblems(tab.id,
