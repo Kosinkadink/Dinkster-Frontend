@@ -328,7 +328,7 @@ test('backend and runtime management remains truthful and usable across wide, na
   await page.evaluate(async () => {
     const path = '/src/connection-profiles.ts'
     const { createConnectionProfile } = await import(/* @vite-ignore */ path)
-    if (!createConnectionProfile('Saved studio', 'https://saved.example.test:8443')) throw new Error('Profile was not saved')
+    if (!createConnectionProfile('Saved studio', 'https://render-studio.example.test:8443/team/production')) throw new Error('Profile was not saved')
     window.dispatchEvent(new Event('connection-profiles-changed'))
   })
   const saved = panel.getByTestId('backend-row').filter({ hasText: 'Saved studio' })
@@ -386,6 +386,26 @@ test('backend and runtime management remains truthful and usable across wide, na
   await surface.evaluate((element) => { element.scrollTop = 0 })
   await expect(panel).toBeInViewport()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const savedAddress = saved.locator('.dinkster-facts code')
+  await expect(savedAddress).toHaveText('https://render-studio.example.test:8443/team/production')
+  await saved.scrollIntoViewIfNeeded()
+  expect(await savedAddress.evaluate((address) => {
+    const walker = document.createTreeWalker(address, NodeFilter.SHOW_TEXT)
+    const lines = new Set<number>()
+    const authorityStart = 'https://'.length
+    const authorityEnd = authorityStart + 'render-studio.example.test:8443'.length
+    let offset = 0
+    let node: Node | null
+    while ((node = walker.nextNode())) {
+      for (let index = 0; index < node.textContent!.length; index++, offset++) {
+        if (offset < authorityStart || offset >= authorityEnd) continue
+        const range = document.createRange()
+        range.setStart(node, index); range.setEnd(node, index + 1)
+        lines.add(range.getBoundingClientRect().top)
+      }
+    }
+    return lines.size
+  })).toBe(1)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-narrow.png') })
 
