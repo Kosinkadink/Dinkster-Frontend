@@ -476,7 +476,10 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
-        onSideSize={setSideSize}
+        onSideSize={(size, bounds) => {
+          setSideSize(size)
+          inRow.reserveSideSpace?.(bounds)
+        }}
         {...(side() === undefined ? {} : { side: side()! })}
       />
       {completions === undefined ? null : <completions.Suggestions />}

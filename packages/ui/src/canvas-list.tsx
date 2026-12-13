@@ -272,7 +272,7 @@ export function CanvasRowList(
     sideMaxWidth?: number
     sideFullWidth?: boolean
     side?: JSX.Element
-    onSideSize?: (size: CanvasSideSize) => void
+    onSideSize?: (size: CanvasSideSize, bounds: DOMRect) => void
     ref?: (element: HTMLDivElement) => void
     look?: 'original' | 'flat-title'
     zoomed?: boolean

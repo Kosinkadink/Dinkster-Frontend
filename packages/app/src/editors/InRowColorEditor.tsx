@@ -335,7 +335,10 @@ export const InRowColorImplementation: Component<WidgetEditorImplementationProps
         place={placement().place}
         sideTop={placement().sideTop}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
-        onSideSize={setSideSize}
+        onSideSize={(size, bounds) => {
+          setSideSize(size)
+          inRow.reserveSideSpace?.(bounds)
+        }}
         side={side()}
         panel={picker}
         panelPlace={placement().panelPlace}

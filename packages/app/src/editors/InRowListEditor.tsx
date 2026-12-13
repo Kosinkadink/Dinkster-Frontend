@@ -643,7 +643,10 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           listPlace={placement().listPlace}
           {...(placement().listMaxHeight === undefined ? {} : { listMaxHeight: placement().listMaxHeight! })}
           onListSize={setListSize}
-          onSideSize={setSideSize}
+          onSideSize={(size, bounds) => {
+            setSideSize(size)
+            inRow.reserveSideSpace?.(bounds)
+          }}
           {...(side() === undefined ? {} : { side: side() })}
         />
       </div>

@@ -2782,6 +2782,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   })
 
   const [editor, setEditor] = createSolidSignal<WidgetEditorState | undefined>(undefined)
+  const [fieldSideSpace, setFieldSideSpace] = createSolidSignal<{ editor: WidgetEditorState; height: number }>()
   const [widgetDraft, setWidgetDraft] = createSolidSignal<{ readonly editor: WidgetEditorState; readonly value: Json }>()
   const [secretEditor, setSecretEditor] = createSolidSignal<{
     readonly tab: Tab; readonly backend: Backend; readonly principal: number; readonly name: string
@@ -2875,12 +2876,19 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       currentGraphId(tab) === state.editor.graphId &&
       JSON.stringify(viewInstancePath(tab) ?? []) === JSON.stringify(state.editor.instancePath ?? []))
   })
-  const assetFieldStatusHeights = createMemo(() => {
+  const fieldStatusHeights = createMemo(() => {
     const heights: Record<string, Record<string, number>> = {}
     for (const [, state] of shownAssetImports()) {
       const target = state.editor.target
       if (target.kind === 'input') (heights[target.nodeId] ??= {})[target.valueKey] =
         defaultTokens.rowHeight * (state.phase === 'refused' ? 1 : 2) + canvasPaintTokens.node.editorSpace.pad * 2
+    }
+    const side = fieldSideSpace()
+    const current = editor()
+    if (side !== undefined && side.editor === current && current?.target.kind === 'input' && side.height > 0) {
+      const target = current.target
+      const node = heights[target.nodeId] ??= {}
+      node[target.valueKey] = Math.max(node[target.valueKey] ?? 0, side.height)
     }
     return heights
   }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) })
@@ -7171,7 +7179,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       readonly lookupGeneration: number
       readonly keptNumberRows: ReadonlySet<string>
       readonly buttonNoticeHeights: ReturnType<typeof buttonNoticeHeights>
-      readonly fieldStatus: ReturnType<typeof assetFieldStatusHeights>
+      readonly fieldStatus: ReturnType<typeof fieldStatusHeights>
       readonly editorControls: Readonly<Record<string, Readonly<Record<string, number>>>> | undefined
     } | undefined
     // A frozen tab's run records what its automatic fields used; the record
@@ -7307,7 +7315,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const previousBuild = sceneBuildContext
       const keptRows = keptNumberRows()
       const noticeHeights = buttonNoticeHeights()
-      const fieldStatus = assetFieldStatusHeights()
+      const fieldStatus = fieldStatusHeights()
       const graphNodes = new Map(Object.entries(doc.graphs[graphId]?.nodes ?? {}))
       const canReuseScene = previousBuild !== undefined &&
         previousBuild.key === key &&
@@ -8934,6 +8942,30 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       canvasEl.focus()
       editorDocumentRevision = tab.store.revision
       editorExtensionsGeneration = props.app.extensions.changed.get()
+      const reserveSideSpace = (bounds: DOMRect): void => {
+        const current = untrack(editor)
+        if (current?.inRow?.reserveSideSpace !== reserveSideSpace) return
+        const node = paintedNodeFor(nodeId)
+        const side = clientRectToWorld(bounds)
+        if (node === undefined || side === undefined) return
+        const reserved = node.layout.rows.find((row) => row.kind === 'fieldStatus' && row.valueKey === rowValueKey)
+        const focused = node.layout.rows.find((row) => row.kind === 'widget' && row.valueKey === rowValueKey)
+        if (focused === undefined) return
+        let height = 0
+        for (const row of node.layout.rows) {
+          if (row.kind === 'fieldStatus' || row.y < focused.y + focused.height) continue
+          const inset = 'inset' in row ? row.inset : 0
+          const x = node.x + inset
+          const width = row.kind === 'widget' ? renderer.widgetContentWidth(node, row) : node.layout.width - inset * 2
+          if (side.x >= x + width || side.x + side.width <= x) continue
+          // Measure against the row before this editor's transient space, so
+          // accepting the next scene cannot alternate between room and no room.
+          const y = node.y + row.y - (reserved !== undefined && row.y >= reserved.y ? reserved.height : 0)
+          if (side.y >= y + row.height) continue
+          height = Math.max(height, side.y + side.height - y)
+        }
+        setFieldSideSpace({ editor: current, height })
+      }
       setEditor({
         tab,
         graphId,
@@ -8980,6 +9012,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(hit.row.viewId === 'core.text' && !inRow ? { rowInsetY: fieldInsetY } : {}),
         ...(inRow ? { inRow: {
           look: tokens.nodeLook,
+          reserveSideSpace,
           get nodeTop() {
             sceneVersion()
             return (paintedNodeFor(nodeId) ?? rowNodeOf(nodeId)?.node ?? hit.node).y

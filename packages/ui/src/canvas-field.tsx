@@ -310,8 +310,8 @@ interface CanvasRowFrameProps {
   /** Reserve the existing width limit when names or values can arrive later. */
   sideFullWidth?: boolean
   side?: JSX.Element
-  /** The side part's own size, before any height limit. */
-  onSideSize?: (size: CanvasSideSize) => void
+  /** Opening size for placement, and current visible bounds for reserving node space. */
+  onSideSize?: (size: CanvasSideSize, bounds: DOMRect) => void
   ref?: (element: HTMLDivElement) => void
   /** The flat-title node look moves the steppers inward, as the canvas does. */
   look?: 'original' | 'flat-title'
@@ -355,6 +355,7 @@ export function CanvasRowFrame(
   // The column's top from the row's top: a panel over the row raises it.
   const columnTop = () => (props.panelPlace === 'above' ? -panelHeight() : 0)
   let reported: CanvasSideSize | undefined
+  let reportedBounds: DOMRect | undefined
   const measure = () => {
     root.style.width = `${props.rowWidth}px`
     row.style.scale = String(props.rowScale ?? 1)
@@ -405,12 +406,16 @@ export function CanvasRowFrame(
       // Text arriving later cannot choose a new place for the opening controls.
       height: opening?.height ?? side.scrollHeight + side.offsetHeight - side.clientHeight,
     }
+    const bounds = side.getBoundingClientRect()
     if (
       whole.width !== reported?.width ||
-      whole.height !== reported.height
+      whole.height !== reported.height ||
+      bounds.x !== reportedBounds?.x || bounds.y !== reportedBounds.y ||
+      bounds.width !== reportedBounds.width || bounds.height !== reportedBounds.height
     ) {
       reported = whole
-      props.onSideSize?.(whole)
+      reportedBounds = bounds
+      props.onSideSize?.(whole, bounds)
     }
   }
   createEffect(() => {

@@ -170,6 +170,8 @@ export interface WidgetEditorState {
     readonly look: 'original' | 'flat-title'
     readonly nodeTop: number
     readonly nodeBottom: number
+    /** Visible facts bounds; the host reserves transient space above later rows. */
+    readonly reserveSideSpace?: (bounds: DOMRect) => void
     readonly sideEdges?: { readonly left: boolean; readonly right: boolean }
     readonly help?: string
     /** Deeper record choices edit the root selection and have no default of their own. */
