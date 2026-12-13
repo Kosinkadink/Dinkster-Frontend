@@ -1080,7 +1080,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
                 {(selected) => <section data-testid="asset-match-selected">
                   <strong>{selected.name}</strong>
                   <ProductPath plain value={selected.virtualPath} />
-                  <dl class="widget-modal-metadata">
+                  <dl class="asset-selection-facts">
                     <dt>{message('assets.fact.size')}</dt><dd>{formatByteSize(selected.size)}</dd>
                     <dt>{message('assets.fact.digest')}</dt><dd><ProductPath plain value={selected.digest} /></dd>
                   </dl>
