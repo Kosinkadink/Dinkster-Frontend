@@ -45,8 +45,8 @@ const labelsOf = (page: Page, nodeId: string) =>
       row.kind === 'note' ? [row.text!] : row.kind === 'widget' || row.kind === 'member' ? [row.label!] : [])
   }, nodeId)
 
-/** The first layer's box header: "1", or "layer 1" where the pack names its members. */
-const FIRST_MEMBER = /^(layer )?1$/
+/** The first layer's box header: "1", or "Layer 1" where the pack names its members. */
+const FIRST_MEMBER = /^(Layer )?1$/
 
 /** Page point at the middle of the first row of `nodeId` that `match` accepts. */
 async function rowPoint(page: Page, nodeId: string, match: { kind: string; inputId?: string }): Promise<{ x: number; y: number }> {
