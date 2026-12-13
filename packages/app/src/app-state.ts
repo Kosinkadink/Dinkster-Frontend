@@ -7340,10 +7340,10 @@ export class AppState {
           !(entry.origin === 'schema' && ['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code) ||
             ['import.schema.missing', 'import.registry.unreachable', 'import.translation.ambiguous'].includes(entry.code) &&
             entry.refs?.some((ref) => converted.has(JSON.stringify([ref.graphId, ref.nodeId]))))),
-        ...unreadable.map((entry) => ({ ...entry, owner: tab.id })),
+        ...[...unreadable, ...unconverted].map((entry) => ({ ...entry, owner: tab.id })),
       ])
       this.reportProblems(tab.id,
-        [...unconverted, ...[...missing].map(([type, count]) =>
+        [...missing].map(([type, count]) =>
           diag(
             'warning',
             'schema',
@@ -7351,7 +7351,7 @@ export class AppState {
             `${type}${count > 1 ? ` (${count})` : ''} is not installed on ${backend.label}`,
             { data: { nodeType: type } },
           ),
-        )],
+        ),
       )
     })
   }

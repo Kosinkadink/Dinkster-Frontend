@@ -77,13 +77,16 @@ describe('native open-time replacement', () => {
     expect(tab.store.doc.graphs.g0!.nodes.n1!.type).toBe('BatchUncropAdvanced')
     for (const unavailable of [true, false]) {
       backend.comfyTranslationsUnavailable.set(unavailable)
-      expect(await app.openDocument({ nodes: [{ id: 1, type: 'UnknownSource', title: 'Unknown source',
-        pos: [100, 120], widgets_values: { amount: 17 },
-      }], links: [] }, 'Unknown source')).toEqual([])
+      expect(await app.openDocument({ nodes: Array.from({ length: 10 }, (_, index) => ({
+        id: index + 1, type: 'UnknownSource', title: `Unknown source ${index + 1}`,
+        pos: [100 + index * 200, 120], widgets_values: { amount: 17 },
+      })), links: [] }, 'Unknown sources')).toEqual([])
       const unknown = app.activeTab()!
       const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unknown.id), unknown.store.doc)
       expect(lines.map((entry) => messagePlainText(compilerProblemMessage(entry, unknown.store.doc, backend.registry.get())!)))
-        .toEqual([unavailable ? 'Not converted: conversion rules could not be loaded.' : 'Not converted: Dinkster has no node for this.'])
+        .toEqual(Array(10).fill(unavailable ? 'Not converted: conversion rules could not be loaded.' : 'Not converted: Dinkster has no node for this.'))
+      expect(lines.map((entry) => entry.data?.['nodeName']))
+        .toEqual(Array.from({ length: 10 }, (_, index) => `Unknown source ${index + 1}`))
     }
     expect(await app.openDocument(imported(false), 'Separate mask')).toEqual([])
     const converted = app.activeTab()!
