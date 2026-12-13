@@ -134,11 +134,11 @@ export function createVideoTransport(options: {
       if (end <= start) pause()
       if (frame() < start || frame() >= end) seek(frame())
     }
-    const sync = () => {
+    const sync = (timestamp = element.currentTime) => {
       if (closed || loading || element.seeking) return
       if (playable !== undefined || source.frames === undefined) {
         // Media timestamps round to microseconds; a frame boundary must not seek back to itself.
-        const at = Math.floor((element.currentTime + 1e-6) * rate()), { start, end } = bounds()
+        const at = Math.floor((timestamp + 1e-6) * rate()), { start, end } = bounds()
         if (at >= end || element.ended) {
           if (preferences.loop && wanted && end > start) {
             seek(start)
@@ -151,8 +151,9 @@ export function createVideoTransport(options: {
       setPlaying(!element.paused)
       remember()
     }
-    const present = () => {
-      sync()
+    const present: VideoFrameRequestCallback = (_now, metadata) => {
+      // A decoded frame can reach the compositor before the playback clock reaches its timestamp.
+      sync(metadata.mediaTime)
       if (!element.seeking) paint()
       if (!closed) request = element.requestVideoFrameCallback?.(present)
     }
@@ -209,10 +210,10 @@ export function createVideoTransport(options: {
     }
     element.onloadeddata = paint
     element.onseeked = () => { sync(); paint() }
-    element.ontimeupdate = sync
+    element.ontimeupdate = () => sync()
     element.onplay = () => { setPlaying(true); remember() }
     element.onpause = () => { if (!loading && !element.ended) wanted = false; setPlaying(false); remember() }
-    element.onended = sync
+    element.onended = () => sync()
     element.onerror = () => {
       if (source.fallbackSrc === undefined || fallback !== undefined || playable !== undefined) { failed(element.error); return }
       fallback = ''

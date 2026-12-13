@@ -32,6 +32,8 @@ function mount(inspection: VideoInspection) {
 }
 
 it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
+  let presented!: VideoFrameRequestCallback
+  vi.spyOn(HTMLVideoElement.prototype, 'requestVideoFrameCallback').mockImplementation((callback) => { presented = callback; return 0 })
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
     if (!this.getAttribute('src')) return
     Object.defineProperties(this, {
@@ -87,8 +89,9 @@ it('maps original frame inspection to one native playable timeline and retains s
   expect(original.volume).toBeCloseTo(0.37)
   expect(original.muted).toBe(false)
   expect(transport.playing()).toBe(true)
-  original.currentTime = 0.75
-  original.dispatchEvent(new Event('timeupdate'))
+  // The decoder can deliver the first excluded frame before the playback clock reaches it.
+  original.currentTime = 0.749
+  presented(0, { mediaTime: 0.75 } as VideoFrameCallbackMetadata)
   expect(transport.frame()).toBe(2)
   expect(original.currentTime).toBeGreaterThan(0.5)
   expect(original.currentTime).toBeLessThan(0.75)
