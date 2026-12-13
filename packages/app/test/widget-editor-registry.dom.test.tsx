@@ -25,7 +25,7 @@ it('fills a number field lookup in place without moving its facts or changing th
       automatic: () => ({ state: pending() ? 'loading' : 'worked-out', value: 24 }),
       lookups: { current: () => ({ spec, looked: pending()
         ? { min: { state: 'loading' as const, call: { lookup: 'minimum', args: [] } },
-          step: { state: 'loading' as const, call: { lookup: 'step', args: [] } } } : {} }) },
+          step: { state: 'loading' as const, call: { lookup: 'step', args: [] } } } : {} }), refresh: () => {} },
     },
   }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
   try {
