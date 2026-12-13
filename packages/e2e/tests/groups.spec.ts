@@ -155,7 +155,7 @@ test('Group Node wraps the selection; header drag carries members in ONE undo st
   const from = await groupPoint(page, id, 'header')
   await drag(page, from, { x: from.x + 150, y: from.y + 60 })
 
-  expect(await revision(page)).toBe(before + 1) // ONE command
+  await expect.poll(() => revision(page)).toBe(before + 1) // ONE command
   const moved = await activeDoc(page)
   expect(moved.view.graphs['g0']!.groups![id]!.bounds).toEqual({
     ...bounds,
