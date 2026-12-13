@@ -1540,6 +1540,17 @@ const workflowSetPreviews: CommandDefinition = {
   },
 }
 
+const workflowSetImageStorageFloat16: CommandDefinition = {
+  id: 'workflow.setImageStorageFloat16',
+  run(doc, params, tx) {
+    if (!isObj(params) || typeof params.enabled !== 'boolean')
+      return [err('params.invalid', 'workflow.setImageStorageFloat16: enabled must be a boolean')]
+    if (params.enabled) tx.set(['imageStorageFloat16'], true)
+    else if (doc.imageStorageFloat16 !== undefined) tx.remove(['imageStorageFloat16'])
+    return []
+  },
+}
+
 // ---------------------------------------------------------------------------
 // link.connect {graphId, from: Endpoint, to: Endpoint}
 // ---------------------------------------------------------------------------
@@ -3360,6 +3371,7 @@ export const CORE_COMMANDS: readonly CommandDefinition[] = [
   nodeSetPreviews,
   nodeSetTitle,
   workflowSetPreviews,
+  workflowSetImageStorageFloat16,
   linkConnect,
   linkRewire,
   linkRewireSource,

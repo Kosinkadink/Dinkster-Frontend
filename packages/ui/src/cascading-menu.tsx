@@ -471,6 +471,9 @@ export function ProductCascadingMenu(props: {
                               color={presentedType(defaultTokens, type()).color}
                               shape={cardinalityOf(type()) === 'list' ? 'diamond' : 'circle'} />
                           }</Show>
+                          <Show when={entry().item.description}>
+                            <span class="menu-description">{entry().item.description}</span>
+                          </Show>
                         </span>
                         <Show when={entry().item.shortcut}>
                           <span class="menu-shortcut" data-testid="menu-shortcut"><ProductShortcut keys={entry().item.shortcut!} /></span>

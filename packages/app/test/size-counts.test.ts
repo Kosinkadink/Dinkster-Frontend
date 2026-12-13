@@ -86,6 +86,7 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
     ['connect a wire', { command: 'link.connect', params: { graphId, from: link.from, to: link.to } as unknown as JsonObject }],
     ['set values', { command: 'node.setValues', params: { graphId, nodeId: valued.id, values: { [inputId]: (value as number) + 2 } } }],
     ['previews off', { command: 'node.setPreviews', params: { graphId, nodeIds: [nodeId], previews: 'off' } }],
+    ['use 16-bit picture storage', { command: 'workflow.setImageStorageFloat16', params: { enabled: true } }],
     ['group', { command: 'view.createGroup', params: { graphId, title: 'Group', bounds: { x: -900, y: -900, width: 300, height: 300 } } }],
     ['rename', { command: 'node.setTitle', params: { graphId, nodeId, title: 'Renamed' } }],
     ['minimize', { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: true } }],
