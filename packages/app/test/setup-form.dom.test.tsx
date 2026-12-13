@@ -758,8 +758,16 @@ it('keeps a failed setup error visible without a dismiss action and removes acti
   expect(button('Set up').disabled).toBe(false)
 })
 
-it('keeps known setup boxes through delayed answers, local failure and retry without authorizing an unknown plan', async () => {
+it.each(['browser', 'win32'])('keeps known setup boxes through delayed answers, local failure and retry without authorizing an unknown plan on %s', async (platform) => {
   vi.useFakeTimers()
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dinkster-window-toolbar-host'
+  toolbar.dataset['platform'] = platform
+  document.body.append(toolbar)
+  if (platform === 'win32') vi.stubGlobal('dinksterDesktop', {
+    locale: async () => 'en', info: async () => ({}), wslStatus: async () => ({ available: false }),
+    prepareWsl: async () => {}, wslProjectRoot: async () => '', wslJob: async () => {}, cancelWslJob: async () => {},
+  })
   let resolve!: (response: Response) => void
   const starts: string[] = []
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
@@ -770,11 +778,14 @@ it('keeps known setup boxes through delayed answers, local failure and retry wit
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   const title = document.querySelector('h2')!
   const panels = [...document.querySelectorAll('.setup-facts .dinkster-panel')]
-  const folder = panels[0]!.querySelector('label')!
+  const folder = [...panels[0]!.querySelectorAll('label')].find((label) => label.textContent === 'Install to')!
+  const hostLabel = [...document.querySelectorAll('.setup-form label')].find((label) => label.textContent === 'Engine host')
   const build = panels[1]!.querySelector('dt')!
   const start = button('Set up')
   expect(title.textContent).toBe('Set up Dinkster')
   expect(folder.textContent).toBe('Install to')
+  expect(Boolean(hostLabel)).toBe(platform === 'win32')
+  expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
   expect(build.textContent).toBe('Build')
   expect(start.disabled).toBe(true)
   await vi.advanceTimersByTimeAsync(199)
@@ -790,7 +801,11 @@ it('keeps known setup boxes through delayed answers, local failure and retry wit
   await vi.advanceTimersByTimeAsync(1)
   expect(document.querySelector('h2')).toBe(title)
   expect([...document.querySelectorAll('.setup-facts .dinkster-panel')]).toEqual(panels)
-  expect(panels[0]!.querySelector('label')).toBe(folder)
+  expect(folder.isConnected).toBe(true)
+  if (hostLabel) {
+    expect(hostLabel.isConnected).toBe(true)
+    expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).not.toBeNull()
+  }
   expect(panels[1]!.querySelector('dt')).toBe(build)
   expect(button('Set up')).toBe(start)
   expect(start.disabled).toBe(false)

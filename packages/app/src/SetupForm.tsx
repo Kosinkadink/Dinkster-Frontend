@@ -234,8 +234,8 @@ export function SetupForm(props: {
             <ProductProjectHeader title={message('projects.setup.title')} />
           </Show>
           </Show>
-          <Show when={setup.plan() && wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
-            <Show when={!busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
+          <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
+            <Show when={setup.plan() && !busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
               <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
                 { value: 'windows', label: 'Windows' },
                 { value: 'wsl', label: 'WSL2' },

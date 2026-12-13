@@ -1,5 +1,8 @@
 .setup-host { display: grid; grid-template-columns: minmax(0, 560px); grid-template-rows: max-content; justify-content: center; align-content: start; height: auto; min-width: 0; }
 .setup-form { display: flex; flex-direction: column; gap: var(--dinkster-space-24); width: 100%; }
+/* The native host selector takes the same room before the plan authorizes changing it. */
+.setup-form > .dinkster-field[data-layout='responsive'] > label { align-self: center; }
+.setup-form > .dinkster-field[data-layout='responsive'] > :not(label) { display: flex; align-items: center; min-height: calc(var(--dinkster-control-compact-height) + 2 * var(--dinkster-space-4) + 2 * var(--dinkster-border-width)); }
 .setup-facts { display: grid; gap: var(--dinkster-space-12); }
 .setup-folder-value { display: grid; align-items: center; min-height: var(--dinkster-control-compact-height); }
 .setup-folder-value[data-failed='true'] { grid-template-columns: minmax(0, 1fr) auto; gap: var(--dinkster-space-8); }
