@@ -52,6 +52,7 @@ async function openImageEditor(page: Page): Promise<void> {
     }
   })
   await page.mouse.click(point.x, point.y)
+  await page.locator('[data-editor-surface="asset-quick-list"]').getByRole('button', { name: 'Browse', exact: true }).click()
   await expect(page.getByTestId('asset-editor')).toBeVisible()
 }
 

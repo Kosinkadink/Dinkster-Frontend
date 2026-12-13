@@ -79,7 +79,7 @@ import { CollabPanel } from './CollabPanel.js'
 import { ModalSurface } from './ModalSurface.js'
 import { attachDomTooltips, resolveCanvasTooltip, TooltipController, type DomTooltipTarget } from './tooltips.js'
 import { activateProblem, ProblemsPanel, type ProblemFixActions } from './ProblemsPanel.js'
-import { problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
+import { problemFixDescription, problemFixIcon, problemFixIsImmediate, problemFixLabel, problemFixLabels, problemFixMessage } from './problem-fixes.js'
 import { useSelectionContext } from './selection-context.js'
 import { stoppedRepeats } from './region-iteration.js'
 import { ProductSelect } from './ProductSelect.js'
@@ -571,7 +571,6 @@ export function App(props: {
   const comparisonCompilesChanged = useSignal(app.comparisonCompilesChanged)
   const editFailure = useSignal(app.editFailure)
   const solveDiagnostics = useSignal(app.solveDiagnostics)
-  const solveDiagnosticsLoading = useSignal(app.solveDiagnosticsLoading)
   const logs = useSignal(app.logs)
   const overlayPins = useSignal(app.overlayPins)
   const lenses = useSignal(app.lenses)
@@ -1949,7 +1948,7 @@ export function App(props: {
   const RunsPanel = () => (
     <div class="rail-panel-body runs-panel" data-testid="runs-panel">
       <Show when={props.projectOpening || activeTab()}>
-        <div class="runs-scope" data-testid="runs-scope" data-selected-id={shownRunScope()}>
+        <div data-testid="runs-scope" data-selected-id={shownRunScope()}>
           <ProductSegmented label={message('runs.scope')} value={shownRunScope()}
             options={(['workflow', 'all'] as const).map((scope) => ({
               value: scope,
@@ -2020,7 +2019,6 @@ export function App(props: {
   })
   // The indicator always counts the full list, regardless of the selection filter.
   const problemDiagnostics = createMemo((): readonly Diagnostic[] => {
-    if (solveDiagnosticsLoading()) return []
     boundaryStateTick()
     backendsTick()
     settingsTick()
@@ -2066,6 +2064,7 @@ export function App(props: {
         icon: problemFixIcon(fix),
         labels: problemFixLabels(fix, message),
         message: problemFixMessage(fix),
+        description: problemFixDescription(fix),
         intent: fix.offered.kind === 'import-join' && fix.state === 'offered' ? 'remove' : undefined,
         disabled: fix.state === 'storing',
         run: () => {
@@ -3360,7 +3359,6 @@ export function App(props: {
     return (
       <section
         class="editor-group"
-        classList={{ focused: paneFocused() }}
         data-testid="editor-group"
         data-group-id={p.groupId}
         data-focused={paneFocused() ? 'true' : 'false'}
@@ -3507,7 +3505,7 @@ export function App(props: {
           <Show when={multiBackend() && paneTarget()}>
             {(target) => (
               <ProductSelect
-                class="tab-target"
+                context="tab-target"
                 testId="tab-target"
                 dataAttributes={{ 'data-tooltip-label': message('shell.workflow.queueBackend') }}
                 ariaLabel={message('shell.workflow.queueBackend')}

@@ -57,7 +57,7 @@ export function AssetQuickModels(props: {
   const places = () => [{ id: '', label: message('assets.place.all') },
     ...models.locations().map((location) => ({ id: location.id, label: assetPlaceLabel(location.id, message) }))]
   const failure = () => models.loadFailed() ?? models.partialError()
-  return <div class="asset-models asset-quick-models" data-testid="asset-quick-models" aria-busy={models.loading()}>
+  return <div class="asset-models" data-testid="asset-quick-models" aria-busy={models.loading()}>
     <div class="asset-control-row asset-quick-top">
       <AssetPlaceMenu placeIcon={false} places={places()} allId="" selectedId={folder()} folder="" onFolder={() => {}} onSelect={setFolder} />
     </div>

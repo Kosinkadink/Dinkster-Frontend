@@ -1761,13 +1761,14 @@ function wireOnEdit(value: unknown, where: string): readonly StepSpec[] {
 
 function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec {
   const data = wireObject(value, where)
-  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'severity', 'automaticFix'].includes(key))
+  const unknown = Object.keys(data).filter(key => !['check', 'message', 'fix', 'fixLabel', 'fixDescription', 'severity', 'automaticFix'].includes(key))
   for (const key of unknown) {
     diags.push(diag('warning', 'schema', 'schema.rule.unknownField', `${where}: unknown field '${key}'; keeping the rule manual`))
   }
   const fix = wireSteps(data['fix'] ?? [], `${where}.fix`)
   const fixLabel = fix.length > 0 ? wireString(data['fixLabel'], `${where}.fixLabel`) : undefined
   if (fixLabel !== undefined && fixLabel.trim() === '') throw new Error(`${where}.fixLabel must label the fix`)
+  const fixDescription = data['fixDescription'] === undefined ? undefined : wireString(data['fixDescription'], `${where}.fixDescription`)
   const severity = data['severity']
   if (severity !== undefined && severity !== 'error' && severity !== 'warning') throw new Error(`${where}.severity must be error or warning`)
   const automatic = data['automaticFix']
@@ -1785,6 +1786,7 @@ function wireRule(value: unknown, where: string, diags: Diagnostic[]): RuleSpec 
     message: wireFormulated<string>(data['message'], `${where}.message`, 'string'),
     fix,
     ...(fixLabel === undefined ? {} : { fixLabel }),
+    ...(fixDescription === undefined ? {} : { fixDescription }),
     ...(severity === undefined ? {} : { severity }),
     ...(automaticFix === undefined ? {} : { automaticFix }),
   }

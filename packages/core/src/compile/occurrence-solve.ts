@@ -6,7 +6,7 @@ import type { SchemaResolver } from '../schema/derive-boundary.js'
 import { buildGraphConnectivity } from '../schema/elaborate.js'
 import { cardinalityOf, inputsOf, type OuterSource, type TypeExpr } from '../schema/model.js'
 import { effectiveWidgetDefault } from '../schema/widget-defaults.js'
-import { combineListCountFacts, solveGraphTypes, type ListCountFact, type SolveOptions, type SolveResult } from '../schema/solve.js'
+import { combineListCountFacts, graphWiresOf, solveGraphTypes, wireTouchedNodes, type GraphWires, type ListCountFact, type SolveKeep, type SolveOptions, type SolveResult } from '../schema/solve.js'
 import { documentNodeResolver } from './compile.js'
 import { outerConstructAddress } from './crossing.js'
 import { effectiveOccurrenceTopology, resolveOccurrenceLinkEndpoint, resolveOwner, type EffectiveLink, type EffectiveLinkIdentity, type EffectiveOccurrenceTopology } from './effective-topology.js'
@@ -24,6 +24,17 @@ export interface OccurrenceSolveOptions extends Pick<SolveOptions, 'fileFacts'> 
   readonly estimateOf?: OccurrenceListCountEstimate
   /** Bound last-run decisions used only when no current count fact is available. */
   readonly fallbackCounts?: ListCountChoices
+  /** Where the solve of a graph as its own definition finds what its last solve kept, and puts what it keeps. */
+  readonly kept?: {
+    readonly prior: (graphId: string) => OccurrenceSolveKeep | undefined
+    readonly out: (graphId: string, keep: OccurrenceSolveKeep) => void
+  }
+}
+
+/** The port tables one solve of a graph kept, with the graph they were read from. */
+export interface OccurrenceSolveKeep {
+  readonly wires: GraphWires
+  readonly solve: SolveKeep
 }
 
 function projectTypeThroughRegionInputs(document: WorkflowDocument, resolve: SchemaResolver, link: EffectiveLink, type: TypeExpr): TypeExpr {
@@ -256,11 +267,21 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
     }
     const keepDriver = (to: LinkEndpoint) => !isPortEndpoint(to) || to.node !== withoutDriver?.node || to.port !== withoutDriver.port
     const constraints = withoutDriver === undefined ? projectedInputs : projectedInputs.filter(({ to }) => keepDriver(to))
+    // With no occurrence around it, a node's wiring is the graph's own, so the wires that changed name every node to prepare again.
+    const keeping = options.kept !== undefined && effective === undefined && withoutDriver === undefined &&
+      projectedInputs.length === 0 ? options.kept : undefined
+    const before = keeping?.prior(sourceGraphId)
+    const touched = before === undefined ? undefined : wireTouchedNodes(before.wires, graph)
     const result = solveGraphTypes(withoutDriver === undefined ? solveGraph : { ...solveGraph,
       links: Object.fromEntries(Object.entries(solveGraph.links).filter(([, link]) => keepDriver(link.to))),
       nets: Object.fromEntries(Object.entries(solveGraph.nets).map(([id, net]) => [id, { ...net, sinks: net.sinks.filter(keepDriver) }])),
     }, resolve, {
       ...(options.fileFacts === undefined ? {} : { fileFacts: options.fileFacts }),
+      ...(keeping === undefined ? {} : { kept: {
+        prior: before?.solve,
+        touched: (node: NodeId) => touched === undefined || touched.all || touched.nodes.has(node),
+        out: (solve: SolveKeep) => keeping.out(sourceGraphId, { wires: graphWiresOf(graph), solve }),
+      } }),
       resolveNode: (node) => resolveDocumentNode(sourceGraphId, node),
       connectivityOf,
       projectedInputs: constraints,
@@ -303,7 +324,11 @@ export function occurrenceTypeSolver(document: WorkflowDocument, resolve: Schema
       }),
     }
   }
-  return { constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf }
+  return {
+    /** No file facts, held estimates or last-run counts: its answers follow from the document and resolver alone. */
+    fromDocumentAlone: options.fileFacts === undefined && options.estimateOf === undefined && options.fallbackCounts === undefined,
+    constraintsOf, boundaryTypesOf, outputListCountOf, outputListCountEstimateOf, outputListCountFilesOf, outputListCountEstimateReadOf, types, solve: solveProjectionGraph, incomingCardinalityOf, parentTypesOf,
+  }
 }
 
 /** Resolve parent producers outward for occurrence-local solving and boundary display. */
