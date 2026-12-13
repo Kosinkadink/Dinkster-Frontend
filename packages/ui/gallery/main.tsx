@@ -30,6 +30,7 @@ import {
   Search,
   Plus,
   Play,
+  Repeat,
   Settings,
   SlidersHorizontal,
   Trash2,
@@ -204,8 +205,15 @@ function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
   const [view, setView] = createSignal('list')
+  const [breakpoint, setBreakpoint] = createSignal('desktop')
   return (
     <>
+    <Section title="Layout choice" components="ProductButton">
+      <div class="dinkster-actions" role="group" aria-label="Layout breakpoint">
+        <ProductButton density="panel" data-toggle="" aria-pressed={breakpoint() === 'desktop'} onClick={() => setBreakpoint('desktop')}>Desktop</ProductButton>
+        <ProductButton density="panel" data-toggle="" aria-pressed={breakpoint() === 'mobile'} onClick={() => setBreakpoint('mobile')}>Mobile</ProductButton>
+      </div>
+    </Section>
     <Section title="Unavailable choices" components="ProductSegmented">
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },
@@ -898,6 +906,28 @@ function Gallery() {
                   }}
                 </For>
               </Section>
+              <Section title="Toggle buttons" components="ProductButton, ProductIconButton">
+                <p class="dinkster-description">Independent toggles keep their label and turn cyan when on.</p>
+                <For each={['text', 'outline', 'quiet'] as const}>
+                  {(kind) => {
+                    const [on, setOn] = createSignal(false)
+                    return <div class="dinkster-actions">
+                      <span class="dinkster-description">{kind === 'text' ? 'Text' : kind === 'outline' ? 'Outline icon' : 'Quiet icon'}</span>
+                      <Show when={kind === 'text'} fallback={
+                        <ProductIconButton data-toggle="" fill={kind === 'outline' ? 'outline' : 'quiet'}
+                          icon={Repeat} label={kind === 'outline' ? 'Loop outlined media' : 'Loop quiet media'}
+                          aria-pressed={on()} onClick={() => setOn(!on())} />
+                      }>
+                        <ProductButton data-toggle="" icon={Repeat} aria-pressed={on()} onClick={() => setOn(!on())}>Loop media</ProductButton>
+                      </Show>
+                    </div>
+                  }}
+                </For>
+                <div class="dinkster-actions">
+                  <ProductButton data-toggle="" icon={Repeat} aria-pressed="true" disabled>Loop unavailable media</ProductButton>
+                  <ProductButton data-toggle="" icon={Repeat} aria-pressed="true" pending>Loop pending media</ProductButton>
+                </div>
+              </Section>
               <Section title="Buttons on every surface" components="ProductButton">
                 <For each={['Page', 'Panel', 'Raised block', 'Dialog']}>
                   {(surface) => (
@@ -1333,6 +1363,12 @@ function Gallery() {
                   <ProductListRow title="Renders" description={<code class="dinkster-mono">/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
                 </ProductList>
               </Section>
+              <Section title="Separate place cards" components="ProductList, ProductListRow, ProductPath">
+                <ProductList label="Storage places" variant="cards">
+                  <ProductListRow title="Outputs" description={<ProductPath value="/home/sam/Dinkster/Outputs" />} descriptionOutsideAction trailing="24 files" onActivate={() => complete('Outputs opened')} />
+                  <ProductListRow title="Imports" description={<ProductPath value="/home/sam/Dinkster/Imports" />} trailing="7 files" />
+                </ProductList>
+              </Section>
               <Section title="Rows with progress" components="ProductList, ProductListRow, ProductProgress">
                 <ProductList label="Model downloads" variant="plain">
                   <ProductListRow title="Studio checkpoint" description="Checkpoint" trailing="42%" expanded={progressOpen()} onToggle={setProgressOpen}
@@ -1350,19 +1386,19 @@ function Gallery() {
                     pressed={versionSelected()} onActivate={() => setVersionSelected(!versionSelected())} />
                 </ProductList>
               </Section>
-              <Section title="Storage places" components="ProductList, ProductListRow, ProductMenu, ProductCountStrip, ProductFacts">
+              <Section title="Storage places" components="ProductList, ProductListRow, ProductPath, ProductMenu, ProductCountStrip, ProductFacts">
                 <div class="storage-folders">
                   <div class="storage-places-heading"><span class="dinkster-metadata">6 TB in 2 places</span><ProductMenu intent="add" icon={Plus} label="Add" align="end" items={[{ label: 'Add a model folder', onSelect: () => complete('Add a model folder chosen') }, { label: 'Add a mount', onSelect: () => complete('Add a mount chosen') }]} /></div>
                   <ProductCountStrip label="Places" legend={false} segments={[{ label: 'Studio models', count: 60, weight: 6000, value: '6 TB', color: canvasTypePaintForTheme('dark').typeColors.CONTROL_NET! }, { label: 'Renders', count: 24, weight: 400, value: '400 GB', color: canvasTypePaintForTheme('dark').typeColors.IMAGE! }]} />
-                  <ProductList label="Places" variant="plain">
+                  <ProductList label="Places" variant="cards">
                     <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.CONTROL_NET!} /></svg><strong>Studio models folder with a long descriptive name</strong></span>} trailing="6 TB" expanded={storageOpen()} onToggle={setStorageOpen}
-                      description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Dinkster/Models</code><span class="storage-place-files">60 files</span></span><span class="storage-folder-role"><ProductIcon icon={Download} />Model downloads land here</span></span>}
+                      descriptionOutsideAction description={<span class="storage-folder-description"><span class="storage-place-facts"><span class="storage-folder-path"><ProductPath value="/home/name/Dinkster/Models" /></span><span class="storage-place-files">60 files</span></span><span class="storage-folder-role"><ProductIcon icon={Download} />Model downloads land here</span></span>}
                       action={<ProductMenu label="Folder actions" fill="quiet" icon={Ellipsis} iconOnly items={[{ label: 'Edit', onSelect: () => complete('Edit folder chosen') }]} />}>
                       <ProductFacts label="Model kinds" items={[{ label: 'Checkpoints', value: 12 }, { label: 'LoRAs', value: 48 }]} />
                       <ProductButton density="panel" icon={Boxes} onClick={() => complete('Models chosen')}>Show these models</ProductButton>
                     </ProductListRow>
                     <ProductListRow title={<span class="storage-place-title"><svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={canvasTypePaintForTheme('dark').typeColors.IMAGE!} /></svg><strong>Renders</strong></span>} trailing="400 GB" onActivate={() => complete('Assets chosen')}
-                      description={<span class="storage-folder-description"><span class="storage-place-facts"><code class="storage-folder-path">/home/name/Portraits/renders</code><span class="storage-place-files">24 files</span></span><span class="storage-folder-role"><ProductIcon icon={Check} />New saves go here</span></span>} />
+                      descriptionOutsideAction description={<span class="storage-folder-description"><span class="storage-place-facts"><span class="storage-folder-path"><ProductPath value="/home/name/Portraits/renders" /></span><span class="storage-place-files">24 files</span></span><span class="storage-folder-role"><ProductIcon icon={Check} />New saves go here</span></span>} />
                   </ProductList>
                 </div>
               </Section>

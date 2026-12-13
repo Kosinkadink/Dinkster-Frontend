@@ -44,7 +44,7 @@ export function VideoControls(props: {
         data-tooltip-shortcut={props.step?.timingKnown ? '.' : undefined}
         disabled={props.step?.nextDisabled} onPointerDown={next.onPointerDown} onClick={next.onClick} />
     </Show>
-    <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={props.loop} onClick={props.onLoop} />
+    <ProductIconButton data-toggle="" fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={props.loop} onClick={props.onLoop} />
     <Show when={props.onVolumeInput}>{(onInput) =>
       <MediaVolume value={props.volume ?? 0} unmutedValue={props.unmutedVolume} onInput={onInput()} />
     }</Show>
