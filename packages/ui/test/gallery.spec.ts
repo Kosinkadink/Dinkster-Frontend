@@ -2168,7 +2168,7 @@ test('a refused save and an open dialog have no accessibility violations', async
   await page.goto('/#confirmations')
   await page.getByRole('button', { name: 'Keep the key' }).click()
   await expect(page.getByText('Key kept').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(1)
+  await expect(page.locator('.dinkster-confirmation[data-surface="filled"]').getByRole('button', { name: 'Cancel' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Review removal' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expectNoAxeViolations(page)

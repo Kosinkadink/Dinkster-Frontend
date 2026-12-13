@@ -1569,6 +1569,7 @@
   "sharing.suggests": "建议",
   "sharing.currentValue": "当前为 {value}",
   "sharing.others": "他人共享",
+  "sharing.nobodySharing": "目前没有其他人在共享。",
   "collab.end.keepDocument": "所有人都将断开连接。当前文档会保留在本地并保持打开。",
   "collab.end.title": "要结束“{name}”的会话吗？",
   "collab.end.consequence": "所有人都会断开连接，但当前工作流仍会在本地保持打开。",
