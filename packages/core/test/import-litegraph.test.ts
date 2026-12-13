@@ -123,6 +123,32 @@ it('preserves saved mask, video and model-merge values and wires with named or p
   }
 })
 
+it('keeps saved input labels when a replacement is refused, just as when its rule is absent', () => {
+  const target = parseDinksterSchema('native.paste', { body: [
+    { kind: 'input', id: 'background', label: 'Background picture', type: { kind: 'concrete', types: ['IMAGE'] } },
+    { kind: 'input', id: 'foreground', label: 'Foreground picture', type: { kind: 'concrete', types: ['IMAGE'] } },
+    { kind: 'input', id: 'offset', label: 'Offset', type: { kind: 'concrete', types: ['INT'] },
+      widget: { type: 'NUMBER', min: 0 }, default: 0 },
+  ] }).schema!
+  const translation: ComfyTranslation = { schema: target, rule: {
+    from: 'SavedPaste', migration: { historicalInputs: ['x', 'unknown'] }, cases: [{ to: target.type,
+      inputs: { background: { kind: 'copy', input: 'destination' }, foreground: { kind: 'copy', input: 'source' },
+        offset: { kind: 'copy', input: 'x' } },
+    }],
+  } }
+  for (const inputs of [[{ name: 'destination' }, { name: 'source' }, { name: 'mask' }], []]) {
+    const workflow = { nodes: [{ id: 1, type: 'SavedPaste', inputs, widgets_values: [7, 14] }], links: [] }
+    const absent = importLitegraph(workflow, () => undefined).document!.graphs.g0!.nodes.n1!
+    const present = importLitegraph(workflow, () => undefined, undefined, [translation]).document!.graphs.g0!.nodes.n1!
+    expect(present.type).toBe('SavedPaste')
+    expect(present.values).toEqual(absent.values)
+    expect(present.ext?.['importer.rawWidgetValues']).toEqual([7, 14])
+    expect(present.ext?.['importer.inputs']).toEqual(absent.ext?.['importer.inputs'])
+    expect(present.ext?.['importer.inputs']).toEqual({ type: 'SavedPaste', name: 'SavedPaste',
+      labels: Object.fromEntries(inputs.map(({ name }) => [name, name])) })
+  }
+})
+
 it.each([
   ['IMAGE', false], ['MASK', false], ['LATENT', true], [undefined, false],
   ['*', false], ['IMAGE,LATENT', false], [42, false], [['IMAGE', 'LATENT'], false],

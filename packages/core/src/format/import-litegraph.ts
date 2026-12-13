@@ -995,17 +995,16 @@ function* importLitegraphSteps(
       yield
       const schema = resolveForImport(node.type)
       if (schema === undefined) continue
+      const saved = node.ext?.['importer.inputs']
+      // A refused conversion must not replace saved labels with its inferred interface.
+      if (saved !== null && typeof saved === 'object' && !Array.isArray(saved) &&
+        'type' in saved && saved.type === node.type && node.ext?.['importer.comfyTranslation'] === undefined) continue
       const labels = Object.fromEntries(elabInputsOf(elaborateInterface(schema, node, connectivity(node.id)))
         .filter((input) => !(input.origin.kind === 'member' && input.origin.ghost === true) &&
           input.ancestry?.some((ancestor) => ancestor.ghost === true) !== true)
         .map((input) => [input.address.port, input.spec.displayName ?? input.spec.id]))
-      const source = node.ext?.['importer.inputs'] as JsonObject | undefined
-      const unconverted = resolve(node.type)?.type !== node.type && source?.['type'] === node.type
       snapshots.set(['graphs', graph.id, 'nodes', node.id, 'ext'], {
-        ...node.ext, 'importer.inputs': { type: node.type,
-          ...(unconverted ? { name: source['name'] ?? node.type } : {}),
-          labels: unconverted ? { ...labels, ...source['labels'] as JsonObject } : labels,
-        },
+        ...node.ext, 'importer.inputs': { type: node.type, labels },
       })
     }
   }

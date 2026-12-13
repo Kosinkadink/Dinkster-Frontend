@@ -115,6 +115,10 @@ async function installProofSurfaces(page: Page): Promise<void> {
 }
 
 async function widgetPoint(page: Page): Promise<{ x: number; y: number }> {
+  await expect.poll(() => page.evaluate(() => {
+    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'proof')
+    return node?.layout.rows.some((item) => item.kind === 'widget' && item.inputId === 'seed') ?? false
+  })).toBe(true)
   return page.evaluate(() => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'proof')!
     const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'seed')!
