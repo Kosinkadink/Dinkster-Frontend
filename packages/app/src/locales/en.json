@@ -1368,7 +1368,7 @@
   "appView.control.editTrimCrop": "Edit trim/crop",
   "appView.control.editVideo": "Edit {label} video",
   "appView.control.toggle": "Toggle {label}",
-  "appView.empty": "Nothing is exposed yet. Right-click a widget or a node preview on the canvas to add it here.",
+  "appView.empty": "Nothing here yet. Right-click a widget or a node preview on the canvas to add it.",
   "appView.flow.placements": "Flow placements",
   "appView.grid.instructions": "Use arrow keys to move and Shift plus arrow keys to resize. Escape cancels.",
   "appView.grid.move": "Move {label} with arrow keys",

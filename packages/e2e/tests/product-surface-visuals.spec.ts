@@ -1523,7 +1523,7 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-view-empty')).toContainText('Nothing is exposed yet.')
+  await expect(page.getByTestId('app-view-empty')).toHaveText('Nothing here yet. Right-click a widget or a node preview on the canvas to add it.')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)
@@ -1532,6 +1532,15 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   await page.getByTestId('app-view-arrange-toggle').click()
   await page.getByTestId('app-layout-add-group').click()
   await expect(page.getByText('Move a control, preview, or text block into this group.', { exact: true })).toBeVisible()
+  for (const id of ['app-layout-add-text', 'app-layout-add-group']) {
+    const gap = await page.getByTestId(id).evaluate((button) => {
+      const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT).nextNode()!
+      const range = document.createRange()
+      range.selectNodeContents(text)
+      return range.getBoundingClientRect().left - button.querySelector('svg')!.getBoundingClientRect().right
+    })
+    expect(gap).toBeGreaterThanOrEqual(8)
+  }
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.mouse.move(0, 0)

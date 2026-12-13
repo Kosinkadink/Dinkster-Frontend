@@ -2608,20 +2608,20 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         </div>
         <div class="app-layout-palette" data-testid="app-layout-palette">
           <span>{message('appView.content.add')}</span>
-          <ProductButton size="compact"
+          <ProductButton icon={Plus} size="compact"
             type="button"
             data-testid="app-layout-add-text"
             onClick={() => dispatchLayout('app.layout.add', {
               item: { id: freshLayoutId('text'), kind: 'text', role: 'body', text: message('appView.content.defaultInstructions') },
             })}
-          ><Icon icon={Plus} /> {message('appView.content.text')}</ProductButton>
-          <ProductButton size="compact"
+          >{message('appView.content.text')}</ProductButton>
+          <ProductButton icon={FolderPlus} size="compact"
             type="button"
             data-testid="app-layout-add-group"
             onClick={() => dispatchLayout('app.layout.add', {
               item: { id: freshLayoutId('group'), kind: 'group', title: message('appView.content.defaultGroup'), children: [] },
             })}
-          ><Icon icon={FolderPlus} /> {message('appView.content.group')}</ProductButton>
+          >{message('appView.content.group')}</ProductButton>
           <Show when={queueTargetOptions().length > 0}>
             <ProductButton size="compact"
               type="button"
