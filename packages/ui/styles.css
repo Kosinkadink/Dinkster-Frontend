@@ -3517,7 +3517,7 @@ button.dinkster-row-main { cursor: pointer; }
   cursor: pointer;
 }
 .suggestion-surface-option:hover { background: var(--dinkster-interaction-hover); }
-.suggestion-surface-option:is(.active, [aria-selected='true']) {
+.suggestion-surface-option[aria-selected='true'] {
   color: var(--dinkster-text-on-selected);
   background: var(--dinkster-surface-selected);
 }
@@ -3539,7 +3539,7 @@ button.dinkster-row-main { cursor: pointer; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.suggestion-surface-option:is(.active, [aria-selected='true']) .suggestion-surface-detail { color: inherit; }
+.suggestion-surface-option[aria-selected='true'] .suggestion-surface-detail { color: inherit; }
 
 .suggestion-surface-status {
   flex: none;

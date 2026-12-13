@@ -9113,6 +9113,7 @@ export class AppState {
         scope: COLLAB_SCOPE,
         documentId: snapshot.lineage,
         snapshot,
+        title: tab.title,
       })
       try {
         await this.adoptCollabSession(descriptor, backend.baseUrl, tab.title, { expect })
@@ -9161,7 +9162,7 @@ export class AppState {
     try {
       const descriptor = await this.collabTransport.get(backend.baseUrl, sessionId)
       if (descriptor === undefined) return 'that session no longer exists'
-      await this.adoptCollabSession(descriptor, backend.baseUrl, descriptor.documentId)
+      await this.adoptCollabSession(descriptor, backend.baseUrl, descriptor.title ?? 'Workflow')
       return undefined
     } catch (e) {
       return failureMessage(e, 'The shared session could not be joined.')
