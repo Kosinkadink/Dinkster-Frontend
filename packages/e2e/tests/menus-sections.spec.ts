@@ -314,6 +314,10 @@ test('Escape and outside click dismiss the menu without acting', async ({ page }
 test('keyboard: arrows enter and leave cascading panels, Enter invokes the active leaf', {
   annotation: { type: 'mock-legacy-discovery' },
 }, async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   await expect(menu(page)).toBeVisible()
   // Availability can make the preceding run action disabled, so point at
