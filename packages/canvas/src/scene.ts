@@ -1593,6 +1593,21 @@ function buildSceneWithPrimitives(
     if (!ports) problemPorts.set(ref.node, (ports = new Set()))
     ports.add(ref.port)
   }
+  /** Solver problems by the scene link they name, in their order, so each wire finds its own without a scan. */
+  const linkDiagnostics = new Map<string, Diagnostic[]>()
+  for (const diagnostic of solverDiagnostics) {
+    const named = new Set<string>()
+    if (diagnostic.anchor?.link !== undefined) named.add(diagnostic.anchor.link)
+    const edges = diagnostic.data?.['edges']
+    if (diagnostic.code === 'solve.varConflict' && Array.isArray(edges)) {
+      for (const edge of edges) if (typeof edge === 'string' && edge.length >= 7 && edge.startsWith("link '") && edge.endsWith("'")) named.add(edge.slice(6, -1))
+    }
+    for (const id of named) {
+      let listed = linkDiagnostics.get(id)
+      if (listed === undefined) linkDiagnostics.set(id, listed = [])
+      listed.push(diagnostic)
+    }
+  }
 
   const nodes: SceneNode[] = []
   const byId = new Map<string, SceneNode>()
@@ -2218,12 +2233,7 @@ function buildSceneWithPrimitives(
       to: link.to.endpoint,
       mismatch: solverId !== undefined && solvedTypes.linkVerdicts.get(solverId) === 'mismatch',
       inactive: isPortEndpoint(link.to.endpoint) && solvedTypes.inputIsInactive(link.to.endpoint.node, link.to.endpoint.port),
-      diagnostics: solverDiagnostics.filter((diagnostic) =>
-        diagnostic.anchor?.link === id ||
-        diagnostic.code === 'solve.varConflict' &&
-          Array.isArray(diagnostic.data?.['edges']) &&
-          diagnostic.data['edges'].includes(`link '${id}'`),
-      ),
+      diagnostics: linkDiagnostics.get(id) ?? [],
       ...(occurrenceOwnedIdentity(identity) ? { effectiveIdentity: identity } : {}),
       ...(identity.kind === 'definitionNetSink'
         ? {
