@@ -95,7 +95,7 @@ import { buttonKey, createButtonPresses, type ButtonBox, type ButtonPlace, type 
 import { ButtonAskForm, ButtonBoxView, ButtonLinkConfirm, type ScreenRect } from './ButtonOverlays.js'
 import { canvasMeasures } from './canvas-measures.js'
 import { VideoPreview } from './VideoPreview.js'
-import { videoInspectionOf, type VideoPreferences } from './video-preview.js'
+import { videoInspectionOf, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 import { ExecutedImageViewer, executionOutputProvenance, type ExecutionOutputProvenance } from './ExecutedImageViewer.js'
@@ -1170,6 +1170,7 @@ export function NodeMediaOverlay(props: {
   readonly canvas: HTMLCanvasElement
   readonly covers?: readonly EditorWorldRect[]
   readonly onActiveChange?: (active: boolean) => void
+  readonly videoPlayback?: VideoPlaybackState | undefined
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: (preferences: VideoPreferences) => void
   /** Whether a video starts by itself, from Settings. */
@@ -1266,7 +1267,7 @@ export function NodeMediaOverlay(props: {
           <Show when={props.media.kind === 'video'} fallback={
             <AudioTransport media={props.media} row interactive decodeWaveform={props.media.audio === undefined} onDuration={setLength} onActiveChange={(active) => props.onActiveChange?.(active)} />
           }>
-            <VideoPreview media={props.media} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
+            <VideoPreview media={props.media} playback={props.videoPlayback} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload} strip={props.strip}
               onActiveChange={props.onActiveChange} />
           </Show>
@@ -2468,6 +2469,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly media: NodePreview
+    readonly sourceKey: string | undefined
     readonly loading: boolean
   }[]>([])
   const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
@@ -4759,7 +4761,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const active = exposed.has(exposedKey(home))
       return {
         id: 'core.widget.expose.toggle',
-        label: active ? 'Remove from app view' : 'Expose in app view',
+        label: active ? 'Remove from app view' : 'Add to app view',
         checked: active,
         action: { kind: 'command', invocation: {
           command: active ? 'params.unexpose' : 'params.expose',
@@ -4777,7 +4779,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       const active = exposed.has(exposedPreviewKey(home))
       return {
         id: 'core.node.preview.expose.toggle',
-        label: active ? 'Remove from app view' : 'Promote to app view',
+        label: active ? 'Remove from app view' : 'Add to app view',
         checked: active,
         action: { kind: 'command', invocation: {
           command: active ? 'previews.unexpose' : 'previews.expose',
@@ -8360,6 +8362,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }]
       }))
       const owner = JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, lens.id, props.app.backendForTab(tab).id])
+      const previewSources = { ...model.previewSources }
       if (previewOwner !== owner || exec === undefined) executedPreviews.clear()
       const previewNodes = new Set(scene.nodes.map((node) => node.id))
       for (const id of executedPreviews.keys()) if (!previewNodes.has(id)) executedPreviews.delete(id)
@@ -8387,6 +8390,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (decoded === undefined || decoded.status !== undefined) continue
         const { animation: _animation, captionControls: _controls, savedCaptionHeight: _caption, ...content } = last.preview
         previews[node.id] = { ...content, ...decoded, state: 'cached', dimmed: true }
+        previewSources[node.id] = last.source
       }
       previewOwner = owner
       const regions = buttonBodyRegions.get(tab) ?? new Map<string, (scene: Scene) => Scene>()
@@ -8516,6 +8520,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
               media,
+              sourceKey: previewSources[node.id]?.key,
               loading,
             }]
           : []
@@ -10907,6 +10912,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
                 covers={covers()}
+                videoPlayback={props.app.videoPlayback.for(JSON.stringify(['node', activeTabId(), activeTab() && currentGraphId(activeTab()!), id, currentItem().sourceKey]))}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()
@@ -11748,6 +11754,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <Show when={mediaViewerItem()}>
         {(viewer) => <ExecutedImageViewer
           images={[viewer().item]}
+          videoPlayback={props.app.videoPlayback}
           initialIndex={0}
           provenance={mediaViewerProvenance(viewer().title)}
           tabs={props.app.pages}
@@ -11759,6 +11766,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         {(_outputKey) => <Show when={outputViewer()}>
           {(viewer) => <ExecutedImageViewer
             images={viewer().preview.output.images}
+            videoPlayback={props.app.videoPlayback}
             batch={viewer().preview.output.batch}
             initialIndex={viewer().preview.output.index}
             provenance={viewer().provenance}

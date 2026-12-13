@@ -4317,6 +4317,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
         <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+          videoPlayback={props.app.videoPlayback}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)
