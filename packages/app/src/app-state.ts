@@ -15,6 +15,7 @@ import { shapePairEdit } from './shape-pair-edit.js'
 import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
+import { formatCollectionDate } from './collections.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
 import { failureMessage, failureReason, ProjectNeedsCheckError, schemaLoadFailure, type SchemaFailureReason } from './request-failure.js'
 import { missingAssetText } from './asset-browser/helpers.js'
@@ -2951,7 +2952,7 @@ export class AppState {
     return this.virtualNodeKinds.get(type)?.schema
   }
   private readonly virtualSchemaResolvers = new WeakMap<CompileInput['resolve'], CompileInput['resolve']>()
-  private resolverWithVirtualNodes(fallback: CompileInput['resolve']): CompileInput['resolve'] {
+  resolverWithVirtualNodes(fallback: CompileInput['resolve']): CompileInput['resolve'] {
     let resolver = this.virtualSchemaResolvers.get(fallback)
     if (resolver === undefined) {
       resolver = Object.assign(
@@ -9113,6 +9114,7 @@ export class AppState {
         scope: COLLAB_SCOPE,
         documentId: snapshot.lineage,
         snapshot,
+        title: tab.title,
       })
       try {
         await this.adoptCollabSession(descriptor, backend.baseUrl, tab.title, { expect })
@@ -9161,7 +9163,7 @@ export class AppState {
     try {
       const descriptor = await this.collabTransport.get(backend.baseUrl, sessionId)
       if (descriptor === undefined) return 'that session no longer exists'
-      await this.adoptCollabSession(descriptor, backend.baseUrl, descriptor.documentId)
+      await this.adoptCollabSession(descriptor, backend.baseUrl, descriptor.title ?? 'Workflow')
       return undefined
     } catch (e) {
       return failureMessage(e, 'The shared session could not be joined.')
@@ -11073,7 +11075,9 @@ export class AppState {
       if (!this.ownerStillLive(backend) || !stillWanted() || text === undefined) return false
       const json = JSON.parse(text) as unknown
       const meta = (json as { meta?: { title?: unknown } }).meta
-      const title = typeof meta?.title === 'string' ? meta.title : `Run ${run.jobId.slice(0, 8)}`
+      const title = typeof meta?.title === 'string' && meta.title.trim() !== '' ? meta.title
+        : run.workflowName?.trim() ? run.workflowName
+          : t('runs.openedFrom', { date: formatCollectionDate(run.submittedAt * 1000) })
       const tab = await this.openDocumentOnBackend(json, title, backend, stillWanted)
       return this.ownerStillLive(backend) && tab !== undefined && this.tabs.get().includes(tab)
     } catch (e) {

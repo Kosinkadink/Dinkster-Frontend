@@ -65,6 +65,11 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true)
   const pictureHeight = () => picture.evaluate((element) => element.getBoundingClientRect().height)
   const initialHeight = await pictureHeight()
+  const expectGripBelowPicture = async () => {
+    const bounds = (await picture.boundingBox())!
+    expect((await previewHandle.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height)
+  }
+  await expectGripBelowPicture()
   const handleBox = (await previewHandle.boundingBox())!
   await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
   await page.mouse.down()
@@ -72,7 +77,11 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await page.mouse.up()
   expect(await pictureHeight()).toBeCloseTo(initialHeight + 180, 0)
   await expect(reset).toBeVisible()
+  await expectGripBelowPicture()
+  await expect(previewHandle).toHaveCSS('outline-style', 'none')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('none')
   await previewHandle.press('ArrowUp')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('solid')
   const rememberedHeight = await pictureHeight()
   expect(rememberedHeight).toBeCloseTo(initialHeight + 164, 0)
   const widths = () => panels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width))
@@ -139,6 +148,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await expect(reset).toHaveCount(0)
   expect(await widths()).toEqual(defaultWidths)
   expect(await pictureHeight()).toBeCloseTo(initialHeight, 0)
+  await expectGripBelowPicture()
   await capture('reset-defaults')
   const minimumHandle = (await previewHandle.boundingBox())!
   await page.mouse.move(minimumHandle.x + minimumHandle.width / 2, minimumHandle.y + minimumHandle.height / 2)
@@ -146,6 +156,9 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await page.mouse.move(minimumHandle.x + minimumHandle.width / 2, minimumHandle.y - 1000)
   await page.mouse.up()
   expect(await pictureHeight()).toBe(40)
+  await expectGripBelowPicture()
+  await expect(previewHandle).toHaveCSS('outline-style', 'none')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('none')
   await capture('preview-minimum')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(reset).toBeVisible()

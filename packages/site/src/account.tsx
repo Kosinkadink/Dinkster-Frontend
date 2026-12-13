@@ -221,11 +221,7 @@ export function accountView(options: AccountViewOptions) {
       setPending(undefined)
     }
   }
-  const action = (
-    control: AccountControl,
-    link = false,
-    quiet = false,
-  ): JSX.Element =>
+  const action = (control: AccountControl, link = false): JSX.Element =>
     link ? (
       <ProductLink
         href={control.href || '#'}
@@ -239,9 +235,7 @@ export function accountView(options: AccountViewOptions) {
     ) : (
       <ProductButton
         intent={control.role ?? 'neutral'}
-        fill={
-          quiet ? 'quiet' : control.press === 'commits' ? 'solid' : 'outline'
-        }
+        fill={control.press === 'commits' ? 'solid' : 'outline'}
         icon={control.icon === 'plus' ? Plus : undefined}
         type={control.press === 'commits' ? 'submit' : 'button'}
         disabled={disabled(control) || (!!pending() && pending() !== control)}
@@ -376,37 +370,48 @@ export function accountView(options: AccountViewOptions) {
         ) : null
       case 'link':
         return item.text === 'Cancel' ? (
-          <div class="dinkster-actions">
-            {action(item as AccountControl, false, true)}
-          </div>
+          <div class="dinkster-actions">{action(item as AccountControl)}</div>
         ) : (
           action(item as AccountControl, true)
         )
       case 'button':
         return (
-          <div class="dinkster-actions">
-            {cancel && action(cancel as AccountControl, false, true)}
+          <div
+            class="dinkster-actions"
+            data-layout={cancel ? 'paired' : undefined}
+          >
+            {cancel && action(cancel as AccountControl)}
             {action(item as AccountControl)}
           </div>
         )
-      case 'provider':
-        return options.config.providers.includes(item.provider ?? '') &&
+      case 'provider': {
+        const provider =
+          options.config.providers.includes(item.provider ?? '') &&
           (item.provider === 'github' || item.provider === 'google') ? (
-          <ProductProviderButton
-            provider={item.provider}
-            type="button"
-            disabled={
-              disabled(item as AccountControl) ||
-              (!!pending() && pending() !== item)
-            }
-            pending={pending() === item}
-            onClick={() => {
-              void activate(item as AccountControl)
-            }}
-          >
-            {item.text}
-          </ProductProviderButton>
-        ) : null
+            <ProductProviderButton
+              provider={item.provider}
+              type="button"
+              disabled={
+                disabled(item as AccountControl) ||
+                (!!pending() && pending() !== item)
+              }
+              pending={pending() === item}
+              onClick={() => {
+                void activate(item as AccountControl)
+              }}
+            >
+              {item.text}
+            </ProductProviderButton>
+          ) : null
+        return cancel ? (
+          <div class="dinkster-actions" data-layout="paired">
+            {action(cancel as AccountControl)}
+            {provider}
+          </div>
+        ) : (
+          provider
+        )
+      }
       case 'buttons':
         return (
           <div class="dinkster-actions">
@@ -544,7 +549,14 @@ export function accountView(options: AccountViewOptions) {
     items: () => AccountBlock[],
     inPanel = false,
   ): JSX.Element => {
-    const shown = createMemo(() => items().filter(visible))
+    const shown = createMemo(() =>
+      items().filter(
+        (item) =>
+          visible(item) &&
+          (item.t !== 'provider' ||
+            options.config.providers.includes(item.provider ?? '')),
+      ),
+    )
     return (
       <For each={shown()}>
         {(item, index) => (
@@ -553,7 +565,8 @@ export function accountView(options: AccountViewOptions) {
               !(
                 item.t === 'link' &&
                 item.text === 'Cancel' &&
-                shown()[index() - 1]?.t === 'button'
+                (shown()[index() - 1]?.t === 'button' ||
+                  shown()[index() - 1]?.t === 'provider')
               )
             }
           >

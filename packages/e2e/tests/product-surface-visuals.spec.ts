@@ -1448,7 +1448,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
         ? route.fulfill({ status: 503, body: 'Session fixture unavailable' })
         : route.fulfill({ json: { sessions: mode === 'ready' ? [{
           protocolVersion: 1, sessionId: 'shared-workflow-session', scope: 'shared',
-          documentId: 'A workflow available for collaboration', revision: 17, snapshotRevision: 12,
+          documentId: 'private-workflow-id', title: 'Film, shot 12', revision: 17, snapshotRevision: 12,
         }] : [] } })
     }
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
@@ -1497,7 +1497,8 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
   await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
-  await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByTestId('collab-refresh')).toBeEnabled()
+  await expect(page.getByTestId('collab-refresh')).not.toHaveAttribute('aria-busy', 'true')
   await capture('error')
   mode = 'empty'
   await page.getByTestId('collab-refresh').click()
@@ -1505,8 +1506,8 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await expect(page.getByTestId('collab-list-error')).toHaveCount(0)
   mode = 'ready'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-session')).toContainText('A workflow available for collaboration')
-  await expect(page.getByTestId('collab-session')).toContainText('Revision 17')
+  await expect(page.getByTestId('collab-session')).toContainText('Film, shot 12')
+  await expect(page.getByTestId('collab-session')).not.toContainText(/private-workflow-id|Revision 17/)
   await expect(page.getByTestId('collab-join')).toBeEnabled()
   await capture('ready')
 })
@@ -1605,8 +1606,14 @@ test('Templates page presents loading error retry and empty search states', asyn
       await screenshot(page, `gallery-${state}-${width}`)
       await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })
       if (state !== 'loading') {
-        const message = gallery.locator('.dinkster-templates-main .dinkster-panel-message')
+        const message = state === 'empty'
+          ? gallery.getByRole('status')
+          : gallery.locator('.dinkster-templates-main .dinkster-panel-message')
         await expect(message).toBeVisible()
+        if (state === 'empty') {
+          await expect(gallery.locator('.dinkster-templates-main .dinkster-panel-message')).toHaveCount(0)
+          expect(await message.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+        }
         expect(Math.abs((await message.boundingBox())!.x - (await gallery.locator('input[type="search"]').boundingBox())!.x)).toBeLessThanOrEqual(1)
       }
     }
@@ -2116,6 +2123,11 @@ test('Projects page preserves names, rename drafts and per-project actions', asy
         await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
         await expect(page.getByRole('menuitem')).toHaveText(['Open in new window', 'Rename', 'Account link', 'Delete'])
       }
+      for (const text of ['No workflows yet', 'No outputs yet']) {
+        const empty = fixture.getByRole('status').filter({ hasText: text })
+        await expect(empty).toBeVisible()
+        expect(await empty.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+      }
       const bounds = await fixture.boundingBox()
       for (const control of await fixture.locator('button:visible, input:visible').all()) {
         const box = await control.boundingBox()
@@ -2135,8 +2147,8 @@ test('Projects page preserves names, rename drafts and per-project actions', asy
   await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
   const account = page.getByRole('dialog', { name: 'Account link', exact: true })
-  await expect(account).toContainText('Project: Studio production with a long descriptive project name')
-  await expect(account).toContainText('No account projects are available to link.')
+  await expect(account).toContainText('Studio production with a long descriptive project name')
+  await expect(account).toContainText('Your account has no projects yet.')
   await account.getByRole('button', { name: 'Close', exact: true }).click()
   await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()

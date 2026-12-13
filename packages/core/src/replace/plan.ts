@@ -1713,6 +1713,23 @@ function planReplacementForCase(
     }
   }
 
+  const selectingInputs = new Set(rule.cases.flatMap((candidate) =>
+    candidate.when === undefined ? [] : comparedPredicateInputs(candidate.when),
+  ))
+  let decline: ReplacementPlanResult['decline']
+  for (const input of selectingInputs) {
+    const wired = isConnected(state, input) && !consumedConnections.has(input)
+    const controlled = Object.hasOwn(node.controllers ?? {}, input) && !consumedControllers.has(input)
+    if (!wired && !controlled) continue
+    decline ??= { input, kind: wired ? 'wired' : 'controlled' }
+    errors.push({
+      ...diag('error', 'replace.case.runtimeInput',
+        `Not converted: ${input} is ${wired ? 'wired' : 'controlled'}, and the match depends on its value.`),
+      data: { input, wired, controlled },
+    })
+  }
+  if (decline !== undefined) return { diagnostics: errors, decline }
+
   if (rule.migration !== undefined) {
     for (const input of rule.migration.historicalInputs) {
       const hasConnection = (state.linksIn.get(input)?.length ?? 0) > 0 || (state.netsIn.get(input)?.length ?? 0) > 0
