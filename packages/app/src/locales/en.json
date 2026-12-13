@@ -699,7 +699,7 @@
   "projectNeeds.activationChanged": "Software was activated, but project or installed packs changed. Review project needs again before enabling packs.",
   "projectNeeds.changed": "Project or installed packs changed. Review its needs again.",
   "projectNeeds.exactVersionsRequired": "Installation review needs one recorded version per pack and no unidentified workflow needs.",
-  "execution.scopes.checking": "Checking executable selection...",
+  "execution.scopes.checking": "Checking what can run...",
   "common.close": "Close",
   "modelPresence.missingSummary": "{count, plural, one {# model missing} other {# models missing}}",
   "modelDownloads.title": "Download models",
