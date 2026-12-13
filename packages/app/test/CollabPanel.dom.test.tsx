@@ -22,6 +22,8 @@ const nextTask = async (): Promise<void> => { await new Promise((resolve) => set
 const confirmationButton = (root: HTMLElement, label: string): HTMLButtonElement =>
   [...root.querySelectorAll<HTMLButtonElement>('[data-testid="collab-end-confirm"] button')].find((button) => button.textContent === label)!
 
+const unmountPanels: (() => void)[] = []
+
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([new DOMRect(20, 20, 100, 24)] as unknown as DOMRectList)
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 20, 100, 24))
@@ -124,6 +126,7 @@ function mount(options: {
   document.body.append(root)
   const [open, setOpen] = createSignal(true)
   const unmount = render(() => <Show when={open()}><CollabPanel app={app} requestClose={requestClose} /></Show>, root)
+  unmountPanels.push(unmount)
   return { root, app, tabs, activeTabId, collabTabs, list, join, leave, end, requestClose, unmount, setOpen, backend }
 }
 
@@ -200,6 +203,7 @@ function mountProductionRace() {
   document.body.append(root)
   const requestClose = vi.fn()
   const unmount = render(() => <CollabPanel app={app} requestClose={requestClose} />, root)
+  unmountPanels.push(unmount)
   return {
     app,
     root,
@@ -220,6 +224,7 @@ function mountProductionRace() {
 }
 
 afterEach(() => {
+  for (const unmount of unmountPanels.splice(0)) unmount()
   vi.useRealTimers()
   for (const app of productionApps.splice(0)) app.dispose()
   document.body.replaceChildren()
