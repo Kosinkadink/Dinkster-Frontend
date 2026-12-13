@@ -12,7 +12,6 @@ import { desktopSaveBridge } from './desktop-bridge.js'
 import { adjustmentKeys, adjustmentUndoReplay, adjustmentWiresSurvive, holdsRecorded, pathsOverlap } from './adjustment-replay.js'
 import { answerListCountValueEdits } from './list-count-offers.js'
 import { shapePairEdit } from './shape-pair-edit.js'
-import { lastRunListCountChoices, lastRunListCounts } from './scene-overlays.js'
 import { regionsSwitchEdit } from './regions-edit.js'
 import { DUPLICATE_BOARD_NAME, DUPLICATE_WORKFLOW_NAME, lowestFreeName, savedDocumentNames } from './document-names.js'
 import { createLibraryErrorTracker, isLibraryPauseError, isLibraryPauseErrorText, type HomeRecovery } from './home-recovery.js'
@@ -275,7 +274,9 @@ import { WorkflowViewWorker, type ViewRead } from './workflow-view-worker.js'
 import { workflowReplacements, type WorkflowReplacementsInput, type WorkflowReplacements } from './workflow-replacements.js'
 import { workflowScenes, type WorkflowScenes, type WorkflowScenesInput } from './workflow-scenes.js'
 import { receiveWorkflowScenes } from './workflow-scene-transfer.js'
-import { comparisonCompile, fullScopeClosure, selectionExecutionScopes, type ComparisonCompileInput, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
+import { isAvailabilityProblem } from './availability-problems.js'
+import { lastRunListCountChoices, lastRunListCounts, type LiveRecipeResult } from './companion-display.js'
+import { availabilityStands, fullScopeClosure, liveRecipe, type AvailabilityStandsInput, selectionExecutionScopes, type ComparisonCompileInput, type LiveRecipeInput, type SentLiveRecipe, type SelectionExecutionScopes, type SelectionScopesInput } from './selection-execution-scopes.js'
 export type { SelectionExecutionScopes } from './selection-execution-scopes.js'
 import type { WorkflowProblems } from './workflow-problem-scan.js'
 import { parsePersistenceJson, persistenceJson, persistenceValuePrepared, persistedWorkflowDigest, persistedWorkflowDocument, withPersistenceSources } from './workflow-persistence-value.js'
@@ -1002,6 +1003,19 @@ export interface AdvancementPlan {
   readonly modeGenerations: ReadonlyMap<string, number>
 }
 
+/** A compile of a tab's document in the background, with what it was compiled against. */
+interface ComparisonCompileEntry<Result> {
+  readonly store: DocumentSession
+  readonly revision: number
+  readonly document: WorkflowDocument
+  readonly connection: ConnectionId
+  readonly registry: SchemaRegistry
+  readonly extensions: number
+  readonly facts: number
+  readonly execution: ExecutionState | undefined
+  readonly result: Result
+}
+
 interface BoardAdvancementPlan {
   readonly apply: () => void
   readonly dispose: () => void
@@ -1192,7 +1206,7 @@ export function advancementInvocation(steps: readonly AdvancementStep[]): Comman
  */
 export function controllerAdvancementPlan(
   document: WorkflowDocument,
-  artifact: CompileArtifact,
+  artifact: Pick<CompileArtifact, 'provenance'>,
   random: () => number = Math.random,
 ): readonly AdvancementStep[] {
   const steps: AdvancementStep[] = []
@@ -4119,6 +4133,7 @@ export class AppState {
     }
     this.pendingComparisonCompiles.clear()
     this.comparisonCompileWorker.dispose()
+    this.availabilityStandsWorker.dispose()
     this.scopeClosureWorker.dispose()
     this.importGeometryWorker.dispose()
     this.replacementWorker.dispose()
@@ -4644,6 +4659,12 @@ export class AppState {
         // artifact: the cached store remains the predecessor for full compiles.
         this.comparisonCompiles.set(replacement, { ...comparison, document: session.doc })
       }
+      const recipe = this.liveRecipes.get(current)
+      if (sameDocument && recipe && sameExecutionDocument(recipe.document, current.store.doc) &&
+        recipe.registry === this.registryForTab(current) && recipe.connection === backend.id &&
+        recipe.extensions === this.extensionRevision.get()) {
+        this.liveRecipes.set(replacement, { ...recipe, document: session.doc })
+      }
       // The swap strands in-flight advancement plans keyed to the old store
       // identity (combo refresh responses, queued run completions); record
       // the continuation so they follow the live session instead of dying,
@@ -4891,7 +4912,7 @@ export class AppState {
     const backend = this.backendForTab(tab)
     if (isReadOnlyTab(tab) || check?.backend !== backend) return { files: 0, models: 0, diagnostics: [] }
     const currentResult = this.previewComparisonCompile(tab)
-    const cached = this.comparisonCompiles.get(tab)
+    const cached = this.liveRecipes.get(tab) ?? this.comparisonCompiles.get(tab)
     const held = cached?.connection === backend.id ? cached : undefined
     const result = currentResult ?? held?.result
     if (result === undefined) return { files: 0, models: 0, diagnostics: [] }
@@ -5218,6 +5239,7 @@ export class AppState {
       watcher.unsubscribe()
       this.workflowDependenciesWorker.release(id)
       this.comparisonCompileWorker.release(id)
+      this.availabilityStandsWorker.release(id)
       this.scopeClosureWorker.release(id)
       const lineage = watcher.tab.store.doc.lineage
       if (![...live.values()].some((tab) => tab.store.doc.lineage === lineage)) {
@@ -7881,8 +7903,7 @@ export class AppState {
   private markTabClean(tabId: string): void {
     this.dismissImportProblems(tabId)
     this.recoveredWorkflowNotices.delete(tabId)
-    this.problems.update((problems) => problems.filter((problem) =>
-      problem.code !== 'workspace.recovery.differingWindow' || problem.data?.['recoveredTabId'] !== tabId))
+    this.keepProblems((problem) => problem.code !== 'workspace.recovery.differingWindow' || problem.data?.['recoveredTabId'] !== tabId)
     if (!this.dirtyTabs.get().has(tabId)) return
     this.dirtyTabs.update((ids) => {
       const next = new Set(ids)
@@ -7916,7 +7937,15 @@ export class AppState {
   }
 
   dismissImportProblems(tabId: string = this.activeTabId.get()): void {
-    this.problems.update((problems) => problems.filter((problem) => problem.owner !== tabId || problem.origin !== 'import'))
+    this.keepProblems((problem) => problem.owner !== tabId || problem.origin !== 'import')
+  }
+
+  /**
+   * Drop the problems `keep` refuses. The list stays the same object when none is dropped: every save marks its tab
+   * clean, and a new list each time made everything that reads problems work them out again over every node.
+   */
+  private keepProblems(keep: (problem: ReturnType<typeof this.problems.get>[number]) => boolean): void {
+    this.problems.update((problems) => problems.every(keep) ? problems : problems.filter(keep))
   }
 
   reportNodeDecorationResult(id: string, error?: unknown): void {
@@ -12019,7 +12048,24 @@ export class AppState {
    * they can never disagree on capabilities - a $typed-lowered workflow
    * must not preview as an error closure while the actual queue succeeds.
    */
-  compileInputForTab(tab: Tab, scope: ExecutionScope): CompileInput | undefined {
+  /** The list counts the last run gives each producer whose recipe is unchanged, worked out for one document. */
+  private readonly lastRunEstimates = new WeakMap<Tab, {
+    readonly document: WorkflowDocument
+    readonly registry: SchemaRegistry
+    readonly connection: ConnectionId
+    readonly execution: ExecutionState | undefined
+    readonly extensions: number
+    readonly facts: number
+    readonly files: number
+    readonly counts: ReturnType<typeof lastRunListCounts>
+    readonly fallback: ReturnType<typeof lastRunListCountChoices>
+  }>()
+
+  /**
+   * Without `lastRunEstimates` the last run's list counts are left out: the workers work them out for each wired part,
+   * where the page would compile the whole workflow for them.
+   */
+  compileInputForTab(tab: Tab, scope: ExecutionScope, lastRunEstimates = true): CompileInput | undefined {
     const backend = this.backendForTab(tab)
     const registry = backend.registry.get()
     if (!registry) return undefined
@@ -12040,15 +12086,27 @@ export class AppState {
     }
     if (tab.execution !== undefined) return { ...input,
       listCountChoices: this.executionForTab(tab)?.artifact?.listCountChoices ?? {} }
+    if (!lastRunEstimates) return input
     const execution = this.executionForTab(tab)
     const hasListCounts = execution?.artifact !== undefined && (execution.artifact.listCountChoices !== undefined || Object.values(execution.nodes).some(node =>
       Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
     if (!hasListCounts) return input
     // Verify the producer recipe without last-run estimates; asking the comparison
-    // cache here would recursively compile this same tab.
-    const comparison = compile({ ...input, pickCandidate: () => 0 })
-    const counts = lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution)
-    const fallback = lastRunListCountChoices(comparison.ok ? comparison.artifact : undefined, execution)
+    // cache here would recursively compile this same tab. Several readers build this
+    // input after one edit, so the answer is kept while everything the compile reads is the same.
+    const extensions = this.extensionRevision.get()
+    const facts = backend.lookupGeneration.get(), files = backend.fileFacts.generation.get()
+    let estimates = this.lastRunEstimates.get(tab)
+    if (estimates === undefined || !sameExecutionDocument(estimates.document, input.document) || estimates.registry !== registry ||
+        estimates.connection !== backend.id || estimates.execution !== execution || estimates.extensions !== extensions ||
+        estimates.facts !== facts || estimates.files !== files) {
+      const comparison = compile({ ...input, pickCandidate: () => 0 })
+      estimates = { document: input.document, registry, connection: backend.id, execution, extensions, facts, files,
+        counts: lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution),
+        fallback: lastRunListCountChoices(comparison.ok ? comparison.artifact : undefined, execution) }
+      this.lastRunEstimates.set(tab, estimates)
+    }
+    const { counts, fallback } = estimates
     return { ...input,
       ...(fallback === undefined ? {} : { listCountFallback: fallback }),
       ...(counts === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
@@ -12098,15 +12156,14 @@ export class AppState {
    * only; the originating store identity still forces full artifacts to refresh.
    * Closed tabs collect without bookkeeping.
    */
-  private comparisonCompiles = new WeakMap<
-    Tab,
-    { store: DocumentSession; revision: number; document: WorkflowDocument; connection: ConnectionId; registry: SchemaRegistry; extensions: number; facts: number; execution: ExecutionState | undefined; result: CompileResult }
-  >()
+  private comparisonCompiles = new WeakMap<Tab, ComparisonCompileEntry<CompileResult>>()
+  /** Live compiles from the comparison worker, which hold only what the readers of the current document's recipe use. */
+  private liveRecipes = new WeakMap<Tab, ComparisonCompileEntry<LiveRecipeResult>>()
 
   readonly comparisonCompilesChanged = createSignal(0)
-  private readonly comparisonCompileWorker = new WorkflowViewWorker<ComparisonCompileInput, CompileResult>(
+  private readonly comparisonCompileWorker = new WorkflowViewWorker<LiveRecipeInput, SentLiveRecipe>(
     () => new Worker(new URL('./comparison-compile-worker-entry.ts', import.meta.url), { type: 'module' }),
-    comparisonCompile,
+    (input, read) => liveRecipe(input, undefined, read).result,
     () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
     { executionOnly: true },
   )
@@ -12121,6 +12178,15 @@ export class AppState {
     timer?: ReturnType<typeof setTimeout> | undefined
   }>()
 
+  /** Whether the problems of nodes that cannot run are the same as for an earlier version of the workflow. */
+  private readonly availabilityStandsWorker = new WorkflowViewWorker<AvailabilityStandsInput, boolean>(
+    () => new Worker(new URL('./availability-stands-worker-entry.ts', import.meta.url), { type: 'module' }),
+    (input, read) => input.beforeEdit !== undefined && availabilityStands(input, input.beforeEdit, read),
+    () => { if (!this.disposed) this.comparisonCompilesChanged.update((version) => version + 1) },
+    { executionOnly: true },
+  )
+  private readonly availabilityDocumentTokens = new WeakMap<WorkflowDocument, number>()
+  private lastAvailabilityDocumentToken = 0
   private readonly availabilityPreviews = new WeakMap<Tab, {
     readonly document: WorkflowDocument
     readonly registry: SchemaRegistry
@@ -12147,17 +12213,33 @@ export class AppState {
       if (cached.document !== document) this.availabilityPreviews.set(tab, { ...cached, document })
       return cached.diagnostics
     }
+    // After an edit a worker compiles only the wired parts that changed, and the last answer stands when they compile as before.
+    if (cached && cached.registry === registry && cached.connection === connection && cached.extensions === extensions &&
+        cached.facts === facts && cached.execution === execution && execution === undefined && typeof Worker !== 'undefined') {
+      const input = this.selectionScopesInput(tab, [], document)
+      if (!input) return undefined
+      const { nodeIds: _nodeIds, ...compileInput } = input
+      const backend = this.backendForTab(tab)
+      let token = this.availabilityDocumentTokens.get(cached.document)
+      if (token === undefined) this.availabilityDocumentTokens.set(cached.document, token = ++this.lastAvailabilityDocumentToken)
+      const snapshot = this.availabilityStandsWorker.snapshot(tab.id, { ...compileInput, beforeEdit: cached.document },
+        JSON.stringify([connection, registry.hash, extensions, compileInput.locale, backend.lookupGeneration.get(),
+          backend.fileFacts.generation.get(), tab.execution, token]), this.selectionScopesReads(tab))
+      if (snapshot.pending || snapshot.result === undefined) return undefined
+      if (snapshot.result) {
+        this.availabilityPreviews.set(tab, { ...cached, document })
+        return cached.diagnostics
+      }
+    }
     const result = this.previewComparisonCompile(tab)
     if (result === undefined) return undefined
-    const diagnostics = result.ok ? [] : result.diagnostics.filter((diagnostic) =>
-      diagnostic.code === 'dinksterGraph.residentProcessBoundary' || diagnostic.code === 'dinksterGraph.nodeUnavailable' ||
-      isRepeatOutputTypeProblem(diagnostic))
+    const diagnostics = result.ok ? [] : result.diagnostics.filter(isAvailabilityProblem)
     this.availabilityPreviews.set(tab, { document, registry, connection, extensions, facts, execution, diagnostics })
     return diagnostics
   }
 
   /** Paint edits first; comparison-only diagnostics and previews wait for a pause. */
-  previewComparisonCompile(tab: Tab): CompileResult | undefined {
+  previewComparisonCompile(tab: Tab): LiveRecipeResult | undefined {
     const registry = this.registryForTab(tab)
     if (!registry || this.disposed || this.workflowCatalogPending(tab)) return undefined
     const extensions = this.extensionRevision.get()
@@ -12165,28 +12247,23 @@ export class AppState {
     const connection = backend.id
     const facts = backend.lookupGeneration.get()
     const execution = this.executionForTab(tab)
-    const cached = this.comparisonCompiles.get(tab)
-    if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
-      cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) return cached.result
+    for (const cached of [this.liveRecipes.get(tab), this.comparisonCompiles.get(tab)]) {
+      if (cached && sameExecutionDocument(cached.document, tab.store.doc) && cached.connection === connection &&
+        cached.registry === registry && cached.extensions === extensions && cached.facts === facts && cached.execution === execution) return cached.result
+    }
     if (typeof Worker !== 'undefined') {
       const input = this.selectionScopesInput(tab, [], tab.store.doc)
       if (!input) return undefined
       const { nodeIds: _nodeIds, ...compileInput } = input
-      const snapshot = this.comparisonCompileWorker.snapshot(
-        tab.id,
-        compileInput,
-        JSON.stringify([connection, registry.hash, extensions, compileInput.locale,
-          backend.lookupGeneration.get(), backend.fileFacts.generation.get(), tab.execution]),
-        this.selectionScopesReads(tab),
-      )
+      const signature = JSON.stringify([connection, registry.hash, extensions, compileInput.locale,
+        backend.lookupGeneration.get(), backend.fileFacts.generation.get(), tab.execution])
+      const snapshot = this.comparisonCompileWorker.snapshot(tab.id, { ...compileInput, signature }, signature, this.selectionScopesReads(tab))
       if (snapshot.pending || snapshot.result === undefined) return undefined
-      let result = snapshot.result
-      if (result.ok) {
-        const artifact = Object.freeze({ ...result.artifact, snapshot: tab.store.doc, revision: tab.store.revision })
-        this.retainedRegistries.set(artifact, registry)
-        result = { ok: true, artifact }
-      }
-      this.comparisonCompiles.set(tab, {
+      const sent = snapshot.result
+      const result: LiveRecipeResult = sent.ok
+        ? { ok: true, artifact: Object.freeze({ ...sent.artifact, snapshot: tab.store.doc, revision: tab.store.revision }) }
+        : sent
+      this.liveRecipes.set(tab, {
         store: tab.store,
         revision: tab.store.revision,
         document: tab.store.doc,
@@ -12273,6 +12350,7 @@ export class AppState {
     }
   >()
 
+  private readonly scopeClosuresGiven = new WeakMap<Tab, { readonly result: ScopeClosure; readonly closure: ScopeClosure }>()
   scopeClosureCached(tab: Tab): ScopeClosure | undefined {
     const input = this.compileInputForTab(tab, { kind: 'full' })
     if (!input || this.disposed) return undefined
@@ -12293,7 +12371,13 @@ export class AppState {
           projection.locale, backend.lookupGeneration.get(), backend.fileFacts.generation.get(),
           projection.path, projection.graphStack, tab.execution, held.generation]), this.selectionScopesReads(tab))
       // A previous document's inactive branches must not paint while this one is pending.
-      return snapshot.pending || snapshot.result == null ? undefined : { ...snapshot.result, revision: tab.store.revision }
+      if (snapshot.pending || snapshot.result == null) return undefined
+      // The same object while the answer and the revision are the same, so a reader can tell that nothing changed.
+      const given = this.scopeClosuresGiven.get(tab)
+      if (given !== undefined && given.result === snapshot.result && given.closure.revision === tab.store.revision) return given.closure
+      const closure = { ...snapshot.result, revision: tab.store.revision }
+      this.scopeClosuresGiven.set(tab, { result: snapshot.result, closure })
+      return closure
     }
     const graphFeatures = JSON.stringify(input.graphFeatures ?? [])
     const facts = this.backendForTab(tab).lookupGeneration.get()
@@ -12354,34 +12438,56 @@ export class AppState {
 
   private selectionScopesInput(tab: Tab, nodeIds: readonly string[], document = tab.store.doc): SelectionScopesInput | undefined {
     if (this.workflowCatalogPending(tab)) return undefined
-    const input = this.compileInputForTab(tab, { kind: 'full' })
+    const input = this.compileInputForTab(tab, { kind: 'full' }, false)
     const registry = this.registryForTab(tab)
     if (!input || !registry) return undefined
     const backend = this.backendForTab(tab)
     const execution = tab.execution === undefined && backend.protocol === 'dinkster' ? this.executionForTab(tab) : undefined
+    const ran = execution?.status === 'completed' ? this.lastRunInput(execution) : undefined
     return { document, schemas: registry.schemas,
-      virtualSchemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])),
+      virtualSchemas: this.virtualSchemas(),
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.(),
       revision: input.revision, connection: input.connection, schemaHash: input.schemaHash,
       graphFeatures: input.graphFeatures, nodeIds, locale: activeLocale.get().tag,
       ...(input.listCountChoices === undefined ? {} : { listCountChoices: input.listCountChoices }),
-      ...(input.listCountFallback === undefined ? {} : { listCountFallback: input.listCountFallback }),
       heldFacts: tab.execution === undefined, graphStack: tab.graphStack.get(), path: viewInstancePath(tab),
-      ...(execution?.status === 'completed' && execution.artifact ? { execution: {
-        artifact: execution.artifact, connection: execution.ref.connection,
-        runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs,
-      } } : {}) }
+      ...(ran === undefined ? {} : { execution: ran }) }
+  }
+
+  /**
+   * The schemas of the virtual node kinds and what the workers read of a run, each one object until it changes: a worker
+   * is sent again only what is a different object, and the comparison worker patches its last compile only while
+   * everything but the document is the same object.
+   */
+  private virtualSchemaMap: { readonly revision: number; readonly schemas: ReadonlyMap<string, NodeSchema> } | undefined
+  private virtualSchemas(): ReadonlyMap<string, NodeSchema> {
+    const revision = this.extensionRevision.get()
+    if (this.virtualSchemaMap?.revision !== revision) {
+      this.virtualSchemaMap = { revision, schemas: new Map([...this.virtualNodeKinds].map(([type, kind]) => [type, kind.schema])) }
+    }
+    return this.virtualSchemaMap.schemas
+  }
+  private readonly lastRunInputs = new WeakMap<ExecutionState, { readonly from: readonly unknown[]; readonly input: NonNullable<SelectionScopesInput['execution']> }>()
+  private lastRunInput(execution: ExecutionState): SelectionScopesInput['execution'] {
+    if (execution.artifact === undefined) return undefined
+    const from = [execution.artifact, execution.ref.connection, execution.nodes, execution.outputs]
+    const known = this.lastRunInputs.get(execution)
+    if (known !== undefined && known.from.every((value, index) => value === from[index])) return known.input
+    const input = {
+      artifact: execution.artifact, connection: execution.ref.connection,
+      runtimeIds: [...Object.keys(execution.nodes), ...Object.keys(execution.outputs)], outputs: execution.outputs, nodes: execution.nodes,
+    }
+    this.lastRunInputs.set(execution, { from, input })
+    return input
   }
 
   private selectionScopesReads(tab: Tab): (query: ViewRead) => unknown {
     const backend = this.backendForTab(tab)
     const lookup = tab.execution === undefined ? lookupAnswersOf({ entry: backend.lookups.snapshot() }) : undefined
     const file = tab.execution === undefined ? backend.fileFacts.snapshot() : undefined
-    const count = this.compileInputForTab(tab, { kind: 'full' })?.listCountEstimateOf
     return ({ method, args }) => method === 'lookup'
       ? lookup?.(...args as Parameters<NonNullable<CompileInput['lookupAnswers']>>)
-      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>)
-      : method === 'listCount' ? count?.(...args as Parameters<NonNullable<CompileInput['listCountEstimateOf']>>) : undefined
+      : method === 'file' ? file?.(...args as Parameters<NonNullable<CompileInput['fileFacts']>>) : undefined
   }
 
   /** Availability is advisory; queue actions still validate the current document. */

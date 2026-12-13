@@ -47,7 +47,6 @@ import {
   boundaryItems,
   buildGraphConnectivity,
   companionSourceOf,
-  combineListCountFacts,
   diag,
   deriveGlslMirrorBindings,
   deriveMirrorEstimates,
@@ -80,7 +79,6 @@ import {
   type RegionOutputMetadata,
   type NodeProgress,
   type NodeSchema,
-  type OccurrenceListCountEstimate,
   type NodeDecoration,
   type NodeDecorationContribution,
   type TypeDisplayNames,
@@ -92,7 +90,7 @@ import {
 import { imageAssetRefsOf, type DinksterValuesClient, type ExecutionLogEntry, type ExecutionState } from '@dinkster/client'
 import { pictureDescriptorFacts } from './video-frames.js'
 import { mediaBeforeRun, mediaPassThroughOf, type MediaBeforeRun } from './media-before-run.js'
-import { deriveCompanions, liveExactnessFor, recordedProducerDisplay } from './companion-display.js'
+import { deriveCompanions, liveExactnessFor, recordedProducerDisplay, type LiveRecipe } from './companion-display.js'
 import { displayCompanionSources, type DisplayCompanionSnapshot } from './display-companion-sources.js'
 import { projectExecutionNodeStates, projectRegionIterationLabels, regionRuntimeIdForNode } from './execution-projection.js'
 import { cancelledIterationMessage, iterationForView, selectedRegionIteration } from './region-iteration.js'
@@ -116,7 +114,7 @@ import { problemBoxRows, runtimeProblemBoxLines } from './problem-box.js'
 import type { ExecutedImage, ExecutedImageBatch } from './executed-image-inventory.js'
 
 const controllerSensitiveFor = (
-  artifact: NonNullable<ExecutionState['artifact']>,
+  artifact: Pick<LiveRecipe, 'prompt' | 'provenance' | 'snapshot'>,
   resolveSchema: ((type: string) => NodeSchema | undefined) | undefined,
 ) => {
   const controlled = new Set(Object.entries(artifact.provenance.toSource).flatMap(([runtimeId, key]) => {
@@ -226,55 +224,6 @@ function eachRecordedAutomaticRow(
       if (found !== undefined) visit(node, row, found.record)
     }
   }
-}
-
-/** Pruned producers have no summaries; their decisions need an unchanged execution document. */
-export function lastRunListCountChoices(
-  live: CompileArtifact | undefined,
-  execution: Pick<ExecutionState, 'artifact' | 'ref'> | undefined,
-): CompileArtifact['listCountChoices'] {
-  const ran = execution?.artifact
-  if (live === undefined || ran === undefined || execution === undefined ||
-      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
-      live.snapshot.lineage !== ran.snapshot.lineage || live.schemaHash !== ran.schemaHash ||
-      live.semanticHash !== ran.semanticHash) return undefined
-  return ran.listCountChoices
-}
-
-/** Held output summaries remain estimates, and only for an unchanged producer recipe. */
-export function lastRunListCounts(
-  live: CompileArtifact | undefined,
-  execution: Pick<ExecutionState, 'artifact' | 'ref' | 'nodes'> | undefined,
-): Readonly<Record<string, Readonly<Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>>>> | undefined {
-  const ran = execution?.artifact
-  if (live === undefined || ran === undefined || execution === undefined ||
-      live.connection !== execution.ref.connection || ran.connection !== execution.ref.connection ||
-      live.snapshot.lineage !== ran.snapshot.lineage) return undefined
-  const current = liveExactnessFor(live, ran)
-  if (current === undefined) return undefined
-  const result: Record<string, Record<string, NonNullable<ReturnType<OccurrenceListCountEstimate>>>> = {}
-  for (const [key, ids] of Object.entries(ran.provenance.fromSource)) {
-    if (!ids.every((id) => current(id) && live.provenance.fromSource[key]?.includes(id))) continue
-    const ports = new Set(ids.flatMap((id) => {
-      const aliases = Object.entries(ran.provenance.outputAliases?.[id] ?? {})
-      return [...aliases.map(([port]) => port), ...Object.keys(execution.nodes[id]?.outputs ?? {})
-        .filter((output) => !aliases.some(([, runtime]) => runtime === output))]
-    }))
-    for (const port of ports) {
-      const fact = combineListCountFacts(ids.map((id) => {
-        const progress = execution.nodes[id]
-        if (progress?.state !== 'done' && progress?.state !== 'cached') return undefined
-        const output = ran.provenance.outputAliases?.[id]?.[port] ?? port
-        const summary = progress.outputs?.[output]
-        const count = summary?.length
-        return summary === undefined || parseListTypeId(summary.typeId) === undefined || count === undefined ||
-            !Number.isSafeInteger(count) || count < 0 ? undefined
-          : { kind: 'estimate', count, sources: ['last-run'] }
-      }))
-      if (fact?.kind === 'estimate') (result[key] ??= {})[port] = fact
-    }
-  }
-  return result
 }
 
 /**
@@ -401,7 +350,7 @@ export function withRecordedAutomaticValues(
 export function retainProvenExecution(
   current: ExecutionState,
   executions: readonly ExecutionState[],
-  live: NonNullable<ExecutionState['artifact']> | undefined,
+  live: LiveRecipe | undefined,
   instancePath: readonly string[] | undefined,
   resolveSchema?: ((type: string) => NodeSchema | undefined) | undefined,
 ): RetainedExecutionView {
@@ -415,7 +364,7 @@ export function retainProvenExecution(
   const outputs = { ...current.outputs }
   const previews = { ...current.previews }
   const artifacts = [...current.artifacts]
-  const idsFor = (artifact: NonNullable<ExecutionState['artifact']>) => {
+  const idsFor = (artifact: Pick<LiveRecipe, 'prompt' | 'provenance'>) => {
     const occurrences = occurrencesForView({
       instancePath,
       runtimeIds: Object.keys(artifact.prompt),

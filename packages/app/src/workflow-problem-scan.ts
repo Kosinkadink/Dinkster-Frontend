@@ -1,5 +1,5 @@
 import {
-  activeLocale, asNodeId, companionSourcesOf, defaultNumberProblems, effectiveOccurrenceTopology, graphWiresOf, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
+  activeLocale, asNodeId, changedWorkflowParts, companionSourcesOf, defaultNumberProblems, effectiveOccurrenceTopology, graphWiresOf, uncounted, wireTouchedNodes, documentNodeResolver, documentResolver, isSaveTarget, occurrenceDynamicView, schemaForEditorRole, storedNumberFixes, storedRuleFixes,
   storedSaveTargetFixes, subgraphDefIdOf,
   type ActionViewHost, type CompanionSourceMap, type Diagnostic, type NodeSchema, type SchemaResolver, type StepPlace, type StoredProblemFix,
   type GraphWires, type NodeData, type StoredSaveTargetFix, type WorkflowDocument,
@@ -11,6 +11,8 @@ const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DI
 interface KeptPlace {
   readonly node: NodeData
   readonly schema: NodeSchema | undefined
+  /** Whether the check read along a wire, or the node is seen through a subgraph node and so follows the graphs around it. */
+  readonly wired: boolean
   readonly defaultNumbers: readonly Diagnostic[]
   readonly fixes: readonly StoredProblemFix[]
   readonly saveTargets: readonly StoredSaveTargetFix[]
@@ -18,11 +20,14 @@ interface KeptPlace {
 
 /**
  * What one scan remembers so the next checks again only the nodes an edit
- * can have affected. A node is remembered only when checking it read
- * nothing but the node, its declaration and which of its sockets are wired.
+ * can have affected. A node is remembered when checking it asked the host
+ * nothing. One that read only the node, its declaration and which of its
+ * sockets are wired stands while those are the same; one that read along a
+ * wire stands while nothing changed in its part of the workflow.
  */
 export interface ProblemScanKeep {
   readonly graphs: ReadonlyMap<string, GraphWires>
+  readonly documentGraphs: WorkflowDocument['graphs']
   readonly places: ReadonlyMap<string, KeptPlace>
   /** Everything else a check depends on; a difference checks every node again. */
   readonly whole: readonly unknown[]
@@ -58,11 +63,12 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   const resolve = documentResolver(document, base)
   const resolveNode = documentNodeResolver(document, base)
   const occurrences = new Map<string, ReturnType<typeof occurrenceDynamicView>>()
-  // Set when checking the node at hand read anything outside it.
+  // Set when checking the node at hand read along a wire, and when it asked the host.
   let outside = false
+  let asked = false
   const noting = <Args extends unknown[], Result>(provider: ((...args: Args) => Result) | undefined) => provider === undefined ? undefined
     : (...args: Args): Result => {
-        outside = true
+        asked = true
         return provider(...args)
       }
   const lookupAnswers = noting(reads.lookupAnswers)
@@ -115,10 +121,11 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   const checkSaveTargets = !numbersOnly && Object.values(document.graphs).some(graph =>
     Object.values(graph.nodes).some(node => Object.values(node.values).some(isSaveTarget)))
   const whole = [input.typeAcceptance, input.typeDisplayNames, activeLocale.get().tag, numbersOnly, checkSaveTargets,
-    reads.lookupAnswers !== undefined, reads.fileFacts !== undefined]
+    reads.lookupAnswers !== undefined, reads.fileFacts !== undefined, document.root, document.occurrenceTopologies, document.occurrenceListCounts]
   const prior = keeps?.prior !== undefined && keeps.prior.whole.length === whole.length && keeps.prior.whole.every((value, index) => value === whole[index])
     ? keeps.prior : undefined
   const touched = new Map<string, ReturnType<typeof wireTouchedNodes> | undefined>()
+  const changedParts = prior === undefined ? undefined : changedWorkflowParts(prior.documentGraphs, document.graphs)
   const keptPlaces = keeps === undefined ? undefined : new Map<string, KeptPlace>()
   type Checked = Pick<KeptPlace, 'defaultNumbers' | 'fixes' | 'saveTargets'>
   const check = (place: StepPlace): Checked => {
@@ -130,20 +137,21 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
   }
   for (const place of places()) {
     let checked: Checked
-    // A node seen through a subgraph node also follows that node and the graphs around it, so it is checked every time.
-    if (keptPlaces === undefined || place.instancePath?.length) checked = check(place)
+    if (keptPlaces === undefined) checked = check(place)
     else {
       const graph = document.graphs[place.graphId]!
       const node = graph.nodes[place.nodeId]!
-      const schema = resolveNode(place.graphId, node, [])
-      const key = JSON.stringify([place.graphId, place.nodeId])
+      const seenThrough = (place.instancePath?.length ?? 0) > 0
+      const schema = resolveNode(place.graphId, node, (place.instancePath ?? []).map(asNodeId))
+      const key = JSON.stringify(seenThrough ? [place.graphId, place.nodeId, place.instancePath] : [place.graphId, place.nodeId])
       const before = prior?.places.get(key)
       if (!touched.has(place.graphId)) {
         const was = prior?.graphs.get(place.graphId)
         touched.set(place.graphId, was === undefined ? undefined : wireTouchedNodes(was, graph))
       }
       const wires = touched.get(place.graphId)
-      if (before !== undefined && before.node === node && before.schema === schema && wires !== undefined && !wires.all && !wires.nodes.has(node.id)) {
+      if (before !== undefined && before.node === node && before.schema === schema && wires !== undefined && !wires.all && !wires.nodes.has(node.id) &&
+          (!before.wired || !changedParts!.has(place.graphId, place.nodeId))) {
         checked = before
         keptPlaces.set(key, before)
         if (comparing && uncounted(() => JSON.stringify(check(place), (_key, value) => typeof value === 'bigint' ? String(value) : value)) !==
@@ -152,8 +160,9 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
         }
       } else {
         outside = false
+        asked = false
         checked = check(place)
-        if (!outside) keptPlaces.set(key, { node, schema, ...checked })
+        if (!asked) keptPlaces.set(key, { node, schema, wired: outside || seenThrough, ...checked })
       }
     }
     defaultNumbers.push(...checked.defaultNumbers)
@@ -169,7 +178,7 @@ export function scanWorkflowProblems(input: WorkflowProblemInput, reads: Pick<Ac
       if (!saveTargets.has(key)) saveTargets.set(key, fix)
     }
   }
-  keeps?.out({ graphs: new Map(Object.entries(document.graphs).map(([id, graph]) => [id, graphWiresOf(graph)])), places: keptPlaces!, whole })
+  keeps?.out({ documentGraphs: document.graphs, graphs: new Map(Object.entries(document.graphs).map(([id, graph]) => [id, graphWiresOf(graph)])), places: keptPlaces!, whole })
   return { fixes: [...fixes.values()], saveTargets: [...saveTargets.values()], defaultNumbers,
     // Edit checks need fixes, not the linked values displayed by the Problems view.
     // Reading or transferring the complete result still includes those values.

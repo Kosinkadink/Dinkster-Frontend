@@ -917,6 +917,10 @@ interface KeptNode {
   readonly missingTitle: string | undefined
   /** For a primitive, the value field the fields it feeds give it; `schema` is then its catalog declaration. */
   readonly primitive: { readonly effective: ReturnType<DocumentPrimitiveResolver> } | undefined
+  /** For a node that uses a graph, what it shows of that graph: its interface there, why it has none, the graph's name and how many nodes use it. */
+  readonly definition: { readonly shown: NodeSchema | undefined; readonly failure: readonly Diagnostic[]; readonly name: string | undefined; readonly uses: number } | undefined
+  /** For a node the host draws, what the host drew. */
+  readonly virtual: VirtualNodeRenderModel | undefined
   readonly scene: SceneNode
   /** Pins as laid out, before the type solve colours them. */
   readonly rawPins: NodeLayout['pins']
@@ -956,6 +960,9 @@ interface Keeping {
   readonly prior: SceneKeep | undefined
   readonly out: (keep: SceneKeep) => void
 }
+
+/** The answers that reach a node along its wires: from the solve, or from the nodes upstream. */
+const WIRED_READS: ReadonlySet<KeptRead['name']> = new Set(['listCount', 'cardinality', 'type', 'upstream'])
 
 const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], args: readonly unknown[]): unknown => {
   switch (name) {
@@ -1152,64 +1159,6 @@ export function updateSceneNodePositions(
   const { groupMembership: _previousMembership, ...restScene } = scene
   return { ...restScene, nodes: nodes as SceneNode[], links, netStubs,
     ...(graphView.groupMembership === undefined ? {} : { groupMembership: graphView.groupMembership }) }
-}
-
-/** Reuse static geometry only when numeric edits leave the effective interface unchanged. */
-export function updateSceneNodeValues(
-  scene: Scene,
-  previous: WorkflowDocument,
-  current: WorkflowDocument,
-  graphId: string,
-  resolve: SchemaResolver,
-  lookupAnswers?: ElaborateOptions['lookupAnswers'],
-  fileFacts?: ElaborateOptions['fileFacts'],
-): Scene | undefined {
-  if (scene.graphId !== graphId || graphId !== current.root || Object.keys(current.graphs).length !== 1 ||
-      !sameReferencesExcept(previous as unknown as Readonly<Record<string, unknown>>, current as unknown as Readonly<Record<string, unknown>>, 'graphs') ||
-      !sameReferencesExcept(previous.graphs, current.graphs, graphId)) return undefined
-  const before = previous.graphs[graphId]
-  const after = current.graphs[graphId]
-  if (!before || !after || !sameReferencesExcept(before as unknown as Readonly<Record<string, unknown>>, after as unknown as Readonly<Record<string, unknown>>, 'nodes') ||
-      Object.keys(before.nodes).length !== Object.keys(after.nodes).length || scene.nodes.length !== Object.keys(after.nodes).length) return undefined
-  if (after.boundary) return undefined
-  for (const node of Object.values(after.nodes)) {
-    const schema = resolve(node.type)
-    if (node.virtual || node.type.startsWith('#') || node.region || !schema || schema.virtual ||
-        allRowsOf(schema.body).some((row) => row.kind === 'group' || row.kind === 'choice' || row.kind === 'typeChoice' || row.kind === 'described' ||
-          // A setting found upstream follows edits to other nodes.
-          (row.kind === 'input' && isUpstreamSpec(row.automatic)))) return undefined
-  }
-  let changed = false
-  const nodes: SceneNode[] = []
-  for (const existing of scene.nodes) {
-    const old = before.nodes[existing.id]
-    const node = after.nodes[existing.id]
-    if (!old || !node) return undefined
-    if (old === node) { nodes.push(existing); continue }
-    if (existing.node !== old || node.virtual || node.type.startsWith('#') ||
-        !sameReferencesExcept(old as unknown as Readonly<Record<string, unknown>>, node as unknown as Readonly<Record<string, unknown>>, 'values')) return undefined
-    const schema = resolve(node.type)
-    // A row with `visible` may show for a problem the new value has: the full build decides.
-    if (!schema || schema.selector ||
-      !schema.body.every((row) => (row.kind === 'input' || row.kind === 'output') && row.visible === undefined)) return undefined
-    for (const key of new Set([...Object.keys(old.values), ...Object.keys(node.values)])) {
-      if (old.values[key] === node.values[key]) continue
-      const input = inputsOf(schema).find((item) => item.id === key)
-      if (input === undefined || !['INT', 'FLOAT'].includes(input.widget?.widgetType ?? '') ||
-          typeof node.values[key] !== 'number' || !Number.isFinite(node.values[key]) ||
-          (old.values[key] !== undefined && (typeof old.values[key] !== 'number' || !Number.isFinite(old.values[key])))) return undefined
-    }
-    const elaborated = elaborateInterface(schema, node, EMPTY_CONNECTIVITY, {
-      ...(lookupAnswers === undefined ? {} : { lookupAnswers }), ...(fileFacts === undefined ? {} : { fileFacts }),
-    })
-    if (existing.elaborated === undefined) return undefined
-    const { formulaValues: _beforeValues, ...beforeInterface } = existing.elaborated
-    const { formulaValues: _afterValues, ...afterInterface } = elaborated
-    if (!structuralEqual(beforeInterface, afterInterface)) return undefined
-    changed = true
-    nodes.push({ ...existing, node, elaborated })
-  }
-  return changed ? { ...scene, nodes } : scene
 }
 
 /** Use the rendered layout when persisting a definition's initial panel positions. */
@@ -1754,18 +1703,25 @@ function buildSceneWithPrimitives(
       }
     }
     const kept = rewiredAll ? undefined : prior?.nodes.get(node.id)
+    // Nothing a wire brings this node can differ while the solve kept its group of wired nodes.
+    const settled = kept !== undefined && solveKeep?.solvedAgain?.has(node.id) === false
     if (kept !== undefined && kept.node === node && !kept.asked.far && !rewired.has(node.id) &&
         (kept.view === view || sameReferencesExcept((kept.view ?? {}) as Readonly<Record<string, unknown>>, (view ?? {}) as Readonly<Record<string, unknown>>, 'position')) &&
         input.resolve(node.type) === kept.schema && sameMembers(kept.problemPorts, problemPorts.get(node.id)) &&
         (kept.primitive === undefined || structuralEqual(kept.primitive.effective, resolvePrimitive(input.graphId, node, sourcePath))) &&
+        (kept.definition === undefined || kept.definition.shown === resolveNode.displayOf(input.graphId, node, sourcePath) &&
+          structuralEqual(kept.definition.failure, resolveNode.failureOf(input.graphId, node, sourcePath)) &&
+          kept.definition.name === input.document.graphs[subgraphDefIdOf(node.type)!]?.name &&
+          kept.definition.uses === (subgraphCounts.get(subgraphDefIdOf(node.type)!) ?? 0)) &&
+        (node.virtual !== true || structuralEqual(kept.virtual, input.renderVirtualNode?.(node))) &&
         sameMembers(kept.connected, connectedByNode.get(node.id)) && sameMembers(kept.wireless, wirelessByNode.get(node.id)) &&
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
-        kept.asked.reads.every((read) => structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
+        kept.asked.reads.every((read) => settled && WIRED_READS.has(read.name) || structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
         (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
-          : structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
-        structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
-          : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type)) {
+          : settled || structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
+        (settled || structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
+          : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type))) {
       for (const diagnostic of kept.diagnostics) noteField(diagnostic)
       if (kept.replaces) replacementTypesByInterface.set(kept.scene.elaborated!, (port, replaceBinding) => replacementInputType(node.id, port, replaceBinding))
       const sceneNode = kept.scene.x === pos.x && kept.scene.y === pos.y ? kept.scene : { ...kept.scene, x: pos.x, y: pos.y }
@@ -2002,16 +1958,21 @@ function buildSceneWithPrimitives(
       ...(node.region !== undefined ? { regionKind: node.region.kind } : {}),
       ...(schema || failure.length > 0 ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
     }
-    // Only a plain node is kept: a subgraph, a region or a host-drawn node reads other graphs or the host.
-    // A node without a declaration is plain too: it is drawn from the node, its wires and the title the page gives it.
+    // A region is not kept: its pins read the graph it repeats as each use sees it.
+    // A node without a declaration is drawn from the node, its wires and the title the page gives it.
     // A primitive is its catalog declaration with the value field the fields it feeds give it, and is kept while that field is the same.
+    // A node that uses a graph is kept while it shows the same interface of that graph, under the same name and count of uses.
+    // A node the host draws is kept while the host draws it the same.
     const declared = input.resolve(node.type)
     const primitive = declared !== undefined && primitiveOf(declared) !== undefined
-    if (keptNodes !== undefined && occurrenceNode === node && definitionId === undefined && node.region === undefined && virtual === undefined && node.virtual !== true &&
-        (schema === undefined ? failure.length === 0 && declared === undefined : elaborated !== undefined && (primitive || declared === schema))) {
+    if (keptNodes !== undefined && occurrenceNode === node && node.region === undefined &&
+        (schema === undefined ? failure.length === 0 && declared === undefined && definitionId === undefined
+          : elaborated !== undefined && (primitive || declared === schema || definitionId !== undefined))) {
       keptNodes.set(node.id, {
         node, view, schema: declared, missingTitle: input.missingNodeTitles?.get(node.type),
-        primitive: primitive ? { effective: resolvePrimitive(input.graphId, node, sourcePath) } : undefined, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
+        primitive: primitive ? { effective: resolvePrimitive(input.graphId, node, sourcePath) } : undefined,
+        definition: definitionId === undefined ? undefined : { shown: schema, failure, name: definitionName, uses: occurrences },
+        virtual, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
         previewOutput: previewOutput === undefined ? undefined : { id: previewOutput.id, type: previewOutput.type },
         problemPorts: problemPorts.get(node.id), countValues: countValues.get(node.id),
         connected: connectedByNode.get(node.id), wireless: wirelessByNode.get(node.id),

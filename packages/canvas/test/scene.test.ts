@@ -46,7 +46,7 @@ import {
   boundaryItems,
 } from '@dinkster/core'
 import { historicalSchemas as schemas } from './historical-schemas.js'
-import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, updateSceneNodeValues, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
+import { buildScene, boundaryFieldNode, boundaryPositions, boundaryNodesInGroup, nodesInGroup, nodeStatesForGraph, scenesEqual, updateSceneNodePositions, replacementInputType, NET_STUB_GAP, NET_STUB_HEIGHT, NET_STUB_PAD_X, type Scene } from '../src/scene.js'
 import { canvasPaintTokens, defaultTokens, presentedType } from '../src/tokens.js'
 import { TITLE_START, type TextMeasurer, type WidgetMeasure } from '../src/layout.js'
 import { CanvasRenderer } from '../src/renderer.js'
@@ -1688,30 +1688,6 @@ describe('buildScene', () => {
     expect(promotedSession.doc.graphs.body!.nodes.read!.values).toEqual({ field: whole })
     expect(promotedSession.undo()).toBe(true)
     expect(promotedSession.doc.graphs.root!.nodes.first!.values).toEqual({ choice: seed })
-  })
-
-  it('keeps numeric edit scenes equal to a fresh build and declines value-dependent presentation', () => {
-    const previous = loadDocument(readJson('fixtures/workflows/exec-basic.json')).document as WorkflowDocument
-    const graph = previous.graphs.g0!
-    const old = graph.nodes.n0!
-    const current = { ...previous, graphs: { ...previous.graphs, g0: { ...graph, nodes: {
-      ...graph.nodes, n0: { ...old, values: { ...old.values, width: 137 } },
-    } } } } as WorkflowDocument
-    const resolve = (type: string) => schemas.get(type)
-    const input = { graphId: 'g0', resolve, tokens: defaultTokens, measure, widgetMeasure }
-    const before = buildScene({ ...input, document: previous })
-    const updated = updateSceneNodeValues(before, previous, current, 'g0', resolve)
-    expect(updated).toBeDefined()
-    expect(updated).toEqual(buildScene({ ...input, document: current }))
-    expect(updated!.nodes[1]).toBe(before.nodes[1])
-    expect(updated!.nodes[0]!.layout).toBe(before.nodes[0]!.layout)
-    const oldSchema = resolve(old.type)!
-    const changedSchema = { ...oldSchema, body: [{ kind: 'section' as const, id: 'shown', visible: { formula: 'width > 100' }, rows: oldSchema.body }] }
-    expect(updateSceneNodeValues(before, previous, current, 'g0', (type) => type === old.type ? changedSchema : resolve(type))).toBeUndefined()
-    const deleted = { ...current, graphs: { ...current.graphs, g0: { ...current.graphs.g0!, nodes: {
-      ...graph.nodes, n0: { ...old, values: {} },
-    } } } } as WorkflowDocument
-    expect(updateSceneNodeValues(before, previous, deleted, 'g0', resolve)).toBeUndefined()
   })
 
   it('reuses semantic layout while reprojecting node position geometry', () => {
