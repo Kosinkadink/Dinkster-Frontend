@@ -1659,7 +1659,7 @@ test('secret dialog keeps its title and Close fixed without revealing the combin
       else if (namesFirst) state.answerAuthority(true)
       else state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
     }, { namesFirst, outcome })
-    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible()
     else await expect(dialog.getByLabel('Scope', { exact: true })).toBeVisible()
     expect(await title.boundingBox()).toEqual(initialTitle)
     expect(await close.boundingBox()).toEqual(initialClose)
@@ -1697,7 +1697,7 @@ test('secret form masks credentials, retains failed edits, and clears them after
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
-  const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
+  const retry = dialog.getByRole('button', { name: 'Retry', exact: true })
   // Finish the refusal's queued layout before comparing retry geometry.
   await page.clock.runFor(32)
   const retryBounds = await retry.boundingBox()
