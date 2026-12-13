@@ -334,6 +334,10 @@
   height: 16px;
 }
 
+.frozen-words[data-tone='warning'] > svg {
+  color: var(--dinkster-warning-foreground);
+}
+
 .frozen-label {
   flex: none;
   color: var(--dinkster-text-primary);

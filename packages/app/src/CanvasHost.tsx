@@ -11922,13 +11922,12 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       <Show when={props.stoppedSession}>{(stopped) =>
         <div ref={placeFrozenLine} class="frozen-banner" data-testid="workflow-session-recovery" role="status">
-          <span class="frozen-words">
+          <span class="frozen-words" data-tone="warning">
             <Icon icon={TriangleAlert} />
             <strong class="frozen-label">{message('shell.workflow.recovery.failed')}</strong>
             <span class="frozen-sync">{message('shell.workflow.recovery.description')}</span>
           </span>
-          <span class="canvas-chrome-divider" aria-hidden="true" />
-          <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+          <ProductButton icon={CopyPlus} size="compact" type="button" class="frozen-action"
             loading={stopped().pending} data-tooltip-label={message('shell.workflow.recovery.tooltip')}
             onClick={() => stopped().onCopy()}
           >{message('frozen.openCopy')}</ProductButton>
@@ -11962,8 +11961,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               <Icon icon={Snowflake} />
               <span class="frozen-label">{message('frozen.label')}</span>
             </span>
-            <span class="canvas-chrome-divider" aria-hidden="true" />
-            <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            <ProductButton icon={CopyPlus} size="compact" type="button" class="frozen-action"
               data-testid="frozen-open-copy"
               onClick={() => { void props.app.duplicateTab(tab().id, true) }}
             >{message('frozen.openCopy')}</ProductButton>
@@ -11992,8 +11990,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 </span>
               </Show>
             </span>
-            <span class="canvas-chrome-divider" aria-hidden="true" />
-            <ProductButton icon={CopyPlus} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
+            <ProductButton icon={CopyPlus} size="compact" type="button" class="frozen-action"
               data-testid="frozen-open-copy"
               onClick={() => { void props.app.duplicateTab(f().tab.id, true) }}
             >{message('frozen.openCopy')}</ProductButton>
