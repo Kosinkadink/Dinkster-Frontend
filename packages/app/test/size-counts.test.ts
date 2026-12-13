@@ -2,11 +2,12 @@ import { readFileSync } from 'node:fs'
 import { setImmediate } from 'node:timers/promises'
 import { describe, expect, it } from 'vitest'
 import {
-  coreCommandRegistry, countWork, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
+  applyOpsToDocument, coreCommandRegistry, countWork, countWorkUntilDone, DocumentStore, ElaborationMemory, importLitegraph, loadDocument, parseDinksterNodes,
   syntheticWorkflow, typeAcceptanceFromDinksterWire,
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
 import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
+import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
 import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
 
 const fixture = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../core/${path}`, import.meta.url), 'utf8'))
@@ -81,7 +82,7 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
   const all: (readonly [string, CommandInvocation])[] = [
     ['set a value', { command: 'node.setValue', params: { graphId, nodeId: valued.id, inputId, value: (value as number) + 1 } }],
     ['disconnect a wire', { command: 'link.disconnect', params: { graphId, linkId: link.id } }],
-    ['connect a wire', { command: 'link.connect', params: { graphId, from: link.from, to: link.to } }],
+    ['connect a wire', { command: 'link.connect', params: { graphId, from: link.from, to: link.to } as unknown as JsonObject }],
     ['set values', { command: 'node.setValues', params: { graphId, nodeId: valued.id, values: { [inputId]: (value as number) + 2 } } }],
     ['previews off', { command: 'node.setPreviews', params: { graphId, nodeIds: [nodeId], previews: 'off' } }],
     ['group', { command: 'view.createGroup', params: { graphId, title: 'Group', bounds: { x: -900, y: -900, width: 300, height: 300 } } }],
@@ -180,6 +181,47 @@ describe.each([
 
   it('reports the counts', { timeout: 120_000 }, async () => {
     console.log(`work after one edit, ${name}: ${JSON.stringify((await measured()).worst)}`)
+  })
+})
+
+/**
+ * The most the checks that follow one accepted edit may do, whatever the size of the workflow: the edit is applied again
+ * with its corrections, and the workflow is scanned for number and list problems before and after it.
+ */
+const CHECK_LIMITS: Partial<Readonly<WorkCounts>> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 7 }
+
+describe.each([
+  ['generated, 100 nodes', () => generated(100)],
+  // A test build checks every kept result against a fresh one, which at 2,000 nodes takes half a minute an edit.
+  ['generated, 500 nodes', () => generated(500)],
+] as const)('the checks after an edit to one node: %s', (name, make) => {
+  it('stay within their limits', { timeout: 120_000 }, async () => {
+    // The command worker holds each document as a store does, and receives the next as a patch of the last.
+    let document = new DocumentStore(make(), coreCommandRegistry()).doc
+    const memory = new ElaborationMemory(false)
+    let scan: ProblemScanKeep | undefined
+    const keeps = { get prior() { return scan }, out: (keep: ProblemScanKeep) => { scan = keep } }
+    const read = (query: { method: string; args: readonly unknown[] }) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined
+    const base: Omit<WorkflowCommandInput, 'document' | 'invocation'> = {
+      schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, graphId: document.root, path: [],
+      keptNumberCauses: new Map(), actionSchemasAvailable: true, checkNumbers: true, checkItems: true,
+    }
+    const worst: Partial<WorkCounts> = {}
+    // The first edit's checks see the workflow for the first time.
+    for (const [label, invocation] of [...edits(document, true), ...edits(document, false).filter(([, edit]) => edit.command === 'node.setTitle' || edit.command === 'node.setValues')]) {
+      await setImmediate()
+      memory.activate(document, schemas)
+      const accepted = await workflowCommand({ ...base, document, invocation, analyzeEdit: false, completeEdit: false }, read, keeps)
+      if (!accepted.ok) throw new Error(`${label} was refused: ${JSON.stringify(accepted.diagnostics)}`)
+      const after = applyOpsToDocument(document, accepted.forward)
+      memory.activate(after, schemas)
+      const { result, counts } = await countWorkUntilDone(() => workflowCommand({ ...base, document: after, beforeEdit: document, invocation, completionCommands: [] }, read, keeps))
+      expect(result.ok).toBe(true)
+      if (label !== 'set a value') for (const kind of Object.keys(CHECK_LIMITS) as (keyof WorkCounts)[]) worst[kind] = Math.max(worst[kind] ?? 0, counts[kind])
+      document = after
+    }
+    console.log(`checks after one edit, ${name}: ${JSON.stringify(worst)}`)
+    for (const kind of Object.keys(CHECK_LIMITS) as (keyof WorkCounts)[]) expect(worst[kind], kind).toBeLessThanOrEqual(CHECK_LIMITS[kind]!)
   })
 })
 
