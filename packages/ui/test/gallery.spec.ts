@@ -24,6 +24,76 @@ const expectNoAxeViolations = async (page: Page) => {
   ).toEqual([])
 }
 
+test('button dropdowns prefer five measured rows below and keep the parent search clear', async ({ page }, testInfo) => {
+  const bundle = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/button-dropdown.tsx', import.meta.url)),
+      name: 'buttonDropdown', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing dropdown bundle')
+  const script = output.output.find(item => item.type === 'chunk')
+  if (!script) throw new Error('Missing dropdown script')
+  await page.setViewportSize({ width: 1440, height: 950 })
+  for (const kind of ['menu', 'select'] as const) {
+    for (const [count, detailed] of [[3, false], [9, false], [9, true]] as const) {
+      await page.goto('/#controls')
+      await waitForProductFonts(page)
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(({ kind, count, detailed }) => {
+        (window as typeof window & { buttonDropdown: typeof import('./fixtures/button-dropdown.js') }).buttonDropdown.mount(kind, count, detailed)
+        const anchor = document.querySelector<HTMLElement>('[data-testid="dropdown-trigger"]')!
+        Object.assign(anchor.style, { position: 'fixed', left: '400px', top: '200px', width: '240px' })
+        const search = document.querySelector<HTMLInputElement>('input[type="search"]')!
+        Object.assign(search.style, { position: 'fixed', left: '400px', top: '40px', width: '300px' })
+      }, { kind, count, detailed })
+      const trigger = page.getByTestId('dropdown-trigger').getByRole(kind === 'menu' ? 'button' : 'combobox', { name: 'Choices', exact: true })
+      const surface = page.locator(kind === 'menu' ? '.dinkster-menu-popover' : '.dinkster-select-list')
+      await trigger.click()
+      await expect(surface).toBeVisible()
+      const needed = await surface.evaluate(element => {
+        const rows = element.querySelectorAll('[role^="menuitem"], [role="option"]')
+        const last = rows[Math.min(5, rows.length) - 1]!.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return last.bottom - element.getBoundingClientRect().top + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth)
+      })
+      await page.keyboard.press('Escape')
+      await expect(surface).toHaveCount(0)
+      for (const spare of [1, -1]) {
+        const button = (await trigger.boundingBox())!
+        await page.getByTestId('dropdown-trigger').evaluate((element, top) => { element.style.top = `${top}px` }, 950 - 8 - 4 - needed - spare - button.height)
+        await trigger.click()
+        await expect(surface).toBeVisible()
+        const [list, anchor, search] = await Promise.all([surface.boundingBox(), trigger.boundingBox(), page.getByRole('searchbox', { name: 'Panel search' }).boundingBox()])
+        expect(list!.y).toBeGreaterThanOrEqual(search!.y + search!.height)
+        if (spare > 0) expect(list!.y).toBeGreaterThanOrEqual(anchor!.y + anchor!.height)
+        else expect(list!.y + list!.height).toBeLessThanOrEqual(anchor!.y)
+        expect(list!.y + list!.height).toBeLessThanOrEqual(950)
+        if (spare < 0 && count === 9 && !detailed)
+          await page.screenshot({ path: testInfo.outputPath(`${kind}-above-search-clear.png`) })
+        await page.getByRole('searchbox', { name: 'Panel search' }).click()
+        await expect(surface).toHaveCount(0)
+      }
+      if (count === 9 && !detailed) {
+        const button = (await trigger.boundingBox())!
+        const top = 950 - 8 - 4 - 20 - button.height
+        await page.getByTestId('dropdown-trigger').evaluate((element, top) => { element.style.top = `${top}px` }, top)
+        await page.getByRole('searchbox', { name: 'Panel search' }).evaluate((element, top) => { element.style.top = `${top - 4 - 100 - 8 - element.getBoundingClientRect().height}px` }, top)
+        await trigger.click()
+        await expect(surface).toBeVisible()
+        const [list, search] = await Promise.all([surface.boundingBox(), page.getByRole('searchbox', { name: 'Panel search' }).boundingBox()])
+        expect(list!.y).toBe(search!.y + search!.height + 8)
+        expect(list!.height).toBe(100)
+        expect(list!.y + list!.height).toBeLessThanOrEqual(top)
+        await page.screenshot({ path: testInfo.outputPath(`${kind}-above-search-bound.png`) })
+      }
+    }
+  }
+})
+
 for (const control of [
   { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
   { name: 'switch', selector: '.dinkster-switch', route: '#settings-section', key: 'Space' },
