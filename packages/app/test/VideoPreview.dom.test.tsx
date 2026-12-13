@@ -6,7 +6,7 @@ import { VideoPreview } from '../src/VideoPreview.js'
 import { PreviewDownload } from '../src/PreviewDownload.js'
 import { AppPreviewSurface } from '../src/AppPreviewSurface.js'
 import { createPreviewLoader } from '../src/node-previews.js'
-import { VideoPlaybackMemory, videoInspectionFor, type VideoInspection, type VideoNodePreview } from '../src/video-preview.js'
+import { VideoPlaybackMemory, createVideoTransport, videoInspectionFor, type VideoInspection, type VideoNodePreview, type VideoTransport } from '../src/video-preview.js'
 import { fetchPeekRendition } from '../src/peek-preview.js'
 
 const disposers: (() => void)[] = []
@@ -30,6 +30,81 @@ function mount(inspection: VideoInspection) {
   disposers.push(dispose)
   return { root, dispose, setMedia }
 }
+
+it('maps original frame inspection to one native playable timeline and retains sound and position across remounts', async () => {
+  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(function (this: HTMLMediaElement) {
+    if (!this.getAttribute('src')) return
+    Object.defineProperties(this, {
+      duration: { configurable: true, value: this.src.endsWith('mapped.mp4') ? 1 : 2 },
+      readyState: { configurable: true, value: 2 },
+    })
+    this.dispatchEvent(new Event('loadedmetadata'))
+    this.dispatchEvent(new Event('loadeddata'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: false })
+    this.dispatchEvent(new Event('play'))
+  })
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+    Object.defineProperty(this, 'paused', { configurable: true, value: true })
+    this.dispatchEvent(new Event('pause'))
+  })
+  const memory = new VideoPlaybackMemory(), state = memory.for('editor/source')
+  state.current = { index: 3, position: 0.5, playing: false, level: 0.37,
+    preferences: { muted: false, loop: false, autoplay: false } }
+  const source = { src: '/original.mp4', sourceBox: { x: 20, y: 10, width: 60, height: 40 },
+    sourceFps: 10, fps: 4, frames: [4, 6, 9, 13] }
+  const outputBox = { x: 0, y: 0, width: 60, height: 40 }
+  const [visible, setVisible] = createSignal(true)
+  let transport!: VideoTransport
+  let unavailable = true
+  const Picture = () => {
+    transport = createVideoTransport({ source: () => source, playback: () => state,
+      range: () => ({ start: 1, end: 3 }), resolvePlayback: async () => {
+        if (unavailable) throw new Error('Edited video unavailable')
+        return { src: '/mapped.mp4', sourceBox: outputBox }
+      } })
+    return null
+  }
+  const root = document.createElement('div')
+  document.body.append(root)
+  disposers.push(render(() => <Show when={visible()}><Picture /></Show>, root))
+  const original = transport.picture()!.image
+  expect(transport.frame()).toBe(2)
+  expect(original.currentTime).toBeCloseTo(0.9)
+  expect(transport.ready()).toBe(false)
+  await expect(transport.play()).rejects.toThrow('Edited video unavailable')
+  expect(transport.playing()).toBe(false)
+  expect(original.src).toContain('/original.mp4')
+  unavailable = false
+  await transport.play()
+  expect(transport.picture()!.image).toBe(original)
+  expect(transport.picture()!.sourceBox).toEqual(outputBox)
+  expect(original.currentTime).toBeCloseTo(0.5)
+  expect(original.volume).toBeCloseTo(0.37)
+  expect(original.muted).toBe(false)
+  expect(transport.playing()).toBe(true)
+  original.currentTime = 0.75
+  original.dispatchEvent(new Event('timeupdate'))
+  expect(transport.frame()).toBe(2)
+  expect(original.currentTime).toBeCloseTo(0.5)
+  expect(transport.playing()).toBe(false)
+  setVisible(false)
+  expect(original.getAttribute('src')).toBeNull()
+  expect(state.current).toMatchObject({ index: 3, position: 0.5, playing: false, level: 0.37 })
+  setVisible(true)
+  expect(transport.frame()).toBe(2)
+  expect(transport.picture()!.image.currentTime).toBeCloseTo(0.9)
+  await transport.play()
+  expect(transport.picture()!.image.currentTime).toBeCloseTo(0.5)
+  expect(transport.picture()!.image.muted).toBe(false)
+  transport.seek(1)
+  const restored = transport.picture()!.image
+  restored.currentTime = 0.249999
+  restored.dispatchEvent(new Event('timeupdate'))
+  expect(transport.frame()).toBe(1)
+  expect(restored.currentTime).toBe(0.249999)
+})
 
 it('keeps each clip time, playback and sound settings when its player is recreated', () => {
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
