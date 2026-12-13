@@ -98,7 +98,9 @@ export function runtimeProblemBoxLines(
   if (level !== 'error') return logs.filter((entry) => entry.level === level).map((entry) => ({
     key: `log-${entry.seq}`,
     kind: level,
-    message: entry.message,
+    message: level === 'warning' && entry.origin === 'stderr'
+      ? entry.message.replace(/^(?:WARNING|ERROR|CRITICAL):[^:\r\n]+:/u, '')
+      : entry.message,
     actions: ['show-log', 'dismiss-run'],
   }))
   return errors.map((diagnostic, index) => {
