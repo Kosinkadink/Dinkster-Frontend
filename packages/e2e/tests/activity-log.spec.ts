@@ -106,10 +106,10 @@ test('Log Copy writes the shown text without the async clipboard API and reports
   await capture(page, 'lan-copy-success')
   await page.evaluate(() => Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false }))
   await copy.click()
-  await expect(copy).toHaveText('Copy')
-  await expect(page.getByText('The browser could not copy the log. Select and copy the text instead.', { exact: true })).toBeVisible()
+  await expect(copy).toHaveText('Copy failed')
   expect(await clipboard.evaluate((value) => value.readText())).toBe(text)
   await capture(page, 'lan-copy-refused')
+  await expect(copy).toHaveText('Copy')
 })
 
 test('selected log, problem and failure text keeps its normal color on neutral fill', async ({ page }, testInfo) => {
