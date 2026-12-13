@@ -32,7 +32,7 @@ const nativeHttp = { target: NATIVE, changeOrigin: false }
 
 export default defineConfig(({ mode }) => ({
   define: { __DINKSTER_COMPARE_INTERFACES__: process.env['DINKSTER_COMPARE_INTERFACES'] === '1' },
-  cacheDir: mode === 'test' ? process.env['DINKSTER_TEST_CACHE_DIR'] : undefined,
+  ...(mode === 'test' ? { cacheDir: process.env['DINKSTER_TEST_CACHE_DIR'] ?? 'node_modules/.vite' } : {}),
   // Keep linked core bundled during tests, but rebuild it at startup because
   // changing its source does not change the dependency lockfile.
   optimizeDeps: { include: mode === 'test' ? ['@dinkster/core', 'lucide-solid'] : [], force: mode === 'test' },
