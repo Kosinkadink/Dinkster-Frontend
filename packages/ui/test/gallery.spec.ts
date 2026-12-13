@@ -2096,6 +2096,8 @@ test('dialog contains focus, Escape restores its opener and removal requires con
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0)
   await expect(page).toHaveScreenshot('dialog-open-390.png')
 })
 
