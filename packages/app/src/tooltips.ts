@@ -163,7 +163,7 @@ export function resolveCanvasTooltip(target: unknown, opts: TooltipResolveOption
   if (t.kind === 'button') return { lines: [t.hit.row.label, ...(t.hit.row.tooltip ? [t.hit.row.tooltip] : [])] }
   if (t.kind === 'lookupRetry') return { lines: [translate('canvas.lookup.tryAgain')] }
   if (t.kind === 'note') {
-    const text = t.row.unknown && t.row.lookup?.tone === 'warning' ? t.row.lookup.text : t.row.text
+    const text = t.row.tooltip || (t.row.unknown && t.row.lookup?.tone === 'warning' ? t.row.lookup.text : t.row.text)
     return text === '' ? undefined : { lines: [text] }
   }
   if (t.kind === 'memberRemove') return { lines: [translate('canvas.hover.removeMember')] }

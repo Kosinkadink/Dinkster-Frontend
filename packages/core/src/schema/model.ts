@@ -850,6 +850,8 @@ export interface NoteSpec {
   /** What the note shows while its formula is unknown. */
   readonly unknown?: string
   readonly visible?: Formulated<boolean>
+  readonly tooltip?: string
+  readonly role?: 'result'
 }
 
 /** Runs its steps when pressed (`actions/runner.ts`). */

@@ -511,6 +511,8 @@ export interface ElaboratedNote {
   /** Flattened id. */
   readonly id: string
   readonly text: string
+  readonly tooltip?: string
+  readonly role?: 'result'
   /** The text is the note's "while unknown" answer. */
   readonly unknown?: true
   /** A note whose text is a lookup: what the editor holds for it, drawn on a line under the text. */
@@ -2908,6 +2910,8 @@ function elaboratePass(
       ...(scope.section !== undefined ? { section: scope.section } : {}),
       ...boxed(scope),
       ...(adjacentTo !== undefined ? { adjacentTo } : {}),
+      ...(row.kind === 'note' && row.tooltip !== undefined ? { tooltip: row.tooltip } : {}),
+      ...(row.kind === 'note' && row.role !== undefined ? { role: row.role } : {}),
     }
     let item: ElaboratedItem
     if (row.kind === 'note') {
