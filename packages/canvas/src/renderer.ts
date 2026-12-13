@@ -7503,7 +7503,8 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
       : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
   const selected = summary === undefined ? undefined : rowSummary(ctx, summary, Math.max(0, available - nameWidth))
-  const availableWidth = rowValueWidth(ctx, row.label, selected?.text ?? text, available, nameWidth, labelFloor)
+  const availableWidth = row.viewId === 'core.asset' ? Math.max(0, available - nameWidth)
+    : rowValueWidth(ctx, row.label, selected?.text ?? text, available, nameWidth, labelFloor)
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right

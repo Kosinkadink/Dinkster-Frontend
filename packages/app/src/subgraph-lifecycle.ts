@@ -34,6 +34,31 @@ import {
 } from '@dinkster/core'
 import { canvasPaintTokens, defaultTokens, REROUTE_RADIUS, type Scene, type SceneNode } from '@dinkster/canvas'
 
+/** Initial imports and recovered imports arrange the same frames and helpers. */
+export function importedRepeatGeometry(sceneOf: (document: WorkflowDocument, graphId: string) => Scene) {
+  const helpers: { bodyId: string; nodes: string[]; selection: readonly SceneNode[] }[] = []
+  return {
+    layout(before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair): WorkflowDocument {
+      const original = sceneOf(before, graphId).nodes.filter((node) => node.source === undefined)
+      const body = original.filter((node) => pair.nodes.includes(node.id))
+      helpers.push({ bodyId: after.graphs[graphId]!.nodes[pair.close]!.type.slice(1),
+        selection: body.length > 0 ? body : original.filter((node) => node.id === pair.open),
+        nodes: Object.keys(after.graphs[graphId]!.nodes).filter((id) => id !== pair.close && before.graphs[graphId]!.nodes[id] === undefined) })
+      return layoutImportedRepeat(before, after, graphId, pair, sceneOf)
+    },
+    finish(document: WorkflowDocument): WorkflowDocument {
+      for (const { bodyId, nodes, selection } of helpers) {
+        // An enclosing loop may move this frame, or refuse the entire nested conversion.
+        for (const [graphId, graph] of Object.entries(document.graphs)) {
+          const frame = Object.values(graph.nodes).find((node) => node.type === `#${bodyId}`)
+          if (frame !== undefined) document = layoutImportedRepeatHelpers(document, graphId, frame.id, nodes, sceneOf, selection)
+        }
+      }
+      return document
+    },
+  }
+}
+
 /** Use the real row geometry for imported frames, as for selection Repeat. */
 export function layoutImportedRepeat(before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair,
   sceneOf: (document: WorkflowDocument, graphId: string) => Scene): WorkflowDocument {

@@ -1521,6 +1521,7 @@ export interface ProjectNeeds {
 export interface AccountProjectLink {
   readonly issuer: string
   readonly id: string
+  readonly displayName?: string
 }
 
 export interface AccountProjectChoices {
@@ -1678,7 +1679,11 @@ function decodeLibraryProject(value: unknown): LibraryProject {
       typeof record['id'] !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(record['id'])) {
       throw new Error('Malformed library project account link')
     }
-    link = { issuer: record['issuer'], id: record['id'] }
+    const displayName = record['displayName']
+    if (displayName !== undefined && (typeof displayName !== 'string' || !displayName.trim() || displayName.length > 2048)) {
+      throw new Error('Malformed library project account link')
+    }
+    link = { issuer: record['issuer'], id: record['id'], ...(displayName !== undefined ? { displayName } : {}) }
   }
   const folder = row['folder']
   if (folder !== undefined && folder !== null && (typeof folder !== 'string' || folder.length === 0)) {
