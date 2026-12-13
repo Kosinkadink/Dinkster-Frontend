@@ -218,7 +218,8 @@ export function completeIncompleteImport(
     if (!Array.isArray(entry) || entry.length !== 3 || !entry.every((part) => typeof part === 'string')) return []
     const [graphId, nodeId, type] = entry as [string, string, string]
     const node = document.graphs[graphId]?.nodes[nodeId]
-    return node?.type === type && !Array.isArray(node.ext?.['importer.rawWidgetValues']) &&
+    const raw = node?.ext?.['importer.rawWidgetValues']
+    return node?.type === type && !(Array.isArray(raw) && raw.length > 0) &&
       node.ext?.['importer.unmarkedWidgets'] !== true ? [JSON.stringify([graphId, nodeId])] : []
   }))
   const steps = importLitegraphSteps(original as JsonObject, resolve, undefined, translations, schemas, repeatLayout, { document, nodes })

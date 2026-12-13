@@ -213,7 +213,7 @@ describe('native open-time replacement', () => {
     const legacy = { nodes: [
       { id: 0, type: 'Current', pos: [-200, 120], widgets_values: { amount: 17 },
         outputs: [{ name: 'value', type: 'INT', links: [2] }] },
-      { id: 1, type: 'OldPass', title: 'Source pass', pos: [100, 120], widgets_values: { oldAmount: 17 },
+      { id: 1, type: 'OldPass', title: 'Source pass', pos: [100, 120], widgets_values: [],
         inputs: [{ name: 'oldAmount', type: 'INT', link: 2 }],
         outputs: [{ name: 'oldValue', type: 'INT', links: [1] }] },
       { id: 2, type: 'Current', pos: [400, 120], widgets_values: { amount: -3 },
@@ -271,9 +271,9 @@ describe('native open-time replacement', () => {
             target: { node: 'close' as const, output: 'result' } }] } }, { unsupported: 'The source kind is not proved.' }],
     } }
     const loop = { nodes: [
-      { id: 1, type: 'Open', pos: [100, 120], widgets_values: {}, outputs: [{ name: 'flow' }, { name: 'value' }] },
+      { id: 1, type: 'Open', pos: [100, 120], widgets_values: [], outputs: [{ name: 'flow' }, { name: 'value' }] },
       { id: 2, type: 'Current', pos: [400, 120], inputs: [{ name: 'amount', link: 2 }], outputs: [{ name: 'value' }] },
-      { id: 3, type: 'Close', pos: [700, 120], widgets_values: {},
+      { id: 3, type: 'Close', pos: [700, 120], widgets_values: [],
         inputs: [{ name: 'flow', link: 1 }, { name: 'processed', link: 3 }], outputs: [{ name: 'result' }] },
       { id: 4, type: 'Current', pos: [1000, 120], inputs: [{ name: 'amount', link: 4 }] },
     ], links: [[1, 1, 0, 3, 0, 'FLOW_CONTROL'], [2, 1, 1, 2, 0, 'INT'], [3, 2, 0, 3, 1, 'INT'], [4, 3, 0, 4, 0, 'INT']] }

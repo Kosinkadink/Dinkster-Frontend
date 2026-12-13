@@ -67,8 +67,7 @@ export function ProductProblems(props: {
     while (root !== null && !/^(?:auto|scroll)$/u.test(getComputedStyle(root).overflowY)) root = root.parentElement
     const scroll = root ?? document.documentElement
     visibility = new IntersectionObserver((entries) => {
-      const ends = new Set(entries.map((entry) => entry.target.closest<HTMLElement>('.dinkster-problem-group-list') ?? scroll)
-        .filter((host) => host.scrollTop > 0 && host.scrollHeight - host.clientHeight - host.scrollTop < 1))
+      const atEnd = scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 1
       const width = scroll.clientWidth
       batch(() => {
         for (const entry of entries) {
@@ -78,8 +77,8 @@ export function ProductProblems(props: {
         }
       })
       // Replacing estimated heights must not move the final card away from a jump to the end.
-      if (ends.size > 0) queueMicrotask(() => {
-        if (panel.isConnected) for (const host of ends) host.scrollTop = host.scrollHeight
+      if (atEnd) queueMicrotask(() => {
+        if (panel.isConnected) scroll.scrollTop = scroll.scrollHeight
       })
     }, { root, rootMargin: '160px 0px' })
     sizes = new ResizeObserver((entries) => {
