@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { compile, compilePart, documentResolver, scopeClosure, type CompileInput, type PartCompileSummary } from '../src/compile/compile.js'
 import { documentOfParts, workflowPartsWith } from '../src/compile/workflow-parts.js'
-import { semanticHashOf, sha256Hex } from '../src/compile/hash.js'
+import { fnv1a64, semanticHashOf, sha256Hex } from '../src/compile/hash.js'
 import type { ExecutionScope } from '../src/compile/artifact.js'
 import { boundaryOf } from '../src/format/document.js'
 import type { BoundaryItem, Json, WorkflowDocument } from '../src/format/document.js'
@@ -768,6 +768,13 @@ describe('semantic hash', () => {
       '248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1',
     )
     expect(sha256Hex(new TextEncoder().encode('abc'))).toBe(sha256Hex('abc'))
+  })
+
+  it('fnv1a64 hashes each UTF-16 code unit as its low then high byte', () => {
+    // Stored runs keep their semantic hashes, so the value of the hash must never change.
+    expect(fnv1a64('')).toBe('cbf29ce484222325')
+    expect(fnv1a64('abc')).toBe('cec64e155111225d')
+    expect(fnv1a64('\u00e9\ud83d\ude00')).toBe('d8d1b753fa691777')
   })
 })
 
