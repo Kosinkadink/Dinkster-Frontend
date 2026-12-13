@@ -8,6 +8,68 @@ import { buildScene } from '../src/scene.js'
 import { planNodeDrop } from '../src/node-drop.js'
 import { defaultTokens } from '../src/tokens.js'
 
+it.each([false, true])('moves an expanded frame and its contents with its group in one undoable drop (nested: %s)', (nested) => {
+  const loaded = loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'frame-group-drop', root: 'root', graphs: {
+    root: { id: 'root', name: 'Root', nextOrdinal: 1, nodes: { outer: { id: 'outer', type: '#body', values: {} } },
+      links: {}, nets: {}, reroutes: {} },
+    body: { id: 'body', name: 'Body', nextOrdinal: 1, nodes: { inner: { id: 'inner', type: '#atom', values: {} } },
+      links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+    atom: { id: 'atom', name: 'Atom', nextOrdinal: 1, nodes: { text: { id: 'text', type: 'Text', values: {} } },
+      links: {}, nets: {}, reroutes: {}, boundary: { body: [] } },
+  }, view: { graphs: {
+    root: { nodes: { outer: { position: { x: 80, y: 140 }, frame: { open: true } } }, groups: {
+      group: { id: 'group', title: 'Frame group', bounds: { x: 60, y: 100, width: 320, height: 180 } },
+    } },
+    body: { nodes: { inner: { position: { x: 40, y: 140 }, frame: { open: true, width: 600 } } }, groups: {
+      group: { id: 'group', title: 'Inner group', bounds: { x: 20, y: 100, width: 320, height: 180 } },
+    } },
+    atom: { nodes: { text: { position: { x: 600, y: 100 } } } },
+  } } })
+  expect(loaded.diagnostics).toEqual([])
+  const before = loaded.document!
+  const schema: NodeSchema = { type: 'Text', displayName: 'Text', category: 'test', source: 'v3', isOutputNode: false, body: [] }
+  const sceneOf = (document: WorkflowDocument) => buildScene({ document, graphId: 'root',
+    resolve: documentResolver(document, () => schema), tokens: defaultTokens, measure: (text) => text.length * 7,
+    widgetMeasure: () => ({ viewId: 'core.number', rows: 1 }) })
+  const registry = coreCommandRegistry()
+  const store = new DocumentStore(before, registry)
+  const scene = sceneOf(before)
+  const graphId = nested ? 'body' : 'root', nodeId = nested ? 'inner' : 'outer'
+  const frame = scene.nodes.find((node) => (node.source?.nodeId ?? node.id) === nodeId)!
+  const group = scene.groups.find((group) => (group.source?.graphId ?? 'root') === graphId)!
+  const planned = planNodeDrop(scene, before, { [frame.id]: { x: frame.x + 100, y: frame.y + 60 } },
+    { x: group.x + 260, y: group.y + 70 }, (invocation, document) => {
+      const tx = createTransactionBuilder(document)
+      const diagnostics = executeCommand(registry.get(invocation.command)!, document, invocation.params, tx, { kind: 'initial' })
+      expect(diagnostics.filter((item) => item.severity === 'error')).toEqual([])
+      return { document: tx.current, scene: sceneOf(tx.current) }
+    }, undefined, { groups: { [group.id]: { x: group.x + 100, y: group.y + 60 } } })
+  expect(planned).toBeDefined()
+  expect(store.dispatch(planned!.invocation)).toMatchObject({ ok: true })
+  expect(store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: nested ? 140 : 180, y: 200 })
+  expect(store.doc.view.graphs[graphId]!.groups!.group!.bounds).toEqual({ x: nested ? 120 : 160, y: 160, width: 320, height: 180 })
+  if (!nested) expect(store.doc.view.graphs.body).toEqual(before.view.graphs.body)
+  expect(store.doc.view.graphs.atom).toEqual(before.view.graphs.atom)
+  const after = sceneOf(store.doc)
+  for (const node of scene.nodes.filter((node) => node.id === frame.id || node.source?.instancePath.includes(nodeId))) {
+    const moved = after.nodes.find((item) => item.id === node.id)!
+    expect({ x: moved.x, y: moved.y }).toEqual({ x: node.x + 100, y: node.y + 60 })
+    expect(moved.layout).toEqual(node.layout)
+  }
+  if (nested) {
+    const parent = after.nodes.find((node) => node.id === 'outer')!
+    const original = scene.nodes.find((node) => node.id === 'outer')!
+    expect({ x: parent.x, y: parent.y }).toEqual({ x: original.x, y: original.y })
+    expect(parent.frame!.offsetX).toBe(original.frame!.offsetX)
+    expect(parent.frame!.offsetY).toBe(original.frame!.offsetY)
+    expect(parent.layout.width).toBeGreaterThan(original.layout.width)
+  }
+  expect(store.undo()).toBe(true)
+  expect(store.doc).toEqual(before)
+  expect(store.redo()).toBe(true)
+  expect(store.doc.view.graphs[graphId]!.nodes[nodeId]!.position).toEqual({ x: nested ? 140 : 180, y: 200 })
+})
+
 it.each([[false, false, false, false], [true, false, false, false], [false, true, false, false], [true, true, false, false],
   [false, false, true, false], [true, false, true, false], [false, true, true, false], [true, true, true, false],
   [false, false, false, true], [true, false, false, true]])(

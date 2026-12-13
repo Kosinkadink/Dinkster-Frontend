@@ -26,6 +26,7 @@ export function convertRepeatPairs(
   schemas: Iterable<NodeSchema>,
   resolve: SchemaResolver,
   layout?: (before: WorkflowDocument, after: WorkflowDocument, graphId: string, pair: RepeatPair) => WorkflowDocument,
+  onlyNodes?: ReadonlySet<string>,
 ): { readonly document: WorkflowDocument; readonly diagnostics: readonly Diagnostic[]; readonly keptNodes: ReadonlyMap<string, ReadonlySet<string>> } {
   const available = [...schemas]
   const diagnostics: Diagnostic[] = []
@@ -48,6 +49,8 @@ export function convertRepeatPairs(
       units.push(merged)
     }
     for (const unit of units) {
+      if (onlyNodes !== undefined && unit.pairs.some((pair) =>
+        !onlyNodes.has(JSON.stringify([graphId, pair.open])) || !onlyNodes.has(JSON.stringify([graphId, pair.close])))) continue
       let candidate = document
       const pending: Diagnostic[] = []
       let refused = false

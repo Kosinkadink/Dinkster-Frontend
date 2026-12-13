@@ -1829,7 +1829,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         if (tab) props.app.dispatchTo(tab, moveExposedInvocation(row().entry, controlProps.flow.registryIndex + delta))
       }
     }
-    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId}
+    const AssetControl = () => <ExposedAssetField row={liveRow()} backend={props.app.backendForTab(activeTab()!)} labelId={accessibleLabelId} videoPlayback={props.app.videoPlayback}
       disabled={!editable(liveRow())}
       captureCurrent={() => {
         const tab = activeTab()!
@@ -2173,6 +2173,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         >
           {(live) => <>
             <AppPreviewSurface surface={live().surface} loader={previewLoader} ariaLabelledBy={accessibleLabelId}
+              videoPlayback={props.app.videoPlayback.for(JSON.stringify(['app', activeTab()?.id, row().entry.graphId, row().entry.nodeId, live().surface.source?.key]))}
               actionsInHeading={picture() !== undefined || output() !== undefined || playable() !== undefined}
               autoplay={(() => { settingsTick(); return props.app.settings.get<boolean>('execution.videoAutoplay') })()}
               onMediaDownload={setMediaDownload}
@@ -2188,6 +2189,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           </>}
         </Show>
         <Show when={viewer()}>{(selected) => <ExecutedImageViewer images={selected().output.images} batch={selected().output.batch}
+          videoPlayback={props.app.videoPlayback}
           initialIndex={selected().output.index} provenance={selected().provenance} tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === selected().provenance.backendId)?.baseUrl}
           onRequestClose={() => setViewer(undefined)} />}</Show>
@@ -2551,30 +2553,32 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             {(description) => <p class="app-view-description">{description()}</p>}
           </Show>
         </div>
-        <SharedProductButton
-          data-testid="app-view-arrange-toggle"
-          aria-pressed={arrange()}
-          disabled={frozen() || !activeTab()}
-          onClick={() => {
-            const tab = activeTab()
-            if (tab) props.app.setTabAppArrange(tab.id, !arrange())
-          }}
-        >
-          <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
-        </SharedProductButton>
-        <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
-          <SharedProductButton fill="solid"
-            data-testid="app-view-queue"
+        <div class="app-view-actions">
+          <SharedProductButton
+            data-testid="app-view-arrange-toggle"
+            aria-pressed={arrange()}
             disabled={frozen() || !activeTab()}
             onClick={() => {
               const tab = activeTab()
-              if (tab) void props.app.queue(tab)
+              if (tab) props.app.setTabAppArrange(tab.id, !arrange())
             }}
           >
-            <ProductIcon icon={Play} /> {message('appView.queue')}
+            <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
           </SharedProductButton>
-        </Show>
-        <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+          <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
+            <SharedProductButton intent="add"
+              data-testid="app-view-queue"
+              disabled={frozen() || !activeTab()}
+              onClick={() => {
+                const tab = activeTab()
+                if (tab) void props.app.queue(tab)
+              }}
+            >
+              <ProductIcon icon={Play} /> {message('appView.queue')}
+            </SharedProductButton>
+          </Show>
+          <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+        </div>
       </header>
       <Show when={arrange() && gestureEdit.refusal()}>
         {(text) => <ProductNotice tone="error" testId="app-layout-gesture-error">{text()}</ProductNotice>}
@@ -2608,20 +2612,20 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
         </div>
         <div class="app-layout-palette" data-testid="app-layout-palette">
           <span>{message('appView.content.add')}</span>
-          <ProductButton size="compact"
+          <ProductButton icon={Plus} size="compact"
             type="button"
             data-testid="app-layout-add-text"
             onClick={() => dispatchLayout('app.layout.add', {
               item: { id: freshLayoutId('text'), kind: 'text', role: 'body', text: message('appView.content.defaultInstructions') },
             })}
-          ><Icon icon={Plus} /> {message('appView.content.text')}</ProductButton>
-          <ProductButton size="compact"
+          >{message('appView.content.text')}</ProductButton>
+          <ProductButton icon={FolderPlus} size="compact"
             type="button"
             data-testid="app-layout-add-group"
             onClick={() => dispatchLayout('app.layout.add', {
               item: { id: freshLayoutId('group'), kind: 'group', title: message('appView.content.defaultGroup'), children: [] },
             })}
-          ><Icon icon={FolderPlus} /> {message('appView.content.group')}</ProductButton>
+          >{message('appView.content.group')}</ProductButton>
           <Show when={queueTargetOptions().length > 0}>
             <ProductButton size="compact"
               type="button"

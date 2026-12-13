@@ -60,7 +60,7 @@ async function enterArrange(page: Page): Promise<void> {
 async function exposeViaMenu(page: Page, inputId: string): Promise<void> {
   const point = await widgetPoint(page, inputId)
   await page.mouse.click(point.x, point.y, { button: 'right' })
-  await expect(menuItem(page, 'core.widget.expose.toggle')).toContainText('Expose in app view')
+  await expect(menuItem(page, 'core.widget.expose.toggle')).toContainText('Add to app view')
   await menuItem(page, 'core.widget.expose.toggle').click()
 }
 

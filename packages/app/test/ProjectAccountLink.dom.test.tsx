@@ -57,15 +57,15 @@ it.each(['choices', 'preflight', 'acknowledgment'] as const)('ignores retired ac
       const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((entry) => entry.textContent === 'Retired account choice')!
       option.click()
       preflight = true
-      expect(button('Save link').disabled).toBe(false)
-      button('Save link').click()
+      expect(button('Save').disabled).toBe(false)
+      button('Save').click()
       await flush()
     }
     setConnection(current)
     await flush()
     release()
     await flush()
-    expect(document.body.textContent).toContain('Project: Current engine')
+    expect(document.body.textContent).toContain('Current engine')
     expect(document.body.textContent).not.toContain('Retired account choice')
     expect(saved).not.toHaveBeenCalled()
   } finally { dispose() }

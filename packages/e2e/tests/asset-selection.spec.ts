@@ -1,7 +1,7 @@
 import { expect, nativeTest as test, waitForWorkspaceReady } from './fixtures.js'
 import type { DinksterConnection } from '@dinkster/client'
 
-test('asset chooser gaps resize within bounds and remember widths across windows and reloads', async ({ page }, testInfo) => {
+test('asset chooser gaps and preview resize and remember their sizes across windows and reloads', async ({ page }, testInfo) => {
   await page.routeWebSocket('**/api/events?*', () => {})
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.route(/\/api\//, (route) => route.fulfill({ status: 503 }))
@@ -56,6 +56,34 @@ test('asset chooser gaps resize within bounds and remember widths across windows
   const panels = columns.locator(':scope > .dinkster-panel')
   const folders = page.getByTestId('asset-folders-resize')
   const details = page.getByTestId('asset-details-resize')
+  const picture = page.locator('.asset-chooser-picture')
+  const previewHandle = picture.getByRole('button', { name: 'Resize Details' })
+  const reset = page.getByRole('button', { name: 'Reset spacing', exact: true })
+  await expect(reset).toHaveCount(0)
+  const defaultWidths = await panels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width))
+  await expect(picture.locator('img')).toBeVisible()
+  await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true)
+  const pictureHeight = () => picture.evaluate((element) => element.getBoundingClientRect().height)
+  const initialHeight = await pictureHeight()
+  const expectGripBelowPicture = async () => {
+    const bounds = (await picture.boundingBox())!
+    expect((await previewHandle.boundingBox())!.y).toBeGreaterThanOrEqual(bounds.y + bounds.height)
+  }
+  await expectGripBelowPicture()
+  const handleBox = (await previewHandle.boundingBox())!
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 180)
+  await page.mouse.up()
+  expect(await pictureHeight()).toBeCloseTo(initialHeight + 180, 0)
+  await expect(reset).toBeVisible()
+  await expectGripBelowPicture()
+  await expect(previewHandle).toHaveCSS('outline-style', 'none')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('none')
+  await previewHandle.press('ArrowUp')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('solid')
+  const rememberedHeight = await pictureHeight()
+  expect(rememberedHeight).toBeCloseTo(initialHeight + 164, 0)
   const widths = () => panels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width))
   const capture = async (name: string) => {
     await page.mouse.move(0, 0)
@@ -105,6 +133,7 @@ test('asset chooser gaps resize within bounds and remember widths across windows
   await waitForWorkspaceReady(page, 3)
   await open()
   expect(await widths()).toEqual(remembered)
+  expect(await pictureHeight()).toBeCloseTo(rememberedHeight, 0)
   await capture('reloaded-image')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(folders).toHaveCount(0)
@@ -115,6 +144,35 @@ test('asset chooser gaps resize within bounds and remember widths across windows
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect(folders).toBeVisible()
   expect(await widths()).toEqual(remembered)
+  await reset.click()
+  await expect(reset).toHaveCount(0)
+  expect(await widths()).toEqual(defaultWidths)
+  expect(await pictureHeight()).toBeCloseTo(initialHeight, 0)
+  await expectGripBelowPicture()
+  await capture('reset-defaults')
+  const minimumHandle = (await previewHandle.boundingBox())!
+  await page.mouse.move(minimumHandle.x + minimumHandle.width / 2, minimumHandle.y + minimumHandle.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(minimumHandle.x + minimumHandle.width / 2, minimumHandle.y - 1000)
+  await page.mouse.up()
+  expect(await pictureHeight()).toBe(40)
+  await expectGripBelowPicture()
+  await expect(previewHandle).toHaveCSS('outline-style', 'none')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('none')
+  await capture('preview-minimum')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(reset).toBeVisible()
+  await capture('stacked-reset')
+  await reset.click()
+  await expect(reset).toHaveCount(0)
+  await capture('stacked-defaults')
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.reload()
+  await waitForWorkspaceReady(page, 3)
+  await open()
+  expect(await widths()).toEqual(defaultWidths)
+  await expect.poll(pictureHeight).toBeCloseTo(initialHeight, 0)
+  await expect(reset).toHaveCount(0)
 })
 
 test('node-opened asset lists keep screen size at every canvas zoom', async ({ page }, testInfo) => {
@@ -321,6 +379,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     }
     await page.evaluate(async ({ asset, selected, kind }) => {
       const app = window.__dinksterTest!.app
+      ;(app.backends.get()[0]!.connection as DinksterConnection).invalidateMountSettings()
       await app.openDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'picker-folder-messages', root: 'g0',
         graphs: { g0: { id: 'g0', name: 'root', nodes: { file: { id: 'file', type: kind, values: { file: selected ? asset : null } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 1 } },
         view: { graphs: { g0: { nodes: { file: { position: { x: 100, y: 100 } } } } } },
@@ -374,7 +433,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     entriesFail = true
     await open()
     editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('alert')).toHaveText('Could not load files Try again')
+    await expect(editor.getByRole('alert')).toHaveText('Could not load files Retry')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`list-only-failed-${width}.png`) })
     listedMount = false
@@ -384,12 +443,12 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await open(true)
     editor = page.getByTestId('asset-editor')
     const list = editor.locator('.asset-chooser-files')
-    await expect(list.getByRole('alert')).toHaveText('Could not load files Try again')
+    await expect(list.getByRole('alert')).toHaveText('Could not load files Retry')
     await expect(editor.getByTestId('asset-error')).toHaveCount(0)
     await expect(editor.getByTestId('asset-selection-summary')).toContainText('Could not load preview')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
     mountsFail = false
-    const retry = list.getByRole('button', { name: 'Try again', exact: true })
+    const retry = list.getByRole('button', { name: 'Retry', exact: true })
     if (width === 1440) await retry.click()
     else { await retry.focus(); await page.keyboard.press('Enter') }
     await expect(list.getByRole('status')).toHaveText('No folders to browse')
@@ -468,7 +527,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   await page.keyboard.press('Escape')
   fail = true
   await open()
-  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Try again')
+  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Retry')
   await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('source-choice-error.png') })
   await page.keyboard.press('Escape')

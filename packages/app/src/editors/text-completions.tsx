@@ -1,5 +1,4 @@
 import { createEffect, createMemo, createRoot, createSignal, onCleanup, onMount, Show } from 'solid-js'
-import { createPageLoad, retainedPageRead, type PageReadKey } from '@dinkster/ui'
 import { elabInputsOf, elaborateInterface, isMathExpressionGrammar } from '@dinkster/core'
 import type {
   TextCompletion,
@@ -11,14 +10,17 @@ import type {
 } from '@dinkster/widgets'
 import { stringKind } from '@dinkster/widgets'
 import {
-  createSuggestionInteraction,
-  SuggestionSurface,
-  type SuggestionSurfaceItem,
-  type SuggestionSurfaceState,
-} from '../SuggestionSurface.js'
+  createPageLoad,
+  retainedPageRead,
+  createProductSuggestionInteraction,
+  ProductSuggestions,
+  type PageReadKey,
+  type ProductSuggestionItem,
+  type ProductSuggestionsState,
+} from '@dinkster/ui'
 import type { WidgetEditorProps } from '../WidgetEditorController.js'
 
-interface CompletionEntry extends SuggestionSurfaceItem {
+interface CompletionEntry extends ProductSuggestionItem {
   readonly completion: TextCompletion
   readonly provider?: TextWidgetEditorExtension
 }
@@ -66,14 +68,14 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     }) : []
   })
   const open = () => currentSession().status !== 'idle'
-  const surfaceState = createMemo<SuggestionSurfaceState<CompletionEntry>>(() => {
+  const surfaceState = createMemo<ProductSuggestionsState<CompletionEntry>>(() => {
     const state = currentSession()
     if (state.status === 'loading') return { status: 'loading' }
     if (state.status === 'ready') return { status: 'ready', items: entries() }
     if (state.status === 'error') return { status: 'error', message: state.message }
     return { status: 'empty' }
   })
-  const interaction = createSuggestionInteraction<CompletionEntry>()
+  const interaction = createProductSuggestionInteraction<CompletionEntry>()
   let controller: AbortController | undefined
   let disposeRead: (() => void) | undefined
   let serial = 0
@@ -219,7 +221,7 @@ export function createTextCompletions(host: WidgetEditorProps, isLive: () => boo
     const state = currentSession()
     return state.status !== 'idle' && state.failure ? { id: `${interaction.statusId}-error`, message: state.failure } : undefined
   }
-  const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><SuggestionSurface ariaLabel="Text suggestions" anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} alert={alert()} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
+  const Suggestions = () => <Show when={open() && completionAnchor !== undefined}><ProductSuggestions ariaLabel="Text suggestions" anchor={placeAt?.() ?? completionAnchor!} {...(host.boundary === undefined ? {} : { boundary: host.boundary })} alert={alert()} state={surfaceState()} interaction={interaction} onAccept={(entry) => accept(completionAnchor!, entry)} /></Show>
   const completionKeyDown = (event: KeyboardEvent & { currentTarget: TextControl }): boolean => interaction.onKeyDown(event, entries(), event.currentTarget, (entry) => accept(event.currentTarget, entry), closeCompletions)
   return {
     open,

@@ -30,7 +30,7 @@ import { recordedTextOutputForNode, recordedTextOutputTargetsForNode, type Recor
 import { isModel3dMime } from './model3d-mime.js'
 import { declaredPreviewCandidates, fetchPeekRendition, ImageBatchUnsupportedError, listStartsOf, mediaKindOfType, MEDIA_VALIDATION_BUDGET_MS, peekCandidatesFor, type PeekCandidate, type PeekImageBatch } from './peek-preview.js'
 import { executedImageInventory, type ExecutedImage, type ExecutedImageBatch } from './executed-image-inventory.js'
-import { videoInspectionFor } from './video-preview.js'
+import { fileVideoInspection, videoInspectionFor } from './video-preview.js'
 import { audioPreview } from './audio-preview.js'
 import { anyKindPreviewOutput, drawnAsMedia, loadValuePreview, nestedListFacts, valueViewOf } from './value-preview.js'
 import { file3dViewOptions, loadFile3dPreview } from './file3d-preview.js'
@@ -1156,7 +1156,7 @@ export function createPreviewLoader(deps: {
       if (url === undefined) return undefined
       if (edits?.length) return {
         key: `asset:${digest}:url:${url}:edits:${JSON.stringify(edits)}`,
-        mediaKind: 'image',
+        mediaKind: mediaKind === 'video' ? 'video' : 'image',
         load: async (signal) => {
           const facts = await deps.inputFileFacts?.(digest)
           signal?.throwIfAborted()
@@ -1164,10 +1164,21 @@ export function createPreviewLoader(deps: {
           const media = applyMediaEdits({ ...facts, width: facts.width, height: facts.height,
             ...(facts.frames === undefined ? {} : { frameCount: facts.frames }) }, edits)
           if (typeof media === 'string') throw new Error(media)
-          const frame = media.frames?.[0] ?? 0
-          const response = await (deps.fetchRecordedOutput ?? fetch)(mediaKind === 'video' ? `${url}/video?frame=${frame}` : url,
+          const renditionUrl = mediaKind === 'video'
+            ? `${url}/video?edits=${encodeURIComponent(JSON.stringify(media.videoEdits))}` : url
+          const response = await (deps.fetchRecordedOutput ?? fetch)(renditionUrl,
             signal === undefined ? undefined : { signal })
           if (!response.ok) throw new Error(`Input picture request failed (${response.status})`)
+          if (mediaKind === 'video') {
+            const src = URL.createObjectURL(await response.blob())
+            try {
+              const preview = await decodeVideo(src, 'video/mp4', signal)
+              return { ...preview, videoInspection: fileVideoInspection({ width: media.width, height: media.height,
+                ...(media.fps === undefined ? {} : { fps: media.fps }),
+                ...(media.frames === undefined ? (facts.frames === undefined ? {} : { frames: facts.frames }) : { frames: media.frames.length }) }) }
+            }
+            catch (error) { URL.revokeObjectURL(src); throw error }
+          }
           const image = await createImageBitmap(await response.blob())
           try {
             signal?.throwIfAborted()
@@ -1293,7 +1304,7 @@ export function createPreviewLoader(deps: {
             throw error
           })
           if (typeof result === 'string') {
-            return { kind: 'video', status: 'unavailable', statusMessage: `Video unavailable: ${result}` }
+            return { kind: 'video', status: 'unavailable', statusMessage: t('videoPreview.cannotPreview') }
           }
           if (result.empty !== undefined) {
             const view = valueViewOf(result.empty, undefined)

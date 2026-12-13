@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
+import { expect, test, waitForProductFonts, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
 import { build } from 'vite'
@@ -23,6 +23,76 @@ const expectNoAxeViolations = async (page: Page) => {
     ),
   ).toEqual([])
 }
+
+test('button dropdowns prefer five measured rows below and keep the parent search clear', async ({ page }, testInfo) => {
+  const bundle = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/button-dropdown.tsx', import.meta.url)),
+      name: 'buttonDropdown', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(bundle) ? bundle[0] : bundle
+  if (!output || !('output' in output)) throw new Error('Missing dropdown bundle')
+  const script = output.output.find(item => item.type === 'chunk')
+  if (!script) throw new Error('Missing dropdown script')
+  await page.setViewportSize({ width: 1440, height: 950 })
+  for (const kind of ['menu', 'select'] as const) {
+    for (const [count, detailed] of [[3, false], [9, false], [9, true]] as const) {
+      await page.goto('/#controls')
+      await waitForProductFonts(page)
+      await page.addScriptTag({ content: script.code })
+      await page.evaluate(({ kind, count, detailed }) => {
+        (window as typeof window & { buttonDropdown: typeof import('./fixtures/button-dropdown.js') }).buttonDropdown.mount(kind, count, detailed)
+        const anchor = document.querySelector<HTMLElement>('[data-testid="dropdown-trigger"]')!
+        Object.assign(anchor.style, { position: 'fixed', left: '400px', top: '200px', width: '240px' })
+        const search = document.querySelector<HTMLInputElement>('input[type="search"]')!
+        Object.assign(search.style, { position: 'fixed', left: '400px', top: '40px', width: '300px' })
+      }, { kind, count, detailed })
+      const trigger = page.getByTestId('dropdown-trigger').getByRole(kind === 'menu' ? 'button' : 'combobox', { name: 'Choices', exact: true })
+      const surface = page.locator(kind === 'menu' ? '.dinkster-menu-popover' : '.dinkster-select-list')
+      await trigger.click()
+      await expect(surface).toBeVisible()
+      const needed = await surface.evaluate(element => {
+        const rows = element.querySelectorAll('[role^="menuitem"], [role="option"]')
+        const last = rows[Math.min(5, rows.length) - 1]!.getBoundingClientRect()
+        const style = getComputedStyle(element)
+        return last.bottom - element.getBoundingClientRect().top + parseFloat(style.paddingBottom) + parseFloat(style.borderBottomWidth)
+      })
+      await page.keyboard.press('Escape')
+      await expect(surface).toHaveCount(0)
+      for (const spare of [1, -1]) {
+        const button = (await trigger.boundingBox())!
+        await page.getByTestId('dropdown-trigger').evaluate((element, top) => { element.style.top = `${top}px` }, 950 - 8 - 4 - needed - spare - button.height)
+        await trigger.click()
+        await expect(surface).toBeVisible()
+        const [list, anchor, search] = await Promise.all([surface.boundingBox(), trigger.boundingBox(), page.getByRole('searchbox', { name: 'Panel search' }).boundingBox()])
+        expect(list!.y).toBeGreaterThanOrEqual(search!.y + search!.height)
+        if (spare > 0) expect(list!.y).toBeGreaterThanOrEqual(anchor!.y + anchor!.height)
+        else expect(list!.y + list!.height).toBeLessThanOrEqual(anchor!.y)
+        expect(list!.y + list!.height).toBeLessThanOrEqual(950)
+        if (spare < 0 && count === 9 && !detailed)
+          await page.screenshot({ path: testInfo.outputPath(`${kind}-above-search-clear.png`) })
+        await page.getByRole('searchbox', { name: 'Panel search' }).click()
+        await expect(surface).toHaveCount(0)
+      }
+      if (count === 9 && !detailed) {
+        const button = (await trigger.boundingBox())!
+        const top = 950 - 8 - 4 - 20 - button.height
+        await page.getByTestId('dropdown-trigger').evaluate((element, top) => { element.style.top = `${top}px` }, top)
+        await page.getByRole('searchbox', { name: 'Panel search' }).evaluate((element, top) => { element.style.top = `${top - 4 - 100 - 8 - element.getBoundingClientRect().height}px` }, top)
+        await trigger.click()
+        await expect(surface).toBeVisible()
+        const [list, search] = await Promise.all([surface.boundingBox(), page.getByRole('searchbox', { name: 'Panel search' }).boundingBox()])
+        expect(list!.y).toBe(search!.y + search!.height + 8)
+        expect(list!.height).toBe(100)
+        expect(list!.y + list!.height).toBeLessThanOrEqual(top)
+        await page.screenshot({ path: testInfo.outputPath(`${kind}-above-search-bound.png`) })
+      }
+    }
+  }
+})
 
 for (const control of [
   { name: 'button', selector: '.dinkster-page .dinkster-button:visible', route: '#controls', key: 'Space' },
@@ -763,8 +833,24 @@ for (const width of [1280, 390]) {
       page.on('pageerror', (error) => errors.push(error.message))
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`/#${section}`)
-      await page.evaluate(() => document.fonts.ready)
+      await waitForProductFonts(page)
+      if (section === 'controls') {
+        for (const label of ['Picture', 'Video']) {
+          const image = page.getByRole('button', { name: label, exact: true }).locator('img')
+          await expect(image).toHaveAttribute('data-ready', 'true')
+          await image.evaluate((element: HTMLImageElement) => element.decode())
+        }
+      }
+      // Font metrics feed the gallery's queued list and scrollbar measurements.
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
       await expect(page.getByRole('main')).toBeVisible()
+      if (section === 'controls') {
+        await page.locator('.dinkster-asset-field img').evaluateAll((images) =>
+          Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+        )
+      }
       if (section === 'confirmations') {
         expect(await page.evaluate(() => window.scrollY)).toBe(0)
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
@@ -1643,7 +1729,7 @@ test('secret dialog keeps its title and Close fixed without revealing the combin
       else if (namesFirst) state.answerAuthority(true)
       else state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
     }, { namesFirst, outcome })
-    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible()
     else await expect(dialog.getByLabel('Scope', { exact: true })).toBeVisible()
     expect(await title.boundingBox()).toEqual(initialTitle)
     expect(await close.boundingBox()).toEqual(initialClose)
@@ -1672,16 +1758,16 @@ test('secret form masks credentials, retains failed edits, and clears them after
   const width = await actionWidth(save)
   const icon = save.locator('svg[aria-hidden="true"]')
   await expect(icon).toBeVisible()
-  const saveIcon = await icon.innerHTML()
   await save.click()
   const saving = dialog.getByRole('button', { name: 'Saving...', exact: true })
   await expect(saving).toBeDisabled()
   expect(await actionWidth(saving)).toBe(width)
-  expect(await saving.locator('svg').innerHTML()).toBe(saveIcon)
+  await expect(saving.locator('svg')).toHaveCount(0)
+  await expect(saving.locator('.dinkster-spinner')).toBeVisible()
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
-  const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
+  const retry = dialog.getByRole('button', { name: 'Retry', exact: true })
   // Finish the refusal's queued layout before comparing retry geometry.
   await page.clock.runFor(32)
   const retryBounds = await retry.boundingBox()
@@ -2082,7 +2168,7 @@ test('a refused save and an open dialog have no accessibility violations', async
   await page.goto('/#confirmations')
   await page.getByRole('button', { name: 'Keep the key' }).click()
   await expect(page.getByText('Key kept').first()).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Cancel' })).toHaveCount(1)
+  await expect(page.locator('.dinkster-confirmation[data-surface="filled"]').getByRole('button', { name: 'Cancel' })).toHaveCount(1)
   await page.getByRole('button', { name: 'Review removal' }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   await expectNoAxeViolations(page)
@@ -2103,7 +2189,7 @@ test('mobile keyboard navigation moves focus into the page while desktop navigat
     page.getByRole('heading', { name: 'Forms', exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeHidden()
   await expect(page.getByRole('main')).toBeFocused()
   await page.screenshot({
@@ -2155,7 +2241,7 @@ test('mobile navigation selects immediately and closes; desktop selection does n
   await toggle.click()
   await page.getByRole('link', { name: 'Forms', exact: true }).click()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeVisible()
   await expect(page).toHaveScreenshot('mobile-page-loading.png', {
     fullPage: true,

@@ -11,10 +11,11 @@ import StepForward from 'lucide-solid/icons/step-forward'
 import { ProductSlider } from './ProductSlider.js'
 import { MediaVolume, holdToRepeat } from './MediaVolume.js'
 import { useAppMessage } from './locale.js'
-import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPreferences } from './video-preview.js'
+import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPlaybackState, type VideoPreferences } from './video-preview.js'
 
 export function VideoPreview(props: {
   readonly media: NodePreview
+  readonly playback?: VideoPlaybackState | undefined
   readonly preferences?: VideoPreferences | undefined
   readonly onPreferences?: ((preferences: VideoPreferences) => void) | undefined
   readonly onActiveChange?: ((active: boolean) => void) | undefined
@@ -49,6 +50,11 @@ export function VideoPreview(props: {
   let fallbackTime: number | undefined
   let fallbackRequest: AbortController | undefined
   let fallbackUrl: string | undefined
+  let playback: VideoPlaybackState | undefined
+  // Cleanup cannot refresh a departing editor's stale preference computations.
+  let playbackPreferences = DEFAULT_VIDEO_PREFERENCES
+  let restoring: VideoPlaybackState['current']
+  let closing = false
   const [localPreferences, setLocalPreferences] = createSignal(DEFAULT_VIDEO_PREFERENCES)
   const preferences = () => props.preferences ?? localPreferences()
   const [inspection, setInspection] = createSignal<VideoInspection>()
@@ -154,6 +160,7 @@ export function VideoPreview(props: {
     return true
   }
   const source = createMemo(() => props.media.src)
+  const retainedPlayback = createMemo(() => props.playback)
   const autoplay = createMemo(() => props.autoplay ?? preferences().autoplay)
   const muted = () => props.overview === true || preferences().muted
   const releaseFrame = (): void => {
@@ -171,7 +178,7 @@ export function VideoPreview(props: {
     setThumbColor(undefined)
   }
   const sync = (): void => {
-    if (video === undefined) return
+    if (video === undefined || closing) return
     setDuration(Number.isFinite(video.duration) ? video.duration : 0)
     if (!inspecting()) setPosition(video.currentTime)
     setPlaying(!video.paused)
@@ -206,7 +213,26 @@ export function VideoPreview(props: {
     }
     changePreference('muted', value <= 0)
   }
-  createEffect(on(source, () => {
+  const rememberPlayback = (): void => {
+    if (playback === undefined || restoring !== undefined) return
+    playback.current = {
+      index: inspection()?.index ?? 0,
+      position: inspecting() ? position() : video?.currentTime ?? position(),
+      playing: playing(), level: level(), preferences: { ...playbackPreferences },
+    }
+  }
+  createEffect(on([source, retainedPlayback], () => {
+    rememberPlayback()
+    playback = retainedPlayback()
+    restoring = playback?.current
+    setLevel(restoring?.level ?? 1)
+    if (restoring !== undefined) {
+      const previous = preferences()
+      setLocalPreferences(restoring.preferences)
+      if (previous.loop !== restoring.preferences.loop || previous.muted !== restoring.preferences.muted || previous.autoplay !== restoring.preferences.autoplay) {
+        props.onPreferences?.(restoring.preferences)
+      }
+    }
     selection++
     fallbackRequest?.abort()
     fallbackRequest = undefined
@@ -223,7 +249,7 @@ export function VideoPreview(props: {
     setInspection(videoInspectionOf(props.media))
     setSrc(props.media.src)
     setMime(props.media.mime ?? (props.media.image === undefined ? 'video/mp4' : 'image/png'))
-    setPosition(0)
+    setPosition(restoring?.position ?? 0)
     setDuration(0)
     setRendered(undefined)
     setInspecting(false)
@@ -233,17 +259,20 @@ export function VideoPreview(props: {
     setColor(props.media.colorTransform)
     setPlaybackColor(props.media.colorTransform)
     setBusy(false)
+    if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) void select(restoring.index)
   }))
   createEffect(on(() => props.fallbackSrc, () => {
     if (decodeFailed() || rendered()?.width === 0) useFallback()
   }))
   createEffect(() => {
+    playbackPreferences = preferences()
     if (video === undefined) return
-    video.loop = preferences().loop
+    video.loop = playbackPreferences.loop
     video.muted = muted()
     video.volume = level()
   })
   createEffect(on(autoplay, (autoplay) => {
+    if (restoring !== undefined) return
     if (autoplay && canPlay()) void play()
     else video?.pause()
   }))
@@ -326,7 +355,7 @@ export function VideoPreview(props: {
   // The original size when the engine reports it, else the size the browser decoded.
   createEffect(() => {
     const known = inspection()
-    const size = known?.width !== undefined && known.height !== undefined ? known : rendered()
+    const size = src() === undefined ? undefined : known?.width !== undefined && known.height !== undefined ? known : rendered()
     props.onFacts?.([
       size === undefined || !(size.width! > 0) || !(size.height! > 0) ? undefined : `${size.width} x ${size.height}`,
       known?.fps === undefined ? undefined : message('videoPreview.fps', { rate: Number(known.fps.toFixed(3)) }),
@@ -382,14 +411,27 @@ export function VideoPreview(props: {
       setShownFrame(undefined)
       setColor(result.colorTransform)
       setPlaybackColor(result.colorTransform)
-    } catch {
-      if (request === selection) setError(index + 1)
+    } catch (error) {
+      if (request !== selection) return
+      if (error instanceof Error && 'videoNotice' in error && typeof error.videoNotice === 'string') {
+        if (selectedUrl) URL.revokeObjectURL(selectedUrl)
+        selectedUrl = undefined
+        setSrc(undefined)
+        setMime(undefined)
+        setInspection({ index, count: source.count, canSelectFrame: false, notice: error.videoNotice,
+          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }) })
+        setPosition(0)
+        setInspecting(false)
+        setShownFrame(undefined)
+      } else setError(index + 1)
     } finally {
       if (request === selection) setBusy(false)
       if (selectionRequest === controller) selectionRequest = undefined
     }
   }
   onCleanup(() => {
+    rememberPlayback()
+    closing = true
     selection++
     fallbackRequest?.abort()
     if (fallbackUrl) URL.revokeObjectURL(fallbackUrl)
@@ -402,7 +444,7 @@ export function VideoPreview(props: {
     queueMicrotask(() => props.onActiveChange?.(false))
   })
   return (
-    <div class="video-preview" data-unavailable={unavailable()} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
+    <div class="video-preview" data-unavailable={unavailable()} data-poster={mime()?.startsWith('image/') === true} data-refused={inspection()?.notice !== undefined} role="group" aria-label={message('videoPreview.controls')} aria-live="off" tabindex="0"
       onPointerEnter={() => void showThumbs()} onPointerLeave={() => setHovering(false)}
       onFocusIn={() => { focused = true; void showThumbs(); props.onActiveChange?.(true) }}
       onFocusOut={(event) => {
@@ -419,7 +461,20 @@ export function VideoPreview(props: {
           event.preventDefault(); event.stopPropagation(); void select((inspection()?.index ?? 0) + (event.key === 'ArrowLeft' ? -1 : 1))
         }
       }}>
-      <Show when={!unavailable()} fallback={<ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>}>
+      <Show when={!unavailable()} fallback={<>
+        <Show when={mime()?.startsWith('image/') === true && src()} fallback={
+          <Show when={inspection()?.notice !== undefined} fallback={
+            <ProductNotice tone="error">{message('videoPreview.cannotPlay')}</ProductNotice>
+          }>
+            <div class="video-preview-picture"><p class="app-preview-status" role="status">{message('videoPreview.cannotPreview')}</p></div>
+          </Show>
+        }>{(poster) => <>
+          <div class="video-preview-picture"><ProductImage place="viewer" src={poster()} alt={props.ariaLabel ?? message('videoPreview.preview')} /></div>
+          <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{message(inspection()?.notice === undefined
+            ? 'videoPreview.cannotPlay' : 'videoPreview.stillFrame')}</ProductNotice>
+        </>
+        }</Show>
+      </>}>
       <div class="video-preview-picture">
           <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}
             testId={props.appView ? 'app-preview-video' : undefined}
@@ -428,6 +483,10 @@ export function VideoPreview(props: {
               loop: preferences().loop, muted: muted(),
               onLoadedMetadata: (event) => {
               if (event.currentTarget.videoWidth === 0 && useFallback()) return
+              if (restoring !== undefined && restoring.index !== (inspection()?.index ?? 0)) return
+              const resume = restoring
+              restoring = undefined
+              if (resume !== undefined) event.currentTarget.currentTime = Math.min(resume.position, event.currentTarget.duration)
               if (fallbackTime !== undefined) {
                 event.currentTarget.currentTime = fallbackTime
                 fallbackTime = undefined
@@ -437,7 +496,8 @@ export function VideoPreview(props: {
               trackPresentation()
               setRendered({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
               props.onDimensions?.({ width: event.currentTarget.videoWidth, height: event.currentTarget.videoHeight })
-              if (autoplay()) void play()
+              if (resume?.playing ?? autoplay()) void play()
+              else event.currentTarget.pause()
             }, onTimeUpdate: sync, onPlay: sync, onPause: sync }}
             onError={() => {
               if (useFallback()) return
@@ -473,7 +533,7 @@ export function VideoPreview(props: {
           <ProductIconButton fill="outline" label={message('videoPreview.loopLabel')} icon={Repeat} aria-pressed={preferences().loop}
             onClick={() => changePreference('loop', !preferences().loop)} />
           <Show when={props.overview !== true}>
-            <MediaVolume value={muted() ? 0 : level()} onInput={changeVolume} />
+            <MediaVolume value={muted() ? 0 : level()} unmutedValue={level()} onInput={changeVolume} />
           </Show>
         </div>
         <Show when={color()}>{(label) => <span class="video-preview-readout" data-testid="video-color-transform">{message('videoPreview.color', { transform: label() })}</span>}</Show>

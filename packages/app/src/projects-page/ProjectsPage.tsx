@@ -78,8 +78,9 @@ import { useAppMessage } from '../locale.js'
 import { SetupForm, type SetupStatus } from '../SetupForm.js'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { ProductFileInput } from '../ProductControls.js'
+import { ProductEmptyState } from '../ProductSurfaces.js'
 import { setupInProgress } from '../setup-job.js'
-import { AccountControl, createAccountSession } from '../AccountControl.js'
+import { AccountControl, createAccountSession, MachineSignInDialog } from '../AccountControl.js'
 import { ActivityBarButton, IconBar, ShellTooltip, windowBarPlatform } from '../ShellChrome.js'
 import { attachDomTooltips, TooltipController, type DomTooltipTarget } from '../tooltips.js'
 import { useSignal } from '../solid-adapter.js'
@@ -515,6 +516,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
             <Match when={place() === 'projects'}>
               <ProjectsView shell={props.shell} source={source} onCount={setCount} onEngine={setEngine} onSetupStatusChange={setSetupStatus}
                 accountConnection={account.status()?.available ? connection : undefined}
+                onSignIn={() => account.signIn()}
                 onOpenWindow={(projectId) => {
                   const desktop = desktopBridge()
                   if (desktop) void desktop.openProjectWindow(projectId).catch((error: unknown) => console.error('project window failed', error))
@@ -573,6 +575,7 @@ export function ProjectsPage(props: { readonly shell: ProjectsPageShell }) {
         </ModalSurface>
       </Show>
       <Show when={tooltip()}>{(tip) => <ShellTooltip tip={tip()} />}</Show>
+      <MachineSignInDialog session={account} />
     </div>
   )
 }
@@ -581,6 +584,7 @@ export function ProjectsView(props: {
   readonly shell: ProjectsPageShell
   readonly source: ProjectsSource
   readonly accountConnection?: Parameters<typeof ProjectAccountLink>[0]['connection'] | undefined
+  readonly onSignIn?: (() => void) | undefined
   readonly onOpenWindow?: ((projectId: string) => void) | undefined
   /** Told how many projects the list holds once it has read them. */
   readonly onCount?: (count: number) => void
@@ -1009,10 +1013,11 @@ export function ProjectsView(props: {
               when={(workflows()?.length ?? 0) > 0}
               fallback={
                 <Show when={!workflowPage.error() || workflows() !== undefined}>
-                  <ProductPanelMessage
-                    message={message(workflows() === undefined ? 'projects.workflows.loading'
-                      : unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
-                  />
+                  <Show when={workflows() !== undefined} fallback={<ProductPanelMessage message={message('projects.workflows.loading')} />}>
+                    <ProductEmptyState
+                      title={message(unsavedPage.value() === undefined || (unsavedPage.value()?.get(project().id) ?? 0) > 0 ? 'projects.workflows.noSaved' : 'projects.workflows.empty')}
+                    />
+                  </Show>
                 </Show>
               }
             >
@@ -1085,9 +1090,11 @@ export function ProjectsView(props: {
           <Show
             when={(outputs()?.length ?? 0) > 0}
             fallback={
-              <ProductPanelMessage
-                message={outputPage.error() && outputs() === undefined ? '' : message(outputs() === undefined ? 'projects.outputs.loading' : 'projects.outputs.empty')}
-              />
+              <Show when={outputs() !== undefined} fallback={
+                <ProductPanelMessage message={outputPage.error() ? '' : message('projects.outputs.loading')} />
+              }>
+                <ProductEmptyState title={message('projects.outputs.empty')} />
+              </Show>
             }
           >
             <Show when={!outputsHidden(project().id)}>
@@ -1145,7 +1152,7 @@ export function ProjectsView(props: {
             read={props.source.projectRemoval} remove={props.source.deleteProject} onDeleted={removed} onCancel={closeDialog} />
         </Show>
         <Show when={dialog() === 'account' && props.accountConnection} keyed>{(connection) =>
-          <ProjectAccountLink connection={connection} projectId={project().id} onClose={closeDialog} onSaved={(saved) => {
+          <ProjectAccountLink connection={connection} projectId={project().id} onSignIn={props.onSignIn} onClose={closeDialog} onSaved={(saved) => {
             void replace(saved)
             closeDialog()
             setNotification({ message: message('projectAccount.saved') })

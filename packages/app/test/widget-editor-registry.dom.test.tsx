@@ -10,6 +10,41 @@ import { CurveSpace, SaveTargetSpace } from '../src/InNodeEditorSpaces.js'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+it('fills a number field lookup in place without moving its facts or changing the draft', async () => {
+  const registry = createWidgetRegistry()
+  const app = { widgetRegistryForTab: () => registry } as unknown as AppState
+  const [pending, setPending] = createSolidSignal(true)
+  const spec = { widgetType: 'INT', options: { min: 0, max: 512, step: 1 }, default: 24 }
+  const root = document.createElement('div'); document.body.append(root)
+  const dispose = render(() => <WidgetEditor app={app} ed={{
+    tab: {} as Tab, graphId: 'g0', label: 'Width',
+    target: { kind: 'local', commit: () => {}, cancel: () => {} },
+    spec, multiline: false, initial: null,
+    rect: { x: 0, y: 0, width: 260, height: 24 },
+    inRow: { look: 'original', nodeTop: 0, nodeBottom: 100, storedAtOpen: null,
+      automatic: () => ({ state: pending() ? 'loading' : 'worked-out', value: 24 }),
+      lookups: { current: () => ({ spec, looked: pending()
+        ? { min: { state: 'loading' as const, call: { lookup: 'minimum', args: [] } },
+          step: { state: 'loading' as const, call: { lookup: 'step', args: [] } } } : {} }), refresh: () => {} },
+    },
+  }} viewport={() => ({ x: 0, y: 0, scale: 1 })} onClose={() => {}} />, root)
+  try {
+    const input = root.querySelector<HTMLInputElement>('input')!
+    const facts = () => [...root.querySelectorAll('dt')].map((label) => label.textContent)
+    expect(facts()).toEqual(['Range', 'Step', 'Default'])
+    expect(input.value).toBe('')
+    setPending(false)
+    await vi.waitFor(() => expect(root.textContent).toContain('automatic (24)'))
+    expect(facts()).toEqual(['Range', 'Step', 'Default'])
+    expect(root.textContent).toContain('0 to 512')
+    expect(input.value).toBe('')
+    expect(input.placeholder).toBe('24')
+    input.value = '31'
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    expect(facts()).toEqual(['Range', 'Step', 'Default'])
+  } finally { dispose() }
+})
+
 it.each([false, true])('commits arithmetic in a local in-row editor on Tab (reverse: %s)', async (reverse) => {
   const registry = createWidgetRegistry()
   const app = { widgetRegistryForTab: () => registry } as unknown as AppState
@@ -556,7 +591,7 @@ it('chooses a usable folder directly, retains unavailable selections and retries
   expect(options()).toHaveLength(0)
   await vi.waitFor(() => expect(root.textContent).toContain('Could not load folders'))
   fail = false
-  root.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+  root.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
   await vi.waitFor(() => expect(options()).toHaveLength(3))
   expect(options().map((option) => option.textContent)).toEqual(['offline Not available', 'Default output folder', 'archive'])
   expect(options()[0]!.getAttribute('data-saved')).toBe('true')

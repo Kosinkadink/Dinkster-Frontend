@@ -31,7 +31,7 @@ for (const width of [1440, 900]) {
     await page.screenshot({ path: info.outputPath(`queue-refusal-${width}.png`) })
     await toast.getByRole('button', { name: 'Show problems', exact: true }).click()
     await expect(page.getByTestId('problems-panel')).toBeVisible()
-    await expect(page.getByTestId('problems-panel').getByRole('group', { name: 'Node', exact: true }).getByText('This node is not installed.', { exact: true })).toHaveCount(3)
+    await expect(page.getByTestId('problems-panel').getByRole('group', { name: 'Node', exact: true }).getByText('This node is not available.', { exact: true })).toHaveCount(3)
     await expect(toast).toBeHidden()
     await page.screenshot({ path: info.outputPath(`queue-problems-${width}.png`) })
   })

@@ -47,7 +47,8 @@ test('reviews the same import note for installed and registry replacements witho
     await page.screenshot({ path: info.outputPath(`${route}-problems.png`) })
     expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().map((entry) => entry.message)))
       .toEqual(expect.arrayContaining([expect.stringContaining('UnknownImportExample')]))
-    await expect(problems).not.toContainText('UnknownImportExample')
+    await expect(problems).toContainText('UnknownImportExample')
+    await expect(problems).toContainText('Not converted: Dinkster has no node for this.')
     await expect(problems).not.toContainText(note)
     if (!installed) await expect(problems.locator('[data-key="pack:dinkster-review-example"]')).toContainText('2 nodes')
     expect(await page.evaluate(() => window.__dinksterTest!.app.problems.get().filter((entry) => entry.code === 'replace.case.warning'))).toEqual([])
@@ -104,7 +105,7 @@ test('keeps installed conversions and editable missing-pack placeholders during 
   expect(offline[0]).toMatchObject({ type: 'dinkster.text.installed', values: { text: 'Installed value retained' } })
   expect(offline[1]).toMatchObject({ type: 'MissingLegacy', ext: { 'importer.rawWidgetValues': ['Missing value retained'] } })
   await openRailPanel(page, 'Problems')
-  await expect(page.getByTestId('problems-panel')).toContainText('registry could not be reached')
+  await expect(page.getByTestId('problems-panel')).toContainText('Not converted: conversion rules could not be loaded.')
   await expect(page.getByTestId('problems-panel')).toContainText('MissingLegacy')
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) {
@@ -211,7 +212,8 @@ test('reports missing packs and preserves edits as the active registry gains the
   await expect(packs.getByTestId('problem-box-line')).toHaveCount(2)
   await expect(packs.locator('[data-key="pack:dinkster-image"]')).toContainText('2 nodes')
   await expect(page.getByTestId('problems-panel')).not.toContainText('g0/n2')
-  await expect(page.getByTestId('problems-panel')).not.toContainText('UnknownExample')
+  await expect(page.getByTestId('problems-panel')).toContainText('UnknownExample')
+  await expect(page.getByTestId('problems-panel')).toContainText('Not converted: Dinkster has no node for this.')
   const evidence = process.env['DINKSTER_IMPORT_PACK_EVIDENCE']
   if (evidence) mkdirSync(evidence, { recursive: true })
   const capture = async (name: string) => {

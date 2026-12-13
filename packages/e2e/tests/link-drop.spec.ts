@@ -329,7 +329,7 @@ nativeTest('untyped wire drops search by pin side and connect the chosen node wi
     await expect(palette).toHaveAttribute('data-link-drop', direction === 'in' ? 'out' : 'in')
     expect(Object.keys((await activeDoc(page)).graphs.g0!.nodes)).toEqual(['n0'])
     await expect(palette.getByRole('button', { name: 'Remove connection constraint', exact: true }).locator('..'))
-      .toContainText(direction === 'out' ? 'Any list' : 'Any')
+      .toHaveText(direction === 'out' ? 'list of any type, count unknown' : 'any type')
     if (direction === 'out') {
       await page.getByTestId('palette-search').fill('Int')
       await expect(page.locator('[data-key="entry:dinkster.utilities.primitive_int"]')).not.toBeVisible()
@@ -422,9 +422,11 @@ nativeTest('native typed Autogrow families filter in both directions and generic
   await drag(page, await pinPoint(page, 'n0', 'out', 'IMAGE'), EMPTY)
   const search = page.getByTestId('palette-search')
   await search.fill('Batch Images')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_images"]')).toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
   await search.fill('Batch Masks')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_masks"]')).not.toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
+  await search.fill('Adjust Mask')
+  await expect(page.locator('[data-key="entry:dinkster.image.adjust_mask"]')).not.toBeVisible()
   await search.fill('Batch Latents')
   await expect(page.locator('[data-key="entry:dinkster.latent.batch_latents"]')).not.toBeVisible()
   await search.fill('Preview')
@@ -432,15 +434,15 @@ nativeTest('native typed Autogrow families filter in both directions and generic
   await expect(page.getByTestId('search-node-preview')).toHaveAttribute('data-preview-ready', 'dinkster.utilities.preview')
 
   await search.fill('Batch Images')
-  await page.locator('[data-key="entry:dinkster.image.batch_images"]').click()
+  await page.locator('[data-key="entry:dinkster.image.batch"]').click()
   await placeHeldNode(page)
   const inserted = await activeDoc(page)
-  const batch = Object.values(inserted.graphs['g0']!.nodes).find((node) => node.type === 'dinkster.image.batch_images')
-  expect(batch?.dynamic?.['images']).toMatchObject({ members: ['image0'] })
+  const batch = Object.values(inserted.graphs['g0']!.nodes).find((node) => node.type === 'dinkster.image.batch')
+  expect(batch?.dynamic?.['items']).toMatchObject({ members: ['item0'] })
   expect(Object.values(inserted.graphs['g0']!.links)).toEqual([
     expect.objectContaining({
       from: { node: 'n0', port: 'IMAGE' },
-      to: { node: batch!.id, port: 'images.image0' },
+      to: { node: batch!.id, port: 'items.item0' },
     }),
   ])
 
@@ -448,9 +450,13 @@ nativeTest('native typed Autogrow families filter in both directions and generic
   await drag(page, await pinPoint(page, 'n0', 'in', 'image'), EMPTY)
   await expect(page.getByTestId('node-palette')).toHaveAttribute('data-link-drop', 'out')
   await page.getByTestId('palette-search').fill('Batch Images')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_images"]')).toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
   await page.getByTestId('palette-search').fill('Batch Masks')
-  await expect(page.locator('[data-key="entry:dinkster.image.batch_masks"]')).not.toBeVisible()
+  await expect(page.locator('[data-key="entry:dinkster.image.batch"]')).toBeVisible()
+  await page.getByTestId('palette-search').fill('Adjust Mask')
+  await expect(page.locator('[data-key="entry:dinkster.image.adjust_mask"]')).not.toBeVisible()
+  await page.getByRole('button', { name: 'Remove connection constraint', exact: true }).click()
+  await expect(page.locator('[data-key="entry:dinkster.image.adjust_mask"]')).toBeVisible()
 })
 
 test('backdrop pointerdown cancels a link-drop ghost without creating a link or panning', async ({ page }) => {
@@ -566,14 +572,28 @@ test('picking a node inserts it and connects the dangling end - ONE undo step', 
 })
 
 test('rewire dropped on empty still disconnects (no palette); a free input then seeks outputs', async ({ page }) => {
+  const failures = await page.evaluate(async () => window.__dinksterTest!.app.openDocument({
+    format: 'dinkster-workflow', formatVersion: 1, lineage: 'typed-rewire-input', root: 'g0',
+    graphs: { g0: { id: 'g0', name: 'root', nodes: {
+      n0: { id: 'n0', type: 'dinkster.image.empty_image', values: {} },
+      n1: { id: 'n1', type: 'dinkster.image.image_invert', values: {} },
+    }, links: { l2: { id: 'l2', from: { node: 'n0', port: 'IMAGE' }, to: { node: 'n1', port: 'image' } } },
+    nets: {}, reroutes: {}, nextOrdinal: 3 } },
+    view: { graphs: { g0: { nodes: {
+      n0: { position: { x: 80, y: 120 } }, n1: { position: { x: 420, y: 120 } },
+    } } } },
+  }, 'Typed rewire input'))
+  expect(failures).toEqual([])
+  await identityViewport(page)
   const previousIds = Object.keys((await activeDoc(page)).graphs.g0!.nodes)
-  // n1.input is CONNECTED: grabbing it is a rewire; empty drop = disconnect.
-  await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  // n1.image is CONNECTED: grabbing it is a rewire; empty drop = disconnect.
+  await drag(page, await pinPoint(page, 'n1', 'in', 'image'), EMPTY)
   await expect(page.getByTestId('node-palette')).not.toBeVisible()
-  expect(Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs.g0!.links)).toHaveLength(0)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.length)).toBe(0)
 
   // Now the input is free: a fresh drag from it seeks IMAGE producers.
-  await drag(page, await pinPoint(page, 'n1', 'in', 'input'), EMPTY)
+  await drag(page, await pinPoint(page, 'n1', 'in', 'image'), EMPTY)
   const palette = page.getByTestId('node-palette')
   await expect(palette).toBeVisible()
   await expect(palette).toHaveAttribute('data-link-drop', 'out')
@@ -596,7 +616,7 @@ test('rewire dropped on empty still disconnects (no palette); a free input then 
     links.some(
       (l) =>
         'node' in l.from && l.from.node === added.id && l.from.port === 'IMAGE' &&
-        'node' in l.to && l.to.node === 'n1' && l.to.port === 'input',
+        'node' in l.to && l.to.node === 'n1' && l.to.port === 'image',
     ),
   ).toBe(true)
 })

@@ -409,6 +409,7 @@ const nodeQueueSelection: MenuContribution = {
     if (!def) return []
     const nodeIds = targetNodeIds(ctx, ctx.target.nodeId).filter((id) => def.nodes[id])
     if (nodeIds.length === 0) return []
+    if (nodeIds.every((id) => def.nodes[id]!.virtual === true && ctx.resolve?.(def.nodes[id]!.type)?.virtual === true)) return []
     return [
       {
         id: 'core.node.queueSelection',
@@ -946,7 +947,7 @@ const widgetExpose: MenuContribution = {
     return [
       {
         id: 'core.widget.expose.toggle',
-        label: exposed ? 'Remove from app view' : 'Expose in app view',
+        label: exposed ? 'Remove from app view' : 'Add to app view',
         checked: exposed,
         action: {
           kind: 'command',
@@ -1028,7 +1029,7 @@ const nodePreviewExpose: MenuContribution = {
     const exposed = isPreviewExposed(ctx.doc, ctx.graphId, ctx.target.nodeId)
     return [{
       id: 'core.node.preview.expose.toggle',
-      label: exposed ? 'Remove from app view' : 'Promote to app view',
+      label: exposed ? 'Remove from app view' : 'Add to app view',
       checked: exposed,
       action: {
         kind: 'command',

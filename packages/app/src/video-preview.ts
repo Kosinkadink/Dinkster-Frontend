@@ -6,6 +6,30 @@ import { fetchPeekRendition, type PeekCandidate } from './peek-preview.js'
 export type VideoPreferences = NonNullable<NodeViewState['video']>
 export const DEFAULT_VIDEO_PREFERENCES: VideoPreferences = { loop: true, muted: true, autoplay: true }
 
+export interface VideoPlaybackState {
+  current?: {
+    readonly index: number
+    readonly position: number
+    readonly playing: boolean
+    readonly level: number
+    readonly preferences: VideoPreferences
+  }
+}
+
+/** Playback belongs to the view and source, not a temporarily mounted player. */
+export class VideoPlaybackMemory {
+  private readonly states = new Map<string, VideoPlaybackState>()
+
+  for(source: string): VideoPlaybackState {
+    let state = this.states.get(source)
+    if (state === undefined) {
+      state = {}
+      this.states.set(source, state)
+    }
+    return state
+  }
+}
+
 type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
   readonly duration?: number
@@ -19,6 +43,7 @@ export interface VideoInspection {
   readonly count: number
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
+  readonly notice?: string
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
   /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
@@ -127,6 +152,7 @@ export async function videoInspectionFor(
     return {
       ...videoTiming(result.video?.descriptor.meta),
       index, count,
+      ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),
       request: (kind, options) => {
