@@ -248,6 +248,10 @@ nativeTest('long type menus scroll below their button without covering the palet
 
 test('backdrop pointerdown dismisses without reaching or panning the canvas', async ({ page }) => {
   const canvas = page.getByTestId('graph-canvas')
+  // Observe the initial scene fit before measuring whether dismissal pans.
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id).sort(),
+  )).toEqual(['n0', 'n1'])
   const viewportBefore = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
   const selectionBefore = await canvas.getAttribute('data-selection')
   await openPalette(page)
