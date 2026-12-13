@@ -1029,6 +1029,48 @@ describe('AppState multi-window workspace', () => {
     expect(app.activeTab()!.store.doc.graphs.g0!.nodes.n1!.type).toBe('X')
   })
 
+  it('queues required start choices after workspace promotion interrupts their preparation', async () => {
+    const app = createEditableApp()
+    const backend = app.backends.get()[0]!
+    backend.registry.set(undefined)
+    await app.openDocument(workflow(), 'Unstored format')
+    const local = app.activeTab()!
+    let release!: () => void
+    let began!: () => void
+    const held = new Promise<void>((resolve) => { release = resolve })
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const prepare = app.prepareEditInBackground.bind(app)
+    let hold = true
+    vi.spyOn(app, 'prepareEditInBackground').mockImplementation(async (...args) => {
+      const result = await prepare(...args)
+      if (hold && args[1].command === 'dynamic.storeStartState') {
+        hold = false
+        began()
+        await held
+      }
+      return result
+    })
+    backend.registry.set(buildDinksterRegistry(backend.id, {
+      schemaVersion: 1, epoch: 1, dinkster: { version: 'test', schemaWire: 2 }, nodes: {
+        X: { outputNode: true, body: [{ kind: 'choice', id: 'format', options: [
+          { key: 'png', rows: [] }, { key: 'jpeg', rows: [] },
+        ] }] },
+      },
+    }))
+    await started
+    const ref = { connection: backend.id, prompt: asPromptId('default-format') }
+    vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue(`blake3:${'1'.repeat(64)}`)
+    vi.spyOn(backend.connection, 'submit').mockResolvedValue({ ok: true, execution: ref })
+    const factories = authorityFactories()
+    await app.enableWorkspaceAuthority(factories.document, factories.workspace)
+    expect(app.activeTab()!.store).not.toBe(local.store)
+    const queued = app.queue(app.activeTab()!)
+    release()
+    await queued
+    expect(app.queueRefusal.get()).toBeUndefined()
+    expect(app.store.get(ref)?.artifact?.snapshot.graphs.g0!.nodes.n1!.dynamic?.format?.selected).toBe('png')
+  })
+
   it.each(['catalog-first', 'workspace-first', 'unavailable', 'local'] as const)('resumes unfinished edits after %s startup without replaying an undone input', async (order) => {
     vi.stubGlobal('window', new EventTarget())
     vi.stubGlobal('sessionStorage', memoryStorage())
