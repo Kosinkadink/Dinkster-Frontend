@@ -141,17 +141,45 @@ function boundaryFed(def: GraphDef, node: string, port: string): boolean {
     binds.node === node && binds.port !== undefined && (binds.port === port || port.startsWith(`${binds.port}.`))))
 }
 
-/** Whether the definition runs once per round of a region, directly or nested in one. */
-function repeats(document: WorkflowDocument, graphId: string, seen: Set<string>): boolean {
-  if (seen.has(graphId)) return false
-  seen.add(graphId)
-  for (const graph of Object.values(document.graphs)) {
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+
+/** For each definition, the graphs that use it as a subgraph and whether any use is a region. */
+type DefinitionUses = ReadonlyMap<string, { region: boolean; readonly users: Set<string> }>
+
+function definitionUsesOf(graphs: WorkflowDocument['graphs']): DefinitionUses {
+  const uses = new Map<string, { region: boolean; readonly users: Set<string> }>()
+  for (const graph of Object.values(graphs)) {
     for (const node of Object.values(graph.nodes)) {
-      if (subgraphDefIdOf(node.type) !== graphId) continue
-      if (node.region !== undefined || repeats(document, graph.id, seen)) return true
+      const definition = subgraphDefIdOf(node.type)
+      if (definition === undefined) continue
+      let entry = uses.get(definition)
+      if (entry === undefined) uses.set(definition, entry = { region: false, users: new Set() })
+      if (node.region !== undefined) entry.region = true
+      entry.users.add(graph.id)
     }
   }
-  return false
+  return uses
+}
+
+// Read once for a set of graphs: an edit to any node replaces the `graphs` object.
+const definitionUses = new WeakMap<WorkflowDocument['graphs'], DefinitionUses>()
+
+/** Whether the definition runs once per round of a region, directly or nested in one. */
+function repeats(document: WorkflowDocument, graphId: string, seen: Set<string>): boolean {
+  let uses = definitionUses.get(document.graphs)
+  if (uses === undefined) definitionUses.set(document.graphs, uses = definitionUsesOf(document.graphs))
+  else if (comparing && JSON.stringify([...definitionUsesOf(document.graphs)].map(([id, entry]) => [id, entry.region, [...entry.users]])) !==
+      JSON.stringify([...uses].map(([id, entry]) => [id, entry.region, [...entry.users]]))) {
+    throw new Error('A graph was edited in place after its subgraph uses were read')
+  }
+  const within = (id: string): boolean => {
+    if (seen.has(id)) return false
+    seen.add(id)
+    const entry = uses.get(id)
+    return entry !== undefined && (entry.region || [...entry.users].some(within))
+  }
+  return within(graphId)
 }
 
 function isSampler(view: NodeView): boolean {

@@ -33,7 +33,7 @@ export function ShellRegionIcon(props: { readonly region: ShellRegion; readonly 
       : { x: 2, y: 13, width: 20, height: 5 }
   return (
     <svg class="shell-region-icon" viewBox="0 0 24 20" aria-hidden="true">
-      <rect class="shell-region-icon-frame" x="2" y="2" width="20" height="16" rx="1.5" />
+      <rect x="2" y="2" width="20" height="16" rx="1.5" />
       <rect
         class="shell-region-icon-panel"
         data-region={props.region}
