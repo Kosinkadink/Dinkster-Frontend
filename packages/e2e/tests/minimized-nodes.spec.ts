@@ -5,6 +5,13 @@ import { evidencePath, evidenceGroupDir } from './evidence-output.js'
 const activeDoc = (page: Page) => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc)
 const xy = (point: { x: number; y: number }): [number, number] => [point.x, point.y]
 
+async function expectMinimizedScene(page: Page, nodeIds: string[], minimized: boolean) {
+  await expect.poll(() => page.evaluate((ids) => window.__dinksterTest!.renderer!.getScene().nodes
+    .filter((node) => ids.includes(node.id))
+    .map((node) => [node.id, node.layout.minimized === true]).sort(), nodeIds))
+    .toEqual(nodeIds.map((id) => [id, minimized]).sort())
+}
+
 async function nodePoint(page: Page, nodeId: string, part: 'header' | 'body' | 'input' | 'output') {
   return page.evaluate(({ nodeId, part }) => {
     const renderer = window.__dinksterTest!.renderer!
@@ -235,12 +242,13 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   expect(await page.evaluate(() => window.__dinksterTest!.renderer!.getToolboxLayout()!.buttons.map((entry) => entry.button.id)))
     .not.toContain('core.minimize')
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await expectMinimizedScene(page, ['target'], true)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
+  await expectMinimizedScene(page, ['target'], false)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.click(...xy(await minimizeArrowPoint(page, 'target')))
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
-    .find((node) => node.id === 'target')?.layout.minimized)).toBe(true)
+  await expectMinimizedScene(page, ['target'], true)
 
   const minimized = await page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -286,17 +294,22 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
   await expect(page.locator('[data-item-id="core.node.minimize"]')).toContainText('Restore')
   await expect(page.locator('[data-item-id="core.node.minimize"]')).toContainText(/alt\+c/i)
   await page.locator('[data-item-id="core.node.minimize"]').click()
+  await expectMinimizedScene(page, ['target'], false)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
 
   await page.mouse.dblclick(...xy(await nodePoint(page, 'target', 'body')))
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.mouse.dblclick(...xy(await nodePoint(page, 'target', 'header')))
+  await expectMinimizedScene(page, ['target'], true)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   await page.keyboard.press('Control+z')
+  await expectMinimizedScene(page, ['target'], false)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
   await page.keyboard.press('Control+Shift+z')
+  await expectMinimizedScene(page, ['target'], true)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   await page.keyboard.press('Control+z')
+  await expectMinimizedScene(page, ['target'], false)
   expect((await activeDoc(page)).view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
 
   const batchRevision = await page.evaluate(() => {
@@ -305,20 +318,20 @@ test('title-bar arrow, title, shortcut, context menu, save, and clipboard preser
     return window.__dinksterTest!.app.activeTab()!.store.revision
   })
   await page.keyboard.press('Alt+c')
+  await expectMinimizedScene(page, ['source', 'target'], true)
   let doc = await activeDoc(page)
   expect(doc.view.graphs.g0!.nodes.source!.collapsed).toBe(true)
   expect(doc.view.graphs.g0!.nodes.target!.collapsed).toBe(true)
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(batchRevision + 1)
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
-    .filter((node) => node.id === 'source' || node.id === 'target')
-    .map((node) => [node.id, node.layout.minimized]).sort())).toEqual([['source', true], ['target', true]])
   await page.keyboard.press('Alt+c')
+  await expectMinimizedScene(page, ['source', 'target'], false)
   doc = await activeDoc(page)
   expect(doc.view.graphs.g0!.nodes.source!.collapsed).not.toBe(true)
   expect(doc.view.graphs.g0!.nodes.target!.collapsed).not.toBe(true)
 
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['target']))
   await page.keyboard.press('Alt+c')
+  await expectMinimizedScene(page, ['target'], true)
   const reopened = await page.evaluate(async () => {
     const app = window.__dinksterTest!.app
     const exported = app.exportDocument(app.activeTab()!.id)!
