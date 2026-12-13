@@ -384,9 +384,12 @@ test('execute-between toolbox hover previews and submits the selected sinks', as
   await expect.poll(() => page.evaluate(() =>
     ['n0', 'n1'].every((id) => window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id)))).toBe(true)
   await page.evaluate(() => window.__dinksterTest!.controller!.setSelection(['n0', 'n1']))
+  await expect.poll(async () => {
+    const button = await toolboxButtonPoint(page, 'core.queueBetween')
+    await page.mouse.move(button.x, button.y)
+    return highlight()
+  }).toEqual(['n0', 'n1'])
   const betweenButton = await toolboxButtonPoint(page, 'core.queueBetween')
-  await page.mouse.move(betweenButton.x, betweenButton.y)
-  await expect.poll(highlight).toEqual(['n0', 'n1'])
   await page.mouse.click(betweenButton.x, betweenButton.y)
 
   const row = page.getByTestId('execution-row').first()
