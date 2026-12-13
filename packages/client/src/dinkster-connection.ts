@@ -1088,8 +1088,8 @@ export interface MountGrantOptions {
 }
 
 export interface MountLocations {
-  readonly mounts: readonly ({ readonly id: string; readonly path: string } & Partial<MountDescriptor>)[]
-  readonly activeMounts?: readonly (MountDescriptor & { readonly path: string })[]
+  readonly mounts: readonly ({ readonly id: string } & Partial<MountDescriptor>)[]
+  readonly activeMounts?: readonly MountDescriptor[]
   readonly importMount?: string | null
 }
 
@@ -1118,8 +1118,9 @@ export type ModelFolderVisibility = 'always-on' | 'default-on' | 'opt-in'
 
 export interface ModelLocation {
   readonly id: string
-  readonly path: string
+  readonly path?: string | undefined
   readonly folderName?: string
+  readonly relativeTo?: { readonly location: string; readonly name: string }
   readonly mode: 'read' | 'readwrite'
   readonly visibility: ModelFolderVisibility
   readonly kind?: string
@@ -1150,7 +1151,7 @@ export interface ModelLocationChildren {
 
 /** One level of a folder the operator is about to add, read before it is saved. */
 export interface ModelFolderInspection {
-  readonly path: string
+  readonly path?: string
   readonly folderName?: string
   readonly knownKinds: readonly string[]
   readonly children: ModelFolderChildren
@@ -1183,9 +1184,11 @@ function decodeModelLocationChildren(value: unknown, location: string, revision:
 }
 
 function decodeModelFolderInspection(value: unknown): ModelFolderInspection {
-  if (!record(value) || !nonemptyString(value['path']) ||
+  if (!record(value) || (value['path'] !== undefined && !nonemptyString(value['path'])) ||
+    (value['path'] === undefined && typeof value['folderName'] !== 'string') ||
     (value['folderName'] !== undefined && typeof value['folderName'] !== 'string')) throw new Error('Malformed model folder children')
-  return { path: value['path'], ...(typeof value['folderName'] === 'string' ? { folderName: value['folderName'] } : {}),
+  return { ...(typeof value['path'] === 'string' ? { path: value['path'] } : {}),
+    ...(typeof value['folderName'] === 'string' ? { folderName: value['folderName'] } : {}),
     ...decodeFolderChildren(value) }
 }
 
@@ -1210,7 +1213,7 @@ function decodeModelVisibility(value: unknown): ModelVisibilityState {
 
 export interface ModelSettingsState {
   readonly settings: ModelSettings
-  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
+  readonly locations: readonly (ModelLocation & { readonly mounts: readonly string[]; readonly folderMounts?: readonly string[]; readonly enabled: boolean; readonly active: boolean; readonly space?: ModelDownloadSpace; readonly readError?: string })[]
   readonly revision: string
   readonly project: string
   readonly changesAllowed: boolean
@@ -1226,12 +1229,18 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   if (!record(value) || !record(value['settings'])) return invalid()
   const settings = value['settings']
   const location = (raw: unknown): ModelLocation => {
-    if (!record(raw) || !nonemptyString(raw['id']) || !nonemptyString(raw['path']) ||
+    if (!record(raw) || !nonemptyString(raw['id']) ||
+      (raw['path'] !== undefined && !nonemptyString(raw['path'])) ||
+      (raw['path'] === undefined && typeof raw['folderName'] !== 'string') ||
       !oneOf(raw['mode'], ['read', 'readwrite']) || !oneOf(raw['visibility'], ['always-on', 'default-on', 'opt-in']) ||
       (raw['folderName'] !== undefined && typeof raw['folderName'] !== 'string') ||
       (raw['kind'] !== undefined && typeof raw['kind'] !== 'string')) return invalid()
-    return { id: raw['id'], path: raw['path'], mode: raw['mode'], visibility: raw['visibility'],
+    const relative = raw['relativeTo']
+    if (relative !== undefined && (!record(relative) || !nonemptyString(relative['location']) ||
+      !nonemptyString(relative['name']) || relative['name'] === '.' || relative['name'] === '..' || /[/\\\0]/.test(relative['name']))) return invalid()
+    return { id: raw['id'], ...(typeof raw['path'] === 'string' ? { path: raw['path'] } : {}), mode: raw['mode'], visibility: raw['visibility'],
       ...(typeof raw['folderName'] === 'string' ? { folderName: raw['folderName'] } : {}),
+      ...(record(relative) ? { relativeTo: { location: relative['location'] as string, name: relative['name'] as string } } : {}),
       ...(typeof raw['kind'] === 'string' ? { kind: raw['kind'] } : {}) }
   }
   if (settings['version'] !== 1 || (settings['downloadLocation'] !== null && !nonemptyString(settings['downloadLocation'])) ||
@@ -1246,11 +1255,13 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
   const facts = value['locations'].map((raw: unknown) => {
     const parsed = location(raw)
     if (!record(raw) || !Array.isArray(raw['mounts']) || !raw['mounts'].every(nonemptyString) ||
+      (raw['folderMounts'] !== undefined && (!Array.isArray(raw['folderMounts']) || !raw['folderMounts'].every(nonemptyString))) ||
       typeof raw['enabled'] !== 'boolean' || typeof raw['active'] !== 'boolean' ||
       (raw['readError'] !== undefined && typeof raw['readError'] !== 'string')) return invalid()
     const configured = locations.find((row) => row.id === parsed.id)
     if (configured === undefined || configured.path !== parsed.path || configured.mode !== parsed.mode ||
-      configured.visibility !== parsed.visibility || configured.kind !== parsed.kind) return invalid()
+      configured.visibility !== parsed.visibility || configured.kind !== parsed.kind ||
+      configured.relativeTo?.location !== parsed.relativeTo?.location || configured.relativeTo?.name !== parsed.relativeTo?.name) return invalid()
     const space = raw['space']
     let measured: ModelDownloadSpace | undefined
     if (space !== undefined) {
@@ -1261,6 +1272,7 @@ function decodeModelSettingsState(value: unknown): ModelSettingsState {
       else return invalid()
     }
     return { ...parsed, mounts: raw['mounts'], enabled: raw['enabled'], active: raw['active'],
+      ...(Array.isArray(raw['folderMounts']) ? { folderMounts: raw['folderMounts'] as string[] } : {}),
       ...(measured === undefined ? {} : { space: measured }),
       ...(typeof raw['readError'] === 'string' ? { readError: raw['readError'] } : {}) }
   })
@@ -4690,14 +4702,15 @@ export class DinksterConnection {
         (typeof payload.importMount !== 'string' || payload.importMount === '')) throw new Error('GET /api/mounts/locations: malformed import mount')
     const location = (value: unknown): MountLocations['mounts'][number] => {
       const row = value as Record<string, unknown> | null
-      if (row === null || typeof row !== 'object' || typeof row['id'] !== 'string' || typeof row['path'] !== 'string') throw new Error('GET /api/mounts/locations: malformed location')
+      if (row === null || typeof row !== 'object' || typeof row['id'] !== 'string' ||
+        (row['path'] !== undefined && typeof row['path'] !== 'string')) throw new Error('GET /api/mounts/locations: malformed location')
       if ((row['mode'] !== undefined && row['mode'] !== 'read' && row['mode'] !== 'readwrite') ||
         ['name', 'state', 'source', 'kind', 'error', 'saveError'].some((key) => row[key] !== undefined && typeof row[key] !== 'string') ||
         !validFolderSize(row['folderSize']) ||
         (row['entryCount'] !== undefined && (typeof row['entryCount'] !== 'number' || !Number.isSafeInteger(row['entryCount']) || row['entryCount'] < 0))) {
         throw new Error('GET /api/mounts/locations: malformed location facts')
       }
-      return { id: row['id'], path: row['path'],
+      return { id: row['id'], ...(typeof row['path'] === 'string' ? { path: row['path'] } : {}),
         ...(typeof row['name'] === 'string' ? { name: row['name'] } : {}),
         ...(row['mode'] === 'read' || row['mode'] === 'readwrite' ? { mode: row['mode'] } : {}),
         ...(typeof row['state'] === 'string' ? { state: row['state'] } : {}),
@@ -4710,7 +4723,7 @@ export class DinksterConnection {
       }
     }
     if (payload.activeMounts !== undefined && !Array.isArray(payload.activeMounts)) throw new Error('GET /api/mounts/locations: malformed active mounts')
-    const activeMounts = (payload.activeMounts as unknown[] | undefined)?.map((value): MountDescriptor & { readonly path: string } => {
+    const activeMounts = (payload.activeMounts as unknown[] | undefined)?.map((value): MountDescriptor => {
       const row = value as Record<string, unknown> | null
       if (row === null || typeof row !== 'object' || (row['mode'] !== 'read' && row['mode'] !== 'readwrite') || typeof row['state'] !== 'string') throw new Error('GET /api/mounts/locations: malformed active mount')
       return { ...location(value), mode: row['mode'], state: row['state'] }

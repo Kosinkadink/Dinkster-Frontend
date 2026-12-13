@@ -39,7 +39,10 @@ export function ModelSettings(props: {
   const message = useAppMessage()
   const strings = useProductStrings()
   const kindLabel = useModelKindLabel()
-  const folderName = (id: string) => placeLabel(message, id)
+  const folderName = (id: string) => {
+    const location = state()?.settings.locations.find((row) => row.id === id)
+    return location?.path === undefined && location?.folderName !== undefined ? location.folderName : placeLabel(message, id)
+  }
   // Only Storage's form chooses folders, so Model management does not read the places to choose from.
   const folderChooser = (untrack(() => props.variant) === 'storage' ? createFolderChooser(() => props.backendUrl ?? '') : undefined)!
   const page = createPageLoad<ModelSettingsState | undefined>()
@@ -61,7 +64,7 @@ export function ModelSettings(props: {
     setEditing(location.id)
     editRevision = revision
     setId(location.id)
-    setPath(location.path)
+    setPath(location.path ?? '')
     setKind(location.kind ?? '')
     setWritable(location.mode === 'readwrite')
     setVisibility(location.visibility)
@@ -178,7 +181,7 @@ export function ModelSettings(props: {
     if (editing() && current.revision !== editRevision) { setError(message('modelSettings.staleEdit')); return }
     const previous = current.settings.locations.find((row) => row.id === editing())
     // The Storage form does not show the stored name or kind; an edit keeps them as stored.
-    const location: ModelLocation = { id: id().trim(), path: path().trim(), mode: writable() ? 'readwrite' : 'read',
+    const location: ModelLocation = { id: id().trim(), ...(path().trim() ? { path: path().trim() } : {}), mode: writable() ? 'readwrite' : 'read',
       visibility: props.variant === 'storage' ? visibility() : previous?.visibility ?? 'default-on',
       ...(kind().trim() && !(props.variant === 'storage' && recognised().length > 0) ? { kind: kind().trim() } : {}) }
     const locations = editing() ? current.settings.locations.map((row) => row.id === editing() ? location : row) : [...current.settings.locations, location]
@@ -223,7 +226,7 @@ export function ModelSettings(props: {
   const disabled = () => busy() || state()?.changesAllowed !== true
   const changed = () => {
     const previous = state()?.settings.locations.find((row) => row.id === editing())
-    return previous === undefined || previous.path !== path().trim() || (previous.kind ?? '') !== kind().trim() || (previous.mode === 'readwrite') !== writable() || previous.visibility !== visibility()
+    return previous === undefined || (previous.path ?? '') !== path().trim() || (previous.kind ?? '') !== kind().trim() || (previous.mode === 'readwrite') !== writable() || previous.visibility !== visibility()
   }
   const visibilityOptions = () => (['always-on', 'default-on', 'opt-in'] as const).map((value) => ({ id: value, value, label: message(`modelSettings.${value}`) }))
   // Folder names are stored as ids: lowercase letters, digits and hyphens.
@@ -274,7 +277,8 @@ export function ModelSettings(props: {
   }
   const kindOptions = () => [...new Map((inspection()?.knownKinds ?? []).map((value) => [kindLabel(value), value])).entries()]
     .sort(([left], [right]) => left.localeCompare(right)).map(([label, value]) => ({ value, label }))
-  const canSubmit = () => !busy() && path().trim() !== '' && !unreadable() && !(needsKind() && !kind().trim())
+  const canSubmit = () => !busy() && (path().trim() !== '' || editing() !== undefined &&
+    state()?.settings.locations.find((row) => row.id === editing())?.path === undefined) && !unreadable() && !(needsKind() && !kind().trim())
 
   return <Show when={props.variant === 'storage'} fallback={<section class="runtime-settings project-folder-settings" data-testid="model-settings">
     <div class="runtime-settings-body">
@@ -297,7 +301,7 @@ export function ModelSettings(props: {
         <Show when={!current().changesAllowed}><ProductNotice tone="warning">{message('projectFolders.disabled')}</ProductNotice></Show>
         <Show when={current().restartRequired}><ProductNotice tone="warning">{message('modelSettings.restart')}</ProductNotice></Show>
         <ProductField controlId="model-download-location" label={message('modelSettings.download')} layout="stack">
-          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: `${folderName(row.id)} - ${row.path}` }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
+          <ProductSelect id="model-download-location" selectedId={current().settings.downloadLocation ?? ''} disabled={disabled() || !current().settings.locations.some((row) => row.mode === 'readwrite')} options={current().settings.locations.filter((row) => row.mode === 'readwrite').map((row) => ({ id: row.id, value: row.id, label: row.path ? `${folderName(row.id)} - ${row.path}` : folderName(row.id) }))} onSelect={(option) => void save(current().settings.locations, option.value)} />
         </ProductField>
         <Show when={current().settings.downloadLocation === null}><ProductNotice tone="info">{message('modelSettings.noDownload')}</ProductNotice></Show>
         <ol class="project-folder-list">
@@ -305,7 +309,7 @@ export function ModelSettings(props: {
             const location = () => current().locations.find((row) => row.id === locationId)!
             return <li data-model-location={locationId}>
               <div class="project-folder-facts">
-                <strong>{folderName(locationId)}</strong><code>{location().path}</code>
+                <strong>{folderName(locationId)}</strong><Show when={location().path}>{(value) => <code>{value()}</code>}</Show>
                 <span>{location().kind ? message('modelSettings.kindFolder', { kind: kindLabel(location().kind!) }) : message('modelSettings.layout')} - {message(location().mode === 'read' ? 'projectFolders.read' : 'projectFolders.readwrite')}</span>
                 <Show when={!location().active}><span>{message('modelSettings.inactive')}</span></Show>
                 <ProductField controlId={`model-visibility-${locationId}`} label={message('modelSettings.visibility')} layout="stack">
@@ -314,7 +318,7 @@ export function ModelSettings(props: {
                 <label class="project-folder-shared"><ProductCheckbox checked={location().enabled} disabled={disabled() || location().visibility === 'always-on'} ariaLabel={message('modelSettings.enabled', { folder: folderName(locationId) })} onChange={(enabled) => void perform(() => props.connection.setModelLocationEnabled(locationId, enabled))} />{message('modelSettings.enabled', { folder: folderName(locationId) })}</label>
               </div>
               <div class="project-folder-actions">
-                <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(location().path)}>{message('modelSettings.copy')}</ProductButton>
+                <Show when={location().path}>{(value) => <ProductButton icon={Copy} disabled={busy()} onClick={() => void copy(value())}>{message('modelSettings.copy')}</ProductButton>}</Show>
                 <Show when={props.backendUrl !== undefined && desktopFileBridge()?.revealModelLocation}>
                   <ProductReservedControl visible={nativeChoice()} fallback={
                     <Show when={native.error()} fallback={<Show when={native.pending()}><span role="status">{strings.loading}</span></Show>}>
@@ -354,7 +358,10 @@ export function ModelSettings(props: {
       <SharedField label={message('storagePanel.mountFolder')} error={error() || (unreadable() ? message('storagePanel.folderUnreadable') : '')}
         description={listed() ? recognised().length > 0 ? foundLine() : message('storagePanel.nothingRecognised') : editing() ? undefined : '\u00a0'}>
         {(attributes) => <div class="dinkster-actions" data-layout="input">
-          <ProductPathInput {...attributes} value={path()} placeholder={message('storagePanel.noFolderChosen')} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />
+          <Show when={editing() && state()?.settings.locations.find((row) => row.id === editing())?.path === undefined && !path()}
+            fallback={<ProductPathInput {...attributes} value={path()} placeholder={message('storagePanel.noFolderChosen')} disabled={disabled()} onInput={(event) => enterPath(event.currentTarget.value)} />}>
+            <span {...attributes}>{folderName(editing()!)}</span>
+          </Show>
           <folderChooser.Control><SharedButton icon={Folder} disabled={disabled() || !folderChooser.available()} onClick={() => void choose()}>{message('storagePanel.choose')}</SharedButton></folderChooser.Control>
         </div>}
       </SharedField>

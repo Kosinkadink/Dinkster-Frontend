@@ -976,6 +976,10 @@ describe('shared model management', () => {
     expect(inspected.children.status).toBe('available')
     payload = { ...listing, path: '/new models', folderName: 'new models' }
     expect((await connection.inspectModelFolder('/new models')).folderName).toBe('new models')
+    payload = { ...listing, folderName: 'new models' }
+    const privateInspection = await connection.inspectModelFolder('/new models')
+    expect(privateInspection.path).toBeUndefined()
+    expect(privateInspection.children).toEqual(inspected.children)
     payload = { ...listing }
     await expect(connection.inspectModelFolder('/new models')).rejects.toThrow('Malformed model folder children')
 
@@ -1010,6 +1014,18 @@ describe('shared model management', () => {
     expect(named.locations[0]?.folderName).toBe('model files')
     await connection.updateModelSettings(named.settings, named.revision)
     expect(calls.at(-1)?.body).toEqual({ settings: state.settings, revision: 'revision-one' })
+    const relativeTo = { location: 'model-library', name: 'portrait:models' }
+    const { path: _path, ...reference } = { ...state.settings.locations[0]!, folderName: 'model files', relativeTo }
+    const { path: _factPath, ...fact } = { ...state.locations[0]!, relativeTo }
+    payload = { ...state, settings: { ...state.settings, locations: [reference] },
+      locations: [{ ...fact, folderName: 'model files', folderMounts: ['same-folder-alias'] }],
+    }
+    const privateSettings = await connection.fetchModelSettings()
+    expect(privateSettings.settings.locations[0]?.path).toBeUndefined()
+    expect(privateSettings.locations[0]?.folderMounts).toEqual(['same-folder-alias'])
+    await connection.updateModelSettings(privateSettings.settings, privateSettings.revision)
+    const { folderName: _folderName, ...savedReference } = reference
+    expect(calls.at(-1)?.body).toEqual({ settings: { ...state.settings, locations: [savedReference] }, revision: state.revision })
     payload = { ...state, settings: { ...state.settings, readFoldersWhileRunning: true } }
     const loaded = await connection.fetchModelSettings()
     expect(loaded.settings.readFoldersWhileRunning).toBe(true)

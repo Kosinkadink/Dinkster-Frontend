@@ -315,8 +315,9 @@ export function StorageFolders(props: {
     .filter((row): row is MountDescriptor & { path?: string } => row.mode !== undefined && row.state !== undefined)
   const modelIds = createMemo(() => new Set(models()?.locations.flatMap((row) => row.mounts) ?? []))
   const parentOf = (location: ModelSettingsState['locations'][number]) => location.kind ? models()?.locations
-    .find((row) => !row.kind && normalizedPath(location.path).startsWith(`${normalizedPath(row.path)}/`) &&
-      !normalizedPath(location.path).slice(normalizedPath(row.path).length + 1).includes('/')) : undefined
+    .find((row) => !row.kind && (location.relativeTo ? location.relativeTo.location === row.id
+      : location.path !== undefined && row.path !== undefined && normalizedPath(location.path).startsWith(`${normalizedPath(row.path)}/`) &&
+      !normalizedPath(location.path).slice(normalizedPath(row.path).length + 1).includes('/'))) : undefined
   const folders = () => selected().filter((row) => !modelIds().has(row.id) && row.source !== 'shared-models')
   const replacements = (id: string) => folders().filter((row) => row.mode === 'readwrite' && !row.saveError && row.id !== id && row.state !== 'failed')
   const unusedCount = () => unusedPlaces().length
@@ -463,21 +464,23 @@ export function StorageFolders(props: {
     const children = nestedOf(location)
     return [...location.mounts.filter((id) => !children.some((child) => {
       const folder = all().find((row) => row.id === id)?.path
-      return folder !== undefined && normalizedPath(folder) === normalizedPath(child.path)
+      return child.folderMounts?.includes(id) || folder !== undefined && child.path !== undefined && normalizedPath(folder) === normalizedPath(child.path)
     })), ...children.flatMap((child) => child.mounts)]
   }
   // A model folder and a mount on the same folder are one place.
   const placesOf = (locations: readonly ModelLocation[], mounts: readonly MountDescriptor[]): Place[] => {
     const paired = new Set<string>()
     const pairs = locations.map((location): Place => {
-      const mount = mounts.find((row) => !paired.has(row.id) && path(row) !== undefined && normalizedPath(path(row)!) === normalizedPath(location.path))
+      const mount = mounts.find((row) => !paired.has(row.id) && (location.folderMounts?.includes(row.id) ||
+        path(row) !== undefined && location.path !== undefined && normalizedPath(path(row)!) === normalizedPath(location.path)))
       if (!mount) return { location }
       paired.add(mount.id)
       return { location, mount }
     })
     return [...pairs, ...mounts.filter((row) => !paired.has(row.id)).map((mount): Place => ({ mount }))]
   }
-  const placeName = (place: Place) => placeLabel(message, place.location?.id ?? place.mount!)
+  const placeName = (place: Place) => place.location?.path === undefined && place.location?.folderName !== undefined
+    ? place.location.folderName : placeLabel(message, place.location?.id ?? place.mount!)
   const placeBytes = (place: Place) => {
     const size = place.mount?.state === 'ready' && place.mount.folderSize?.status === 'available' ? place.mount.folderSize.bytes : undefined
     if (size !== undefined || !place.location) return size
@@ -593,7 +596,7 @@ export function StorageFolders(props: {
     const knownPath = () => place.location?.path ?? (place.mount ? path(place.mount) : undefined)
     return <span class="storage-place-facts">
       <Show when={knownPath()} fallback={
-        <Show when={place.mount && locations() === undefined && (locationsPage.pending() || locationsPage.error() !== undefined)}>
+        <Show when={!place.location && place.mount && locations() === undefined && (locationsPage.pending() || locationsPage.error() !== undefined)}>
           <span class="storage-folder-path dinkster-description">
             {locationsPage.pending() ? message('storagePanel.readingPath') : '\u00a0'}
           </span>
@@ -668,7 +671,8 @@ export function StorageFolders(props: {
       return observed && observed.status !== 'unavailable' ? observed.entries.filter((entry) =>
         entry.state !== 'symlink' && (entry.kinds.length === 0 || entry.state === 'unavailable')) : []
     }
-    const assigned = (name: string) => nested().find((row) => normalizedPath(row.path) === `${normalizedPath(location.path)}/${name}`)
+    const assigned = (name: string) => nested().find((row) => row.relativeTo ? row.relativeTo.name === name
+      : row.path !== undefined && location.path !== undefined && normalizedPath(row.path) === `${normalizedPath(location.path)}/${name}`)
     const assign = (name: string, kind: string) => {
       const state = models()
       if (busy() || !state?.changesAllowed || children()?.revision !== state.revision || name === '.' || name === '..' || /[/\\]/.test(name)) return
@@ -676,7 +680,8 @@ export function StorageFolders(props: {
       const base = id
       for (let suffix = 2; state.settings.locations.some((row) => row.id === id); suffix++) id = `${base}-${suffix}`
       void perform(() => props.connection.updateModelSettings({ ...state.settings, locations: [...state.settings.locations,
-        { id, path: `${normalizedPath(location.path)}/${name}`, kind, mode: location.mode, visibility: location.visibility }],
+        { id, ...(location.path !== undefined ? { path: `${normalizedPath(location.path)}/${name}` }
+          : { relativeTo: { location: location.id, name } }), kind, mode: location.mode, visibility: location.visibility }],
       }, state.revision), false)
     }
     const unassign = (name: string) => {
@@ -691,12 +696,12 @@ export function StorageFolders(props: {
     createEffect(() => { if (props.focus?.modelLocationId === location.id) setOpened(true) })
     const failures = createMemo(() => {
       const groups = new Map<string, { folders: string[]; ids: string[]; error: MountDescriptor['error'] }>()
-      const base = location.path.replaceAll('\\', '/').replace(/\/+$/, '')
+      const base = location.path?.replaceAll('\\', '/').replace(/\/+$/, '')
       for (const mount of counts(modelMounts()).filter((row) => row.state === 'failed')) {
         const reason = folderFailureMessage(mount.error)
         const group = groups.get(reason) ?? { folders: [], ids: [], error: mount.error }
         const folder = path(mount)?.replaceAll('\\', '/')
-        const relative = folder === base ? undefined : folder?.startsWith(`${base}/`) ? folder.slice(base.length + 1) : path(mount) ?? mount.id
+        const relative = folder === base ? undefined : base !== undefined && folder?.startsWith(`${base}/`) ? folder.slice(base.length + 1) : path(mount) ?? mount.id
         if (relative !== undefined && !group.folders.includes(relative)) group.folders.push(relative)
         group.ids.push(mount.id)
         groups.set(reason, group)

@@ -141,7 +141,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       job?.status === 'completed' && job.reused && message('modelDownloads.reused'),
     ].filter(Boolean).join(' - ')
     const parent = selection?.destination.replace(/[\\/][^\\/]*$/, '')
-    const root = selection && locations().find((location) => location.id === locationId() && location.mounts.includes(selection.mount))?.path.replace(/[\\/]+$/, '')
+    const root = selection && locations().find((location) => location.id === locationId() && location.mounts.includes(selection.mount))?.path?.replace(/[\\/]+$/, '')
     const folder = folderLabel(parent, root)
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
     const action = (label: string, onClick: () => void, icon: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
@@ -190,7 +190,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         action: action('modelDownloads.chooseOnNode', () => props.request.locateModel?.(index), Locate) }
       case 'folder-disabled': return { ...base, state: 'needs', reason: (() => {
         const folder = settings()?.locations.find((location) => location.id === plan.disabledLocations[0])
-        return folder ? message('modelDownloads.alreadyIn', { folder: folder.path }) : plan.detail
+        return folder ? message('modelDownloads.alreadyIn', { folder: folder.path ?? folder.folderName ?? folder.id }) : plan.detail
       })(),
         action: { ...action('modelDownloads.useFolder', () => { void props.request.enableModelLocation?.(index, plan.disabledLocations[0]!) }, Folder), disabled: row.pending || plan.disabledLocations.length === 0 } }
       case 'model-hidden': return { ...base, state: 'needs', reason: message('modelDownloads.hidden'),
@@ -226,7 +226,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         : locations().length > 1 ? 'modelDownloads.insufficientOtherLocation' : 'modelDownloads.insufficient'
       : 'modelDownloads.total'
     return message(key, {
-      folder: folderLabel(total.shortage?.folder, location()?.path.replace(/[\\/]+$/, '')) ?? '',
+      folder: folderLabel(total.shortage?.folder, location()?.path?.replace(/[\\/]+$/, '')) ?? '',
       size: formatByteSize(total.shortage?.bytes ?? total.bytes), free: formatByteSize(total.shortage?.freeBytes ?? total.freeBytes ?? 0),
     })
   }
@@ -250,7 +250,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
           const space = observed?.status === 'available' ? observed.freeBytes : undefined
           return space === undefined ? message('modelDownloads.spaceUnknown') : message('modelDownloads.free', { size: formatByteSize(space) })
         })(),
-        locations: locations().map((location) => ({ id: location.id, name: location.id, path: location.path,
+        locations: locations().map((location) => ({ id: location.id, name: location.path === undefined ? location.folderName ?? location.id : location.id, path: location.path,
           freeSpace: location.space?.status === 'available' ? message('modelDownloads.free', { size: formatByteSize(location.space.freeBytes) }) : message('modelDownloads.spaceUnknown'),
         })),
         onSelect: (location) => { void props.request.selectModelLocation?.(location) },

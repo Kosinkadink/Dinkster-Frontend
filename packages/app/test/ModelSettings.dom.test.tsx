@@ -62,6 +62,43 @@ it('switches whole locations, preserves read-only category roots, removes regist
   } finally { dispose() }
 })
 
+it('edits a saved folder by identity without showing or requiring its native path', async () => {
+  const location = { id: 'studio', folderName: 'checkpoints', mode: 'read' as const, kind: 'model/checkpoint', visibility: 'opt-in' as const }
+  let state: ModelSettingsState = { ...structuredClone(initial),
+    settings: { version: 1, downloadLocation: null, locations: [location] },
+    locations: [{ ...location, mounts: ['studio-checkpoint'], enabled: true, active: true }],
+  }
+  const saved: ModelSettingsState['settings'][] = []
+  const connection: ComponentProps<typeof ModelSettings>['connection'] = {
+    principalGeneration: createCoreSignal(0), fetchModelSettings: async () => state,
+    onMountsChanged: () => () => {}, setModelLocationEnabled: vi.fn(),
+    updateModelSettings: async (settings) => {
+      saved.push(settings)
+      state = { ...state, settings: { ...settings, locations: settings.locations.map((row) => ({ ...row, folderName: 'checkpoints' })) }, revision: 'second' }
+      return state
+    },
+  }
+  const root = document.createElement('div'); document.body.append(root)
+  const disposeList = render(() => <ModelSettings connection={connection} />, root)
+  try {
+    await vi.waitFor(() => expect(root.querySelector('strong')?.textContent).toBe('checkpoints'))
+    expect(root.querySelector('code')).toBeNull()
+    expect([...root.querySelectorAll('button')].some((button) => button.textContent === 'Copy folder path')).toBe(false)
+  } finally { disposeList() }
+  const disposeForm = render(() => <ModelSettings variant="storage" connection={connection} editLocation="studio" />, root)
+  try {
+    await vi.waitFor(() => expect(root.textContent).toContain('checkpoints'))
+    expect(root.querySelector('input')).toBeNull()
+    expect(root.textContent).not.toContain('No folder chosen')
+    root.querySelector<HTMLButtonElement>('[aria-label="Download new models into this folder"]')!.click()
+    ;[...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Save model folder')!.click()
+    await vi.waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toEqual({ version: 1, downloadLocation: 'studio', locations: [
+      { id: 'studio', mode: 'readwrite', kind: 'model/checkpoint', visibility: 'opt-in' },
+    ] })
+  } finally { disposeForm() }
+})
+
 it('edits access explicitly, preserves the shared visibility, and ignores canceled native folder choices', async () => {
   let state = structuredClone(initial)
   let selected: string | undefined

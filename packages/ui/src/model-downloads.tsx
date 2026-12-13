@@ -309,7 +309,7 @@ function DestinationLabel(props: {
       <strong ref={name} data-tooltip-label={truncated() ? props.name : undefined}>
         {props.name}
       </strong>
-      <span class="dinkster-model-download-destination-path" data-tooltip-label={props.path}>{props.path}</span>
+      <Show when={props.path}>{(path) => <span class="dinkster-model-download-destination-path" data-tooltip-label={path()}>{path()}</span>}</Show>
       <Show when={props.freeSpace}>
         <span class="dinkster-model-download-space">{props.freeSpace}</span>
       </Show>
@@ -339,7 +339,7 @@ export function ProductModelDownloads(props: {
     readonly locations: readonly {
       readonly id: string
       readonly name: string
-      readonly path: string
+      readonly path: string | undefined
       readonly freeSpace: string
     }[]
     readonly onSelect: (id: string) => void
@@ -401,7 +401,7 @@ export function ProductModelDownloads(props: {
                               <span>{location.freeSpace}</span>
                             </span>
                           ),
-                          description: location.path,
+                          ...(location.path !== undefined ? { description: location.path } : {}),
                           checked: location.id === destination().selectedId,
                           onSelect: () => destination().onSelect(location.id),
                         }))}

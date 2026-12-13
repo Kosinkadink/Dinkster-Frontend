@@ -429,9 +429,9 @@ it('restarts the Storage engine and keeps its notice until refreshed folder chan
   expect([...root.querySelectorAll('h3')].map((heading) => heading.textContent)).not.toContain('Model folders')
 })
 
-it('assigns uppercase children with unique valid ids and refuses stale undo without losing another folder', async () => {
-  const parent = { id: 'models', path: '/models', mode: 'read' as const, visibility: 'default-on' as const }
-  const other = { ...parent, id: 'models-seedvr2', path: '/models-backup' }
+it.each([true, false])('assigns uppercase children with unique valid ids and refuses stale undo without losing another folder; paths: %s', async (details) => {
+  const parent = { id: 'models', ...(details ? { path: '/models' } : { folderName: 'Model files' }), mode: 'read' as const, visibility: 'default-on' as const }
+  const other = { ...parent, id: 'models-seedvr2', ...(details ? { path: '/models-backup' } : { folderName: 'Backup models' }) }
   let state: ModelSettingsState = {
     settings: { version: 1, locations: [parent, other], downloadLocation: null },
     locations: [parent, other].map((row) => ({ ...row, enabled: true, active: true, mounts: row.id === 'models' ? ['models-seedvr2-portraits'] : [] })),
@@ -443,14 +443,17 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
     fetchFn: async (url, init) => {
       const path = new URL(url).pathname
       if (path === '/api/mounts' || path === '/api/mounts/locations') return json({ mounts: [
-        { id: 'models-seedvr2-portraits', path: '/models/SEEDVR2', mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: 'seedvr2' } },
+        { id: 'models-seedvr2-portraits', ...(details ? { path: '/models/SEEDVR2' } : {}), mode: 'read', state: 'ready', source: 'shared-models', kind: 'model/portraits', entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: 'seedvr2' } },
         ...state.settings.locations.filter((row) => row.kind).map((row) => ({ id: `${row.id}-lora`, path: row.path, mode: 'read', state: 'ready', source: 'shared-models', kind: row.kind, entryCount: 7, folderSize: { status: 'available', files: 7, bytes: 7, folder: row.path === '/models/SEEDVR2' ? 'seedvr2' : row.id } })),
       ], mountChangesAllowed: true })
       if (path === '/api/models/settings' && init?.method === 'PUT') {
         const body = JSON.parse(init.body as string) as { settings: ModelSettingsState['settings']; revision: string }
         if (body.revision !== state.revision) return json({ error: 'Model folders changed' }, 409)
         if (body.settings.locations.some((row) => !/^[a-z0-9][a-z0-9-]*$/.test(row.id))) return json({ error: 'Invalid mount id' }, 400)
-        state = { ...state, settings: body.settings, revision: `${state.revision}-saved`, locations: body.settings.locations.map((row) => ({ ...row, enabled: true, active: true, mounts: row.kind ? [`${row.id}-lora`] : row.id === 'models' ? ['models-seedvr2-portraits'] : [] })) }
+        const locations = body.settings.locations.map((row) => details ? row : { ...row, folderName: row.relativeTo?.name ?? (row.id === 'models' ? 'Model files' : 'Backup models') })
+        state = { ...state, settings: { ...body.settings, locations }, revision: `${state.revision}-saved`, locations: locations.map((row) => ({ ...row, enabled: true, active: true,
+          ...(!details && row.kind ? { folderMounts: [`${row.id}-lora`, 'models-seedvr2-portraits'] } : {}),
+          mounts: row.kind ? [`${row.id}-lora`] : row.id === 'models' ? ['models-seedvr2-portraits'] : [] })) }
         return json(state)
       }
       if (path === '/api/models/settings') return json(state)
@@ -489,7 +492,8 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   root.querySelector<HTMLButtonElement>('[data-model-child="SEEDVR2"] button')!.click()
   button('LoRAs').click()
   await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
-  expect(state.settings.locations[2]).toEqual({ id: 'models-seedvr2-2', path: '/models/SEEDVR2', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  expect(state.settings.locations[2]).toEqual({ id: 'models-seedvr2-2', ...(details ? { path: '/models/SEEDVR2' }
+    : { folderName: 'SEEDVR2', relativeTo: { location: 'models', name: 'SEEDVR2' } }), kind: 'model/lora', mode: 'read', visibility: 'default-on' })
   await vi.waitFor(() => expect(root.querySelector('[data-model-child="SEEDVR2"]')?.textContent).toContain('Not this kind'))
   expect(root.querySelector('[data-model-location="models-seedvr2-2"]')).toBeNull()
   expect(parentRow().querySelector('[data-model-location="models-seedvr2"]')).toBeNull()
@@ -517,7 +521,8 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   root.querySelector<HTMLButtonElement>('[data-model-child="SEEDVR2_Pro"] button')!.click()
   button('LoRAs').click()
   await vi.waitFor(() => expect(state.settings.locations).toHaveLength(3))
-  expect(state.settings.locations[2]).toEqual({ id: 'models-seedvr2-pro', path: '/models/SEEDVR2_Pro', kind: 'model/lora', mode: 'read', visibility: 'default-on' })
+  expect(state.settings.locations[2]).toEqual({ id: 'models-seedvr2-pro', ...(details ? { path: '/models/SEEDVR2_Pro' }
+    : { folderName: 'SEEDVR2_Pro', relativeTo: { location: 'models', name: 'SEEDVR2_Pro' } }), kind: 'model/lora', mode: 'read', visibility: 'default-on' })
   await vi.waitFor(() => expect(root.querySelector('[data-model-child="SEEDVR2_Pro"]')?.textContent).toContain('Not this kind'))
   button('Not this kind').click()
   await vi.waitFor(() => expect(state.settings.locations).toEqual([parent, other]))
