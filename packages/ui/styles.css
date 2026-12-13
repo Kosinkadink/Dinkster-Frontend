@@ -3678,8 +3678,10 @@ button.dinkster-row-main { cursor: pointer; }
 /* The strip's bar sits two pixels under the selected tab's underline, over the
    strip's bottom edge without taking height; only its thumb takes the pointer,
    so the panel body under it stays reachable. */
-.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] { translate: 0 calc(var(--dinkster-scrollbar-size) - var(--dinkster-space-4) + 2px); pointer-events: none; }
-.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { pointer-events: auto; }
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] { translate: 0 calc(var(--dinkster-scrollbar-size) - var(--dinkster-space-4) + 2px); pointer-events: none; opacity: 0; }
+.dock-zone-tabs .product-tabs-header:has(> .product-tablist:is(:hover, [data-scrolling])) > .dinkster-scrollbar[data-axis='x'],
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x']:is(:hover, [data-dragging]) { opacity: 1; }
+.dock-zone-tabs .product-tabs-header > .dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { top: 0; bottom: auto; height: 3px; border: 0; pointer-events: auto; }
 .dock-zone-tabs .product-tab { position: relative; flex: none; min-width: 64px; border-radius: var(--dinkster-radius-control); background: transparent; border-color: transparent; }
 .dock-zone-tabs .product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
 .dock-zone-tabs .product-tab-mark { border: 0; }

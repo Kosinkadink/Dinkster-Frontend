@@ -3,7 +3,6 @@ import X from 'lucide-solid/icons/x'
 import {
   ProductButton,
   ProductIconButton,
-  ProductSection,
   ProductTabs,
   type ProductTab,
 } from '../src/index.js'
@@ -18,8 +17,7 @@ const tabs: readonly ProductTab[] = [
 export function DockTabsGallery() {
   const [closed, setClosed] = createSignal(false)
   const [dragging, setDragging] = createSignal(true)
-  return <div class="dinkster-dock-tabs-gallery"><ProductSection title="Side or bottom panel tabs">
-    <p class="dinkster-description">These tabs switch a side or bottom panel. Workflow and page tabs use their own editor strip. Point at a tab, or use Tab and the arrow keys to inspect pointer and keyboard states.</p>
+  return <div class="dinkster-dock-tabs-gallery"><div class="dinkster-stack">
     <h3 class="dinkster-dock-tabs-example-title">Selected, unselected and disabled</h3>
     <div class="dinkster-dock-tabs-example" data-testid="dock-tabs-default">
       <Show when={!closed()} fallback={<ProductButton onClick={() => setClosed(false)}>Open panel</ProductButton>}>
@@ -55,5 +53,5 @@ export function DockTabsGallery() {
         trailing={<ProductIconButton label="Close drag example" icon={X} disabled />}
       />
     </div>
-  </ProductSection></div>
+  </div></div>
 }

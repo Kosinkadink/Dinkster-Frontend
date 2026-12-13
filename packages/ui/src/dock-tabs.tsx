@@ -77,6 +77,7 @@ export function ProductTabs(props: ProductTabsProps) {
   let tablist!: HTMLDivElement
   let marker!: HTMLSpanElement
   const [direction, setDirection] = createSignal<'forward' | 'backward'>('forward')
+  const [scrolling, setScrolling] = createSignal(false)
   let motionSelected = resolvedSelected()
   const measureMark = () => {
     const selected = tablist.querySelector<HTMLElement>('[aria-selected="true"]')
@@ -192,6 +193,9 @@ export function ProductTabs(props: ProductTabsProps) {
       aria-label={props.ariaLabel}
       aria-labelledby={props.ariaLabelledBy}
       aria-orientation={props.orientation ?? 'horizontal'}
+      data-scrolling={scrolling() ? '' : undefined}
+      onScroll={() => setScrolling(true)}
+      onScrollEnd={() => setScrolling(false)}
     >
         <For each={tabIds()}>
           {(id) => (<>
