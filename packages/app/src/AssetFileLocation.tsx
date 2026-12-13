@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import type { AssetLocation, DinksterConnection } from '@dinkster/client'
 import { Copy, ExternalLink } from 'lucide-solid'
-import { copyText, createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCopyButton, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
+import { copyText, createActionFailure, createPageLoad, retainedPageRead, invalidatePageReads, PageLoadError, ProductCopyButton, ProductInlineProblem, ProductLoading, ProductMenu, ProductPanelMessage, ProductPath, ProductButton as SharedButton, useProductStrings } from '@dinkster/ui'
 import { desktopFileBridge } from './desktop-bridge.js'
 import { ProductButton } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -127,7 +127,7 @@ export function AssetFileLocation(props: {
       </Show>
     </Show></Show>
     <Show when={props.compact} fallback={<For each={locations()}>{(location) => <div class="asset-file-location-path">
-        <code>{location.path}</code>
+        <ProductPath value={location.path} disabled={busy()} copy={() => act(location.path)} />
         <ProductCopyButton fill="outline" disabled={busy()} label={message('assetLocation.copy')} copy={() => act(location.path)} />
     </div>}</For>}>
       <Show when={locations().length > 0}>

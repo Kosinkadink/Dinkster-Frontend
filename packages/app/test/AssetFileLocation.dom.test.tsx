@@ -168,7 +168,19 @@ describe('exact asset location actions', () => {
       expect(revealFile).toHaveBeenCalledWith(`${window.location.origin}/`, { digest, scope: 'local', project: 'p-film' })
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Copy server path')!.click()
       await vi.waitFor(() => expect(copy).toHaveBeenCalledWith(path))
+      const disclosureButton = [...root.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.getAttribute('aria-haspopup') === 'dialog' && button.textContent?.includes(path))!
+      await vi.waitFor(() => expect(disclosureButton.disabled).toBe(false))
+      disclosureButton.click()
+      await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label]')?.getAttribute('aria-label')).toBe(path))
+      const copyFullPath = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === 'Copy')!
+      copyFullPath.click()
+      await vi.waitFor(() => expect(copy).toHaveBeenCalledTimes(2))
+      expect(copy).toHaveBeenLastCalledWith(path)
+      await vi.waitFor(() => expect(copyFullPath.disabled).toBe(false))
       current = false
+      copyFullPath.click()
+      await vi.waitFor(() => expect(copyFullPath.disabled).toBe(false))
+      expect(copy).toHaveBeenCalledTimes(2)
       ;[...root.querySelectorAll('button')].find((b) => b.textContent === 'Show file on this computer')!.click()
       expect(revealFile).toHaveBeenCalledTimes(1)
     } finally { dispose() }
