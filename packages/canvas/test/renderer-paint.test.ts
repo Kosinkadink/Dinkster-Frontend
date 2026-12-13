@@ -875,6 +875,57 @@ it('replaces a node type without painting the previous type during disclosure mo
   }
 })
 
+it('replaces choice rows without painting the old mode over the new one', () => {
+  let now = 0
+  const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+  const { ctx, calls } = recordingCtx()
+  const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+  const schema: NodeSchema = {
+    type: 'CropModes', displayName: 'Crop', category: 'test', source: 'v3', isOutputNode: false,
+    body: [{ kind: 'choice', id: 'mode', required: true, shared: [], options: [
+      { key: 'rectangle', label: 'Rectangle', rows: [{ kind: 'row', rows: [
+        { kind: 'input', id: 'width', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 12 } },
+        { kind: 'input', id: 'height', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 8 } },
+      ] }] },
+      { key: 'edges', label: 'Edges', rows: [{ kind: 'row', rows: [
+        { kind: 'input', id: 'left', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 3 } },
+        { kind: 'input', id: 'top', type: { kind: 'concrete', name: 'INT' }, optional: false,
+          widget: { widgetType: 'INT', options: {}, default: 2 } },
+      ] }] },
+    ] }],
+  }
+  const scene = (selected: string) => {
+    const document = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'crop-modes', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'Crop modes', nextOrdinal: 1, nets: {}, reroutes: {}, links: {},
+        nodes: { n: { id: 'n', type: schema.type, values: {}, dynamic: { mode: { selected } } } } } },
+      view: { graphs: { g0: { nodes: { n: { position: { x: 40, y: 40 } } } } } },
+    }).document!
+    return buildScene({ document, graphId: 'g0', resolve: documentResolver(document, () => schema),
+      tokens: defaultTokens, measure, widgetMeasure })
+  }
+  try {
+    for (const [from, to, oldLabel, newLabel] of [
+      ['rectangle', 'edges', 'width', 'left'], ['edges', 'rectangle', 'left', 'width'],
+    ] as const) {
+      renderer.setScene(scene(from))
+      renderer.setScene(scene(to), true)
+      now += 75
+      calls.length = 0
+      renderer.renderNow()
+      const text = calls.filter(call => call.method === 'fillText').map(call => String(call.args[0]))
+      expect(text).toContain(newLabel)
+      expect(text).not.toContain(oldLabel)
+    }
+  } finally {
+    renderer.dispose()
+    clock.mockRestore()
+  }
+})
+
 it('fades node, section and editor content during opening and finishes with the box', () => {
   let now = 0
   const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
@@ -3246,6 +3297,51 @@ describe('node chrome paint on the live renderer', () => {
     expect(folded.texts).toEqual(expect.arrayContaining(['Preview', '320 x 240']))
   })
 
+  it('loads empty media captions while the scene is pending without changing geometry or known results', () => {
+    const scene = fixtureScene('withMismatch')
+    const source = { ...nodeOf(scene, 'img'), previewCapable: true as const }
+    const { ctx, calls } = recordingCtx()
+    const offscreen = globalThis.OffscreenCanvas
+    vi.stubGlobal('OffscreenCanvas', class {
+      width = 0
+      height = 0
+      private readonly context = recordingCtx(calls).ctx
+      constructor(width = 0, height = 0) { this.width = width; this.height = height }
+      getContext() { Reflect.set(this.context, 'canvas', this); return this.context }
+      transferToImageBitmap() { return { close() {} } }
+    })
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    try {
+      renderer.setScene({ ...scene, nodes: [source], links: [] })
+      const layout = renderer.getScene().nodes[0]!.layout
+      const words = () => {
+        calls.length = 0
+        renderer.renderNow()
+        return calls.filter((call) => call.method === 'fillText').map((call) => String(call.args[0]))
+      }
+      expect(words()).toContain('no picture yet')
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      expect(renderer.getScene().nodes[0]!.layout).toEqual(layout)
+      renderer.setScenePending(false)
+      expect(words()).toContain('no picture yet')
+      renderer.setNodePreviews({ [source.id]: { kind: 'image', state: 'estimate' } })
+      expect(words()).toContain('no picture yet')
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({ [source.id]: { statusMessage: 'nothing yet' } })
+      renderer.setScenePending(true)
+      expect(words()).toContain('loading...')
+      renderer.setNodePreviews({ [source.id]: { image: {} as CanvasImageSource, width: 320, height: 192 } })
+      expect(words()).toContain('320 x 192')
+      renderer.setNodePreviews({ [source.id]: { status: 'unavailable', statusMessage: 'Not kept' } })
+      expect(words()).toContain('Not kept')
+    } finally {
+      renderer.dispose()
+      vi.stubGlobal('OffscreenCanvas', offscreen)
+    }
+  })
+
   it('keeps the Preview heading at the top while its bottom folds and unfolds', () => {
     let now = 0
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
@@ -3620,8 +3716,9 @@ describe('node chrome paint on the live renderer', () => {
   it('keeps separate outputs and dims a wired alternative-list field without hiding its stored text', () => {
     const integer = { kind: 'concrete', types: ['INT'] }
     const list = { kind: 'list', element: integer }
-    const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: list }] }).schema!
+    for (const sourceType of [list, { kind: 'concrete', types: ['STRING'] }])
     for (const ownRow of [true, false]) for (const schemaSource of ['v3', 'subgraph'] as const) {
+      const source = parseDinksterSchema('Source', { body: [{ kind: 'output', id: 'out', type: sourceType }] }).schema!
       const parsed = parseDinksterSchema('Edit', { body: [
         { kind: 'input', id: 'mask', label: 'Mask', type: { kind: 'concrete', types: ['MASK'] } },
         { kind: 'output', id: 'dropped', label: 'Dropped', type: { kind: 'concrete', types: ['IMAGE'] }, ownRow },
@@ -3655,9 +3752,16 @@ describe('node chrome paint on the live renderer', () => {
         expect(literal).toBeDefined()
         expect(literal.globalAlpha).toBe(wired ? canvasPaintTokens.widget.connectedOpacity : 1)
         expect(document.graphs['g0']!.nodes['edit']!.values['indexes']).toBe('1,3')
+        const node = nodeOf(scene, 'edit')
+        const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
+        if (wired) {
+          const diamond = calls.findIndex((call) => call.method === 'moveTo' &&
+            call.args[0] === node.x + PIN_INSET &&
+            call.args[1] === node.y + pin.y + PIN_DROP - defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond)
+          expect(diamond).toBeGreaterThanOrEqual(0)
+          expect(paintedAfter(calls, diamond, 'fill')!.fillStyle).toBe(typeColor(defaultTokens, sourceType === list ? 'INT' : 'STRING'))
+        }
         if (!wired) {
-          const node = nodeOf(scene, 'edit')
-          const pin = node.layout.pins.find((pin) => pin.portId === 'indexes' && pin.direction === 'in')!
           const wedges = calls.flatMap((call, index) => call.method === 'arc' &&
             call.args[0] === node.x + PIN_INSET && call.args[1] === node.y + pin.y + PIN_DROP &&
             call.args[2] === defaultTokens.pinRadius * canvasPaintTokens.pin.eitherDiamond * 2

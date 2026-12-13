@@ -2,6 +2,7 @@ import { asNodeId, companionSourcesOf, defaultValuesOf, occurrencesForView, type
 import type { DinksterValuesClient, ValueQuery } from '@dinkster/client'
 import { isCurveValue } from '@dinkster/widgets'
 import { viewInstancePath, type AppState, type Tab } from './app-state.js'
+import { inspectBoardMediaMetadata } from './board-media.js'
 import { liveExactnessFor } from './companion-display.js'
 import { editableRegions } from './edited-regions.js'
 import type { MediaPictureSource } from './InNodeMediaSpaces.js'
@@ -105,6 +106,49 @@ export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInput
   const peek = await values.peek(query, { signal })
   if (!current() || !peek.available || !['IMAGE', 'MASK', 'VIDEO'].includes(peek.descriptor.typeId)) return undefined
   const video = peek.descriptor.typeId === 'VIDEO'
+  const facts = video ? videoTiming(peek.descriptor.meta) : undefined
+  const frameInfo = peek.renditions.find((entry) => entry.kind === 'frame' && entry.parameters?.includes('frame') && entry.mime === 'image/png')
+  const playable = peek.renditions.find((entry) => entry.kind === 'preview' && entry.mime === 'video/mp4')
+  if (video && playable && facts?.fps && facts.duration) {
+    const { fps, duration } = facts
+    const picture = await values.read(query, peek.descriptor, async () => {
+      const result = await values.rendition(query, playable.kind, { signal, descriptor: peek.descriptor,
+        ...(playable.version === undefined ? {} : { rendererVersion: playable.version }) })
+      if (!current() || !result.available || result.mime !== playable.mime || result.fingerprint !== peek.descriptor.fingerprint
+        || result.bytes.byteLength > Math.min(playable.limits?.['maxBytes'] ?? Infinity, 32 * 1024 * 1024)) return undefined
+      const src = URL.createObjectURL(new Blob([result.bytes], { type: result.mime }))
+      let retained = false
+      try {
+        const decoded = await inspectBoardMediaMetadata(src, result.mime, signal)
+        // A bounded rendition must cover the incoming timeline, not only its first window.
+        if (!current() || !decoded.width || !decoded.height || decoded.duration === undefined
+          || Math.abs(decoded.duration - duration) > Math.min(0.001, 0.25 / fps)) return undefined
+        const width = facts.width ?? decoded.width, height = facts.height ?? decoded.height
+        retained = true
+        signal.addEventListener('abort', () => URL.revokeObjectURL(src), { once: true })
+        return { src, video: true, sourceFps: fps, duration, count: facts.frameCount,
+          inspection: { ...facts, index: 0, count: 1, canSelectFrame: frameInfo !== undefined,
+            request: async (kind, options) => {
+              if (!current() || kind !== 'frame' || frameInfo === undefined) return {
+                available: false as const, status: 406, reason: 'unadvertised-rendition', error: 'Incoming frame is unavailable',
+              }
+              const result = await values.rendition(query, 'frame', { ...options, descriptor: peek.descriptor,
+                ...(frameInfo.version === undefined ? {} : { rendererVersion: frameInfo.version }) })
+              if (!current() || result.available && result.fingerprint !== peek.descriptor.fingerprint) return {
+                available: false as const, status: 409, reason: 'stale-value', error: 'Incoming frame is out of date',
+              }
+              return result
+            },
+            select: async () => { throw new Error('An editor has one incoming video') } },
+          media: { width, height, box: { x: 0, y: 0, width: decoded.width, height: decoded.height },
+            frames: undefined, fps } } satisfies MediaPictureSource
+      } finally {
+        if (!retained) URL.revokeObjectURL(src)
+      }
+    })
+    if (!current()) return undefined
+    if (picture) return picture
+  }
   const info = peek.renditions.find((entry) => entry.kind === (video ? 'frame' : 'png') && entry.mime === 'image/png')
   if (!info) return undefined
   const picture = await values.read(query, peek.descriptor, async () => {
@@ -117,7 +161,6 @@ export async function openEditorPicture(app: AppState, tab: Tab, at: EditorInput
     const bitmap = await createImageBitmap(blob)
     try {
       if (!current()) return undefined
-      const facts = video ? videoTiming(peek.descriptor.meta) : undefined
       const width = facts?.width ?? bitmap.width, height = facts?.height ?? bitmap.height
       return { blob, media: { width, height,
         box: { x: 0, y: 0, width: bitmap.width, height: bitmap.height }, frames: undefined, fps: undefined } }

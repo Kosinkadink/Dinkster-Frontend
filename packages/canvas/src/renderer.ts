@@ -1015,7 +1015,8 @@ export interface CanvasFrame {
 export class CanvasRenderer {
   private baseScene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
   private scene: Scene = { graphId: '', nodes: [], links: [], reroutes: [], netStubs: [], groups: [], boundaryNodes: [], diagnostics: [] }
-  private connectedInputPins: ReadonlySet<string> = new Set()
+  private scenePending = false
+  private connectedInputPins: ReadonlyMap<string, TypeExpr | undefined> = new Map()
   /**
    * Values a finished run proved absent: the pins and wires of a node it
    * skipped, and the inputs those wires feed. Keys as connectedInputPins
@@ -1235,7 +1236,7 @@ export class CanvasRenderer {
       for (const node of this.scene.nodes) {
         const before = oldNodes.get(node.id)
         if (before === undefined) this.placements.set(node.id, { started: now, fromWire: this.placementWires.has(node.id) })
-        else if (before.node.type !== node.node.type) this.folds.delete(node.id)
+        else if (before.node.type !== node.node.type || !structuralEqual(before.node.dynamic, node.node.dynamic)) this.folds.delete(node.id)
         else if (before.layout !== node.layout && foldChanged(before.layout, node.layout)) {
           const active = this.folds.get(node.id)
           const initial = active === undefined ? undefined : foldForPaint(active.from, active.to, now - active.started, active.initial)
@@ -2151,7 +2152,9 @@ export class CanvasRenderer {
   private static previewTitleSuffix(node: SceneNode, preview: NodePreview | undefined, tokens: DesignTokens): string {
     const typeId = node.previewKindInTitle !== true || node.previewType === undefined ? undefined : canonicalTypeIdOf(node.previewType)
     const kind = typeId === undefined ? undefined : previewKindLabel(typeId, tokens.typeDisplayNames)
-    return [node.layout.titleSuffix, preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : kind]
+    const undecided = node.layout.pins.some(pin => pin.direction === 'in' && (atomNamesOf(pin.type)?.length ?? 0) > 1)
+    return [node.layout.titleSuffix, undecided ? undefined
+      : preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : kind]
       .filter((part) => part !== undefined && part !== '').join(' ')
   }
 
@@ -2572,6 +2575,17 @@ export class CanvasRenderer {
 
   getNodePreviews(): PreviewMap {
     return this.previews
+  }
+
+  setScenePending(pending: boolean): void {
+    if (this.scenePending === pending) return
+    this.scenePending = pending
+    this.invalidateNodeTiles(new Set(this.scene.nodes.filter((node) => {
+      const preview = this.previews[node.id]
+      return node.layout.preview !== undefined && this.outputTexts[node.id] === undefined &&
+        (preview?.statusMessage === 'nothing yet' || preview?.image === undefined && preview?.status === undefined && node.textPreview !== true && node.audioPreview !== true)
+    }).map((node) => node.id)))
+    this.requestRender()
   }
 
   /** Automatic text and scalar results per node, allocated inside the body. */
@@ -3172,17 +3186,17 @@ export class CanvasRenderer {
     this.refreshNothing()
     this.mutedInputPins = new Set(this.scene.links.flatMap((link) =>
       link.sourceMuted === true && link.to.kind === 'port' ? [`${link.to.node}\u0000${link.to.port}`] : []))
-    this.connectedInputPins = new Set(
+    this.connectedInputPins = new Map<string, TypeExpr | undefined>(
       [
         ...this.scene.links
           .filter((link) => link.drivesValue !== false && link.to.kind === 'port')
-          .map((link) => {
+          .map((link): readonly [string, TypeExpr | undefined] => {
           const to = link.to as Extract<SceneLinkEnd, { kind: 'port' }>
-          return `${to.node}\u0000${to.port}`
+          return [`${to.node}\u0000${to.port}`, link.typeName === undefined ? link.fromType : { kind: 'concrete', name: link.typeName }]
         }),
         ...this.scene.netStubs
           .filter((stub) => stub.role === 'sink')
-          .map((stub) => `${stub.nodeId}\u0000${stub.portId}`),
+          .map((stub): readonly [string, TypeExpr | undefined] => [`${stub.nodeId}\u0000${stub.portId}`, stub.typeName === undefined ? undefined : { kind: 'concrete', name: stub.typeName }]),
       ],
     )
     this.connectedOutputPins = new Set(
@@ -6025,6 +6039,7 @@ export class CanvasRenderer {
     const captionHovered = this.overlay.hoveredPreviewCaption === sceneNode.id
     const smallFont = `${Math.max(canvasPaintTokens.type.smallMinSize, t.fontSize - canvasPaintTokens.type.smallReduction)}px ${t.fontFamily}`
     const regionRadius = Math.max(canvasPaintTokens.preview.minRadius, t.cornerRadius - canvasPaintTokens.preview.radiusInset)
+    const emptyMediaLabel = this.scenePending ? 'loading...' : 'no picture yet'
     if (preview !== undefined && l.preview !== undefined) {
       const rect = {
         x: node.x + l.preview.x,
@@ -6035,8 +6050,8 @@ export class CanvasRenderer {
       const panel = l.preview.compact === true ? undefined : splitPreviewRect(rect, t.previewCaptionHeight, preview.savedCaptionHeight)
       const folded = l.preview.folded === true
       const rowText = CanvasRenderer.valueRowText(preview, l, this.canvas, t)
-      const statusLabel = preview.statusMessage ?? (preview.status === undefined
-        ? node.audioPreview === true ? 'no sound yet' : 'no picture yet'
+      const statusLabel = (this.scenePending && preview.statusMessage === 'nothing yet' ? 'loading...' : preview.statusMessage) ?? (preview.status === undefined
+        ? node.audioPreview === true ? 'no sound yet' : emptyMediaLabel
         : preview.status === 'failed' ? 'failed'
           : preview.status === 'unavailable' ? 'unavailable' : 'loading...')
       if (panel !== undefined) {
@@ -6241,7 +6256,7 @@ export class CanvasRenderer {
         y: node.y + l.preview.y,
         width: l.preview.width,
         height: l.preview.height,
-      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : 'no picture yet', detailColor: t.colors.label, detailFont: smallFont, hovered: false })
+      }, { label: 'Preview', detail: node.textPreview === true ? 'no text yet' : node.audioPreview === true ? 'no sound yet' : emptyMediaLabel, detailColor: t.colors.label, detailFont: smallFont, hovered: false })
     }
     if (previewEdgeShown(node) && contentDetail) {
       // The text box's bar, inside the node just above its bottom edge: it
@@ -6351,6 +6366,7 @@ export class CanvasRenderer {
       // A field's output pin shares its input's annotations but sends one value.
       // A type choice draws the displayed variant, not the set of choices.
       const acceptsList = pin.direction === 'in' && Boolean(pin.acceptsList) && pin.dynamicSlot === undefined
+      const paintType = acceptsList ? this.connectedInputPins.get(`${node.id}\u0000${pin.portId}`) ?? pin.type : pin.type
       const shape = pinShapeOf(pin.type, pin.direction, acceptsList)
       const ringRadius = statusRingRadius(shape, pinRadius, radius)
       if (pin.widgetTap === true &&
@@ -6382,7 +6398,7 @@ export class CanvasRenderer {
         ctx.lineWidth = screenAwareStroke(STATUS_RING_STROKE_WIDTH, scale, STATUS_RING_STROKE_WIDTH)
         ctx.stroke()
       }
-      const pinColor = pinColorOf(t, pin.type)
+      const pinColor = pinColorOf(t, paintType)
       if (pin.ghost) {
         // Ghost pins are affordances: hollow, dimmed ring in the pin's shape.
         pinOutlinePath(ctx, shape, px, py, pinShapeRadius(shape, radius))
@@ -6408,7 +6424,7 @@ export class CanvasRenderer {
         paintTypedPin(
           ctx,
           t,
-          pin.type,
+          paintType,
           px,
           py,
           this.viewport.scale,
