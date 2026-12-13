@@ -895,7 +895,7 @@ export function CollectionPanel(props: {
       }
     >
       <ProductSelect
-        class="collection-source-select"
+        context="collection-source-select"
         testId="collection-source-select"
         ariaLabel={message('collection.source.ariaLabel')}
         selectedId={sourceId()}
@@ -910,7 +910,7 @@ export function CollectionPanel(props: {
     <For each={source()?.filters ?? []}>
       {(filter) => (
         <ProductSelect
-          class="collection-filter"
+          context="collection-filter"
           testId={`collection-filter-${filter.id}`}
           ariaLabel={filter.label}
           selectedId={filters()[filter.id] ?? ''}
@@ -1207,7 +1207,6 @@ export function CollectionPanel(props: {
         </Show>
         <Show when={props.pagination !== 'scroll' && cursor() !== undefined}>
           <ProductButton
-            class="collection-more"
             size="compact"
             data-testid="collection-more"
             disabled={loading()}

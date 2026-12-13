@@ -20,7 +20,7 @@ export function ProductSelect<T>(props: {
   readonly onOpen?: ((stillWanted: () => boolean) => void) | undefined
   readonly refresh?: ComponentProps<typeof SharedSelect>['refresh']
   readonly id?: string
-  readonly class?: string
+  readonly context?: string
   readonly testId?: string
   readonly ariaLabel?: string
   readonly ariaLabelledBy?: string
@@ -35,7 +35,7 @@ export function ProductSelect<T>(props: {
   return <SharedSelect
     {...props.dataAttributes}
     id={props.id}
-    data-select-context={props.class}
+    data-select-context={props.context}
     data-testid={props.testId}
     data-selected-id={props.selectedId}
     aria-label={props.ariaLabel}

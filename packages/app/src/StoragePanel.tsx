@@ -131,6 +131,7 @@ export function StorageFolders(props: {
   let locationsSeq = 0
   let modelsSeq = 0
   let removalsSeq = 0
+  let loggedMounts = new Map<string, MountDescriptor>()
   let drawnUsedKeys: string[] = []
   let pinTimer: ReturnType<typeof setTimeout> | undefined
   const clearDrawnOrder = () => {
@@ -146,9 +147,11 @@ export function StorageFolders(props: {
       const next = await props.connection.fetchMountSettings()
       if (!current()) return settingsPage.value()
       for (const mount of next.mounts) {
-        if (mount.state === 'failed' && mount.error) props.onFailure?.(mount.error)
-        if (mount.saveError) props.onFailure?.(mount.saveError)
+        const previous = loggedMounts.get(mount.id)
+        if (mount.state === 'failed' && mount.error && (previous?.state !== 'failed' || previous.error !== mount.error)) props.onFailure?.(mount.error)
+        if (mount.saveError && previous?.saveError !== mount.saveError) props.onFailure?.(mount.saveError)
       }
+      loggedMounts = new Map(next.mounts.map((mount) => [mount.id, mount]))
       return next
     } catch {
       if (!current() || restartPending()) return settingsPage.value()
@@ -219,6 +222,7 @@ export function StorageFolders(props: {
     const connection = props.connection
     useSignal(connection.principalGeneration)()
     generation++
+    loggedMounts.clear()
     clearDrawnOrder()
     setRetryView(undefined)
     setError('')

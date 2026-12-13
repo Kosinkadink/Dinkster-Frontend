@@ -6,17 +6,19 @@
  * as wide as its longest line up to a limit, where its lines wrap; the caller
  * places it and sets the limit.
  */
-import { createEffect, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js'
 import CircleX from 'lucide-solid/icons/circle-x'
 import Info from 'lucide-solid/icons/info'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
 import type { LucideIcon } from 'lucide-solid'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import type { MessageName, MessageParts } from '@dinkster/core'
-import { ProductButton, ProductSpinner, type ProductRole } from './controls.js'
+import { ProductButton, ProductIconButton, ProductSpinner, type ProductRole } from './controls.js'
 import { ProductMessageText } from './name-chip.js'
 import { ProductScrollbar } from './scroll.js'
 import { createMessageLayout } from './message-layout.js'
+import { ProductTooltip } from './tooltip.js'
+import { useProductStrings } from './strings.js'
 
 export type ProblemBoxKind = 'error' | 'warning' | 'info'
 
@@ -27,6 +29,33 @@ export interface ProblemBoxViewAction {
   readonly labels?: readonly string[]
   readonly disabled?: boolean
   readonly intent?: ProductRole | undefined
+  readonly description?: string | undefined
+  readonly pressed?: boolean | undefined
+}
+
+/** Clickable help uses the same anchored surface as the application's tooltips. */
+export function ProductActionInfo(props: { readonly description: string }) {
+  const strings = useProductStrings()
+  const [anchor, setAnchor] = createSignal<HTMLButtonElement>()
+  onMount(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (event.target instanceof Element && event.target.closest('.app-tooltip')) return
+      if (event.target instanceof Node && !anchor()?.contains(event.target)) setAnchor(undefined)
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setAnchor(undefined) }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('keydown', escape)
+    onCleanup(() => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('keydown', escape)
+    })
+  })
+  return <>
+    <ProductIconButton icon={Info} label={strings.contextHelp} aria-expanded={anchor() !== undefined}
+      onClick={(event) => { event.stopPropagation(); setAnchor(anchor() === event.currentTarget ? undefined : event.currentTarget) }} />
+    <Show when={anchor()}>{(element) => <ProductTooltip label={strings.contextHelp} scrollable
+      tip={{ element: element(), x: 0, y: 0, detailed: false, lines: props.description.split('\n') }} />}</Show>
+  </>
 }
 
 export interface ProblemBoxViewLine {
@@ -123,6 +152,7 @@ const quotedRun = /("[^"\n]+"[.,;:!?)]*)/
 export function ProblemLines(props: {
   readonly lines: readonly ProblemBoxViewLine[]
   readonly availableWidth?: () => number
+  readonly compact?: boolean
   readonly leading?: () => JSX.Element
   readonly highlighted?: string | undefined
   readonly onPointLine?: ((line: ProblemBoxViewLine | undefined) => void) | undefined
@@ -133,7 +163,7 @@ export function ProblemLines(props: {
         {(key) => {
           const line = () => props.lines.find((candidate) => candidate.key === key)!
           let element!: HTMLDivElement
-          createMessageLayout(() => element, props.availableWidth)
+          if (!props.compact) createMessageLayout(() => element, props.availableWidth)
           return <div
             ref={element}
             class="problem-box-line"
@@ -142,6 +172,7 @@ export function ProblemLines(props: {
             tabIndex={-1}
             data-kind={line().kind}
             data-working={line().working ? 'true' : undefined}
+            data-compact={props.compact ? '' : undefined}
             aria-description={line().accessibleDescription}
             data-run={line().actions.some((action) => action.id === 'show-log') ? 'true' : undefined}
             data-row={line().row}
@@ -157,7 +188,7 @@ export function ProblemLines(props: {
               <CircleX class="problem-box-icon" aria-hidden="true" />
             </Show>}><span class="problem-box-icon"><ProductSpinner /></span></Show>
             <p class="problem-box-text" data-message-copy>
-              {props.leading?.()}
+              {props.compact ? <span class="problem-box-leading">{props.leading?.()}</span> : props.leading?.()}
               <Show when={line().rowName}>
                 {(name) => <><span class="problem-box-row"><ProductMessageText
                   parts={[typeof name() === 'string' ? { kind: 'input', text: name() as string } : name() as MessageName]} /></span>{' '}</>}
@@ -172,11 +203,14 @@ export function ProblemLines(props: {
                 <For each={line().actions.map((action) => action.id)}>
                   {(id) => {
                     const action = () => line().actions.find((candidate) => candidate.id === id)!
-                    return <ProductButton density="panel"
+                    return <><ProductButton density="panel"
                       intent={action().intent ?? 'neutral'}
                       icon={action().icon} labels={action().labels}
+                      aria-pressed={action().pressed}
                       data-testid={`problem-box-${id}`} disabled={action().disabled}
                       onClick={() => props.onAction?.(line(), id)}>{action().label}</ProductButton>
+                      <Show when={action().description}>{(description) => <ProductActionInfo description={description()} />}</Show>
+                    </>
                   }}
                 </For>
               </div>

@@ -192,6 +192,8 @@ test('typing into the spare member of a named group adds it and offers the next 
     await app.openDocument(serialized, 'Reloaded family literal proof')
     window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 20, scale: 1.5 })
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .some((node) => node.id === 'math'))).toBe(true)
   const reloaded = await page.evaluate(() => {
     const app = window.__dinksterTest!.app
     const graph = app.activeTab()!.store.doc.graphs.g0!

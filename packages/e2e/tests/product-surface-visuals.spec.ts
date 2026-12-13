@@ -736,7 +736,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
     await app.refreshBackendSchemas(backend)
   })
   await expect(page.getByTestId('status-connection')).toHaveAttribute('data-state', 'connected')
-  await expect(page.locator('.status-catalog')).toHaveText('Nodes not loaded')
+  await expect(page.getByTestId('status-catalog')).toHaveText('Nodes not loaded')
   await expect.poll(() => page.evaluate(() => {
     const app = window.__dinksterTest!.app
     return app.backendForTab(app.activeTab()!).schemaState.get().status
@@ -1160,8 +1160,9 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await expect(tooltip).toHaveText('The engine is not answering')
   await page.mouse.click(title.x, title.y, { button: 'right' })
   await expect(page.getByRole('menuitem', { name: /^Rename/ })).toBeVisible()
-  const upTo = page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' })
-  await expect(upTo).toHaveCount(0)
+  const upTo = page.locator('[data-item-id="core.node.queueSelection"]')
+  await expect(upTo).toHaveAttribute('aria-disabled', 'true')
+  await expect(upTo).toHaveAttribute('data-tooltip-label', 'The engine is not answering')
   await page.keyboard.press('Escape')
   // Search lists the copy's types, and placing one adds it with the copy's defaults.
   await page.getByTestId('topbar-search').click()
