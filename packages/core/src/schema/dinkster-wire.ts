@@ -212,7 +212,6 @@ export interface DinksterWireSchema {
   readonly occupies?: unknown
   readonly ioBound?: unknown
   readonly deprecation?: unknown
-  readonly replacements?: unknown
   readonly searchVisibility?: unknown
   readonly searchTerms?: unknown
   /** Optional document-time branch selector. */
@@ -2391,7 +2390,6 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
     const idempotent = wire.idempotent !== false
     const additionalInputs = wire.additionalInputs === undefined ? undefined : wireType(wire.additionalInputs, 'additionalInputs')
     const deprecation = decodeDeprecation(nodeType, wire.deprecation, diags)
-    const { replacements, importRules } = decodeReplacements(nodeType, wire.replacements, diags)
     const searchVisibility = decodeSearchVisibility(nodeType, wire.searchVisibility, diags)
     const searchTerms = Array.isArray(wire.searchTerms) && wire.searchTerms.every((term) => typeof term === 'string') ? ([...wire.searchTerms] as string[]) : []
     const executionArms = Array.isArray(wire.executionArms)
@@ -2437,8 +2435,6 @@ export function parseDinksterSchema(nodeType: string, wire: DinksterWireSchema, 
       ...(wire.mayExpandGraph === true ? { mayExpandGraph: true } : {}),
       ...(wire.hasDocs === true ? { hasDocs: true } : {}),
       ...(deprecation !== undefined ? { deprecation } : {}),
-      ...(replacements !== undefined ? { replacements } : {}),
-      ...(importRules !== undefined ? { importRules } : {}),
       ...(searchVisibility !== undefined ? { searchVisibility } : {}),
       searchTerms,
       ext: {
