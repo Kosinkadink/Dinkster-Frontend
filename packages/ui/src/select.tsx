@@ -21,12 +21,7 @@ import RotateCw from 'lucide-solid/icons/rotate-cw'
 import { placeFloatingSurface } from '@dinkster/core/floating-surface'
 import { semanticDesignTokens } from '@dinkster/core'
 import { useFieldFocus } from './field-focus.js'
-import {
-  ProductButton,
-  ProductIcon,
-  ProductRetryButton,
-  ProductTextInput,
-} from './controls.js'
+import { ProductButton, ProductIcon, ProductRetryButton, ProductTextInput } from './controls.js'
 import { createListPointer } from './list-pointer.js'
 import { ProductMiddleText } from './log.js'
 import { createProductMenuPresence } from './motion.js'
@@ -206,11 +201,8 @@ export function ProductSelect(
   const retryRefresh = async () => {
     if (retrying()) return
     setRetrying(true)
-    try {
-      await local.refresh?.onRefresh()
-    } finally {
-      setRetrying(false)
-    }
+    try { await local.refresh?.onRefresh() }
+    finally { setRetrying(false) }
   }
   let typed = ''
   let typedAt = 0
@@ -662,27 +654,11 @@ export function ProductSelect(
                         <span class="dinkster-canvas-list-label">
                           {option().labelContent ?? option().label}
                         </span>
-                        <Show when={option().path}>
-                          {(path) => (
-                            <code
-                              class="dinkster-select-path dinkster-path-full"
-                              dir="ltr"
-                            >
-                              <For
-                                each={path().match(/[^/\\]*[/\\]|[^/\\]+$/g)}
-                              >
-                                {(part) => (
-                                  <>
-                                    <span class="dinkster-path-component">
-                                      {part}
-                                    </span>
-                                    <wbr />
-                                  </>
-                                )}
-                              </For>
-                            </code>
-                          )}
-                        </Show>
+                        <Show when={option().path}>{(path) =>
+                          <code class="dinkster-select-path dinkster-path-full" dir="ltr">
+                            <For each={path().match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For>
+                          </code>
+                        }</Show>
                       </span>
                       <Show when={option().detail}>
                         {(detail) => (
@@ -708,64 +684,49 @@ export function ProductSelect(
                   <span
                     role="status"
                     class="dinkster-select-refresh-status"
-                    data-error={refresh().error || retrying() ? '' : undefined}
-                  >
-                    {refresh().error || retrying()
-                      ? refresh().errorLabel
-                      : refresh().pending
-                        ? refresh().pendingLabel
-                        : ''}
-                  </span>
-                  <Show
-                    when={refresh().error || retrying()}
-                    fallback={
-                      <ProductButton
-                        ref={(element) => {
-                          refreshButton = element
-                        }}
-                        disabled={
-                          refresh().pending || pending() || local.disabled
-                        }
-                        onClick={() => {
-                          focusTrigger()
-                          refresh().onRefresh()
-                        }}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Escape') {
-                            event.preventDefault()
-                            event.stopPropagation()
-                            close()
-                            focusTrigger()
-                          } else if (event.key === 'Tab') {
-                            if (event.shiftKey) event.preventDefault()
-                            else close()
-                            focusTrigger()
-                          }
-                        }}
-                      >
-                        <ProductIcon icon={RotateCw} />
-                        {refresh().label}
-                      </ProductButton>
+                    data-error={
+                      refresh().error || retrying() ? '' : undefined
                     }
                   >
-                    <ProductRetryButton
-                      ref={(element) => {
-                        refreshButton = element
-                      }}
-                      pending={refresh().pending || retrying()}
-                      disabled={pending() || local.disabled}
-                      onClick={retryRefresh}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape' || event.key === 'Tab') {
-                          if (event.key === 'Escape' || event.shiftKey)
-                            event.preventDefault()
-                          event.stopPropagation()
-                          if (event.key === 'Escape' || !event.shiftKey) close()
-                          focusTrigger()
-                        }
-                      }}
-                    />
-                  </Show>
+                    {refresh().error || retrying() ? refresh().errorLabel
+                      : refresh().pending ? refresh().pendingLabel : ''}
+                  </span>
+                  <Show when={refresh().error || retrying()} fallback={
+                  <ProductButton
+                    ref={(element) => {
+                      refreshButton = element
+                    }}
+                    disabled={refresh().pending || pending() || local.disabled}
+                    onClick={() => {
+                      focusTrigger()
+                      refresh().onRefresh()
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') {
+                        event.preventDefault()
+                        event.stopPropagation()
+                        close()
+                        focusTrigger()
+                      } else if (event.key === 'Tab') {
+                        if (event.shiftKey) event.preventDefault()
+                        else close()
+                        focusTrigger()
+                      }
+                    }}
+                  >
+                    <ProductIcon icon={RotateCw} />
+                    {refresh().label}
+                  </ProductButton>
+                  }><ProductRetryButton ref={(element) => { refreshButton = element }}
+                    pending={refresh().pending || retrying()} disabled={pending() || local.disabled}
+                    onClick={retryRefresh} onKeyDown={(event) => {
+                      if (event.key === 'Escape' || event.key === 'Tab') {
+                        if (event.key === 'Escape' || event.shiftKey) event.preventDefault()
+                        event.stopPropagation()
+                        if (event.key === 'Escape' || !event.shiftKey) close()
+                        focusTrigger()
+                      }
+                    }} /></Show>
                 </div>
               )}
             </Show>
