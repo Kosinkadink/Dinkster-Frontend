@@ -196,8 +196,9 @@ test('output move-source empty drop disconnects, undo restores, Escape cancels, 
   await page.screenshot({ path: test.info().outputPath('f-escape-snapback.png') })
 
   await shiftDrag(page, source, await endpoint(page, 'fan', 'out'))
-  state = await graphState(page)
-  expect(state.links.find((link) => link.id === 'outputLink')!.from).toEqual({ node: 'fan', port: 'out' })
+  await expect.poll(async () => (await graphState(page)).links.find(
+    (link) => link.id === 'outputLink',
+  )?.from).toEqual({ node: 'fan', port: 'out' })
   await page.screenshot({ path: test.info().outputPath('g-valid-target-moves-source.png') })
 })
 
@@ -220,8 +221,6 @@ test('widget-tap and multi-link fan-out empty drops disconnect atomically', asyn
   await expect.poll(async () => (await graphState(page)).links.some(
     (link) => link.id === 'fanLinkA' || link.id === 'fanLinkB',
   )).toBe(false)
-  state = await graphState(page)
-  expect(state.links.some((link) => link.id === 'fanLinkA' || link.id === 'fanLinkB')).toBe(false)
   await page.screenshot({ path: test.info().outputPath('i-fan-out-empty-drop.png') })
   await page.keyboard.press('Control+z')
   state = await graphState(page)
