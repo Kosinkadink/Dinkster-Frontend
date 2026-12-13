@@ -6,13 +6,19 @@ const test = base.extend<{ widgetDocument: boolean }>({ widgetDocument: [true, {
 
 const catalogTest = test.extend({ widgetDocument: false })
 
-catalogTest('file rows follow two wired file rows and live source changes without replacing dormant files', async ({ page }) => {
+catalogTest('file rows and previews follow two wires and source changes, and unwiring restores dormant files', async ({ page }) => {
   await page.route('/supervisor/status', (route) => route.fulfill({ status: 502 }))
   await page.routeWebSocket('**/api/events?*', () => {})
   await mockProjectPacks(page)
   await page.route('/api/nodes*', (route) => route.fulfill({ json: {
     schemaVersion: 1, epoch: 1, dinkster: { version: 'file-row-chain', schemaWire: 2 }, nodes: {},
   } }))
+  await page.route('/api/assets/blake3%3A*', (route) => {
+    const digit = decodeURIComponent(new URL(route.request().url()).pathname).split(':')[1]?.[0]
+    const picture = digit === 'a' ? 'teapot' : digit === 'b' || digit === 'd' ? 'valley' : 'diner'
+    return route.fulfill({ contentType: 'image/jpeg',
+      body: readFileSync(new URL(`../../ui/gallery/public/templates/${picture}.jpg`, import.meta.url)) })
+  })
   await page.goto('/?dinksterTheme=dark')
   await waitForWorkspaceReady(page)
   await page.evaluate(async () => {
@@ -23,6 +29,8 @@ catalogTest('file rows follow two wired file rows and live source changes withou
         { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
           widget: { widgetType: 'ASSET', options: { kind: 'media/image' } } },
         { kind: 'output', id: 'pixels', type: { kind: 'concrete', name: 'ASSET' } },
+        { kind: 'output', id: 'picture', type: { kind: 'concrete', name: 'IMAGE' },
+          represents: { input: 'file', rendition: 'decoded-image-rgb' } },
       ],
     }])
     const file = (name: string, hex: string) => ({ digest: `blake3:${hex.repeat(64)}`, name,
@@ -59,11 +67,43 @@ catalogTest('file rows follow two wired file rows and live source changes withou
     { stored: file('target.png', 'c'), arriving, connected: true },
     { stored: file('ordinary.png', 'd'), arriving: undefined, connected: true },
   ]
+  const pictures = () => page.evaluate(() => {
+    const previews = window.__dinksterTest!.renderer!.getNodePreviews()
+    return ['source', 'middle', 'target', 'ordinary'].map((id) => {
+      const preview = previews[id]
+      if (!preview?.image || preview.status) return null
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 32
+      canvas.getContext('2d')!.drawImage(preview.image, 0, 0, 32, 32)
+      return canvas.toDataURL()
+    })
+  })
   await expect.poll(fields).toEqual(expected(file('chosen.png', 'a')))
+  await expect.poll(async () => {
+    const [source, middle, target, ordinary] = await pictures()
+    return source !== null && source === middle && source === target && ordinary === null
+  }).toBe(true)
+  const initial = (await pictures())[0]
   await page.evaluate((value) => window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'node.setValue',
     params: { graphId: 'g0', nodeId: 'source', inputId: 'file', value },
   }), file('changed.png', 'e'))
   await expect.poll(fields).toEqual(expected(file('changed.png', 'e')))
+  await expect.poll(async () => {
+    const [source, middle, target] = await pictures()
+    return source !== null && source !== initial && source === middle && source === target
+  }).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'link.disconnect',
+    params: { graphId: 'g0', linkId: 'first' },
+  }))
+  await expect.poll(fields).toEqual([
+    { stored: file('middle.png', 'b'), arriving: undefined, connected: false },
+    { stored: file('target.png', 'c'), arriving: file('middle.png', 'b'), connected: true },
+    { stored: file('ordinary.png', 'd'), arriving: undefined, connected: true },
+  ])
+  await expect.poll(async () => {
+    const [source, middle, target] = await pictures()
+    return middle !== null && middle !== source && middle === target
+  }).toBe(true)
 })
 
 catalogTest('a value preview follows every drag and resize frame, including release', async ({ page }) => {
@@ -309,21 +349,33 @@ catalogTest('secret rows save and remove through the selected connection without
   expect(writes).toEqual(['save'])
   expect((await activeDoc(page)).graphs).toEqual(graph)
   await page.screenshot({ path: testInfo.outputPath('secret-set-editor.png') })
-  const rejectSecret = async () => page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    const tab = app.activeTab()!
-    type Artifact = Parameters<typeof app.store.register>[1]
-    const compiled = (app as typeof app & {
-      compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
-    }).compileTabCached(tab)
-    if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
-    const execution = { connection: app.backends.get()[0]!.id, prompt: `rejected-secret-${Date.now()}` }
-    app.store.register(execution, compiled.artifact)
-    app.store.apply({ kind: 'error', execution, runtimeNodeId: 'caption', timestamp: Date.now(),
-      detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
-        hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
-    } as never)
-  })
+  const rejectSecret = async () => {
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      return (app as typeof app & {
+        compileTabCached(candidate: typeof tab): { ok: boolean } | undefined
+      }).compileTabCached(tab)?.ok
+    })).toBe(true)
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      type Artifact = Parameters<typeof app.store.register>[1]
+      const compiled = (app as typeof app & {
+        compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
+      }).compileTabCached(tab)
+      if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
+      const execution = { connection: app.backends.get()[0]!.id, prompt: `rejected-secret-${Date.now()}` }
+      app.store.register(execution, compiled.artifact)
+      app.store.apply({ kind: 'error', execution, runtimeNodeId: 'caption', timestamp: Date.now(),
+        detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+          hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
+      } as never)
+    })
+    const group = page.getByTestId('problems-panel').locator('[data-group="run"] details')
+    await expect(group).toBeVisible()
+    if (await group.getAttribute('open') === null) await group.locator('summary').click()
+  }
   await rejectSecret()
   const rejected = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'The service refused the secret "caption-service".' })
   await expect(rejected).toBeVisible()
@@ -441,8 +493,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
-  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   await expect.poll(() => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
@@ -745,10 +797,10 @@ catalogTest('a machine signed in to the person\'s account stops being trusted on
   await expect(settings.getByRole('switch')).toHaveCount(0)
   answerMachines(true)
   await expect(settings).toContainText('Could not load machines')
-  const retryBox = await settings.getByRole('button', { name: 'Try again', exact: true }).boundingBox()
+  const retryBox = await settings.getByRole('button', { name: 'Retry', exact: true }).boundingBox()
   expect(retryBox!.width).toBe(retryBox!.height)
   expect(await known()).toEqual(pendingPositions)
-  await settings.getByRole('button', { name: 'Try again', exact: true }).click()
+  await settings.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(settings.getByRole('status')).toHaveText('Loading machines...')
   expect(await known()).toEqual(pendingPositions)
   answerMachines(false)
@@ -2354,7 +2406,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   } })
   await proxy.focus()
   await expect(page.getByTestId('app-tooltip').getByText('Arriving: 1.3', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.0. Used again when the wire is removed.')
   const clip = await page.evaluate(() => {
     const nodes = window.__dinksterTest!.renderer!.getScene().nodes.filter((node) => node.id === 'source' || node.id === 'sink')
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
@@ -2378,7 +2430,7 @@ test('tap companions keep INT and STRING defaults, edits, and dormant sink value
   await expect(proxy).not.toBeFocused()
   await expect(page.getByTestId('app-tooltip')).toHaveCount(0)
   await proxy.focus()
-  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8. Used again when the wire is removed.')
+  await expect(page.getByTestId('app-tooltip')).toContainText('Stored: 8.0. Used again when the wire is removed.')
   expect(pageErrors).toEqual([])
 })
 

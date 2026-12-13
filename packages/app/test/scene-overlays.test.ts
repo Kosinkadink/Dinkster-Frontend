@@ -3,6 +3,7 @@ import { buildScene, defaultTokens, DEPRECATED_BADGE, executionErrorBadge, LAST_
 import { asConnectionId, asGraphDefId, asLineageId, asLinkId, asNodeId, asPortId, compile, diag, coreCommandRegistry, documentNodeResolver, documentPrimitiveResolver, documentResolver, DocumentStore, inputsOf, loadDocument, occurrenceKey, parseDinksterNodes, solveOccurrenceTypes, type CompileArtifact, type GraphDef, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import type { ExecutionState } from '@dinkster/client'
 import { ExecutionStore } from '@dinkster/client'
+import { DinksterNormalizer, asPromptId } from '@dinkster/core'
 import { createWidgetRegistry, registerCoreWidgets, widgetRegistrationDoors } from '@dinkster/widgets'
 import { applyNodeDecorations, chosenUpstreamAsset, deriveSceneOverlays, drawnUpstreamRegions, lastRunAutomaticDiagnostics, lastRunListCounts, representedPreviewAssetForNode, withRecordedAutomaticValues, retainProvenExecution, selectedPreviewAssetForNode } from '../src/scene-overlays.js'
 import { WorkflowViewWorker } from '../src/workflow-view-worker.js'
@@ -1683,6 +1684,30 @@ describe('deriveSceneOverlays', () => {
       .toEqual(['low vram', 'seed reused', 'loaded'])
     expect(m.runLogsByNode.get('n2')?.map((entry) => entry.message)).toEqual(['decoded'])
     expect(m.runLogsByNode.has('n3')).toBe(false)
+  })
+
+  it('keeps log-only information in the run without hiding ordinary node notices', () => {
+    const store = new ExecutionStore()
+    const connection = asConnectionId('local')
+    const normalizer = new DinksterNormalizer(connection)
+    const receive = (wire: Parameters<typeof normalizer.normalize>[0]): void => {
+      for (const event of normalizer.normalize(wire)) store.apply(event)
+    }
+    receive({ type: 'run_started', jobId: 'log-only' })
+    for (const [nodeId, level, logOnly, seq] of [
+      ['n1', 'info', true, 1], ['n2', 'info', undefined, 2], ['n3', 'warning', true, 3],
+    ] as const) {
+      receive({ type: 'node_event', jobId: 'log-only', nodeId, event: 'log', seq,
+        data: { level, message: `Recorded ${nodeId}`, ...(logOnly === undefined ? {} : { logOnly }) } })
+    }
+    const execution = store.get({ connection, prompt: asPromptId('log-only') })!
+    const overlays = deriveSceneOverlays({ ...base,
+      scene: scene([{ id: 'n1' }, { id: 'n2' }, { id: 'n3' }]), exec: execution })
+    expect(execution.logs.map((entry) => entry.message)).toEqual(['Recorded n1', 'Recorded n2', 'Recorded n3'])
+    expect(overlays.badges['n1']).toBeUndefined()
+    expect(overlays.runLogsByNode.has('n1')).toBe(false)
+    expect(overlays.badges['n2']).toEqual([LOG_INFO_BADGE])
+    expect(overlays.badges['n3']).toEqual([logWarningBadge(1)])
   })
 
   it('counts a coded warning only on Problems while preserving uncoded and captured warning tabs', () => {
