@@ -463,6 +463,13 @@ export interface ProductProjectFact {
 let pathTextContext: CanvasRenderingContext2D | null | undefined
 let pathFontsReady: Promise<FontFaceSet> | undefined
 
+/** A complete path wraps between folders, or inside one that exceeds the line. */
+export function ProductFullPath(props: { value: string }) {
+  return <code class="dinkster-path-full" dir="ltr">
+    <For each={props.value.match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For>
+  </code>
+}
+
 /** A read-only path opens its full value without replacing the shortened label. */
 export function ProductPath(props: { value: string; tooltip?: string; copy?: () => Promise<void>; disabled?: boolean; plain?: boolean }) {
   const [open, setOpen] = createSignal(false)
@@ -479,7 +486,7 @@ export function ProductPath(props: { value: string; tooltip?: string; copy?: () 
       <Show when={open()}>
         <ProductPointerChoice id={id} anchor={anchor} aria-label={props.value} data-path=""
           onDismiss={() => { setOpen(false); anchor.focus({ preventScroll: true }) }}
-          message={<code class="dinkster-path-full"><For each={props.value.match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For></code>}
+          message={<ProductFullPath value={props.value} />}
           action={<ProductCopyButton checkOnSuccess disabled={props.disabled} copy={() => props.copy ? props.copy() : copyText(props.value)} />} />
       </Show>
     </span>
