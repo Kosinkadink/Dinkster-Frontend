@@ -2363,7 +2363,7 @@ export function App(props: {
       if (!tab || recovering()) return
       setRecovering(true)
       try {
-        const recovered = await app.recoverWorkflow(tab.id, message('shell.workflow.recovery.title', { title: tab.title }))
+        const recovered = await app.recoverWorkflow(tab.id)
         if (recovered && managedContext().kind === 'workflow') redockCurrentWindow()
       } finally {
         setRecovering(false)

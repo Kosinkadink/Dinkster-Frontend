@@ -7574,9 +7574,7 @@ export class AppState {
     if (!source || ![GRAPH_EDITOR_KIND, APP_EDITOR_KIND].includes(source.editorKind)) return undefined
     const suffix = source.execution === undefined ? '' : this.frozenTitleSuffix(source.execution)
     const title = suffix !== '' && source.title.endsWith(suffix) ? source.title.slice(0, -suffix.length) : source.title
-    const titles = new Set(this.tabs.get().map((tab) => tab.title))
-    let copyTitle = `${title} copy`
-    for (let ordinal = 2; titles.has(copyTitle); ordinal++) copyTitle = `${title} copy ${ordinal}`
+    const copyTitle = lowestFreeName(t('shell.workflow.copyTitle', { title }), this.tabs.get().map((tab) => tab.title))
     let lineage: LineageId
     do lineage = asLineageId(`${source.store.doc.lineage}-copy-${Date.now()}-${++newWorkflowOrdinal}`)
     while (this.tabs.get().some((tab) => tab.id === lineage))
@@ -9595,10 +9593,11 @@ export class AppState {
   }
 
   /** Preserve a stopped session as a new, acknowledged workspace document. */
-  async recoverWorkflow(tabId: string, title: string): Promise<boolean> {
+  async recoverWorkflow(tabId: string): Promise<boolean> {
     const source = this.tabs.get().find((tab) => tab.id === tabId)
     if (!source || !('status' in source.store) ||
       !['error', 'closed'].includes((source.store as SharedDocumentSession).status.get())) return false
+    const title = lowestFreeName(t('shell.workflow.copyTitle', { title: source.title }), this.tabs.get().map((tab) => tab.title))
     const generation = this.workspaceAuthorityGeneration
     const project = activeProjectId()
     const backend = this.backendForTab(source)

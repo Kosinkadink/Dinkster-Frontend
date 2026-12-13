@@ -208,7 +208,7 @@ test('a stopped session keeps its workflow visible and opens an editable copy wi
     const { id, store } = tab
     if (!('close' in store) || typeof store.close !== 'function') throw new Error('The workflow has no shared session')
     store.close()
-    return { id, root: store.doc.root, graphs: store.doc.graphs }
+    return { id, title: tab.title, root: store.doc.root, graphs: store.doc.graphs }
   })
   const canvas = page.getByTestId('graph-canvas')
   const banner = page.getByTestId('workflow-session-recovery')
@@ -224,9 +224,16 @@ test('a stopped session keeps its workflow visible and opens an editable copy wi
     return app.activeTab()!.id
   })
   expect(copyId).not.toBe(original.id)
+  expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.title)).toBe(`${original.title} copy`)
   expect(await nodes(page, copyId)).toEqual(original.graphs[original.root]!.nodes)
   await addNode(page)
   expect(Object.keys(await nodes(page, copyId))).toHaveLength(3)
+  for (const ordinal of [2, 3]) {
+    await page.evaluate((id) => window.__dinksterTest!.app.activeTabId.set(id), original.id)
+    await banner.getByRole('button', { name: 'Open as copy', exact: true }).click()
+    await expect(banner).toHaveCount(0)
+    expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.title)).toBe(`${original.title} copy ${ordinal}`)
+  }
   expect(await page.evaluate((id) => window.__dinksterTest!.app.tabs.get().find((tab) => tab.id === id)!.store.doc.graphs,
     original.id)).toEqual(original.graphs)
 })

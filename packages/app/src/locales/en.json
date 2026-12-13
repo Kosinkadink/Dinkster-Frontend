@@ -2934,7 +2934,7 @@
   "shell.workflow.recovery.failed": "Editing stopped",
   "shell.workflow.recovery.description": "in this tab.",
   "shell.workflow.recovery.tooltip": "Changes from other windows that had not arrived are not in the copy.",
-  "shell.workflow.recovery.title": "{title} (recovered)",
+  "shell.workflow.copyTitle": "{title} copy",
   "shell.workflow.editor": "Workflow editor",
   "shell.workflow.new": "New workflow",
   "shell.workflow.queueBackend": "Backend this tab queues to",
