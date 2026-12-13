@@ -90,6 +90,7 @@ const badgeStatus = (badge: NodeBadge): string | undefined => {
     case 'core.problem.warning': return badge.glyph.toLowerCase()
     case 'core.mode.muted': return 'muted'
     case 'core.mode.bypassed': return 'bypassed'
+    case 'core.conversionReview': return 'review'
     case 'core.deprecated': return 'deprecated'
     default: return undefined
   }
