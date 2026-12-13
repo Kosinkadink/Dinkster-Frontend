@@ -532,13 +532,13 @@ it('waits for folder capability before publishing grant controls and distinguish
     .shift()!
     .resolve(Response.json({ message: '/private/detail' }, { status: 503 }))
   await vi.waitFor(() =>
-    expect(document.querySelector('button[aria-label="Try again"]')).not.toBeNull(),
+    expect(document.querySelector('button[aria-label="Retry"]')).not.toBeNull(),
   )
   expect(document.querySelector('#folder-purpose')).not.toBeNull()
   expect(document.querySelector('#desktop-mount-path')).toBeNull()
   expect(document.body.textContent).toContain('Could not check folders')
   expect(document.body.textContent).not.toContain('/private/detail')
-  document.querySelector<HTMLButtonElement>('button[aria-label="Try again"]')!.click()
+  document.querySelector<HTMLButtonElement>('button[aria-label="Retry"]')!.click()
   await vi.waitFor(() => expect(pending).toHaveLength(1))
   pending
     .shift()!
@@ -546,12 +546,12 @@ it('waits for folder capability before publishing grant controls and distinguish
   await vi.waitFor(() =>
     expect(document.body.textContent).toContain('You do not have access'),
   )
-  expect(document.querySelector('button[aria-label="Try again"]')).toBeNull()
+  expect(document.querySelector('button[aria-label="Retry"]')).toBeNull()
   expect(document.querySelector('#desktop-mount-path')).toBeNull()
   expect(button('Grant folder')).toBeUndefined()
 })
 
-it('keeps ProductFolderDialog initial listing failure inside the list area with Try again', async () => {
+it('keeps ProductFolderDialog initial listing failure inside the list area with Retry', async () => {
   let attempt = 0
   const source: ProductFolderSource = {
     open: async (path) => {
@@ -585,7 +585,7 @@ it('keeps ProductFolderDialog initial listing failure inside the list area with 
   )
   expect(document.querySelector('.dinkster-folder-dialog > .dinkster-field-error')).toBeNull()
   const retry = [...document.querySelectorAll('.dinkster-folder-list button')].find(
-    (entry) => entry.textContent?.trim() === 'Try again',
+    (entry) => entry.textContent?.trim() === 'Retry',
   ) as HTMLButtonElement | undefined
   expect(retry).toBeDefined()
   retry!.click()

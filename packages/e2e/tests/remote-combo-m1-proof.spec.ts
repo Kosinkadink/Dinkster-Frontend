@@ -125,7 +125,7 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-stale.png`), animations: 'disabled' })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
-    await surface.getByRole('button', { name: 'Try again', exact: true }).click()
+    await surface.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(surface.getByRole('option')).toHaveText([portrait, 'Line art'])
     if (multi) {
       await expect.poll(() => search.boundingBox()).toEqual(pendingSearch)
