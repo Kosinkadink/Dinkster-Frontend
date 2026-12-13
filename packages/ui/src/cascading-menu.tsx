@@ -457,7 +457,7 @@ export function ProductCascadingMenu(props: {
                       >
                         <Show when={checkColumn}>
                           <span class="menu-check" aria-hidden="true">
-                            <Show when={entry().item.checked === true}><Icon icon={Check} /></Show>
+                            <Show when={entry().item.checked === true}><Check aria-hidden="true" size="1em" stroke-width={2} /></Show>
                           </span>
                         </Show>
                         <Show when={iconColumn}>
