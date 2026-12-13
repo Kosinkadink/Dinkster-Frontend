@@ -107,6 +107,11 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('canvas menu Add Group creates a view-only rectangle; undo removes it', async ({ page }) => {
+  // Startup replacements must finish before measuring a view-only edit.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   const semanticBefore = await page.evaluate(() =>
     JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs),
   )

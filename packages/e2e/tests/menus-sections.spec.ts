@@ -232,6 +232,11 @@ test('rename a node with instant original-name provenance, equal-name clear, and
 })
 
 test('menu delete removes the node + links in ONE undo step', async ({ page }) => {
+  // Startup replacements are separate from the delete being measured.
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await page.mouse.click(...xy(await headerPoint(page, 'n0')), { button: 'right' })
   const before = await revision(page)
   await menuItem(page, 'core.node.delete').click()
