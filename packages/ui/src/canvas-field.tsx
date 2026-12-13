@@ -389,7 +389,9 @@ export function CanvasRowFrame(
       ? '' : opening !== undefined ? `${opening.width}px`
         : props.sideFullWidth ? 'calc(var(--dinkster-space-32) * 8)' : ''
     const size = { width: side.offsetWidth, height: side.offsetHeight }
-    const above = props.place === 'above-node' || props.place === 'above-field'
+    // Detached scalar facts already include their current height in sideTop.
+    const above = (props.sideLeft === undefined || props.panel !== undefined) &&
+      (props.place === 'above-node' || props.place === 'above-field')
     const heightAtOpen = opening === undefined ? size.height : Math.min(opening.height, props.sideMaxHeight ?? Infinity)
     const sideTop = (props.sideTop ?? 0) - (above ? size.height - heightAtOpen : 0)
     side.style.top = `${sideTop + columnTop()}px`

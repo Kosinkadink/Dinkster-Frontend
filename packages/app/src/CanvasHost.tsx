@@ -10540,7 +10540,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (!tab || selected.length === 0) return
         const nextMode = mode === 'active'
           ? 'active'
-          : toggledSelectionMode(selected.map((node) => node.node.mode ?? 'active'), mode)
+          : toggledSelectionMode(selected.map((node) => tab.store.doc.graphs[
+            node.source?.graphId ?? currentGraphId(tab)
+          ]?.nodes[node.source?.nodeId ?? node.id]?.mode ?? 'active'), mode)
         props.app.dispatchTo(tab, commandForScene(scene, { command: 'node.setMode', params: {
           graphId: currentGraphId(tab), nodeIds: selected.map((node) => node.id), mode: nextMode,
         } }), (diagnostics) => {
