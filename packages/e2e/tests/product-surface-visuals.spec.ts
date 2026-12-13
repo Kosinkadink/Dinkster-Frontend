@@ -1955,7 +1955,7 @@ test('Backend destinations stay reachable when the connection notice and actions
     }))
     if (width < 1440) {
       expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
-      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+      expect(actions.x).toBeCloseTo(line.x, 0)
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
       expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
