@@ -825,7 +825,7 @@ function planReplacementForCase(
 
   const sourceOutputSchema = rule.sourceBody === undefined
     ? sourceSchema ?? resolve(node.type, 'source')
-    : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+    : parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema
   const sourceOutputFamilies = [
     ...(sourceOutputSchema === undefined ? [] : [...constructsOf(sourceOutputSchema, node.dynamic)]
       .flatMap(([path, row]) => row.kind === 'group' && row.value?.kind === 'output' ? [path] : [])),
@@ -910,7 +910,7 @@ function planReplacementForCase(
     }
 
   if (matched.joins !== undefined && matched.joins.length > 0) {
-    const historical = rule.sourceBody === undefined ? undefined : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+    const historical = rule.sourceBody === undefined ? undefined : parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema
     const source = historical ?? sourceSchema
     if (source === undefined) return { diagnostics: [diag('error', 'replace.join.source', 'The original node definition is needed before its wires can be joined.')] }
     const available = [...schemas, source, target, ...Object.values(document.graphs).flatMap((graph) =>
