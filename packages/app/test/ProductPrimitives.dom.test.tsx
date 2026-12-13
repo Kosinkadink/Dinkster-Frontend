@@ -1,5 +1,5 @@
 import { createSignal, type JSX } from 'solid-js'
-import { formatMediaClock, ProductByteSizeInput, ProductField } from '@dinkster/ui'
+import { formatMediaClock, ProductAudioWaveform, ProductByteSizeInput, ProductField } from '@dinkster/ui'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ProductButton } from '../src/ProductControls.js'
@@ -24,6 +24,8 @@ describe('product control primitives', () => {
       [59.99, 65.98, '0:59 / 1:05'],
     ] as const) {
       expect(`${formatMediaClock(position, duration)} / ${formatMediaClock(duration, duration)}`).toBe(expected)
+      const root = mount(() => <ProductAudioWaveform value={position} duration={duration} ariaLabel="Audio position" onSeek={() => {}} />)
+      expect(root.querySelector('.dinkster-audio-time')?.textContent).toBe(expected)
     }
   })
 
