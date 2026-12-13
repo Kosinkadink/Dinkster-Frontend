@@ -12,7 +12,7 @@ beforeEach(() => {
   vi.spyOn(HTMLDialogElement.prototype, 'close').mockImplementation(function (this: HTMLDialogElement) { this.removeAttribute('open') })
 })
 
-it('renders plan answers, selected filesystem capacity, and independent downloads through the public client', async () => {
+it.each([false, true])('renders plans, filesystem capacity and downloads with paths withheld %s', async (pathless) => {
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
   const slot = createSignal<AssetConsentRequest | undefined>(undefined)
   const answers = [
@@ -33,13 +33,14 @@ it('renders plan answers, selected filesystem capacity, and independent download
   jobs.set('0', { ...requirements[0]!, jobId: '0', status: 'completed', received: 2048, size: 2048,
     project: 'studio', provider: 'huggingface', source: 'https://huggingface.co/example/model', repo: 'example/model',
     revision: 'a'.repeat(40), file: requirements[0]!.name, sha256: 'b'.repeat(64), license: 'Apache-2.0',
-    destination: '/models/ready/' + requirements[0]!.name, path: '/models/ready/' + requirements[0]!.name,
+    ...(pathless ? { destinationId: 'ready', folderName: 'ready' } : {
+      destination: '/models/ready/' + requirements[0]!.name, path: '/models/ready/' + requirements[0]!.name }),
     mount: 'ready', reused: true, renamed: false,
     asset: { digest: `blake3:${'c'.repeat(64)}`, name: requirements[0]!.name, size: 2048,
       mediaType: 'application/octet-stream', virtualPath: 'models/' + requirements[0]!.name } })
-  const location = { id: 'opaque-folder', path: '/models/disabled', mode: 'read', visibility: 'opt-in' }
-  const shared = { id: 'shared', path: '/models', mode: 'readwrite', visibility: 'opt-in' }
-  const portable = { id: 'portable', path: '/portable', mode: 'readwrite', visibility: 'opt-in' }
+  const location = { id: 'opaque-folder', ...(pathless ? { folderName: 'disabled' } : { path: '/models/disabled' }), mode: 'read', visibility: 'opt-in' }
+  const shared = { id: 'shared', ...(pathless ? { folderName: 'shared' } : { path: '/models' }), mode: 'readwrite', visibility: 'opt-in' }
+  const portable = { id: 'portable', ...(pathless ? { folderName: 'portable' } : { path: '/portable' }), mode: 'readwrite', visibility: 'opt-in' }
   let settingsGate: Promise<void> | undefined
   let releaseSettings!: () => void
   let settingsAnswer = new Promise<void>((resolve) => { releaseSettings = resolve })
@@ -67,7 +68,9 @@ it('renders plan answers, selected filesystem capacity, and independent download
         return Response.json({ ...requirement, ...answers[index], planId: String(index), project: 'studio',
           provider: 'huggingface', source: 'https://huggingface.co/example/model/resolve/main/' + requirement.name,
           repo: 'example/model', revision: 'a'.repeat(40), file: requirement.name, sha256: 'b'.repeat(64),
-          size: index === 1 ? 600 : 500, license: 'Apache-2.0', destination: (moved ? '/portable/vae/' : `/models/root-${index}/`) + requirement.name,
+          size: index === 1 ? 600 : 500, license: 'Apache-2.0',
+          ...(pathless ? { destinationId: moved ? 'portable-vae' : `root-${index}`, folderName: moved ? 'vae' : `root-${index}` }
+            : { destination: (moved ? '/portable/vae/' : `/models/root-${index}/`) + requirement.name }),
           mount: moved ? 'portable-vae' : `root-${index}`, destinationSpace: moved
             ? { status: 'available', filesystem: 'portable', freeBytes: 100 }
             : linked && index === 2 ? { status: 'available', filesystem: 'linked-volume', freeBytes: 100 } : space,
@@ -80,7 +83,8 @@ it('renders plan answers, selected filesystem capacity, and independent download
         const job: ModelDownloadJob = { ...requirement, jobId: planId, status: 'downloading', received: 100,
           project: 'studio', provider: 'huggingface', source: 'https://huggingface.co/example/model', repo: 'example/model',
           revision: 'a'.repeat(40), file: requirement.name, sha256: 'b'.repeat(64), size: 600,
-          license: 'Apache-2.0', destination: `/models/root-${planId}/` + requirement.name, mount: `root-${planId}` }
+          license: 'Apache-2.0', mount: `root-${planId}`,
+          ...(pathless ? { destinationId: `root-${planId}`, folderName: `root-${planId}` } : { destination: `/models/root-${planId}/` + requirement.name }) }
         jobs.set(planId, job)
         return Response.json(job, { status: 202 })
       }
@@ -114,7 +118,7 @@ it('renders plan answers, selected filesystem capacity, and independent download
     await vi.waitFor(() => expect(destination().textContent).toContain('Reading'))
     expect(destination().querySelector('button')).toBeNull()
     releaseSettings()
-    await vi.waitFor(() => expect(root.textContent).toContain('Already in /models/disabled'))
+    await vi.waitFor(() => expect(root.textContent).toContain(pathless ? 'Already in disabled' : 'Already in /models/disabled'))
     await vi.waitFor(() => expect(button('Download 2 models')).toBeDefined())
     expect(rows().map((row) => row.dataset['state'])).toEqual(['ready', 'available', 'available', ...Array(9).fill('needs')])
     let releaseReopen!: () => void
@@ -131,7 +135,8 @@ it('renders plan answers, selected filesystem capacity, and independent download
     expect(rows()[0]!.textContent).toContain('2 KB - Hugging Face')
     expect(rows()[0]!.textContent).toContain('an identical file was already here')
     rows()[1]!.querySelector<HTMLButtonElement>('button[aria-expanded]')!.click()
-    expect(rows()[1]!.textContent).toContain('/models/root-1/model-1.safetensors')
+    expect(rows()[1]!.textContent).toContain(pathless ? 'Filemodel-1.safetensors' : '/models/root-1/model-1.safetensors')
+    if (pathless) expect(root.textContent).not.toContain('/models')
     expect(rows()[1]!.textContent).not.toContain('a'.repeat(40))
     expect(rows()[1]!.textContent).not.toContain('b'.repeat(64))
     button('Copy revision and checksum').click()
@@ -143,12 +148,12 @@ it('renders plan answers, selected filesystem capacity, and independent download
       ;[...root.querySelectorAll<HTMLButtonElement>('[role="menuitemcheckbox"]')].find((item) => item.textContent?.startsWith(id))!.click()
     }
     chooseLocation('portable')
-    await vi.waitFor(() => expect(rows()[1]!.textContent).toContain('/portable/vae/model-1.safetensors'))
+    await vi.waitFor(() => expect(rows()[1]!.textContent).toContain(pathless ? 'vae' : '/portable/vae/model-1.safetensors'))
     expect(root.querySelector('.dinkster-model-download-destination')?.textContent).toContain('100 B free')
     expect(button('Download 2 models').disabled).toBe(true)
-    expect(rows()[0]!.textContent).toContain('/models/ready')
+    expect(rows()[0]!.textContent).toContain(pathless ? 'ready' : '/models/ready')
     chooseLocation('shared')
-    await vi.waitFor(() => expect(rows()[1]!.textContent).toContain('/models/root-1/model-1.safetensors'))
+    await vi.waitFor(() => expect(rows()[1]!.textContent).toContain(pathless ? 'root-1' : '/models/root-1/model-1.safetensors'))
     for (const reason of ['No known source', 'More than one source', 'No folder to save it in', 'Two files have this name',
       'Hidden on this computer', 'Not signed in to Hugging Face', 'No access to this file on Hugging Face', 'No access to this file on Civitai'])
       expect(root.textContent).toContain(reason)

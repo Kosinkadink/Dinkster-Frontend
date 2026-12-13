@@ -38,7 +38,7 @@ export function modelDownloadTotals(rows: readonly ModelDownloadState[]) {
     if (space?.status !== 'available') { unavailable = true; continue }
     const previous = filesystems.get(space.filesystem)
     filesystems.set(space.filesystem, {
-      folder: previous?.folder ?? row.plan.destination.replace(/[\\/][^\\/]*$/, ''),
+      folder: previous?.folder ?? row.plan.destination?.replace(/[\\/][^\\/]*$/, '') ?? row.plan.folderName ?? row.plan.mount,
       bytes: (previous?.bytes ?? 0) + row.plan.size,
       freeBytes: Math.min(previous?.freeBytes ?? space.freeBytes, space.freeBytes),
     })
@@ -281,7 +281,8 @@ export class ModelDownloadsController {
         if (running.some((job) => (job.project === plan.project && job.mount === plan.mount) ||
           (job.destinationId !== undefined && plan.destinationId !== undefined
             ? job.destinationId === plan.destinationId
-            : job.destination.replace(/[\\/][^\\/]*$/, '') === plan.destination.replace(/[\\/][^\\/]*$/, '')))) continue
+            : job.destination !== undefined && plan.destination !== undefined &&
+              job.destination.replace(/[\\/][^\\/]*$/, '') === plan.destination.replace(/[\\/][^\\/]*$/, '')))) continue
         const pending = { ...queued, pending: true }
         const start = { invalidated: false }
         this.starting.set(pending, start)

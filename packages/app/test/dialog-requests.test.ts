@@ -58,7 +58,7 @@ const consentCallbacks = () => ({
 const flush = async (): Promise<void> => { await Promise.resolve(); await Promise.resolve() }
 
 describe('installAssetConsent ownership', () => {
-  it('checks selected downloads against each filesystem without inventing unavailable space', async () => {
+  it.each([false, true])('checks each filesystem without inventing space with paths withheld %s', async (pathless) => {
     const requirements = ['first', 'second', 'other'].map((name) => ({ name: `${name}.safetensors`, kind: 'model/vae' }))
     let spaces: unknown[] = []
     const starts: string[] = []
@@ -70,7 +70,8 @@ describe('installAssetConsent ownership', () => {
           return new Response(JSON.stringify({ ...requirements[index], project: 'studio', status: 'consent-required', planId: String(index),
             provider: 'huggingface', source: 'https://huggingface.co/example/model', repo: 'example/model',
             revision: 'a'.repeat(40), file: requirement.name, sha256: 'b'.repeat(64), license: 'test',
-            size: [311, 701, 37][index], destination: `/models/${index}/${requirement.name}`, mount: `mount-${index}`,
+            size: [311, 701, 37][index], mount: `mount-${index}`,
+            ...(pathless ? { destinationId: `folder-${index}`, folderName: `Folder ${index}` } : { destination: `/models/${index}/${requirement.name}` }),
             ...(spaces[index] === undefined ? {} : { destinationSpace: spaces[index] }),
           }))
         }
@@ -90,14 +91,14 @@ describe('installAssetConsent ownership', () => {
       controller.ensure(requirements)
       spaces = [available('shared', 1100), available('shared', 1000), available('other', 10000)]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: 11000, insufficient: true,
-        shortage: { folder: '/models/0', bytes: 1012, freeBytes: 1000, filesystem: 'shared' } })
+        shortage: { folder: pathless ? 'Folder 0' : '/models/0', bytes: 1012, freeBytes: 1000, filesystem: 'shared' } })
       await controller.download(requirements)
       expect(starts).toEqual([])
       spaces = [available('shared', 1012), available('shared', 1012), available('other', 37)]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: 1049, insufficient: false })
       spaces = [available('shared', 0), { status: 'unavailable' }, undefined]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: undefined, insufficient: true,
-        shortage: { folder: '/models/0', bytes: 311, freeBytes: 0, filesystem: 'shared' } })
+        shortage: { folder: pathless ? 'Folder 0' : '/models/0', bytes: 311, freeBytes: 0, filesystem: 'shared' } })
       spaces = [{ status: 'unavailable' }, undefined, available('other', 37)]
       expect(await review()).toEqual({ count: 3, bytes: 1049, freeBytes: undefined, insufficient: false })
       expect(modelDownloadTotals(controller.rows.get().slice(2))).toEqual({ count: 1, bytes: 37, freeBytes: 37, insufficient: false })
@@ -236,7 +237,8 @@ describe('installAssetConsent ownership', () => {
     }
   })
 
-  it.each([false, true])('keeps a batch live across dismissal and queues folder aliases with opaque identity %s', async (opaque) => {
+  it.each(['paths', 'identity', 'pathless'])('keeps a batch live across dismissal and queues folder aliases using %s', async (mode) => {
+    const opaque = mode !== 'paths'
     const requirements = [
       { name: 'weights.safetensors', kind: 'model/vae' },
       { name: 'weights.safetensors', kind: 'model/checkpoint' },
@@ -250,7 +252,7 @@ describe('installAssetConsent ownership', () => {
       source: `https://huggingface.co/example/model/resolve/main/${requirement.name}`,
       repo: 'example/model', revision: 'a'.repeat(40), file: requirement.name,
       sha256: 'b'.repeat(64), size: 8192, license: 'apache-2.0',
-      destination: `/models/${opaque ? index : index === 1 ? 0 : index}/${requirement.name}`,
+      ...(mode === 'pathless' ? {} : { destination: `/models/${opaque ? index : index === 1 ? 0 : index}/${requirement.name}` }),
       mount: `folder-${opaque ? index : index === 1 ? 0 : index}`,
       ...(opaque ? { destinationId: `destination-${index === 1 ? 0 : index}`, folderName: String(index) } : {}),
       status: 'consent-required' as const, planId: `plan-${index}`,
@@ -258,7 +260,8 @@ describe('installAssetConsent ownership', () => {
     const jobs = new Map<string, ModelDownloadJob>()
     const complete = (id: string): void => {
       const job = jobs.get(id)!
-      jobs.set(id, { ...job, status: 'completed', received: job.size, path: job.destination, reused: false, renamed: false,
+      jobs.set(id, { ...job, status: 'completed', received: job.size,
+        ...(job.destination === undefined ? {} : { path: job.destination }), reused: false, renamed: false,
         asset: { digest: `blake3:${'c'.repeat(64)}`, name: job.name, size: job.size,
           mediaType: 'application/octet-stream', virtualPath: `models/${job.name}` } })
     }

@@ -140,9 +140,9 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
       selection && (selection.provider === 'huggingface' ? 'Hugging Face' : 'Civitai'),
       job?.status === 'completed' && job.reused && message('modelDownloads.reused'),
     ].filter(Boolean).join(' - ')
-    const parent = selection?.destination.replace(/[\\/][^\\/]*$/, '')
+    const parent = selection?.destination?.replace(/[\\/][^\\/]*$/, '')
     const root = selection && locations().find((location) => location.id === locationId() && location.mounts.includes(selection.mount))?.path?.replace(/[\\/]+$/, '')
-    const folder = folderLabel(parent, root)
+    const folder = folderLabel(parent, root) ?? selection?.folderName
     const base = { id: key, name: row.requirement.name, metadata, ...(folder ? { folder } : {}) }
     const action = (label: string, onClick: () => void, icon: LucideIcon) => ({ label: message(label), icon, disabled: row.pending, onClick })
     const retry = action('modelDownloads.tryAgain', () => review(key), RotateCw)
@@ -166,7 +166,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
         { label: message('modelDownloads.license'), value: plan.license },
         { label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> },
-        { label: message('modelDownloads.file'), value: plan.destination },
+        { label: message('modelDownloads.file'), value: plan.destination ?? plan.file.split('/').at(-1) },
       ]} /></div>,
     }
     if (plan?.status === 'consent-required') return { ...base, state: 'available', selected: !unchecked().has(key),
@@ -176,7 +176,7 @@ export function ModelDownloadsDialog(props: { readonly request: AssetConsentRequ
         { label: message('modelDownloads.from'), value: message('modelDownloads.repository', { repo: plan.repo, host: plan.provider === 'huggingface' ? 'Hugging Face' : 'Civitai' }) },
         { label: message('modelDownloads.license'), value: plan.license },
         ...(plan.licenseDecision ? [{ label: message('modelLicenses.title'), value: <ModelLicenseFacts decision={plan.licenseDecision} sourceDetails={false} /> }] : []),
-        { label: message('modelDownloads.file'), value: plan.destination },
+        { label: message('modelDownloads.file'), value: plan.destination ?? plan.file.split('/').at(-1) },
       ],
       factsAction: { icon: Copy, label: message('modelDownloads.copyIdentity'), onClick: () => { void copyIdentity(plan.revision, plan.sha256) } },
     }

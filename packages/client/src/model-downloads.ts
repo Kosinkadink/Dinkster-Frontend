@@ -31,7 +31,7 @@ export interface ModelDownloadSelection extends ModelRequirement {
   readonly sha256: string
   readonly size: number
   readonly license: string
-  readonly destination: string
+  readonly destination?: string
   readonly destinationId?: string
   readonly folderName?: string
   readonly mount: string
@@ -118,13 +118,15 @@ function selection(row: Record<string, unknown>): ModelDownloadSelection {
     !(provider === 'civitai' ? /^[1-9][0-9]*$/ : /^[a-f0-9]{40}$/).test(text(row, 'revision'))) throw new Error('Malformed immutable model selection')
   if (row['digest'] !== undefined && !/^blake3:[a-f0-9]{64}$/.test(text(row, 'digest')))
     throw new Error('Malformed exact model identity')
+  if (row['destination'] === undefined &&
+    (!text(row, 'destinationId') || row['folderName'] === undefined)) throw new Error('Missing model download folder')
   return {
     name: text(row, 'name'), kind: text(row, 'kind'), project: text(row, 'project'),
     ...(row['digest'] === undefined ? {} : { digest: text(row, 'digest') }),
     provider, source: text(row, 'source'), repo: text(row, 'repo'),
     revision: text(row, 'revision'), file: text(row, 'file'), sha256: text(row, 'sha256'),
     size: count(row, 'size'), license: text(row, 'license'),
-    destination: text(row, 'destination'), mount: text(row, 'mount'),
+    ...(row['destination'] === undefined ? {} : { destination: text(row, 'destination') }), mount: text(row, 'mount'),
     ...(row['destinationId'] === undefined ? {} : { destinationId: text(row, 'destinationId') }),
     ...(row['folderName'] === undefined ? {} : { folderName: text(row, 'folderName') }),
   }
@@ -194,7 +196,7 @@ export function decodeModelDownloadJob(raw: unknown): ModelDownloadJob {
       (selected.digest !== undefined && asset['digest'] !== selected.digest) ||
       count(asset, 'size') !== selected.size || typeof row['reused'] !== 'boolean' ||
       typeof row['renamed'] !== 'boolean') throw new Error('Malformed verified model result')
-    return { ...job, path: text(row, 'path'), reused: row['reused'], renamed: row['renamed'],
+    return { ...job, reused: row['reused'], renamed: row['renamed'],
       ...(row['indexingPending'] === true ? { indexingPending: true } : {}),
       asset: { digest: text(asset, 'digest'), name: text(asset, 'name'), size: count(asset, 'size'),
         mediaType: text(asset, 'mediaType'), virtualPath: text(asset, 'virtualPath') } }

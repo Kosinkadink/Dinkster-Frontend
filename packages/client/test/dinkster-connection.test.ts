@@ -719,6 +719,15 @@ describe('model download planning and owned jobs', () => {
     payload = { ...selected, status: 'consent-required', planId: 'opaque-plan',
       destinationId: 'opaque-folder', folderName: 'vae' }
     expect(await connection.planModelDownload(selected)).toEqual(payload)
+    const { destination: _destination, ...pathless } = selected
+    payload = { ...pathless, status: 'consent-required', planId: 'opaque-plan',
+      destinationId: 'opaque-folder', folderName: 'vae' }
+    expect(await connection.planModelDownload(selected)).toEqual(payload)
+    for (const metadata of [{}, { destinationId: 'opaque-folder' }, { folderName: 'vae' }]) {
+      payload = { ...pathless, status: 'consent-required', planId: 'opaque-plan', ...metadata }
+      await expect(connection.planModelDownload(selected)).rejects.toThrow()
+    }
+    payload = { ...selected, status: 'consent-required', planId: 'opaque-plan' }
     await connection.planModelDownload({ name: selected.name, kind: selected.kind }, undefined, selected.source)
     expect(calls.at(-1)?.body).toEqual({ name: selected.name, kind: selected.kind,
       project: selected.project, scope: 'local', source: selected.source })
@@ -768,11 +777,13 @@ describe('model download planning and owned jobs', () => {
     expect(calls.filter((call) => call.url.endsWith('/start?scope=local'))).toHaveLength(1)
   })
 
-  it('retains verified actual paths and reuse independently of collision renaming', async () => {
+  it.each([false, true])('retains verified results and reuse with paths withheld %s', async (pathless) => {
     const asset = { digest: `blake3:${'d'.repeat(64)}`, name: 'existing.safetensors', size: selected.size,
       mediaType: 'application/octet-stream', virtualPath: 'model-files/studio-vae/unconventional/existing.safetensors' }
-    let payload = { ...active, received: selected.size, status: 'completed', asset,
-      path: '/models/unconventional/existing.safetensors', reused: true, renamed: false, indexingPending: true }
+    const { destination, ...withoutPath } = active
+    let payload = { ...withoutPath, received: selected.size, status: 'completed', asset,
+      ...(pathless ? { destinationId: 'opaque-folder', folderName: 'vae' } : { destination, path: '/models/unconventional/existing.safetensors' }),
+      reused: true, renamed: false, indexingPending: true }
     const connection = new DinksterConnection({ id: C0, baseUrl: '', clientId: 'test',
       webSocketFactory: () => ({}) as WebSocketLike, fetchFn: async () => jsonResponse(200, payload) })
     expect(await connection.fetchModelDownload('job')).toEqual(payload)
