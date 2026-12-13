@@ -1682,10 +1682,34 @@ test('Templates page presents loading error retry and empty search states', asyn
   await gallery.getByRole('option', { name: 'All 2', exact: true }).click()
   await gallery.getByRole('listbox', { name: 'Templates', exact: true }).getByRole('option', { name: /^Image starter / }).click()
   const detail = gallery.locator('.dinkster-template-detail')
-  const bar = gallery.locator('.dinkster-template-detail + .dinkster-scrollbar[data-axis="y"]')
+  const content = detail.locator('.dinkster-template-content')
+  const bar = detail.locator('.dinkster-scrollbar[data-axis="y"]')
+  const use = detail.getByRole('button', { name: 'Use template', exact: true })
   await expect(detail).toContainText(description)
   await expect(bar).not.toBeVisible()
+  await expect(use).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('templates-short-detail.png'), animations: 'disabled' })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    const geometry = await detail.evaluate(element => {
+      const content = element.querySelector<HTMLElement>('.dinkster-template-content')!
+      const actions = element.querySelector<HTMLElement>('.dinkster-template-actions')!
+      const button = actions.querySelector('button')!
+      const style = getComputedStyle(actions)
+      return {
+        contentBottom: content.getBoundingClientRect().bottom,
+        actionTop: actions.getBoundingClientRect().top,
+        actionHeight: actions.getBoundingClientRect().height,
+        expectedHeight: button.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+        scrollRange: content.scrollHeight - content.clientHeight,
+      }
+    })
+    await page.screenshot({ path: testInfo.outputPath(`templates-short-detail-${width}.png`), animations: 'disabled' })
+    expect(geometry.actionHeight).toBeCloseTo(geometry.expectedHeight, 0)
+    expect(geometry.contentBottom).toBeCloseTo(geometry.actionTop, 0)
+    expect(geometry.scrollRange).toBeLessThanOrEqual(8)
+    await expect(use).toBeInViewport()
+  }
 
   description = 'This template describes a repeatable image workflow with editable controls and a final preview. '.repeat(180)
   await page.evaluate(() => {
@@ -1694,23 +1718,30 @@ test('Templates page presents loading error retry and empty search states', asyn
     connection.ingest({ type: 'mounts_changed' })
   })
   await expect(detail).toContainText(description)
-  await expect(bar).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('templates-overflow-top.png'), animations: 'disabled' })
-  const thumb = bar.locator('.dinkster-scrollbar-thumb')
-  const top = (await thumb.boundingBox())!
-  await detail.hover()
-  await page.mouse.wheel(0, 500)
-  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
-  await expect.poll(() => detail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  const handle = (await thumb.boundingBox())!
-  const track = (await bar.boundingBox())!
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
-  await page.mouse.up()
-  await expect.poll(() => detail.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
-  await expect(detail.getByRole('button', { name: 'Use template', exact: true })).toBeInViewport()
-  await page.screenshot({ path: testInfo.outputPath('templates-overflow-bottom.png'), animations: 'disabled' })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await content.evaluate(element => { element.scrollTop = 0 })
+    await expect(bar).toBeVisible()
+    await expect(use).toBeInViewport()
+    const action = (await use.boundingBox())!
+    await page.screenshot({ path: testInfo.outputPath(`templates-overflow-top-${width}.png`), animations: 'disabled' })
+    const thumb = bar.locator('.dinkster-scrollbar-thumb')
+    const top = (await thumb.boundingBox())!
+    await content.hover()
+    await page.mouse.wheel(0, 500)
+    await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
+    await expect.poll(() => content.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    const handle = (await thumb.boundingBox())!
+    const track = (await bar.boundingBox())!
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(() => content.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
+    await expect(use).toBeInViewport()
+    expect(await use.boundingBox()).toEqual(action)
+    await page.screenshot({ path: testInfo.outputPath(`templates-overflow-bottom-${width}.png`), animations: 'disabled' })
+  }
 })
 
 test('Badge popover empty and unavailable states preserve focus and actions', async ({ page }) => {
