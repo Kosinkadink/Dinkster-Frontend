@@ -1,11 +1,11 @@
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createComputed, createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import RotateCw from 'lucide-solid/icons/rotate-cw'
 import Wrench from 'lucide-solid/icons/wrench'
 import Cpu from 'lucide-solid/icons/cpu'
 import X from 'lucide-solid/icons/x'
 import Folder from 'lucide-solid/icons/folder'
 import { formatByteSize, uuidv4 } from '@dinkster/core'
-import { ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductMenu, ProductNotice, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
+import { PageLoadError, ProductBrandMark, ProductButton, ProductDialog, ProductDisclosure, ProductErrorBanner, ProductFacts, ProductField, ProductInlineProblem, ProductLoading, ProductMenu, ProductNotice, ProductPageAnswer, ProductPageLoad, ProductPanel, ProductPanelMessage, ProductPath, ProductPathInput, ProductProgress, ProductProjectHeader, ProductSegmented } from '@dinkster/ui'
 import { createFolderChooser } from './ChooseFolder.js'
 import { graphicsCardName } from './graphics-card-name.js'
 import { desktopBridge, type WslStatus } from './desktop-bridge.js'
@@ -77,7 +77,7 @@ export function SetupForm(props: {
   })
   const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') && /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? '')
   const isWsl = () => host() === 'wsl' || wslSetupJob()
-  const hostReady = () => !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() || wslStatus()?.ready === true && wslRoot() === setup.plan()?.root)
+  const hostReady = () => Boolean(setup.plan()) && !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() || wslStatus()?.ready === true && wslRoot() === setup.plan()?.root)
   const changeHost = async (next: string) => {
     if (busy() || !canChange() || next === host()) return
     if (next === 'wsl') {
@@ -99,12 +99,13 @@ export function SetupForm(props: {
   })
   const folderChooser = createFolderChooser()
   const [typedRoot, setTypedRoot] = createSignal<string>()
-  createEffect(() => setTypedRoot(setup.plan()?.root))
+  createComputed(() => setTypedRoot(setup.plan()?.root))
   const [folderBusy, setFolderBusy] = createSignal(false)
   const [folderError, setFolderError] = createSignal<string>()
   const problem = () => (setup.page.error() ? undefined : setup.error()?.message) ?? folderError() ?? setup.job()?.error?.message
   const busy = () => setup.changing() || setup.planning() || setupJobActive(setup.job()) || folderBusy() || hostChanging() || preparation.busy()
   const canChange = () => !setupJobActive(setup.job()) && setup.job()?.state !== 'completed'
+  const canStart = () => hostReady() && setup.canStart() && !busy() && typedRoot() === setup.plan()?.root
   const variant = () => setupJobActive(setup.job()) ? setup.job()!.variant : setup.plan()?.variant
   const choice = () => setup.plan()?.choices?.find((choice) => choice.variant === variant())
   const graphicsVendor = () => setupJobActive(setup.job()) ? choice()?.vendor : setup.plan()?.graphicsVendor
@@ -214,12 +215,19 @@ export function SetupForm(props: {
     return value?.unit === 'bytes' && value.total !== null && value.total > 0
       ? Math.min(1, Math.max(0, value.completed / value.total)) : undefined
   }
+  const plan = () => setup.plan()!
+  const PlanProblem = () => <Show when={setup.page.error()}>{(error) =>
+    <ProductInlineProblem message={message('setup.checkFailed')} retryPresentation="text"
+      retryPending={setup.page.pending()} onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => setup.refresh() : undefined} />
+  }</Show>
+  const PendingValue = () => <Show when={setup.page.error()} fallback={
+    <Show when={setup.page.loading()}><ProductLoading presentation="value" label={message('setup.checking')} /></Show>
+  }><PlanProblem /></Show>
 
   return (
     <div class="setup-host" data-surface={props.surface} data-testid="setup-form">
-      <ProductPageLoad page={setup.page} read={() => setup.readPlan()} loadingLabel={message('setup.loading')} arrival="fade">
-      <Show when={setup.plan()}>
-        {(plan) => <section class="setup-form">
+      <ProductPageLoad page={setup.page} read={() => setup.readPlan()} loadingLabel={message('setup.loading')} arrival="fade" feedback={false} known={
+        <section class="setup-form">
           <Show when={props.surface === 'editor'}><ProductBrandMark /></Show>
           <Show when={props.surface !== 'dialog'}>
           <Show when={props.surface === 'projects'} fallback={<h1 class="dinkster-title">{message('setup.editorTitle')}</h1>}>
@@ -227,7 +235,7 @@ export function SetupForm(props: {
           </Show>
           </Show>
           <Show when={wslSupported()}><ProductField label={message('installations.host')} layout="responsive">{() =>
-            <Show when={!busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
+            <Show when={setup.plan() && !busy() && canChange()} fallback={<span>{isWsl() ? 'WSL2' : 'Windows'}</span>}>
               <div><ProductSegmented label={message('installations.host')} value={isWsl() ? 'wsl' : 'windows'} options={[
                 { value: 'windows', label: 'Windows' },
                 { value: 'wsl', label: 'WSL2' },
@@ -238,7 +246,7 @@ export function SetupForm(props: {
           <div class="setup-facts">
           <ProductPanel fill="quiet" fit={host() === 'wsl' ? 'message' : undefined}>
           <div class="dinkster-stack">
-          <Show when={host() === 'wsl'}>
+          <Show when={setup.plan() && host() === 'wsl'}>
             <Show when={hostChanging() && !hostError()}><span role="status">{message('wsl.checking')}</span></Show>
             <Show when={!hostChanging() && !hostError() && wslStatus()?.available && !preparation.failedRead() && !preparation.unresolvedStart()}>
               <Show when={wslStatus()!.ready} fallback={<ProductNotice tone="status" action={
@@ -267,10 +275,13 @@ export function SetupForm(props: {
               } />
             </Show>
           </Show>
-          <Show when={hostReady()}>
+          <Show when={!setup.plan() || hostReady()}>
           <ProductField label={message('setup.folder')} layout="responsive"
-            description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
+            description={!setup.plan() ? undefined : isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
               ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
+            <div class="setup-folder-value" data-failed={Boolean(setup.plan() && setup.page.error())}>
+            <ProductPageAnswer page={setup.page} arrival="fade" fallback={<PendingValue />}>
+            <Show when={setup.plan()}>
             <Show when={isWsl() || busy() || !canChange()} fallback={
             <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root}
               readOnly={folderChooser.available()}
@@ -283,19 +294,25 @@ export function SetupForm(props: {
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
             }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} /></div></Show>
+            </Show>
+            </ProductPageAnswer>
+            <Show when={setup.plan()}><PlanProblem /></Show>
+            </div>
           }</ProductField>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
           </div>
           </ProductPanel>
-          <Show when={hostReady()}>
+          <Show when={!setup.plan() || hostReady()}>
           <ProductPanel fill="quiet">
           <dl class="setup-facts-rows">
-            <Show when={plan().buildLabel || graphicsWarning() || setupJobActive(setup.job())}><dt>{message('setup.build')}</dt>
+            <dt>{message('setup.build')}</dt>
             <dd><div>
+              <ProductPageAnswer page={setup.page} arrival="fade" fallback={<PendingValue />}>
               <Show when={buildLabel()} fallback={<Show when={!variant()}><span class="dinkster-description">{message('setup.notChosen')}</span></Show>}>{(label) => <span>{label()}</span>}</Show>
+              </ProductPageAnswer>
             </div>
-              <Show when={canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
+              <Show when={setup.plan() && canChange() && !busy() && plan().variant && (plan().choices?.length ?? 0) > 1}><ProductMenu fill="quiet" align="end" label={message('setup.changeBuild')} items={(plan().choices ?? []).map((choice) => ({
                 label: choice.label,
                 description: choice.reason,
                 checked: choice.variant === plan().variant,
@@ -303,10 +320,10 @@ export function SetupForm(props: {
               }))} /></Show>
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>
               <Show when={graphicsSelected()}><For each={cardLines(true)}>{(line) => <p class="dinkster-description">{line}</p>}</For></Show>
-            </dd></Show>
-            <Show when={download()}>{(size) => <><dt>{message('setup.download')}</dt><dd><span>{message('setup.downloadSpace', { size: size(), free: formatByteSize(plan().freeBytes) })}</span></dd></>}</Show>
+            </dd>
+            <Show when={setup.plan() && download()}>{(size) => <><dt>{message('setup.download')}</dt><dd><span>{message('setup.downloadSpace', { size: size(), free: formatByteSize(plan().freeBytes) })}</span></dd></>}</Show>
           </dl>
-          <Show when={variant() === plan().variant && plan().buildDetails}>{(details) =>
+          <Show when={setup.plan() && variant() === plan().variant && plan().buildDetails}>{(details) =>
             <ProductDisclosure title={message('setup.details')}>
               <ProductFacts label={message('setup.buildVersions')} items={[
                 { label: message('setup.python'), value: details().python },
@@ -342,17 +359,16 @@ export function SetupForm(props: {
           <div class="dinkster-actions setup-actions">
             <Show when={setupJobActive(setup.job())} fallback={
               <>
-                <Show when={hostReady() && !busy() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton icon={RotateCw} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
+                <Show when={hostReady() && !busy() && !setup.page.error() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton icon={RotateCw} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
                 <Show when={hostReady() && !busy() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton icon={Cpu} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
-                <Show when={hostReady() && setup.canStart() && !busy() && typedRoot() === plan().root}><ProductButton icon={Wrench} intent="add" fill="solid" onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
+                <Show when={!setup.plan() || hostReady() && canChange() && plan().variant != null && !plan().refusal && (setup.planning() || setup.page.error() || canStart())}><ProductButton icon={Wrench} intent="add" fill="solid" disabled={!canStart()} onClick={() => { if (canStart()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><Show when={!setup.changing() && setup.job()?.state !== 'cancelling'}><ProductButton icon={X} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show></Show>
           </div>
           <Show when={props.surface === 'editor' && setup.job()?.state !== 'completed'}><p class="dinkster-description">{message('setup.editorNote')}</p></Show>
           </folderChooser.Content>
-        </section>}
-      </Show>
-      </ProductPageLoad>
+        </section>
+      }>{null}</ProductPageLoad>
       <folderChooser.Dialog />
     </div>
   )

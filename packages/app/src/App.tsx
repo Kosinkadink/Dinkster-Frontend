@@ -2104,7 +2104,8 @@ export function App(props: {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
-      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
+        .flatMap((group) => group.members?.flatMap((member) => member.lines) ?? group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
     if (lines.length === 0 && missingPackCount === 0) return undefined
     const severity = lines.some((line) => line.kind === 'error')
@@ -2362,7 +2363,7 @@ export function App(props: {
       if (!tab || recovering()) return
       setRecovering(true)
       try {
-        const recovered = await app.recoverWorkflow(tab.id, message('shell.workflow.recovery.title', { title: tab.title }))
+        const recovered = await app.recoverWorkflow(tab.id)
         if (recovered && managedContext().kind === 'workflow') redockCurrentWindow()
       } finally {
         setRecovering(false)
@@ -2397,19 +2398,11 @@ export function App(props: {
     }
     return <div class="graph-editor-with-gallery">
       <div class="graph-editor-canvas">
-        <Show when={!sessionFailed()} fallback={
-          <ProductEmptyState tone="error" testId="workflow-session-recovery"
-            title={message('shell.workflow.recovery.failed')}
-            hint={message('shell.workflow.recovery.description')}
-            action={<ProductButton icon={Workflow} variant="primary" loading={recovering()} onClick={() => void recover()}>
-              {message('shell.workflow.recovery.action')}
-            </ProductButton>} />
-        }>
-          <Show when={empty() || nodeTablesReady()}>
-            <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
-              {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
-              />
-          </Show>
+        <Show when={empty() || nodeTablesReady()}>
+          <CanvasHost app={app} tooltips={tooltips} occurrencePlanner={coreOccurrencePlanner}
+            {...(sessionFailed() ? { stoppedSession: { pending: recovering(), onCopy: () => void recover() } } : {})}
+            {...(editorProps.host !== undefined ? { host: editorProps.host } : {})}
+            />
         </Show>
       </div>
       <Show when={empty() && !catalogSetupRequested()}>

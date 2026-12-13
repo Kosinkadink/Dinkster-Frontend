@@ -470,7 +470,7 @@ function connectivityThrough(live: SolveLive, nodeId: NodeId): Connectivity {
   const shape = now()
   return {
     isInputConnected: (port) => now().isInputConnected(port),
-    isOutputConnected: (port) => now().isOutputConnected(port),
+    isOutputConnected: (port, kind) => now().isOutputConnected(port, kind),
     ...(shape.isWidgetTapConnected === undefined ? {} : { isWidgetTapConnected: (port: string) => now().isWidgetTapConnected?.(port) ?? false }),
     ...(shape.isInputBound === undefined ? {} : { isInputBound: (port: string) => now().isInputBound?.(port) ?? false }),
     ...(shape.inputPorts === undefined ? {} : { inputPorts: () => now().inputPorts?.() ?? [] }),

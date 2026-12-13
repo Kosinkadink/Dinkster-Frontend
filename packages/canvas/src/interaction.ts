@@ -1012,8 +1012,9 @@ export function frameShellInsertionCommand(
 }
 
 /** Grow every affected use around inserted items while retaining its body origin. */
-export function frameInsertionGrowthCommands(scene: Scene, next: Scene): CommandInvocation[] {
-  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, node]))
+export function frameInsertionGrowthCommands(scene: Scene, next: Scene, movingFrames: ReadonlySet<string> = new Set()): CommandInvocation[] {
+  // A dragged frame and its contents already have their accepted position in next.
+  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined && !movingFrames.has(node.id)).map((node) => [node.id, node]))
   const translations = new Map<string, { dx: number; dy: number }>()
   for (const node of next.nodes.filter((node) => node.frame !== undefined).sort((a, b) => a.frame!.depth - b.frame!.depth)) {
     const before = frames.get(node.id)

@@ -526,7 +526,7 @@ export interface ProductConfirmationProps {
   onCancel: () => void
 }
 
-function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean }) {
+function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean; popup?: boolean }) {
   const strings = useProductStrings()
   let cancel!: HTMLButtonElement
   onMount(() => queueMicrotask(() => {
@@ -550,7 +550,7 @@ function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean 
       <Show when={props.error}><ProductNotice tone="error">{props.error}</ProductNotice></Show>
       </div>
       <div class="dinkster-confirmation-actions" data-progress-message={props.pendingMessage ? '' : undefined}
-        data-message-actions={props.inPlace && !props.items?.length && !props.children && !(props.pending && props.pendingMessage) ? '' : undefined}>
+        data-message-actions={props.inPlace && !props.popup && !props.items?.length && !props.children && !(props.pending && props.pendingMessage) ? '' : undefined}>
         <Show when={props.pending && props.pendingMessage} fallback={<>
         <ProductButton icon={X} ref={cancel} autofocus={props.intent === 'remove'} disabled={props.pending} onClick={props.onCancel}>
           {strings.cancel}
@@ -573,7 +573,7 @@ function ConfirmationBody(props: ProductConfirmationProps & { inPlace?: boolean 
   )
 }
 
-export function ProductConfirmation(props: ProductConfirmationProps & { surface?: 'filled' | 'inherit' }) {
+export function ProductConfirmation(props: ProductConfirmationProps & { surface?: 'filled' | 'inherit' | 'popup' }) {
   let element!: HTMLElement
   createMessageLayout(() => element)
   return (
@@ -584,7 +584,7 @@ export function ProductConfirmation(props: ProductConfirmationProps & { surface?
         if (!props.pending) props.onCancel()
       }
     }}>
-      <ConfirmationBody {...props} inPlace />
+      <ConfirmationBody {...props} inPlace popup={props.surface === 'popup'} />
     </section>
   )
 }

@@ -586,7 +586,7 @@ function buildEffectiveOccurrenceTopology(
       return {
         isWidgetTapConnected: (port) => base.isWidgetTapConnected?.(port) ?? false,
         isInputConnected: (port) => inputs?.has(portAddressKey(port)) || base.isInputConnected(port),
-        isOutputConnected: (port) => outputs?.has(portAddressKey(port)) || base.isOutputConnected(port),
+        isOutputConnected: (port, kind) => (kind !== 'tap' && outputs?.has(portAddressKey(port))) || base.isOutputConnected(port, kind),
         inputPorts: () => [...new Set([...(base.inputPorts?.() ?? []), ...(projectedInputPorts.get(nodeId) ?? [])])],
         outputPorts: () => [...new Set([...(base.outputPorts?.() ?? []), ...(projectedOutputPorts.get(nodeId) ?? [])])],
       }

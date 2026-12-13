@@ -720,7 +720,6 @@ export function RowEditingExample(props: {
               label={current().row.label}
               subgraphMark={current().row.subgraphMark !== undefined}
               value={fieldText(current().value)}
-              initialValue={formatWidgetValue(current().value, current().row.spec)}
               onInput={() => undefined}
               inputLabel={current().row.label}
               {...(props.example.textLines

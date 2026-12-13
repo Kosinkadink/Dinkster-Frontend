@@ -1779,6 +1779,13 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#confirmations'}>
+              <Section title="Popup" components="ProductConfirmation">
+                <div class="dinkster-gallery-message-host">
+                  <ProductConfirmation surface="popup" consequence="Everyone keeps their own copy."
+                    actionLabel="Stop" intent="remove" onConfirm={() => complete('Sharing stopped')}
+                    onCancel={() => complete('Sharing kept')} />
+                </div>
+              </Section>
               <Section
                 title="In place"
                 components="ProductConfirmation"
