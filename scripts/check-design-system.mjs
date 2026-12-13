@@ -10,6 +10,7 @@ const stylesheet = resolve(repository, 'packages/ui/styles.css')
 const primitiveTags = new Map(
   [
     ['controls.tsx', new Set(['button', 'input', 'textarea'])],
+    ['number-input.tsx', new Set(['button', 'input'])],
     ['color-input.tsx', new Set(['button'])],
     ['select.tsx', new Set(['button', 'input'])],
     ['canvas-field.tsx', new Set(['button', 'input'])],
@@ -459,18 +460,18 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        (!['ContextMenu', 'ProductSlider'].includes(node.text) ||
+        (!['ContextMenu', 'ProductSlider', 'ProductNumberInput'].includes(node.text) ||
           ts.isImportDeclaration(node.parent) ||
           ts.isExportDeclaration(node.parent) ||
           ts.isCallExpression(node.parent)) &&
-        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider|ProductNumberInput)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu and ProductSlider were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu or ProductSlider from @dinkster/ui',
+          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu, ProductSlider and ProductNumberInput were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu, ProductSlider or ProductNumberInput from @dinkster/ui',
         )
       if (
         shortcutsOnly &&

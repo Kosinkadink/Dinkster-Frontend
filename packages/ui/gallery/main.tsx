@@ -98,6 +98,7 @@ import {
   ProductScrollbar,
   ProductSelect,
   ProductSlider,
+  ProductNumberInput,
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
@@ -271,6 +272,9 @@ function Gallery() {
   const [formFolder, setFormFolder] = createSignal('reference/')
   const [formRemember, setFormRemember] = createSignal(false)
   const [sliderValue, setSliderValue] = createSignal(0.35)
+  const [numberValue, setNumberValue] = createSignal('12')
+  const [savedNumber, setSavedNumber] = createSignal('4')
+  const [finishNumberSave, setFinishNumberSave] = createSignal<(() => void)>()
   const [serverOpen, setServerOpen] = createSignal(false)
   const [progressOpen, setProgressOpen] = createSignal(false)
   const [storageOpen, setStorageOpen] = createSignal(false)
@@ -1209,6 +1213,31 @@ function Gallery() {
                   {(attributes) => <ProductSlider id={attributes.id} ariaLabel="Unavailable amount"
                     value={0.65} min={0} max={1} step={0.01} disabled onInput={() => {}} />}
                 </ProductField>
+              </Section>
+              <Section title="Number fields" components="ProductNumberInput">
+                <ProductField label="Duration">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Duration"
+                    value={numberValue()} min={1} max={300} integer unit="s" onCommit={setNumberValue} />}
+                </ProductField>
+                <ProductField label="Unavailable duration">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Unavailable duration"
+                    value={12} unit="s" disabled />}
+                </ProductField>
+                <ProductField label="Invalid duration" error="Enter a duration between 1 and 300 seconds.">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Invalid duration"
+                    ariaDescribedBy={attributes['aria-describedby']} ariaInvalid value="outside the range" />}
+                </ProductField>
+                <ProductField label="Amount to save" description="Change the value and press Enter. Finish save completes the pending request.">
+                  {(attributes) => <ProductNumberInput id={attributes.id} ariaLabel="Amount to save"
+                    ariaDescribedBy={attributes['aria-describedby']} value={savedNumber()} min={0} max={20} integer
+                    onCommitAsync={async (raw, stillWanted) => {
+                      await new Promise<void>((resolve) => setFinishNumberSave(() => resolve))
+                      if (stillWanted()) setSavedNumber(raw)
+                      setFinishNumberSave(undefined)
+                      return true
+                    }} />}
+                </ProductField>
+                <ProductButton disabled={!finishNumberSave()} onClick={() => finishNumberSave()?.()}>Finish save</ProductButton>
               </Section>
             </Match>
             <Match when={route() === '#secrets'}><SecretsGallery /></Match>

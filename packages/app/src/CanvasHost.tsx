@@ -276,7 +276,7 @@ import { desktopFileBridge, FileImportError, resolveDroppedAsset } from './deskt
 import { activeProjectId } from './projects.js'
 import { palettePreviewLayout, placementSchemaKey } from './palette-node-preview.js'
 import { ProductButton } from './ProductControls.js'
-import { ProductNumberInput } from './ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 import { ProductEmptyState } from './ProductSurfaces.js'
 import {
   CanvasSemanticNavigator,
@@ -1798,7 +1798,7 @@ export function NodeOutputPager(props: {
             <ProductButton icon={ChevronRight} size="compact" type="button" class="node-output-page-next" aria-label={`Next image for ${props.title}`} onClick={() => step(props.onNext)} />
           </Show>
           <Show when={props.count > 1 && props.play}>{(play) =>
-            <ProductNumberInput class="node-output-frame-rate" value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
+            <ProductNumberInput ref={(element) => element.classList.add('node-output-frame-rate')} value={play().frameRate} min={1} max={FRAME_RATE_MAX} unit="fps"
               inputMode="decimal" ariaLabel={message('preview.value.frameRate')}
               disabled={play().onFrameRate === undefined}
               onCommit={(raw) => {

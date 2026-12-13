@@ -3,7 +3,7 @@
 import { createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProductNumberInput } from '../src/ProductNumberInput.js'
+import { ProductNumberInput } from '@dinkster/ui'
 
 const input = (root: HTMLElement): HTMLInputElement => root.querySelector('[role="spinbutton"]')!
 const key = (target: Element, value: string): void => {
