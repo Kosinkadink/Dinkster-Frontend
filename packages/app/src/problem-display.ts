@@ -140,7 +140,7 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
     if (diagnostic.code === 'schema.unresolvedType' && diagnostic.data?.['conversionDecline'] === undefined &&
       notInstalled.has(diagnostic.data?.['nodeType'])) return false
-    if (['compile.schema.unknown', 'validation.unknown-node-type', 'import.schema.missing', 'import.registry.unreachable'].includes(diagnostic.code) &&
+    if (['compile.schema.unknown', 'validation.unknown-node-type', 'import.schema.missing', 'import.registry.unreachable', 'import.translation.unmarkedWidgets'].includes(diagnostic.code) &&
       diagnosticNodeTargets(diagnostic, document).some((target) => unconverted.has(JSON.stringify([target.graphId, target.nodeId])))) return false
     // Only a subgraph row bound twice to the same place makes a route ambiguous; that row says so.
     if (diagnostic.code === 'occurrence.topology.routeAmbiguous' && boundTwice) return false
@@ -783,6 +783,7 @@ export function compilerProblemMessage(
             : typeof value === 'string' ? value : JSON.stringify(value),
         })
     }
+    if (decline['kind'] === 'unmarkedWidgets') return tNames('problemBox.importReplacementValues')
     if (decline['kind'] === 'registryUnavailable') return tNames('problemBox.importRulesUnavailable')
     return tNames(decline['kind'] === 'noRule' ? 'problemBox.importNodeUnavailable' : 'problemBox.importNoMatch')
   }

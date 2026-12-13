@@ -7323,7 +7323,8 @@ export class AppState {
           blocksExecution: true,
           refs: [{ graphId: graph.id, nodeId: node.id }], data: {
             nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
-            conversionDecline: decline === undefined ? { kind: rules.length === 0
+            conversionDecline: node.ext?.['importer.unmarkedWidgets'] === true ? { kind: 'unmarkedWidgets' }
+              : decline === undefined ? { kind: rules.length === 0
               ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
               : 'unavailable' }
               : { ...decline, input: typeof label === 'string' ? label : decline.input },

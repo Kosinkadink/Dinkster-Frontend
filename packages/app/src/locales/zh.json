@@ -43,7 +43,7 @@
   "problemBox.importGroupUnreadable": "有一个分组没有可用的位置和尺寸，已略过。",
   "problemBox.importReroutePositions": "部分转接点位置无法恢复，连接已保留。",
   "problemBox.importReplacementAmbiguous": "存在多个替代节点，已保留原节点。",
-  "problemBox.importReplacementValues": "无法将保存的值与字段匹配，已保留原节点。",
+  "problemBox.importReplacementValues": "未转换：无法将保存的值与字段匹配。",
   "problemBox.importReplacementCycle": "替代节点最终指回此节点，已保留原节点。",
   "problemBox.importReplacementUnavailable": "无法读取替代节点对原节点的描述，已保留原节点。",
   "problemBox.importReplacementFailed": "此节点无法转换为 Dinkster 版本，因此保留了导入时的节点。",

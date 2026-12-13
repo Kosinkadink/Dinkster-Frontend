@@ -62,6 +62,12 @@ describe('native open-time replacement', () => {
         id: 'use_combined_mask', type: { kind: 'concrete' as const, types: ['BOOLEAN'] }, default: false,
       }], cases: [{ to: 'Paste', when: { kind: 'valueEquals' as const, input: 'use_combined_mask', value: mask } }],
       }))] },
+      Composite: { displayName: 'Composite', body: [
+        { kind: 'input', id: 'left', type: { kind: 'concrete', types: ['INT'] } },
+        { kind: 'input', id: 'top', type: { kind: 'concrete', types: ['INT'] } },
+      ], replacements: [{ from: 'ImageCompositeMasked', cases: [{ to: 'Composite', inputs: {
+        left: { kind: 'copy', input: 'x' }, top: { kind: 'copy', input: 'y' },
+      } }] }] },
     } }))
     const imported = (mask: boolean) => ({ nodes: [{ id: 1, type: 'BatchUncropAdvanced', title: 'Batch Uncrop Advanced',
       pos: [100, 120], inputs: [{ name: 'use_combined_mask', type: 'BOOLEAN' }], widgets_values: { use_combined_mask: mask },
@@ -98,6 +104,16 @@ describe('native open-time replacement', () => {
     const alternative = app.activeTab()!
     expect(alternative.store.doc.graphs.g0!.nodes.n1!.type).toBe('Paste')
     expect(app.problems.get().filter((entry) => entry.owner === alternative.id)).toEqual([])
+    expect(await app.openDocument({ nodes: [{ id: 1, type: 'ImageCompositeMasked', pos: [100, 120],
+      widgets_values: [17, 9],
+    }], links: [] }, 'Unmarked saved values')).toEqual([])
+    const unmarked = app.activeTab()!
+    expect(unmarked.store.doc.graphs.g0!.nodes.n1!.type).toBe('ImageCompositeMasked')
+    expect(unmarked.store.doc.graphs.g0!.nodes.n1!.ext?.['importer.rawWidgetValues']).toEqual([17, 9])
+    const lines = uniqueProblemDiagnostics(app.problems.get().filter((entry) => entry.owner === unmarked.id), unmarked.store.doc)
+    expect(lines.map((entry) => [entry.data?.['nodeName'],
+      messagePlainText(compilerProblemMessage(entry, unmarked.store.doc, backend.registry.get())!)]))
+      .toEqual([['ImageCompositeMasked', 'Not converted: its saved values could not be matched to fields.']])
   })
 
   it.each([false, true, 'pending', 'preparation'] as const)('reconverts a missing imported type without resetting edits or renaming native nodes, deferred=%s', async (deferred) => {
