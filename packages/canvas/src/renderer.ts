@@ -1727,6 +1727,13 @@ export class CanvasRenderer {
     this.updateNodePaint(this.previewHeadingControls, nodes, () => { this.previewHeadingControls = nodes })
   }
 
+  private videoPreviewPlayers: Readonly<Record<string, boolean>> = {}
+
+  /** Only a mounted player replaces the canvas poster; capped previews keep it. */
+  setVideoPreviewPlayers(nodes: Readonly<Record<string, boolean>>): void {
+    this.updateNodePaint(this.videoPreviewPlayers, nodes, () => { this.videoPreviewPlayers = nodes })
+  }
+
   getRowMarks(): RowMarkMap {
     return this.rowMarks
   }
@@ -5955,7 +5962,9 @@ export class CanvasRenderer {
           ctx.textAlign = 'center'
           ctx.textBaseline = 'middle'
           ctx.fillText(label, mediaRect.x + mediaRect.width / 2, mediaRect.y + mediaRect.height / 2)
-        } else if (preview.image !== undefined) {
+        } else if (preview.image !== undefined &&
+          (preview.kind !== 'video' || this.videoPreviewPlayers[node.id] !== true || l.minimized === true)) {
+          // A poster underneath a mounted player leaks at fractional overlay edges.
           // Live animation cycles on the running-node frame loop; reduced
           // motion (which also stops that loop) keeps the newest still. A
           // model3d preview keeps its src for the orbit overlay but paints
