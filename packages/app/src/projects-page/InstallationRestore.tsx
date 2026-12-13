@@ -264,9 +264,7 @@ interface Change {
   readonly packages?: number
 }
 
-export function InstallationRestore(props: {
-  readonly root: string
-  readonly locator?: string | undefined
+export function InstallationRestore(props: InstallationReference & {
   readonly name: string
   readonly entry: number
   readonly time: string

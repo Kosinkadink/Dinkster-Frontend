@@ -11,7 +11,7 @@ import { requestFailure, requestFetch } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
-import { installationKey, installationReference } from '../shell-route.js'
+import { installationKey, installationReference, type InstallationReference } from '../shell-route.js'
 import Globe from 'lucide-solid/icons/globe'
 import Trash2 from 'lucide-solid/icons/trash-2'
 
@@ -41,8 +41,8 @@ const windowsSandbox = (status: Readiness | undefined): boolean => status?.statu
   && status.platform === 'windows' && status.mechanism === 'windows-process-container'
 
 /** Mount separately for each selected root so an old read cannot update another installation. */
-export function InstallationSandbox(props: {
-  readonly root: string; readonly locator?: string | undefined; readonly engine: string
+export function InstallationSandbox(props: InstallationReference & {
+  readonly engine: string
   readonly onRestart?: (() => Promise<void>) | undefined; readonly restartDisabled?: boolean
   readonly onSetupWsl?: (() => void) | undefined
 }) {
@@ -215,15 +215,15 @@ export function InstallationSandbox(props: {
         </ProductPageLoad>
       </ProductPanel>
     </div>
-    <Show when={opened()} keyed>{(pack) => <InternetAddresses root={props.root} locator={props.locator} engine={props.engine} pack={pack}
+    <Show when={opened()} keyed>{(pack) => <InternetAddresses {...installationReference(props)} engine={props.engine} pack={pack}
       onDismiss={() => { void dismissAddresses(pack) }}
       onSaved={() => setNotification({ message: message('installations.sandbox.addressSaved') })} />}</Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
   </ProductProjectSection>
 }
 
-function InternetAddresses(props: {
-  readonly root: string; readonly locator?: string | undefined; readonly engine: string; readonly pack: string
+function InternetAddresses(props: InstallationReference & {
+  readonly engine: string; readonly pack: string
   readonly onDismiss: () => void; readonly onSaved: () => void
 }) {
   const message = useAppMessage()

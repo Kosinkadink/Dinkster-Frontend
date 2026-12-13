@@ -110,7 +110,7 @@ import ScrollText from 'lucide-solid/icons/scroll-text'
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 /** An installation a project can run on. */
-export interface PageInstallation extends ProjectInstallation {
+export type PageInstallation = ProjectInstallation & {
   readonly name: string
 }
 
@@ -313,16 +313,18 @@ export function processSource(connection: DinksterConnection = processConnection
         }),
       ]) as [
         { state?: EngineState; open?: ProjectInstallation & { installationId?: string }; openFolder?: boolean; projectsFolder?: string },
-        { installations?: readonly { root: string; locator?: string; name?: string; installationId?: string }[] },
+        { installations?: readonly (ProjectInstallation & { installationId?: string })[] },
       ]
-      const named = (row: { root: string; locator?: string; name?: string | undefined }, engine = 'main'): PageInstallation => ({
-        root: row.root, ...(row.locator !== undefined ? { locator: row.locator } : {}), engine, name: row.name?.trim() || folderName(row.root),
+      const named = (row: ProjectInstallation, engine = 'main'): PageInstallation => ({
+        ...row, engine, name: row.name?.trim() || row.folderName || (row.root ? folderName(row.root) : ''),
       })
       const opened = status.open
       const current = opened && rows.installations?.find((row) => installationKey(row) === installationKey(opened)
         || (opened.installationId && row.installationId === opened.installationId))
       const all = (rows.installations ?? []).map((row) => named(row))
-      const open = opened ? named(current ? { ...opened, ...current, name: current.name ?? opened.name } : opened, opened.engine) : undefined
+      const open = opened ? named(current
+        ? { ...current, ...(current.name === undefined && opened.name !== undefined ? { name: opened.name } : {}) }
+        : opened, opened.engine) : undefined
       if (open && !all.some((row) => installationKey(row) === installationKey(open))) all.unshift(open)
       return {
         all,

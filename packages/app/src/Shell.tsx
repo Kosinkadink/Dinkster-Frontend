@@ -42,10 +42,7 @@ export const SHELL_FADE_MS = 260
 const ENGINE_POLL_MS = 250
 const ENGINE_WATCH_MS = 60_000
 
-export interface ShellInstallation extends ProjectInstallation {
-  /** Shown in the opening line; the root's folder name when absent. */
-  readonly name?: string
-}
+export type ShellInstallation = ProjectInstallation
 
 /** The page's opening state, as the shell drives it. */
 export interface ProjectOpening {
@@ -87,10 +84,10 @@ export type MountEditor = (projectId: string, host: HTMLElement, shell: ShellNav
 const reducedMotion = (): boolean => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 const nameOf = (installation: ShellInstallation): string =>
-  installation.name ?? installation.root.split(/[\\/]/).filter(Boolean).pop() ?? installation.root
+  installation.name ?? installation.folderName ?? installation.root?.split(/[\\/]/).filter(Boolean).pop() ?? ''
 const sameInstallation = (a: ProjectInstallation | undefined, b: ProjectInstallation): boolean =>
   a !== undefined && (a.locator !== undefined && b.locator !== undefined
-    ? a.locator === b.locator : a.root === b.root) && a.engine === b.engine
+    ? a.locator === b.locator : a.root !== undefined && a.root === b.root) && a.engine === b.engine
 const detailOf = (error: unknown): string => requestFailureReason(error) ?? ''
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 /** Records that a project opened; a failure never touches the open. Survives leaving the page. */

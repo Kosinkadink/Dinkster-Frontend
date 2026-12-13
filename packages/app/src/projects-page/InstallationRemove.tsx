@@ -10,7 +10,7 @@ import {
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, InstallationRefusal } from './InstallationRestore.js'
-import { installationReference } from '../shell-route.js'
+import { installationKey, installationReference, type InstallationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -18,14 +18,13 @@ interface RemovalPlan {
   readonly id: string
   readonly sizeBytes: number | null
   readonly retainedSharedSoftware: readonly {
-    readonly installations: readonly { readonly root: string; readonly name: string }[]
+    readonly installations: readonly (InstallationReference & { readonly name: string })[]
   }[]
   readonly refusal: InstallationRefusal | null
 }
 
-export function InstallationRemove(props: {
-  readonly root: string
-  readonly locator?: string | undefined
+export function InstallationRemove(props: InstallationReference & {
+  readonly folderName?: string
   readonly name: string
   readonly running: boolean
   readonly jobs: ReturnType<typeof createInstallationJobs>
@@ -63,7 +62,7 @@ export function InstallationRemove(props: {
     }
   }
   const sharedNames = (plan: RemovalPlan) => [...new Map(plan.retainedSharedSoftware.flatMap((item) =>
-    item.installations.map((installation) => [installation.root, installation.name] as const))).values()]
+    item.installations.map((installation) => [installationKey(installation), installation.name] as const))).values()]
     .map((name) => `"${name}"`).join(', ')
   void page.load(read)
   return <ProductDialog title={message('installations.remove.title', { name: props.name })}
@@ -87,7 +86,7 @@ export function InstallationRemove(props: {
               <span>{message(plan.retainedSharedSoftware.length ? 'installations.remove.exclusiveSoftware' : 'installations.remove.software')}</span>
               <Show when={plan.sizeBytes !== null}><span class="dinkster-metadata">{formatByteSize(plan.sizeBytes!)}</span></Show>
             </div>
-            <ProductPath value={props.root} />
+            <Show when={props.root} fallback={props.folderName}>{(root) => <ProductPath value={root()} />}</Show>
           </div>
         </ProductProjectSection></ProductPanel>
         <ProductPanel fill="quiet"><ProductProjectSection title={message('installations.remove.kept')}>

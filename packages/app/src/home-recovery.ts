@@ -1,7 +1,7 @@
 import { createSignal, onCleanup, type Accessor } from 'solid-js'
 import { RequestFailure, subscribeRequestOutcomes } from '@dinkster/client'
 import { t } from '@dinkster/core'
-import { readHomeStatus, type HomeStatus, type ProjectInstallation } from './shell-route.js'
+import { installationKey, readHomeStatus, type HomeStatus, type ProjectInstallation } from './shell-route.js'
 
 export type HomeLibraryPause = 'updating' | 'moving'
 
@@ -148,7 +148,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
     // Only a new Home process lost its open selection. An intentional engine stop stays stopped.
     const resumeInstallation = status?.homeId !== undefined && status.homeId !== homeId
       && (status.state === 'stopped' || status.state === 'failed')
-      && (status.open === undefined || status.open.root === installation?.root) ? installation : undefined
+      && (status.open === undefined || installation !== undefined && installationKey(status.open) === installationKey(installation)) ? installation : undefined
     const unavailable = status === undefined || ((wasReady || since !== undefined) && status.state === 'starting')
       || (since !== undefined && status.state === 'failed') || resumeInstallation !== undefined
     if (unavailable) {
@@ -158,7 +158,7 @@ export function createHomeRecovery(initial: HomeStatus, resume: (installation: P
       if (resumeInstallation) await resume(resumeInstallation).catch(() => undefined)
       return false
     }
-    const movedRoot = status.open !== undefined && installation !== undefined && status.open.root !== installation.root
+    const movedRoot = status.open !== undefined && installation !== undefined && installationKey(status.open) !== installationKey(installation)
     installation = status.open
     homeId = status.homeId
     wasReady ||= status.state === 'ready'

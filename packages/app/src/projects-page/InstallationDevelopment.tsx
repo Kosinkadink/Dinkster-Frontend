@@ -13,7 +13,7 @@ import { requestFailure, requestFetch } from '@dinkster/client'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
-import { installationReference } from '../shell-route.js'
+import { installationReference, type InstallationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 interface SourceChoice { readonly location: string; readonly version: string; readonly live: boolean }
@@ -120,9 +120,7 @@ function SourceFields(props: {
   </div>
 }
 
-export function InstallationDevelopment(props: {
-  readonly root: string
-  readonly locator?: string | undefined
+export function InstallationDevelopment(props: InstallationReference & {
   readonly name: string
   readonly jobs: ReturnType<typeof createInstallationJobs>
   readonly onDismiss: () => void

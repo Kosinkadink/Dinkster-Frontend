@@ -278,7 +278,8 @@ export function SetupForm(props: {
                 setFolderBusy(true)
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
-            }><div id={attributes.id}><ProductPath value={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root} /></div></Show>
+            }><div id={attributes.id}><Show when={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root}
+              fallback={setup.job()?.folderName}>{(root) => <ProductPath value={root()} />}</Show></div></Show>
           }</ProductField>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>

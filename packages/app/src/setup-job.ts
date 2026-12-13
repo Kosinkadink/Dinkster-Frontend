@@ -3,6 +3,7 @@ import { createPageLoad } from '@dinkster/ui'
 import { RequestFailure, requestFetch, requestFailure } from '@dinkster/client'
 import { t } from '@dinkster/core'
 import { failureMessage, pageLoadFailure } from './request-failure.js'
+import type { InstallationReference } from './shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -66,10 +67,8 @@ export interface SetupPlan {
   readonly refusal: SetupProblem | null
 }
 
-export interface SetupJob {
+export type SetupJob = InstallationReference & {
   readonly id: string
-  readonly root: string
-  readonly locator?: string
   readonly folderName?: string
   readonly operation?: 'setup' | 'update' | 'restore' | 'check' | 'cleanup' | 'move' | 'development' | 'remove'
   readonly channel: 'nightly' | 'stable'
@@ -82,7 +81,7 @@ export interface SetupJob {
     readonly unit: 'bytes' | 'items'
   }
   readonly error: SetupProblem | null
-  readonly installation: null | { readonly root: string; readonly locator?: string; readonly folderName?: string; readonly engine: 'main' }
+  readonly installation: null | (InstallationReference & { readonly folderName?: string; readonly engine: 'main' })
   readonly result?: { readonly status: string }
 }
 

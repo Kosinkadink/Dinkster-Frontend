@@ -8,6 +8,7 @@ import { DinksterConnection, RequestFailure, subscribeRequestFailures, type Libr
 import '../src/locale.js'
 import { InstallationsView } from '../src/projects-page/InstallationsPage.js'
 import { InstallationSandbox } from '../src/projects-page/InstallationSandbox.js'
+import { installationKey } from '../src/shell-route.js'
 import { readImportProjects } from '../src/ProjectImportDialog.js'
 import {
   processSource,
@@ -66,18 +67,20 @@ const project = (id: string, name: string, created: string, lastOpenedAt: string
   environment: { id: 'env', lastSnapshot: null, lastRunAt: null },
 })
 
-const stable: PageInstallation = { root: '/home/u/Dinkster/Stable', engine: 'main', name: 'Stable' }
-const nightly: PageInstallation = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' }
+const stable = { root: '/home/u/Dinkster/Stable', engine: 'main', name: 'Stable' } satisfies PageInstallation
+const nightly = { root: '/home/u/Dinkster/Nightly', engine: 'main', name: 'Nightly' } satisfies PageInstallation
 
 it.each([
   ['projects', false], ['installations', false], ['projects', true], ['installations', true],
+  ['projects', 'pathless'], ['installations', 'pathless'],
 ] as const)('shows saved installation names and unnamed folders on mounted %s with locators %s', async (page, located) => {
+  const pathless = located === 'pathless'
   const retainedRoot = `${stable.root}/retained`
   const installationId = '/home/u/Dinkster/current'
   const otherRoot = '/home/u/Dinkster/unrelated'
   const stableLocator = located ? { locator: 'a'.repeat(32) } : {}
   const nightlyLocator = located ? { locator: 'b'.repeat(32) } : {}
-  let binding = { root: stable.root, ...stableLocator }
+  let binding: object = pathless ? { ...stableLocator, folderName: 'Stable' } : { root: stable.root, ...stableLocator }
   const changes: unknown[] = []
   const requestedRoots: string[] = []
   const requestedLocators: string[] = []
@@ -86,17 +89,23 @@ it.each([
     const path = url.pathname
     if (url.searchParams.has('root')) requestedRoots.push(url.searchParams.get('root')!)
     if (url.searchParams.has('locator')) requestedLocators.push(url.searchParams.get('locator')!)
-    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: {
+    if (path === '/supervisor/status') return Response.json({ state: 'ready', open: pathless ? {
+      ...stableLocator, engine: 'main', folderName: 'Stable', name: 'Feature branch',
+    } : {
       root: retainedRoot, engine: 'main', name: 'Feature branch', ...stableLocator, ...(located ? {} : { installationId }),
     } })
-    if (path === '/supervisor/installations') return Response.json({ installations: [
+    if (path === '/supervisor/installations') return Response.json({ installations: pathless ? [
+      { ...stableLocator, folderName: 'Stable', name: 'Feature branch' },
+      { ...nightlyLocator, folderName: 'Nightly' },
+      { locator: 'c'.repeat(32), folderName: 'unrelated', name: 'Feature branch' },
+    ] : [
       { root: stable.root, name: 'Feature branch', ...stableLocator, ...(located ? {} : { installationId }) }, { root: nightly.root, ...nightlyLocator },
       { root: otherRoot, name: 'Feature branch', installationId: '/home/u/Dinkster/other-current' },
     ] })
     if (path === '/supervisor/projects/p-valley/installation') {
       if (init?.method === 'PUT') {
         changes.push(JSON.parse(String(init.body)))
-        binding = { root: nightly.root, ...nightlyLocator }
+        binding = pathless ? { ...nightlyLocator, folderName: 'Nightly' } : { root: nightly.root, ...nightlyLocator }
       }
       return Response.json(binding)
     }
@@ -119,7 +128,9 @@ it.each([
       await vi.waitFor(() => expect(changes).toEqual([{ ...(located ? nightlyLocator : { root: nightly.root }), revision: 1 }]))
       await vi.waitFor(() => expect(document.body.textContent).toContain('Nightly'))
       document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
-      expect(navigation.openProject).toHaveBeenCalledWith('p-valley', { ...nightly, ...nightlyLocator }, 'Valley')
+      expect(navigation.openProject).toHaveBeenCalledWith('p-valley', pathless
+        ? { ...nightlyLocator, folderName: 'Nightly', name: 'Nightly', engine: 'main' }
+        : { ...nightly, ...nightlyLocator }, 'Valley')
     } else {
       expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
       expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3)
@@ -132,8 +143,15 @@ it.each([
     }
     expect(button('Stable')).toBeUndefined()
     const installations = await data.installations()
-    expect(installations.all.map((row) => row.root)).toEqual([stable.root, nightly.root, otherRoot])
-    expect(installations.open).toEqual({ root: stable.root, ...stableLocator, engine: 'main', name: 'Feature branch' })
+    expect(installations.all.map((row) => row.root)).toEqual(pathless ? [undefined, undefined, undefined] : [stable.root, nightly.root, otherRoot])
+    expect(installations.open).toEqual(pathless
+      ? { ...stableLocator, folderName: 'Stable', engine: 'main', name: 'Feature branch' }
+      : { root: stable.root, ...stableLocator, engine: 'main', name: 'Feature branch', ...(located ? {} : { installationId }) })
+    if (pathless) {
+      expect(document.body.textContent).not.toContain('/home/u')
+      expect(document.body.textContent).not.toContain('undefined')
+      expect(document.querySelector('[aria-label="Copy path"]')).toBeNull()
+    }
   } finally { dispose() }
 })
 
@@ -148,7 +166,7 @@ function source(projects: readonly LibraryProject[]): ProjectsSource {
     deleteProject: async () => ({ deleted: true }),
     projectInstallation: async (id) => bindings.get(id) ?? stable.root,
     selectInstallation: async (entry, installation) => {
-      bindings.set(entry.id, installation.locator ?? installation.root)
+      bindings.set(entry.id, installationKey(installation))
       return { ...entry, revision: entry.revision + 1 }
     },
     listWorkflows: async () => [],
@@ -2571,7 +2589,7 @@ it.each([
 
 it('checks Move destinations before starting and follows the original row through cancellation and completed relocation', async () => {
   vi.useFakeTimers()
-  const installation = { ...stable, locator: 'c'.repeat(32) }
+  const installation = { engine: 'main', name: 'Stable', folderName: 'Stable', locator: 'c'.repeat(32) }
   const movedLocator = 'f'.repeat(32)
   let plans = 0
   let starts = 0
@@ -2605,7 +2623,7 @@ it('checks Move destinations before starting and follows the original row throug
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
-    all: relocated ? [nightly, { ...installation, root: destination, locator: movedLocator }] : [installation, nightly], engine: 'stopped',
+    all: relocated ? [nightly, { ...installation, folderName: 'Relocated', locator: movedLocator }] : [installation, nightly], engine: 'stopped',
   }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
@@ -2632,7 +2650,7 @@ it('checks Move destinations before starting and follows the original row throug
     submit()
     expect(starts).toBe(2)
     expect(button('Move')!.disabled).toBe(false)
-    job = { id: 'moving-stable', root: stable.root, locator: installation.locator, operation: 'move', state: 'running',
+    job = { id: 'moving-stable', folderName: 'Stable', locator: installation.locator, operation: 'move', state: 'running',
       error: null, progress: { stage: 'moving', completed: 2, total: 8, unit: 'bytes' }, installation: null }
     finishStart(Response.json(job, { status: 202 })); await vi.advanceTimersByTimeAsync(0)
     expect(document.querySelector('dialog')).toBeNull()
@@ -2646,12 +2664,13 @@ it('checks Move destinations before starting and follows the original row throug
     relocated = true
     globalThis.dispatchEvent(new Event('focus'))
     await vi.advanceTimersByTimeAsync(0)
-    job = { ...job, state: 'completed', installation: { root: destination, locator: movedLocator, engine: 'main' } }
+    job = { ...job, state: 'completed', installation: { folderName: 'Relocated', locator: movedLocator, engine: 'main' } }
     await vi.advanceTimersByTimeAsync(750)
     expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Stable')
-    expect(document.querySelector('.projects-page-detail')?.textContent).toContain(destination)
+    expect(document.querySelector('.projects-page-detail')?.textContent).toContain('Relocated')
+    expect(document.querySelector('.projects-page-detail')?.textContent).not.toContain(destination)
     expect(rows()[1]!.closest('[role="row"]')?.getAttribute('aria-selected')).toBe('true')
-    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual([`${stable.root}: Move completed`])
+    expect([...document.querySelectorAll('.dinkster-toast')].map((toast) => toast.textContent).filter(Boolean)).toEqual(['Stable: Move completed'])
     expect(starts).toBe(2)
   } finally { dispose() }
 })

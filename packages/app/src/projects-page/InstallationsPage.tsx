@@ -44,7 +44,7 @@ import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { isLibraryPauseErrorText } from '../home-recovery.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
-import { installationKey, installationReference } from '../shell-route.js'
+import { installationKey, installationReference, type InstallationReference } from '../shell-route.js'
 import { WslModelCopy } from '../wsl-job.js'
 import ArchiveRestore from 'lucide-solid/icons/archive-restore'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
@@ -63,7 +63,7 @@ interface InstallationSpace {
   readonly space: { readonly allocatedBytes: number | null }
 }
 
-function SelectedInstallationHeader(props: { readonly root: string; readonly locator?: string | undefined; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
+function SelectedInstallationHeader(props: InstallationReference & { readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const usage = createPageLoad<{ readonly projects: number | null }>()
@@ -105,7 +105,7 @@ interface InstallationHistory {
   }[]
 }
 
-function SelectedInstallationHistory(props: { readonly root: string; readonly locator?: string | undefined; readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean }) {
+function SelectedInstallationHistory(props: InstallationReference & { readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const page = createPageLoad<InstallationHistory>()
@@ -149,7 +149,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly lo
   </ProductPageLoad>
 }
 
-function SelectedInstallationFacts(props: { readonly root: string; readonly locator?: string | undefined; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
+function SelectedInstallationFacts(props: InstallationReference & { readonly folderName?: string | undefined; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const bridge = desktopBridge()
@@ -223,7 +223,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly loca
     onRetry={!(error() instanceof PageLoadError) || (error() as PageLoadError).retryable ? () => { void space.load(readSpace()) } : undefined}
     retryDisabled={space.pending()} />}</Show>
   const primaryFacts = createMemo(() => [
-        { label: message('installations.folder'), value: <ProductPath value={props.root} />, action: <Show when={props.openFolder && !openingFolder()}>
+        { label: message('installations.folder'), value: <Show when={props.root} fallback={props.folderName}>{(root) => <ProductPath value={root()} />}</Show>, action: <Show when={props.openFolder && !openingFolder()}>
           <ProductButton density="panel" icon={ExternalLink} onClick={() => { void openFolder() }}>{message('projects.facts.showInFolder')}</ProductButton>
         </Show> },
         { label: message('installations.host'), value: <FactValue primary>{(facts) => facts.host.kind === 'wsl' ? message('wsl.hostDescription') : message('resources.thisComputer')}</FactValue> },
@@ -311,7 +311,7 @@ export function InstallationsView(props: {
     if (job.operation === 'move' && job.state === 'completed' && job.installation && (chosen() === key || chosen() === job.root)) {
       setChosen(installationKey(job.installation))
     }
-    if (job.state === 'completed') setNotification({ message: `${job.root}: ${jobStatus(job)}` })
+    if (job.state === 'completed') setNotification({ message: `${job.root ?? job.folderName ?? ''}: ${jobStatus(job)}` })
     void refresh()
   })
   const maintenanceJob = () => {
@@ -421,7 +421,7 @@ export function InstallationsView(props: {
             ? error().message
             : maintenanceJob()?.operation === 'move' && (error().code === 'library-busy' || isLibraryPauseErrorText(error().detail)) && error().detail
             ? error().detail!
-            : `${maintenanceJob()!.root}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
+            : `${maintenanceJob()!.root ?? maintenanceJob()!.folderName ?? ''}: ${jobStatus(maintenanceJob()!)}`}</ProductErrorBanner>}</Show>
         <Show when={!showSetup()} fallback={
           <SetupForm surface="projects" initialHost={setupHost()} onStatusChange={props.onSetupStatusChange} onInstallation={(installation) => {
             setChosen(installationKey(installation))
@@ -432,7 +432,7 @@ export function InstallationsView(props: {
           <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail installations-page-detail">
               <Show when={installationKey(installation())} keyed>{(key) => <>
-                <SelectedInstallationHeader root={installation().root} locator={installation().locator} name={installation().name} status={stateLabel(installation())} revision={revisions().get(key)}
+                <SelectedInstallationHeader {...installation()} status={stateLabel(installation())} revision={revisions().get(key)}
                   actions={<Show when={actionsAvailable()}>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
                       label: message('projects.menu.rename'),
@@ -455,26 +455,26 @@ export function InstallationsView(props: {
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />
-                <SelectedInstallationFacts root={installation().root} locator={installation().locator} revision={revisions().get(key)} openFolder={page.value()?.openFolder === true}
+                <SelectedInstallationFacts {...installation()} revision={revisions().get(key)} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
-                <InstallationSandbox root={installation().root} locator={installation().locator} engine={installation().engine}
+                <InstallationSandbox {...installation()}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
-                <SelectedInstallationHistory root={installation().root} locator={installation().locator} revision={revisions().get(key)} disabled={engineChanging() || jobs.blocked()}
+                <SelectedInstallationHistory {...installation()} revision={revisions().get(key)} disabled={engineChanging() || jobs.blocked()}
                   onRestore={(entry, time) => setRestoring({ ...installation(), entry, time })} />
               </>}</Show>
             </div>}
-          </Show>}>{(target) => <InstallationDevelopment root={target.root} locator={target.locator} name={target.name} jobs={jobs}
+          </Show>}>{(target) => <InstallationDevelopment {...target} jobs={jobs}
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
-      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} locator={target.locator} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
+      <Show when={restoring()} keyed>{(target) => <InstallationRestore {...target} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
-      <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} locator={target.locator} name={target.name} jobs={jobs}
+      <Show when={moving()} keyed>{(target) => <InstallationMove {...target} jobs={jobs}
         onDismiss={() => setMoving(undefined)} />}</Show>
-      <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} locator={target.locator} name={target.name} running={target.running} jobs={jobs}
+      <Show when={removing()} keyed>{(target) => <InstallationRemove {...target} jobs={jobs}
         onDismiss={() => setRemoving(undefined)} />}</Show>
       <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
         onDismiss={() => setRenaming(undefined)} onSave={async (name) => {

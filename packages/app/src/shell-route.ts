@@ -28,11 +28,10 @@ export interface InstallationFrontend {
   readonly available: boolean
 }
 
-export interface ProjectInstallation {
-  readonly root: string
-  readonly locator?: string
+export type ProjectInstallation = InstallationReference & {
   readonly engine: string
   readonly name?: string
+  readonly folderName?: string
 }
 
 export type InstallationReference =
@@ -112,7 +111,7 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
   const response = await fetchRequest('/supervisor/installations', { cache: 'no-store' })
   if (!response.ok) throw await requestFailure(response)
   const body = (await response.json()) as {
-    installations: readonly { root: string; locator?: string; frontend: InstallationFrontend }[]
+    installations: readonly (InstallationReference & { frontend: InstallationFrontend })[]
   }
   return new Map(body.installations.map((row) => [installationKey(row), row.frontend]))
 }
@@ -120,9 +119,12 @@ export async function readInstallationFrontends(): Promise<ReadonlyMap<string, I
 export async function readProjectInstallation(project: string): Promise<ProjectInstallation | undefined> {
   const response = await fetchRequest(`/supervisor/projects/${encodeURIComponent(project)}/installation`, { cache: 'no-store' })
   if (!response.ok) throw await requestFailure(response)
-  const { root, locator } = await response.json() as { root: string | null; locator?: unknown }
-  if (root === null) return undefined
-  if (typeof root !== 'string' || !root) throw new Error('Malformed project installation')
+  const { root, locator, folderName } = await response.json() as { root?: unknown; locator?: unknown; folderName?: unknown }
+  if (root === null && locator === undefined) return undefined
   if (locator !== undefined && (typeof locator !== 'string' || !/^[0-9a-f]{32}$/.test(locator))) throw new Error('Malformed installation locator')
-  return { root, engine: 'main', ...(typeof locator === 'string' ? { locator } : {}) }
+  if (root !== undefined && (typeof root !== 'string' || !root)) throw new Error('Malformed project installation')
+  const reference = typeof root === 'string' ? { root, ...(typeof locator === 'string' ? { locator } : {}) }
+    : typeof locator === 'string' ? { locator } : undefined
+  if (!reference) throw new Error('Malformed project installation')
+  return { ...reference, engine: 'main', ...(typeof folderName === 'string' ? { folderName } : {}) }
 }
