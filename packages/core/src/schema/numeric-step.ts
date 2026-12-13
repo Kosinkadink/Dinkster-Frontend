@@ -344,8 +344,8 @@ export function formatWidgetDisplayValue(value: unknown, spec: Pick<WidgetSpec, 
     ? text + numberWidgetUnit(spec) : text
 }
 
-export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>): string {
-  const special = specialValueLabel(value, spec)
+export function formatWidgetValue(value: unknown, spec: Pick<WidgetSpec, 'widgetType' | 'options'>, showSpecialLabel = true): string {
+  const special = showSpecialLabel ? specialValueLabel(value, spec) : undefined
   if (special !== undefined) return special
   if (spec.widgetType === 'FLOAT' && typeof value === 'number') {
     if (!Number.isFinite(value)) return String(value)

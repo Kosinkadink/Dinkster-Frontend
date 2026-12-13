@@ -63,7 +63,7 @@ const ScalarImplementation: Component<WidgetEditorImplementationProps> = (props)
     return schema?.mirror?.kind !== 'expression' || ed.target.valueKey !== 'expression'
   }
   const initialText = list ? JSON.stringify(ed.initial ?? [])
-    : numeric ? formatWidgetValue(ed.initial, ed.spec!) : String(ed.initial ?? '')
+    : numeric ? formatWidgetValue(ed.initial, ed.spec!, false) : String(ed.initial ?? '')
   const [draft, setDraft] = createSignal(initialText)
   const slider = ed.spec !== undefined && ed.spec.widgetType === floatKind.type && floatSliderView.isCompatible(ed.spec)
     && (ed.viewId ?? floatKind.defaultView(ed.spec)) === 'core.slider'
