@@ -83,7 +83,7 @@ test('schema default and user switch persist as view state without changing the 
   const singleLine = page.locator('[data-item-id="core.widget.representation.single_line"]')
   const multiline = page.locator('[data-item-id="core.widget.representation.multiline"]')
   await expect(multiline).toBeVisible()
-  await expect(singleLine).toHaveClass(/checked/)
+  await expect(singleLine).toHaveAttribute('data-checked', '')
   await multiline.click()
 
   await expect.poll(() => textRow(page).then((row) => row.representationId)).toBe('multiline')
