@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 
 test('replacement search names lost wires and shortens long loss lists', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1600, height: 900 })

@@ -45,8 +45,8 @@ const labelsOf = (page: Page, nodeId: string) =>
       row.kind === 'note' ? [row.text!] : row.kind === 'widget' || row.kind === 'member' ? [row.label!] : [])
   }, nodeId)
 
-/** The first layer's box header: "1", or "layer 1" where the pack names its members. */
-const FIRST_MEMBER = /^(layer )?1$/
+/** The first layer's box header: "1", or "Layer 1" where the pack names its members. */
+const FIRST_MEMBER = /^(Layer )?1$/
 
 /** Page point at the middle of the first row of `nodeId` that `match` accepts. */
 async function rowPoint(page: Page, nodeId: string, match: { kind: string; inputId?: string }): Promise<{ x: number; y: number }> {
@@ -87,6 +87,7 @@ const onlyNodeId = (page: Page) =>
 
 /** Scale 1, with the shown graph's nodes starting at canvas point (160, 120). */
 async function identityViewport(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!
     const nodes = r.getScene().nodes
@@ -104,6 +105,7 @@ async function editField(page: Page, nodeId: string, inputId: string, value: str
   await expect(editor).toBeVisible()
   await editor.fill(value)
   await editor.press('Enter')
+  await expect(editor).toHaveCount(0)
 }
 
 /** Put the only node of the shown graph in a new subgraph; return the subgraph node's id. */
@@ -114,6 +116,9 @@ async function extractOnlyNode(page: Page): Promise<string> {
   const before = Object.keys((await activeDoc(page)).graphs).length
   await page.keyboard.press('Control+Shift+E')
   await expect.poll(async () => Object.keys((await activeDoc(page)).graphs).length).toBe(before + 1)
+  const doc = await activeDoc(page)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.map((node) => node.id)))
+    .toEqual(Object.keys(doc.graphs[doc.root]!.nodes))
   return onlyNodeId(page)
 }
 
@@ -200,6 +205,7 @@ test('the layers task: add, close, forward through two subgraphs, add and edit o
     const add = await rowPoint(page, 'layers', { kind: 'growth' })
     await page.mouse.click(add.x, add.y)
     await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['layers']!.dynamic?.['layers']?.members).toHaveLength(i + 1)
+    await expect.poll(async () => (await rowsOf(page, 'layers')).filter((row) => row.kind === 'member')).toHaveLength(i + 1)
   }
   expect((await activeDoc(page)).graphs['g0']!.nodes['layers']!.dynamic?.['layers']?.members).toEqual(['1', '2', '3'])
   await editField(page, 'layers', 'layers.1.name', 'base')

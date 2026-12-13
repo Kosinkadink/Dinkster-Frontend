@@ -174,10 +174,11 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   const memory = new VideoPlaybackMemory()
   const [visible, setVisible] = createSignal(true)
   const [clip, setClip] = createSignal('first')
+  const [projection, setProjection] = createSignal(0)
   const root = document.createElement('div')
   document.body.append(root)
   disposers.push(render(() => <Show when={visible()}>
-    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={memory.for(clip())} />
+    <VideoPreview media={{ kind: 'video', src: `blob:${clip()}`, mime: 'video/mp4' }} playback={(projection(), memory.for(clip()))} />
   </Show>, root))
   const loaded = () => {
     const video = root.querySelector('video')!
@@ -190,6 +191,7 @@ it('keeps each clip time, playback and sound settings when its player is recreat
   }
   const click = (label: string) => root.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
   let video = loaded()
+  setProjection(1)
   video.currentTime = 18.5
   video.dispatchEvent(new Event('timeupdate'))
   click('Pause video')
@@ -378,7 +380,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
   const [download, setDownload] = createSignal<NonNullable<VideoNodePreview['download']>>()
   const dispose = render(() => <>
     <VideoPreview media={media} preferences={{ autoplay: false, muted: true, loop: true }} onDownload={setDownload} />
-    {download() && <PreviewDownload class="heading-download" download={download()!} label="Download" />}
+    {download() && <PreviewDownload testId="heading-download" download={download()!} label="Download" />}
   </>, root)
   disposers.push(dispose)
   try {
@@ -386,7 +388,7 @@ it.each(['video', 'frame'] as const)('downloads the displayed %s through Desktop
       root.querySelector<HTMLButtonElement>('[aria-label="Next frame"]')!.click()
       await vi.waitFor(() => expect(root.querySelector('.video-preview-frame')).not.toBeNull())
     }
-    const link = root.querySelector<HTMLAnchorElement>('.heading-download')!
+    const link = root.querySelector<HTMLAnchorElement>('[data-testid="heading-download"]')!
     expect(link.href).toBe(kind === 'frame' ? 'blob:indexed-frame' : 'blob:video')
     expect(link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }))).toBe(false)
     await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce())

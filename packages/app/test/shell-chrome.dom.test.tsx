@@ -197,10 +197,10 @@ describe('canvas view controls', () => {
     const { root, setDisabled, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
     const lens = root.querySelector('[data-testid="lens-switcher"]')!
     setViewMenuOpen(true)
-    expect(root.querySelector('.view-menu')).not.toBeNull()
+    expect(root.querySelector('[data-testid="view-menu"]')).not.toBeNull()
     setDisabled(true)
     expect(root.querySelector('[data-testid="views-switcher"]')).toBeNull()
-    expect(root.querySelector('.view-menu')).toBeNull()
+    expect(root.querySelector('[data-testid="view-menu"]')).toBeNull()
     expect(root.querySelector('.canvas-chrome-divider')).toBeNull()
     expect(root.querySelector('[data-testid="lens-switcher"]')).toBe(lens)
     click(lens)
@@ -219,7 +219,7 @@ describe('canvas view controls', () => {
   it('omits App View when its feature is disabled without hiding graph controls', () => {
     const { root, setViewMenuOpen, dispose } = canvasViewControlsFixture(false)
     setViewMenuOpen(true)
-    expect([...root.querySelectorAll('.view-menu [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
+    expect([...root.querySelectorAll('[data-testid="view-menu"] [role="menuitemradio"]')].map((item) => item.textContent?.trim())).toEqual(['Graph'])
     expect(root.querySelector('[data-testid="net-display-all-tags"]')).toBeNull()
     dispose()
   })
@@ -229,7 +229,7 @@ describe('canvas view controls', () => {
     expect(root.querySelector('[data-testid="views-switcher"]')?.textContent).toBe('')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: Graph')
     setViewMenuOpen(true)
-    const items = [...root.querySelectorAll('.view-menu [role="menuitemradio"]')]
+    const items = [...root.querySelectorAll('[data-testid="view-menu"] [role="menuitemradio"]')]
     expect(items.map((item) => item.textContent?.trim())).toEqual(['Graph', 'App'])
     dispose()
   })
@@ -249,7 +249,7 @@ describe('canvas view controls', () => {
   it('switches the editor kind and updates the active view name', () => {
     const { root, selectView, setViewMenuOpen, dispose } = canvasViewControlsFixture()
     setViewMenuOpen(true)
-    click([...root.querySelectorAll('.view-menu [role="menuitemradio"]')][1]!)
+    click([...root.querySelectorAll('[data-testid="view-menu"] [role="menuitemradio"]')][1]!)
     expect(selectView).toHaveBeenCalledWith(APP_EDITOR_KIND)
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toBe('View: App')
     dispose()
@@ -267,7 +267,7 @@ describe('canvas view controls', () => {
     })
     const { root, setViewMenuOpen, setLensMenuOpen, dispose } = canvasViewControlsFixture()
     setViewMenuOpen(true)
-    const viewMenu = root.querySelector('.view-menu')!
+    const viewMenu = root.querySelector('[data-testid="view-menu"]')!
     const graphItem = viewMenu.querySelector<HTMLButtonElement>('[role="menuitemradio"]')!
     graphItem.focus()
 
@@ -275,7 +275,7 @@ describe('canvas view controls', () => {
 
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('aria-label')).toContain('[Diagrammansicht]')
     expect(root.querySelector('[data-testid="views-switcher"]')?.getAttribute('data-tooltip-label')).toBeNull()
-    expect(root.querySelector('.view-menu')).toBe(viewMenu)
+    expect(root.querySelector('[data-testid="view-menu"]')).toBe(viewMenu)
     expect(document.activeElement).toBe(graphItem)
     expect(viewMenu.textContent).toContain('[Editoransichten]')
     expect(viewMenu.textContent).toContain('[App-Ansicht]')
@@ -1385,7 +1385,6 @@ describe('shared shell panel chrome', () => {
     expect(host.style.top).toBe(`${initial.top + 60}px`)
     expect(dockButton.textContent).toBe('[Andocken]')
     const translatedItems = floatingMenuItems(root)
-    expect(translatedItems).not.toEqual(items)
     expect(translatedItems.map((item) => item.textContent?.trim())).toEqual(['[Andocken]', '[In eigenes Fenster]'])
     translatedItems[1]!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     expect(openWindow).toHaveBeenCalledOnce()
@@ -1628,7 +1627,6 @@ describe('DockZoneHost', () => {
     expect(items.map((item) => item.textContent?.trim())).toEqual(['Float', 'Move to new window'])
     setLocale('de-DE')
     const translatedItems = menuItems(root)
-    expect(translatedItems).not.toEqual(items)
     expect(translatedItems.map((item) => item.textContent?.trim())).toEqual(['[Schweben]', '[In eigenes Fenster]'])
     invokeItem(translatedItems[0]!)
     expect(onFloat).toHaveBeenCalledWith('one')

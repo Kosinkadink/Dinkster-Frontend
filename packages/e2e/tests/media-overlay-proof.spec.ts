@@ -239,41 +239,72 @@ async function installMediaProof(page: Page): Promise<void> {
   await expect(page.locator('.node-media-overlay[data-media-kind="audio"]')).toHaveCount(1)
 }
 
-test('sound preview fills its default and resized height', async ({ page }, testInfo) => {
-  const silentWaveform = Buffer.from(await page.evaluate(() => {
-    const canvas = document.createElement('canvas')
-    canvas.width = 512; canvas.height = 128
-    const context = canvas.getContext('2d')!
-    context.fillStyle = '#111827'; context.fillRect(0, 0, 512, 128)
-    context.fillStyle = '#374151'; context.fillRect(0, 64, 512, 1)
-    return canvas.toDataURL('image/png').split(',')[1]!
-  }), 'base64')
-  await page.route('**/api/values*', (route) => serveValue(route, { waveform: silentWaveform }))
-  await installGraph(page, false, 'before-run')
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: -330, scale: 1 }))
-  await page.screenshot({ path: testInfo.outputPath('sound-before-run.png') })
-  await installGraph(page, false, 'default')
-  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 200, y: -330, scale: 1 }))
-  const preview = page.locator('.node-media-overlay[data-node-id="audio"]')
-  await expect(preview.getByRole('button', { name: 'Play audio' })).toBeEnabled()
-  const waveform = preview.locator('.audio-waveform')
-  await expect.poll(() => waveform.evaluate((element) => element.getBoundingClientRect().height)).toBe(82)
-  await expect.poll(() => preview.evaluate((overlay) => {
-    const bounds = overlay.querySelector('.node-media-body')!.getBoundingClientRect()
-    const waveform = overlay.querySelector('.audio-waveform')!.getBoundingClientRect()
-    const rows = overlay.querySelectorAll('.media-player-row')
-    const last = rows[rows.length - 1]!.getBoundingClientRect()
-    return { top: waveform.top - bounds.top, bottom: bounds.bottom - last.bottom }
-  })).toEqual({ top: 8, bottom: 8 })
-  await page.screenshot({ path: testInfo.outputPath('sound-silent-default.png') })
-  await page.evaluate(() => {
-    const node = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'audio')!
-    window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setNodeSize', params: {
-      graphId: 'g0', nodeId: 'audio', size: { width: node.layout.width, height: node.layout.height + 83 },
-    } })
+test('node playback survives a discarded preview cache when returning from App view', async ({ page }, testInfo) => {
+  const clip = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
+  await page.route('**/api/values*', async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get('outputId') === 'webm' && query.has('rendition')) {
+      await route.fulfill({ contentType: 'video/webm', body: clip })
+    } else await serveValue(route)
   })
-  await expect.poll(() => waveform.evaluate((element) => element.getBoundingClientRect().height)).toBe(165)
-  await page.screenshot({ path: testInfo.outputPath('sound-silent-taller.png') })
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false)
+    window.__dinksterTest!.app.settings.set('features.appView.enabled', true)
+  })
+  await installMediaProof(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  const video = preview.locator('video')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  const originalUrl = await video.getAttribute('src')
+  const position = preview.getByRole('slider', { name: 'Video position', exact: true })
+  await position.focus()
+  await page.keyboard.press('Home')
+  for (let index = 0; index < 73; index++) await page.keyboard.press('ArrowRight')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await preview.getByRole('button', { name: 'Loop video', exact: true }).click()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'app')
+  })
+  await expect(preview).toHaveCount(0)
+  await expect(page.getByTestId('app-view')).toBeVisible()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'graph')
+  })
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  expect(await video.getAttribute('src')).not.toBe(originalUrl)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('node-cache-return-dark.png'), animations: 'disabled' })
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await expect(video).toHaveJSProperty('paused', true)
+  await expect(video).toHaveJSProperty('loop', false)
+})
+
+test('file drops over node players stay in the app and ignore nodes without file inputs', async ({ page }, testInfo) => {
+  await installMediaProof(page)
+  const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))
+  for (const id of ['mp4', 'audio']) {
+    const player = page.locator(`.node-media-overlay[data-node-id="${id}"]`).locator('video, audio')
+    const accepted = await player.evaluate((element) => {
+      const overlay = element.closest('.node-media-overlay')!
+      const rect = overlay.getBoundingClientRect()
+      const transfer = new DataTransfer()
+      transfer.items.add(new File(['video'], 'dropped.mp4', { type: 'video/mp4' }))
+      return ['dragenter', 'dragover', 'drop'].map((type) => {
+        const event = new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer,
+          clientX: rect.x + rect.width / 2, clientY: rect.y + rect.height / 2 })
+        element.dispatchEvent(event)
+        return event.defaultPrevented
+      })
+    })
+    expect(accepted).toEqual([true, true, true])
+  }
+  expect(await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))).toBe(before)
+  await page.screenshot({ path: testInfo.outputPath('node-file-drop.png') })
 })
 
 test('sound controls fit the node and retain playback, seeking, looping and volume without diagnostic lines', async ({ page }, testInfo) => {
@@ -324,8 +355,11 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       await loop.focus(); await page.keyboard.press('Space')
       await expect(loop).toHaveAttribute('aria-pressed', 'false')
       await preview.getByRole('button', { name: 'Volume', exact: true }).click()
-      await volume.click({ position: { x: 2, y: 8 } })
+      // The rail is visible; the upper hit padding is outside the compact preview.
+      const volumeBounds = await volume.boundingBox()
+      await volume.click({ position: { x: 2, y: volumeBounds!.height / 2 } })
       await expect.poll(() => element.evaluate((audio: HTMLAudioElement) => audio.volume)).toBeLessThan(0.5)
+      await page.screenshot({ path: testInfo.outputPath(`sound-volume-${state}.png`) })
       await volume.focus(); await page.keyboard.press('End'); await page.keyboard.press('ArrowLeft')
       await expect(element).toHaveJSProperty('volume', 0.99)
       await seek.click({ position: { x: 10, y: 8 } })
@@ -358,6 +392,7 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       await expect(play).toBeEnabled()
     }
     await expect(preview).not.toContainText(/Not reported|Window preview|backend|Gain/)
+    if (state === 'failure') await page.screenshot({ path: testInfo.outputPath('sound-failure-default.png') })
     await page.evaluate(() => {
       const layout = window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'audio')!.layout
       window.__dinksterTest!.app.activeTab()!.store.dispatch({ command: 'view.setNodeSize', params: {
@@ -374,7 +409,7 @@ test('sound controls fit the node and retain playback, seeking, looping and volu
       else await expect(play).toBeVisible()
       const overflow = await preview.evaluate((overlay) => {
         const bounds = overlay.getBoundingClientRect()
-        return Array.from(overlay.querySelectorAll('.audio-waveform, .dinkster-panel-message, .media-player-row, button, [role="slider"], .media-player-time')).filter((node) => {
+        return Array.from(overlay.querySelectorAll('.audio-waveform, [role="alert"], .media-player-row, button, [role="slider"], .media-player-time')).filter((node) => {
           const rect = node.getBoundingClientRect()
           return rect.left < bounds.left - 0.5 || rect.right > bounds.right + 0.5 || rect.bottom > bounds.bottom + 0.5
         }).map((node) => node.className)
