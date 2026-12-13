@@ -14,7 +14,7 @@ import type { SetupJob, SetupPlan } from '../src/setup-job.js'
 import type { WslJob } from '../src/desktop-bridge.js'
 import { WslModelCopy } from '../src/wsl-job.js'
 
-const plan: SetupPlan = {
+const plan: SetupPlan & { readonly root: string } = {
   id: 'plan-1', root: '/install/nightly', channel: 'nightly', variant: 'linux-nvidia',
   buildLabel: 'NVIDIA graphics card build', buildReason: 'Supported graphics card',
   engineRelease: 'release-1', baseId: 'base-1', detectedCards: [], graphicsVendor: 'nvidia', choices: [
@@ -47,7 +47,7 @@ it.each(['browser', 'linux', 'darwin', 'win32'])('offers WSL only through capabl
   expect(button('Set up').disabled).toBe(false)
 })
 
-it('prepares WSL with cancel and starts only the plan for its native-owned folder, retaining the Windows choice', async () => {
+it.each([false, true])('prepares WSL and retains its native-owned destination and Windows choice (paths withheld: %s)', async (pathless) => {
   vi.useFakeTimers()
   const toolbar = document.createElement('div')
   toolbar.className = 'dinkster-window-toolbar-host'
@@ -75,7 +75,9 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
     if (init?.method === 'POST') { started.push(JSON.parse(String(init.body))); return answer({ ...job, root }, 202) }
     const requested = new URL(url, location.href).searchParams.get('root')
     roots.push(requested)
-    return answer({ plan: { ...plan, root: requested ?? plan.root, id: requested === root ? 'wsl-plan' : 'windows-plan' }, activeJob: restored })
+    return answer({ plan: { ...plan, root: pathless && requested === root ? undefined : requested ?? plan.root,
+      folderName: 'Native install', host: { kind: requested === root ? 'wsl' : 'local' },
+      id: requested === root ? 'wsl-plan' : 'windows-plan' }, activeJob: restored })
   })
   dispose = render(() => <SetupForm surface="projects" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
@@ -119,7 +121,11 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(document.body.textContent).toContain('WSL2 is ready. Dinkster keeps its own private Linux environment there.')
   expect(document.body.textContent).not.toContain('WSL2 is available.')
   expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
+  if (pathless) {
+    expect(document.querySelector('.setup-facts .dinkster-path')).toBeNull()
+    expect(document.body.textContent).toContain('Native install')
+    expect(document.body.textContent).not.toContain(root)
+  } else expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Choose another folder')).toBeUndefined()
   expect(button('Set up').disabled).toBe(false)
   choose('windows')
@@ -137,14 +143,19 @@ it('prepares WSL with cancel and starts only the plan for its native-owned folde
   expect(started).toEqual([{ planId: 'wsl-plan' }])
   expect(roots).toContain(plan.root)
   dispose()
-  restored = { ...job, root, variant: 'linux-cpu' }
+  restored = pathless ? { ...job, root: undefined, locator: 'b'.repeat(32), folderName: 'Native install', host: { kind: 'wsl' }, variant: 'linux-cpu' }
+    : { ...job, root, variant: 'linux-cpu' }
   document.body.append(toolbar)
   dispose = render(() => <SetupForm surface="editor" />, document.body)
   await vi.advanceTimersByTimeAsync(0)
   expect(document.querySelector('[role="radiogroup"][aria-label="Engine host"]')).toBeNull()
   expect(document.querySelector('.setup-form .dinkster-field')?.textContent).toBe('Engine hostWSL2')
   expect(document.querySelector<HTMLInputElement>('input[aria-label="Install to"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
+  if (pathless) {
+    expect(document.querySelector('.setup-facts .dinkster-path')).toBeNull()
+    expect(document.body.textContent).toContain('Native install')
+    expect(document.body.textContent).not.toContain(root)
+  } else expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(root)
   expect(button('Cancel').disabled).toBe(false)
   expect(started).toEqual([{ planId: 'wsl-plan' }])
 })
@@ -550,14 +561,16 @@ it.each(['build', 'no-published-build', 'driver-too-old'] as const)('shows card 
   }
 })
 
-it.each(['projects', 'editor'] as const)('starts the same process-owned job from the %s form and waits for cancellation cleanup', async (surface) => {
+it.each([['projects', false], ['editor', false], ['projects', true], ['editor', true]] as const)('starts the reviewed job from %s and waits for cancellation cleanup (paths withheld: %s)', async (surface, pathless) => {
   vi.useFakeTimers()
-  let current = job
+  let review: SetupPlan = pathless ? { ...plan, root: undefined, folderName: 'Nightly', host: { kind: 'local' } } : plan
+  let current: SetupJob = pathless ? { ...job, root: undefined, locator: 'a'.repeat(32), folderName: 'Nightly', host: { kind: 'local' } } : job
   const fetch = vi.fn(async (_url: string, init?: RequestInit) => {
     if (_url.endsWith('/folders/places')) return answer({ places: [] })
-    if (init?.method === 'POST') return answer(current, 202)
-    if (init?.method === 'DELETE') { current = { ...job, state: 'cancelling' }; return answer(current, 202) }
-    return answer(_url.includes('/job-1') ? current : { plan, activeJob: null })
+    if (init?.method === 'POST') { current = { ...current, variant: review.variant! }; return answer(current, 202) }
+    if (init?.method === 'DELETE') { current = { ...current, state: 'cancelling' }; return answer(current, 202) }
+    if (new URL(_url, location.href).searchParams.get('variant') === 'linux-cpu') review = { ...review, id: 'cpu-plan', variant: 'linux-cpu', buildLabel: 'CPU only' }
+    return answer(_url.includes('/job-1') ? current : { plan: review, activeJob: null })
   })
   vi.stubGlobal('fetch', fetch)
   dispose = render(() => <SetupForm surface={surface} />, document.body)
@@ -566,19 +579,36 @@ it.each(['projects', 'editor'] as const)('starts the same process-owned job from
   expect(document.body.textContent).toContain('At least 2 KB - 8.8 KB free')
   expect(button('Change build').disabled).toBe(false)
   expect(document.body.textContent).not.toContain('Supported graphics card')
+  if (pathless) {
+    expect(document.body.textContent).toContain('Nightly')
+    expect(document.body.textContent).not.toContain(plan.root)
+    expect(document.querySelector('input[aria-label="Install to"]')).toBeNull()
+    button('Change build').click()
+    await vi.advanceTimersByTimeAsync(0)
+    const cpu = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find((item) => item.getAttribute('aria-label') === 'CPU only')!
+    cpu.click()
+    await vi.advanceTimersByTimeAsync(0)
+    const requested = fetch.mock.calls.map(([url]) => new URL(url, location.href)).find((url) => url.searchParams.get('variant') === 'linux-cpu')!
+    expect(requested.searchParams.get('planId')).toBe('plan-1')
+    expect(requested.searchParams.has('root')).toBe(false)
+    expect(document.body.textContent).toContain('CPU only')
+  }
   button('Set up').click()
   await vi.advanceTimersByTimeAsync(0)
-  expect(fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe('{"planId":"plan-1"}')
+  expect(fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1]?.body).toBe(pathless ? '{"planId":"cpu-plan"}' : '{"planId":"plan-1"}')
   expect(document.body.textContent).toContain('Setting up Dinkster')
   expect([...document.querySelectorAll('button')].some((node) => node.textContent === 'Choose another folder')).toBe(false)
   expect(document.querySelector('input[aria-label="Install to"]')).toBeNull()
-  expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(job.root)
+  if (pathless) {
+    expect(document.body.textContent).toContain('Nightly')
+    expect(document.querySelector('.setup-facts .dinkster-path')).toBeNull()
+  } else expect(document.querySelector('.setup-facts .dinkster-path .dinkster-visually-hidden')?.textContent).toBe(job.root)
   button('Cancel').click()
   await vi.advanceTimersByTimeAsync(0)
   expect(document.body.textContent).toContain('Cancelling and cleaning up')
   expect(button('Cancel')).toBeUndefined()
   expect([...document.querySelectorAll('button')].some((node) => node.textContent === 'Set up')).toBe(false)
-  current = { ...job, state: 'cancelled' }
+  current = { ...current, state: 'cancelled' }
   await vi.advanceTimersByTimeAsync(750)
   expect(document.body.textContent).toContain('Setup cancelled')
   expect(button('Set up').disabled).toBe(false)

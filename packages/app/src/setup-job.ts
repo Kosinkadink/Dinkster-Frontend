@@ -26,7 +26,9 @@ export interface UnusableGraphicsCard {
 
 export interface SetupPlan {
   readonly id: string
-  readonly root: string
+  readonly root?: string | undefined
+  readonly folderName?: string
+  readonly host?: { readonly kind: 'local' | 'wsl' }
   readonly channel: 'nightly' | 'stable'
   readonly variant: string | null
   readonly buildLabel: string | null
@@ -70,6 +72,7 @@ export interface SetupPlan {
 export type SetupJob = InstallationReference & {
   readonly id: string
   readonly folderName?: string
+  readonly host?: { readonly kind: 'local' | 'wsl' }
   readonly operation?: 'setup' | 'update' | 'restore' | 'check' | 'cleanup' | 'move' | 'development' | 'remove'
   readonly channel: 'nightly' | 'stable'
   readonly variant: string
@@ -87,6 +90,7 @@ export type SetupJob = InstallationReference & {
 
 export interface SetupQuery {
   readonly root?: string
+  readonly planId?: string
   readonly channel?: 'nightly' | 'stable'
   readonly variant?: string
 }
@@ -164,6 +168,7 @@ export function createSetupController(options: {
     setError(undefined)
     const params = new URLSearchParams()
     if (next.root !== undefined) params.set('root', next.root)
+    if (next.planId !== undefined) params.set('planId', next.planId)
     if (next.channel !== undefined) params.set('channel', next.channel)
     if (next.variant !== undefined) params.set('variant', next.variant)
     try {

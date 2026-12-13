@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createSetupController, setupInProgress, type SetupJob, type SetupPlan } from '../src/setup-job.js'
 import '../src/locale.js'
 
-const plan: SetupPlan = {
+const plan: SetupPlan & { readonly root: string } = {
   id: 'plan-1', root: '/install/nightly', channel: 'nightly', variant: 'linux-nvidia',
   buildLabel: 'NVIDIA graphics card build', buildReason: 'Supported graphics card',
   engineRelease: 'release-1', baseId: 'base-1', detectedCards: [], choices: [], gpus: ['0'],

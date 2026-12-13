@@ -76,14 +76,18 @@ export function SetupForm(props: {
       void checkWsl()
     }
   })
-  const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') && /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? '')
+  const wslSetupJob = () => (setupJobActive(setup.job()) || setup.job()?.state === 'completed') &&
+    (setup.job()?.host?.kind === 'wsl' || /^\\\\(?:wsl\.localhost|wsl\$)\\/i.test(setup.job()?.root ?? ''))
   const isWsl = () => host() === 'wsl' || wslSetupJob()
-  const hostReady = () => !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() || wslStatus()?.ready === true && wslRoot() === setup.plan()?.root)
+  const hostReady = () => !hostChanging() && !hostError() && (!isWsl() || wslSetupJob() ||
+    wslStatus()?.ready === true && wslRoot() !== undefined &&
+    (wslRoot() === setup.plan()?.root || setup.plan()?.root === undefined && setup.plan()?.host?.kind === 'wsl'))
+  const destinationQuery = (plan = setup.plan()!): SetupQuery => plan.root === undefined ? { planId: plan.id } : { root: plan.root }
   const changeHost = async (next: string) => {
     if (busy() || !canChange() || next === host()) return
     if (next === 'wsl') {
       const plan = setup.plan()!
-      windowsQuery = { root: plan.root, channel: plan.channel, ...(plan.variant ? { variant: plan.variant } : {}) }
+      windowsQuery = { ...destinationQuery(plan), channel: plan.channel, ...(plan.variant ? { variant: plan.variant } : {}) }
       setHost('wsl')
       await checkWsl()
     } else {
@@ -170,7 +174,7 @@ export function SetupForm(props: {
   }
   const checkAgain = () => {
     const plan = setup.plan()!
-    void setup.refresh(graphicsWarning() && repairable() ? { root: plan.root, channel: plan.channel } : undefined)
+    void setup.refresh(graphicsWarning() && repairable() ? { ...destinationQuery(plan), channel: plan.channel } : undefined)
   }
   const download = () => {
     const plan = setup.plan()!
@@ -267,8 +271,8 @@ export function SetupForm(props: {
           <ProductField label={message('setup.folder')} layout="responsive"
             description={isWsl() ? message('wsl.folderDescription') : canChange() && !busy() && (!folderChooser.ready() || folderChooser.available())
               ? <folderChooser.Action label={message('setup.chooseFolder')} disabled={busy()} onClick={() => { void chooseFolder() }} /> : undefined}>{(attributes) =>
-            <Show when={isWsl() || busy() || !canChange()} fallback={
-            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root}
+            <Show when={isWsl() || busy() || !canChange() || plan().root === undefined} fallback={
+            <ProductPathInput {...attributes} aria-label={message('setup.folder')} value={typedRoot() ?? plan().root!}
               readOnly={folderChooser.available()}
               onInput={(event) => setTypedRoot(event.currentTarget.value)}
               onChange={(event) => {
@@ -279,7 +283,7 @@ export function SetupForm(props: {
                 void replanRoot(root).finally(() => setFolderBusy(false))
               }} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur() }} />
             }><div id={attributes.id}><Show when={setupJobActive(setup.job()) ? setup.job()!.root : typedRoot() ?? plan().root}
-              fallback={setup.job()?.folderName}>{(root) => <ProductPath value={root()} />}</Show></div></Show>
+              fallback={setup.job()?.folderName ?? plan().folderName}>{(root) => <ProductPath value={root()} />}</Show></div></Show>
           }</ProductField>
           </Show>
           <Show when={host() === 'wsl' && preparation.unresolvedStart()}><p class="dinkster-description">{message('wsl.unknownStart')}</p></Show>
@@ -296,7 +300,7 @@ export function SetupForm(props: {
                 label: choice.label,
                 description: choice.reason,
                 checked: choice.variant === plan().variant,
-                onSelect: () => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: choice.variant }) },
+                onSelect: () => { void setup.refresh({ ...destinationQuery(), channel: plan().channel, variant: choice.variant }) },
               }))} /></Show>
               <For each={cardNames()}>{(name) => <p class="dinkster-description">{name}</p>}</For>
               <Show when={graphicsSelected()}><For each={cardLines(true)}>{(line) => <p class="dinkster-description">{line}</p>}</For></Show>
@@ -340,7 +344,7 @@ export function SetupForm(props: {
             <Show when={setupJobActive(setup.job())} fallback={
               <>
                 <Show when={hostReady() && !busy() && (setup.error() || plan().refusal || canChange() && graphicsWarning() && repairable())}><ProductButton icon={RotateCw} onClick={checkAgain}>{message('setup.retry')}</ProductButton></Show>
-                <Show when={hostReady() && !busy() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton icon={Cpu} onClick={() => { void setup.refresh({ root: plan().root, channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
+                <Show when={hostReady() && !busy() && canChange() && !plan().variant && !plan().refusal && cpuChoice()}>{(cpu) => <ProductButton icon={Cpu} onClick={() => { void setup.refresh({ ...destinationQuery(), channel: plan().channel, variant: cpu().variant }) }}>{message('setup.useCpu')}</ProductButton>}</Show>
                 <Show when={hostReady() && setup.canStart() && !busy() && typedRoot() === plan().root}><ProductButton icon={Wrench} intent="add" fill="solid" onClick={() => { if (hostReady()) void setup.start() }}>{message('setup.start')}</ProductButton></Show>
               </>
             }><Show when={!setup.changing() && setup.job()?.state !== 'cancelling'}><ProductButton icon={X} onClick={() => void setup.cancel()}>{message('setup.cancel')}</ProductButton></Show></Show>
