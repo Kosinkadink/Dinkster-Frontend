@@ -239,6 +239,188 @@ async function installMediaProof(page: Page): Promise<void> {
   await expect(page.locator('.node-media-overlay[data-media-kind="audio"]')).toHaveCount(1)
 }
 
+test('chosen video has no duplicate picture outside its fitted player at fractional zoom', async ({ page }, testInfo) => {
+  // Asymmetric red/green/blue VP8 picture, 1444 x 1580, with no sound.
+  const portrait = readFileSync(resolve(fixtureDir, 'portrait.webm'))
+  await page.setViewportSize({ width: 1600, height: 1800 })
+  const digest = `blake3:${'a'.repeat(64)}`
+  await page.route('**/api/assets/**', async (route) => {
+    if (route.request().url().includes('/availability?')) {
+      await route.fulfill({ json: { assets: [{ digest, status: 'available' }] } })
+    } else if (route.request().url().includes('/metadata?')) {
+      await route.fulfill({ json: { digest, metadata: { facts: { width: 1444, height: 1580, fps: 4 } } } })
+    } else await route.fulfill({ contentType: 'video/webm', body: portrait })
+  })
+  await page.evaluate(async ({ digest, size }) => {
+    const app = window.__dinksterTest!.app
+    app.settings.set('execution.videoAutoplay', false)
+    app.registerSchemas([{
+      type: 'PortraitFile', displayName: 'Load Video', category: 'proof', source: 'v3', isOutputNode: false,
+      body: [
+        { kind: 'input', id: 'file', type: { kind: 'concrete', name: 'ASSET' }, optional: false,
+          widget: { widgetType: 'ASSET', options: { accept: ['video/*'] } } },
+        { kind: 'output', id: 'video', type: { kind: 'concrete', name: 'VIDEO' }, preview: true,
+          represents: { input: 'file', rendition: 'video' } },
+      ],
+    }])
+    await app.openDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'portrait-edge-proof', root: 'g0',
+      graphs: { g0: { id: 'g0', name: 'root', nodes: { webm: { id: 'webm', type: 'PortraitFile', values: {
+        file: { digest, name: 'portrait.webm', size, mediaType: 'video/webm', virtualPath: 'portrait.webm' },
+      } } }, links: {}, nets: {}, reroutes: {}, nextOrdinal: 2 } },
+      view: { graphs: { g0: { nodes: { webm: { position: { x: 50, y: 40 } } } } } },
+    } as never, 'Portrait edge proof')
+  }, { digest, size: portrait.length })
+  const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  await expect.poll(() => preview.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBe(1444)
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['webm']?.image !== undefined)).toBe(true)
+  for (const width of [400, 320, 477]) for (const scale of [1.19, 0.5, 0.75, 1, 1.32, 1.5, 1.69, 2]) {
+    await page.evaluate(({ width, scale }) => {
+      const app = window.__dinksterTest!.app
+      app.activeTab()!.store.dispatch({ command: 'view.setNodeSize', params: {
+        graphId: 'g0', nodeId: 'webm', size: { width, height: 574 }, previewHeight: 454,
+      } })
+      app.settings.set('canvas.detailMode', 'fixed')
+      app.settings.set('canvas.detailMinPercent', 30)
+      window.__dinksterTest!.renderer!.setViewport({ x: 20, y: 0, scale })
+    }, { width, scale })
+    await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'webm')!.layout.width)).toBe(width)
+    await page.mouse.move(0, 0)
+    const capture = await page.screenshot({ animations: 'disabled',
+      ...(width === 400 && scale === 1.19 ? { path: testInfo.outputPath('portrait-full-app.png') } : {}),
+    })
+    const outside = await preview.evaluate(async (element, png) => {
+      const video = element.querySelector('video')!
+      const body = element.querySelector('.node-media-body')!.getBoundingClientRect()
+      const box = video.getBoundingClientRect()
+      const ratio = Math.min(box.width / video.videoWidth, box.height / video.videoHeight)
+      const content = { x: box.x + (box.width - video.videoWidth * ratio) / 2,
+        y: box.y + (box.height - video.videoHeight * ratio) / 2,
+        width: video.videoWidth * ratio, height: video.videoHeight * ratio }
+      const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob())
+      const canvas = document.createElement('canvas')
+      canvas.width = image.width; canvas.height = image.height
+      const context = canvas.getContext('2d')!
+      context.drawImage(image, 0, 0); image.close()
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+      let count = 0
+      for (let y = Math.floor(body.y); y <= Math.ceil(body.bottom); y++) {
+        for (let x = Math.floor(body.x); x <= Math.ceil(body.right); x++) {
+          if (x >= content.x - 2 && x <= content.x + content.width + 2 && y >= content.y - 2 && y <= content.y + content.height + 2) continue
+          const at = (y * canvas.width + x) * 4
+          const r = pixels[at]!, g = pixels[at + 1]!, b = pixels[at + 2]!
+          if ((r > 80 && g < 45 && b < 45) || (g > 80 && r < 45 && b < 45) || (b > 80 && r < 45 && g < 45)) count++
+        }
+      }
+      return count
+    }, capture.toString('base64'))
+    expect(outside, `node width ${width} at ${scale * 100}%`).toBe(0)
+  }
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    const doc = structuredClone(app.activeTab()!.store.doc)
+    const original = doc.graphs.g0!.nodes.webm!
+    doc.graphs.g0!.nodes = Object.fromEntries(Array.from({ length: 30 }, (_, index) => {
+      const id = `chosen-${index}`
+      return [id, { ...original, id }]
+    }))
+    doc.view = { graphs: { g0: { nodes: Object.fromEntries(Array.from({ length: 30 }, (_, index) => [
+      `chosen-${index}`, { position: { x: 10 + index % 6 * 405, y: Math.floor(index / 6) * 285 }, size: { width: 400, height: 280 } },
+    ])) } } }
+    await app.openDocument(doc, 'Chosen video cap preservation')
+    window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 20, scale: 0.5 })
+  })
+  await page.getByRole('button', { name: 'Hide minimap' }).click()
+  const rail = page.getByRole('button', { name: 'Toggle right rail' })
+  if (await rail.getAttribute('aria-pressed') === 'true') await rail.click()
+  await expect(page.locator('.node-media-overlay')).toHaveCount(24)
+  await expect(page.locator('.node-media-overlay[data-node-id="chosen-29"]')).toHaveCount(0)
+  await expect.poll(() => page.locator('.node-media-overlay video').evaluateAll((videos) =>
+    videos.filter((element) => {
+      const video = element as HTMLVideoElement
+      return video.videoWidth === 1444 && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA
+    }).length,
+  )).toBe(24)
+  await page.locator('.node-media-overlay video').evaluateAll((videos) => Promise.all(videos.map((element) => {
+    const video = element as HTMLVideoElement
+    return new Promise<void>((resolve) => {
+      video.requestVideoFrameCallback(() => resolve())
+      video.currentTime = 0.25
+    })
+  })))
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews()['chosen-29']?.image !== undefined)).toBe(true)
+  const capped = await page.screenshot({ path: testInfo.outputPath('chosen-capped-posters.png'), animations: 'disabled' })
+  const colored = await page.evaluate(async ({ png, captionHeight }) => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((node) => node.id === 'chosen-29')!
+    const preview = node.layout.preview!
+    const viewport = renderer.getViewport()
+    const bounds = document.querySelector('[data-testid="graph-canvas"]')!.getBoundingClientRect()
+    const rect = { x: bounds.x + viewport.x + (node.x + preview.x) * viewport.scale,
+      y: bounds.y + viewport.y + (node.y + preview.y + captionHeight) * viewport.scale,
+      width: preview.width * viewport.scale, height: (preview.height - captionHeight) * viewport.scale }
+    const image = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob())
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width; canvas.height = image.height
+    const context = canvas.getContext('2d')!
+    context.drawImage(image, 0, 0); image.close()
+    const pixels = context.getImageData(Math.ceil(rect.x) + 2, Math.ceil(rect.y) + 2,
+      Math.floor(rect.width) - 4, Math.floor(rect.height) - 4).data
+    let count = 0
+    for (let at = 0; at < pixels.length; at += 4) {
+      const r = pixels[at]!, g = pixels[at + 1]!, b = pixels[at + 2]!
+      if ((r > 80 && g < 45 && b < 45) || (g > 80 && r < 45 && b < 45) || (b > 80 && r < 45 && g < 45)) count++
+    }
+    return count
+  }, { png: capped.toString('base64'), captionHeight: previewCaptionHeight })
+  expect(colored, 'a visible video excluded by the player cap keeps its poster').toBeGreaterThan(200)
+})
+
+test('node playback survives a discarded preview cache when returning from App view', async ({ page }, testInfo) => {
+  const clip = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
+  await page.route('**/api/values*', async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    if (query.get('outputId') === 'webm' && query.has('rendition')) {
+      await route.fulfill({ contentType: 'video/webm', body: clip })
+    } else await serveValue(route)
+  })
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false)
+    window.__dinksterTest!.app.settings.set('features.appView.enabled', true)
+  })
+  await installMediaProof(page)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  const preview = page.locator('.node-media-overlay[data-node-id="webm"]')
+  const video = preview.locator('video')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  const originalUrl = await video.getAttribute('src')
+  const position = preview.getByRole('slider', { name: 'Video position', exact: true })
+  await position.focus()
+  await page.keyboard.press('Home')
+  for (let index = 0; index < 73; index++) await page.keyboard.press('ArrowRight')
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await preview.getByRole('button', { name: 'Loop video', exact: true }).click()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'app')
+  })
+  await expect(preview).toHaveCount(0)
+  await expect(page.getByTestId('app-view')).toBeVisible()
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'graph')
+  })
+  await expect(page.getByTestId('graph-canvas')).toBeVisible()
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.readyState)).toBeGreaterThan(0)
+  expect(await video.getAttribute('src')).not.toBe(originalUrl)
+  await page.mouse.move(0, 0)
+  await page.screenshot({ path: testInfo.outputPath('node-cache-return-dark.png'), animations: 'disabled' })
+  await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeCloseTo(0.73, 2)
+  await expect(video).toHaveJSProperty('paused', true)
+  await expect(video).toHaveJSProperty('loop', false)
+})
+
 test('file drops over node players stay in the app and ignore nodes without file inputs', async ({ page }, testInfo) => {
   await installMediaProof(page)
   const before = await page.evaluate(() => JSON.stringify(window.__dinksterTest!.app.activeTab()!.store.doc.graphs))

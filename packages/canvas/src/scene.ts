@@ -97,6 +97,7 @@ import {
   type OccurrenceRef,
   type OccurrenceSolveOptions,
   oncePerGraph,
+  type DocumentPrimitiveResolver,
   type OuterSource,
   type SolveKeep,
   wireTouchedNodes,
@@ -437,6 +438,8 @@ export interface SceneNode {
   readonly previewCapable?: true
   /** Resolved output kind, including a Preview node's connected type. */
   readonly previewType?: TypeExpr
+  /** The declared preview output can take more than one kind. */
+  readonly previewKindInTitle?: true
   /** A declared body editor is the open node's preview. */
   readonly previewInBody?: true
   /** False forbids a separate Preview region, including minimized result strips. */
@@ -874,12 +877,12 @@ export interface BuildSceneInput {
 
 /** One answer a node's interface asked for from outside the node. */
 interface KeptRead {
-  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type'
+  readonly name: 'lookup' | 'file' | 'problem' | 'listCount' | 'cardinality' | 'type' | 'upstream'
   readonly args: readonly unknown[]
   readonly answer: unknown
 }
 
-/** `far` marks a node that asked something only a full rebuild can answer again. */
+/** `far` marks a node that asked something only a full rebuild can answer again: facts about what feeds an input, or another occurrence's list. */
 interface KeptReads {
   readonly reads: KeptRead[]
   far: boolean
@@ -898,7 +901,12 @@ interface SceneLive {
 interface KeptNode {
   readonly node: NodeData
   readonly view: unknown
-  readonly schema: NodeSchema
+  /** Undefined for a node drawn without a declaration, from what the document holds of it. */
+  readonly schema: NodeSchema | undefined
+  /** The title given to a node without a declaration when it has none of its own. */
+  readonly missingTitle: string | undefined
+  /** For a primitive, the value field the fields it feeds give it; `schema` is then its catalog declaration. */
+  readonly primitive: { readonly effective: ReturnType<DocumentPrimitiveResolver> } | undefined
   readonly scene: SceneNode
   /** Pins as laid out, before the type solve colours them. */
   readonly rawPins: NodeLayout['pins']
@@ -950,6 +958,7 @@ const heldAnswer = (live: SceneLive, nodeId: string, name: KeptRead['name'], arg
       const type = live.solved.portTypeOf(asNodeId(nodeId), 'input', args[0] as string)
       return type === undefined ? undefined : canonicalTypeIdOf(type)
     }
+    case 'upstream': return findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, args[0] as string, args[1] as UpstreamSetting)
   }
 }
 
@@ -986,7 +995,7 @@ const nodeLookups = (live: SceneLive, nodeId: string, asked: KeptReads | undefin
     incomingCardinality: (path: string, source?: OuterSource) => source === undefined
       ? held('cardinality', [path]) as ReturnType<SceneLive['solved']['incomingCardinalityOf']>
       : far(live.cardinalityFrom(nodeId, path, source)),
-    upstream: (port: string, setting: UpstreamSetting) => far(findUpstreamSetting(live.input.document, live.input.resolve, live.input.graphId, nodeId, port, setting)),
+    upstream: (port: string, setting: UpstreamSetting) => held('upstream', [port, setting]) as ReturnType<typeof findUpstreamSetting>,
     // A row's formula may ask the kind wired into an input (linked_type).
     incomingType: (path: string) => held('type', [path]) as string | undefined } }
 }
@@ -1718,11 +1727,13 @@ function buildSceneWithPrimitives(
     if (kept !== undefined && kept.node === node && !kept.asked.far && !rewired.has(node.id) &&
         (kept.view === view || sameReferencesExcept((kept.view ?? {}) as Readonly<Record<string, unknown>>, (view ?? {}) as Readonly<Record<string, unknown>>, 'position')) &&
         input.resolve(node.type) === kept.schema && sameMembers(kept.problemPorts, problemPorts.get(node.id)) &&
+        (kept.primitive === undefined || structuralEqual(kept.primitive.effective, resolvePrimitive(input.graphId, node, sourcePath))) &&
         sameMembers(kept.connected, connectedByNode.get(node.id)) && sameMembers(kept.wireless, wirelessByNode.get(node.id)) &&
         structuralEqual(kept.countValues, countValues.get(node.id)) &&
         structuralEqual(kept.presentation, [input.editorControls?.[node.id], input.fieldStatus?.[node.id], input.buttonNoticeHeights?.[node.id]]) &&
         kept.asked.reads.every((read) => structuralEqual(read.answer, heldAnswer(live, node.id, read.name, read.args))) &&
-        structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined))) &&
+        (kept.schema === undefined ? kept.missingTitle === input.missingNodeTitles?.get(node.type)
+          : structuralEqual(kept.scene.layout.pins, kept.rawPins.map(solvedPin(kept.scene.elaborated, undefined)))) &&
         structuralEqual(kept.scene.previewType, kept.previewOutput === undefined ? undefined
           : solvedTypes.portTypeOf(asNodeId(node.id), 'output', kept.previewOutput.id) ?? kept.previewOutput.type)) {
       for (const diagnostic of kept.diagnostics) noteField(diagnostic)
@@ -1934,6 +1945,9 @@ function buildSceneWithPrimitives(
         ? { previewCapable: true as const }
         : {}),
       ...(previewType === undefined ? {} : { previewType }),
+      ...(previewOutput !== undefined && canonicalTypeIdOf(previewOutput.type) === undefined
+        ? { previewKindInTitle: true as const }
+        : {}),
       ...(schema?.previewSection === false ? { previewSection: false as const } : {}),
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
@@ -1958,11 +1972,16 @@ function buildSceneWithPrimitives(
       ...(node.region !== undefined ? { regionKind: node.region.kind } : {}),
       ...(schema || failure.length > 0 ? {} : input.schemasPending === true ? { schemaPending: true } : { unrecognized: true, missingSchema: true }),
     }
-    // Only a plain node is kept: a subgraph, a region, a primitive or a host-drawn node reads other graphs or the host.
-    if (keptNodes !== undefined && schema !== undefined && elaborated !== undefined && occurrenceNode === node && definitionId === undefined &&
-        node.region === undefined && virtual === undefined && node.virtual !== true && primitiveOf(schema) === undefined && input.resolve(node.type) === schema) {
+    // Only a plain node is kept: a subgraph, a region or a host-drawn node reads other graphs or the host.
+    // A node without a declaration is plain too: it is drawn from the node, its wires and the title the page gives it.
+    // A primitive is its catalog declaration with the value field the fields it feeds give it, and is kept while that field is the same.
+    const declared = input.resolve(node.type)
+    const primitive = declared !== undefined && primitiveOf(declared) !== undefined
+    if (keptNodes !== undefined && occurrenceNode === node && definitionId === undefined && node.region === undefined && virtual === undefined && node.virtual !== true &&
+        (schema === undefined ? failure.length === 0 && declared === undefined : elaborated !== undefined && (primitive || declared === schema))) {
       keptNodes.set(node.id, {
-        node, view, schema, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
+        node, view, schema: declared, missingTitle: input.missingNodeTitles?.get(node.type),
+        primitive: primitive ? { effective: resolvePrimitive(input.graphId, node, sourcePath) } : undefined, scene: sceneNode, rawPins: rawLayout.pins, asked, replaces, diagnostics: ownDiagnostics,
         previewOutput: previewOutput === undefined ? undefined : { id: previewOutput.id, type: previewOutput.type },
         problemPorts: problemPorts.get(node.id), countValues: countValues.get(node.id),
         connected: connectedByNode.get(node.id), wireless: wirelessByNode.get(node.id),

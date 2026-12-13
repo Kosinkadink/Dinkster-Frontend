@@ -245,11 +245,11 @@ test('Library content keeps diagnostics copyable, states, overflow, and responsi
   await selectSource(page, 'packs')
   await selectSource(page, 'workflows')
   await expect(library.locator('[data-collection-state="error"]')).toContainText('Could not load workflows')
-  await expect(library.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  await expect(library.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
   await capture(page, 'after-library-error-1366x768')
 
   fixture.setListMode('empty')
-  await library.getByRole('button', { name: 'Try again', exact: true }).click()
+  await library.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(library.locator('[data-collection-state="empty"]')).toContainText('No saved workflows')
   await capture(page, 'after-library-empty-1366x768')
   fixture.setListMode('ready')

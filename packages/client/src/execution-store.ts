@@ -76,6 +76,7 @@ export interface ExecutionLogEntry {
   readonly level: 'info' | 'warning'
   readonly message: string
   readonly code?: string
+  readonly logOnly?: true
   /** Backend emit time when stamped, else client arrival time (epoch ms). */
   readonly timestamp: number
   /** Absent on run-level records not attributed to one node. */
@@ -862,6 +863,7 @@ export class ExecutionStore {
           level: event.level,
           message: event.message,
           ...(event.code === undefined ? {} : { code: event.code }),
+          ...(event.level === 'info' && event.logOnly === true ? { logOnly: true as const } : {}),
           timestamp: event.emittedAt ?? event.timestamp,
           seq: event.seq,
           ...(event.runtimeNodeId !== undefined ? { runtimeNodeId: event.runtimeNodeId } : {}),
