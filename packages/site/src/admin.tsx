@@ -7,7 +7,7 @@ import {
   untrack,
 } from 'solid-js'
 import { render } from 'solid-js/web'
-import { History, Mail, Search, Settings, Users } from 'lucide-solid'
+import { History, Mail, Plus, Search, Settings, Users } from 'lucide-solid'
 import {
   ProductButton,
   ProductCheckbox,
@@ -510,6 +510,7 @@ export function adminView(options: AdminOptions) {
                       >
                         <ProductButton
                           intent="add"
+                          icon={Plus}
                           disabled={current.value() === undefined}
                           onClick={() => {
                             if (current.value() === undefined) return
@@ -734,7 +735,7 @@ export function adminView(options: AdminOptions) {
                           )}
                         </For>
                         <Show when={!changes().length}>
-                          <ProductPanelMessage message="No changes yet" />
+                          <p>No changes yet</p>
                         </Show>
                         {paging(changes().length)}
                       </Show>
