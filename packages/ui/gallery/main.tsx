@@ -30,6 +30,7 @@ import {
   Search,
   Plus,
   Play,
+  Repeat,
   Settings,
   SlidersHorizontal,
   Trash2,
@@ -204,8 +205,15 @@ function SegmentedStates() {
   const [scope, setScope] = createSignal('all')
   const [range, setRange] = createSignal('day')
   const [view, setView] = createSignal('list')
+  const [breakpoint, setBreakpoint] = createSignal('desktop')
   return (
     <>
+    <Section title="Layout choice" components="ProductButton">
+      <div class="dinkster-actions" role="group" aria-label="Layout breakpoint">
+        <ProductButton density="panel" data-toggle="" aria-pressed={breakpoint() === 'desktop'} onClick={() => setBreakpoint('desktop')}>Desktop</ProductButton>
+        <ProductButton density="panel" data-toggle="" aria-pressed={breakpoint() === 'mobile'} onClick={() => setBreakpoint('mobile')}>Mobile</ProductButton>
+      </div>
+    </Section>
     <Section title="Unavailable choices" components="ProductSegmented">
       <div><ProductSegmented label="Runs scope" value={scope()} onChange={setScope} options={[
         { value: 'workflow', label: 'This workflow', disabled: 'A page is in front, not a workflow.' },
@@ -897,6 +905,28 @@ function Gallery() {
                     )
                   }}
                 </For>
+              </Section>
+              <Section title="Toggle buttons" components="ProductButton, ProductIconButton">
+                <p class="dinkster-description">Independent toggles keep their label and turn cyan when on.</p>
+                <For each={['text', 'outline', 'quiet'] as const}>
+                  {(kind) => {
+                    const [on, setOn] = createSignal(false)
+                    return <div class="dinkster-actions">
+                      <span class="dinkster-description">{kind === 'text' ? 'Text' : kind === 'outline' ? 'Outline icon' : 'Quiet icon'}</span>
+                      <Show when={kind === 'text'} fallback={
+                        <ProductIconButton data-toggle="" fill={kind === 'outline' ? 'outline' : 'quiet'}
+                          icon={Repeat} label={kind === 'outline' ? 'Loop outlined media' : 'Loop quiet media'}
+                          aria-pressed={on()} onClick={() => setOn(!on())} />
+                      }>
+                        <ProductButton data-toggle="" icon={Repeat} aria-pressed={on()} onClick={() => setOn(!on())}>Loop media</ProductButton>
+                      </Show>
+                    </div>
+                  }}
+                </For>
+                <div class="dinkster-actions">
+                  <ProductButton data-toggle="" icon={Repeat} aria-pressed="true" disabled>Loop unavailable media</ProductButton>
+                  <ProductButton data-toggle="" icon={Repeat} aria-pressed="true" pending>Loop pending media</ProductButton>
+                </div>
               </Section>
               <Section title="Buttons on every surface" components="ProductButton">
                 <For each={['Page', 'Panel', 'Raised block', 'Dialog']}>

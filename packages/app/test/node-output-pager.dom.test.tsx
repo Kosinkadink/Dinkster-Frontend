@@ -39,6 +39,7 @@ describe('NodeOutputPager', () => {
         rect={{ x: 100, y: 120, width: 300, height: 220 }}
         scale={1}
         canvas={canvas}
+        play={{ frameRate: 1 }}
         onPrevious={previous}
         onNext={next}
         onOpen={open}
@@ -46,6 +47,13 @@ describe('NodeOutputPager', () => {
       />
     ), root)
 
+    const playButton = root.querySelector<HTMLButtonElement>('[aria-label="Play"]')!
+    expect(playButton.hasAttribute('aria-pressed')).toBe(false)
+    playButton.click()
+    const pauseButton = root.querySelector<HTMLButtonElement>('[aria-label="Pause"]')!
+    expect(pauseButton.hasAttribute('aria-pressed')).toBe(false)
+    pauseButton.click()
+    expect(root.querySelector('[aria-label="Play"]')).not.toBeNull()
     const previousButton = root.querySelector<HTMLButtonElement>('[aria-label="Previous image for Save Image"]')!
     previousButton.focus()
     expect(active).toHaveBeenLastCalledWith(true)
