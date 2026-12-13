@@ -320,10 +320,10 @@ test('frame stepping waits for the current indexed rendition before advancing', 
 test('unshipped bounded renditions stay unavailable without original or disassemble requests', async ({ page }) => {
   const requests = await install(page, 'unadvertised')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().video?.statusMessage))
-    .toBe('Video unavailable: No bounded video preview or poster is advertised')
+    .toBe('The preview cannot play this video.')
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-preview-status')).toHaveText('Video unavailable: No bounded video preview or poster is advertised')
+  await expect(page.getByTestId('app-preview-status')).toHaveText('The preview cannot play this video.')
   expect(requests.every((url) => !url.searchParams.has('rendition'))).toBe(true)
 })
 
@@ -339,11 +339,11 @@ test('shows real frame rendition refusals without an original download', async (
 test('keeps complete video rendition refusals visible in Canvas and App View', async ({ page }, testInfo) => {
   const requests = await install(page, 'all')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getNodePreviews().video?.statusMessage))
-    .toBe('Video unavailable: poster unavailable. poster decoder unavailable')
+    .toBe('The preview cannot play this video.')
   await page.getByTestId('graph-canvas').screenshot({ path: testInfo.outputPath('video-rendition-refusal-canvas.png') })
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  await expect(page.getByTestId('app-preview-status')).toHaveText('Video unavailable: poster unavailable. poster decoder unavailable')
+  await expect(page.getByTestId('app-preview-status')).toHaveText('The preview cannot play this video.')
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('video-rendition-refusal-app.png') })
   expect(requests.some((url) => url.searchParams.get('rendition') === 'original')).toBe(false)
 })
