@@ -459,6 +459,13 @@ section.dinkster-stack > .dinkster-page-load > .dinkster-page-load-loading { jus
 .dinkster-search-entry > .dinkster-button:hover { color: var(--dinkster-text-primary); }
 .dinkster-search-entry > .dinkster-button:focus-visible { outline-offset: calc(-1 * var(--dinkster-focus-ring-width)); }
 .dinkster-search-entry > .dinkster-input:is(:placeholder-shown, :disabled, [readonly]) + .dinkster-button { display: none; }
+.product-slider { appearance: none; display: flex; align-items: center; min-width: calc(var(--dinkster-space-32) * 2.5); min-height: var(--dinkster-control-compact-height); touch-action: none; cursor: pointer; }
+.product-slider:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; border-radius: var(--dinkster-radius-control); }
+.product-slider[data-pointer-focus='true']:focus { outline: none; }
+.product-slider[data-disabled] { opacity: var(--dinkster-interaction-disabled-opacity); cursor: default; }
+.product-slider-rail { position: relative; display: block; width: 100%; height: calc(var(--dinkster-space-4) + 2px); border-radius: var(--dinkster-radius-small); background: var(--dinkster-border-strong); }
+.product-slider-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--dinkster-accent-foreground); }
+.product-slider-thumb { position: absolute; top: 50%; width: var(--dinkster-space-16); height: var(--dinkster-space-16); border: var(--dinkster-indicator-width) solid var(--dinkster-border-focus); border-radius: var(--dinkster-radius-capsule); background: var(--dinkster-surface-selected); transform: translate(-50%, -50%); }
 .dinkster-color-input { display: inline-flex; flex: none; align-items: center; gap: var(--dinkster-space-8); width: calc(7ch + var(--dinkster-space-24) + var(--dinkster-space-8) + var(--dinkster-space-12) * 2 + var(--dinkster-border-width) * 2); font-family: var(--dinkster-font-mono); cursor: pointer; white-space: nowrap; }
 .dinkster-color-input:disabled { color: var(--dinkster-text-disabled); cursor: default; }
 .dinkster-color-input:disabled > svg { opacity: .5; }

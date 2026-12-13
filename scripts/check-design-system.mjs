@@ -459,18 +459,18 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        (node.text !== 'ContextMenu' ||
+        (!['ContextMenu', 'ProductSlider'].includes(node.text) ||
           ts.isImportDeclaration(node.parent) ||
           ts.isExportDeclaration(node.parent) ||
           ts.isCallExpression(node.parent)) &&
-        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface|ContextMenu|ProductSlider)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface, ProductTabs, SearchSurface and ContextMenu were removed; use ProductSuggestions, ProductTabs, ProductSearchInput or ProductCascadingMenu from @dinkster/ui',
+          'App-local SuggestionSurface, ProductTabs, SearchSurface, ContextMenu and ProductSlider were removed; use ProductSuggestions, ProductTabs, ProductSearchInput, ProductCascadingMenu or ProductSlider from @dinkster/ui',
         )
       if (
         shortcutsOnly &&
