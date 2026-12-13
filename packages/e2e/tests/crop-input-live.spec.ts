@@ -132,6 +132,11 @@ test('Crop shows the incoming run picture and region size without reviving a cha
     const editor = page.locator('.node-editor-space-overlay[data-node-id="crop"]')
     await expect(editor).toContainText('No picture chosen yet')
     await expect(editor).toContainText('Not known before a run')
+    await expect.poll(() => editor.evaluate((element) => {
+      const controls = element.querySelector('.dinkster-canvas-editor-controls')!
+      const space = element.querySelector('.dinkster-canvas-editor')!
+      return element.getBoundingClientRect().bottom - controls.getBoundingClientRect().bottom - parseFloat(getComputedStyle(space).paddingBottom)
+    })).toBe(0)
     const before = (await editor.boundingBox())!
     await page.evaluate(async () => {
       const app = window.__dinksterTest!.app
