@@ -69,7 +69,7 @@ import {
 import { companionSourcesOf } from '../companion.js'
 import { subgraphDefIdOf } from '../invariants.js'
 import { buildRerouteIndex, rerouteDriverOf, rerouteInputTargets, traceEndpointAll, type RerouteIndex, type TraceVia } from '../reroute.js'
-import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField } from '../primitive.js'
+import { effectivePrimitiveSpec, explicitPrimitiveDefault, explicitPrimitiveLimits, primitiveOf, withPrimitiveValue, type EffectivePrimitiveSpec, type FedField, type PrimitiveShape } from '../primitive.js'
 import { buildBypassCandidates, matchBypassInput } from './bypass.js'
 import { deriveBoundarySchema, type SchemaResolver } from '../schema/derive-boundary.js'
 import {
@@ -220,6 +220,11 @@ interface KeptFedPart {
   readonly part: WorkflowPart
   readonly asked: FedFieldsAsked
   readonly consumers: readonly FedConsumer[]
+  /**
+   * Each primitive's value widget in this part, by graph, node and occurrence, as worked out so far.
+   * It reads only the part and what `asked` holds, so it stands while the consumers do.
+   */
+  readonly specs: Map<string, EffectivePrimitiveSpec | undefined>
 }
 
 /**
@@ -231,6 +236,7 @@ interface KeptFedPart {
 const fedFieldsByFirstNode = new WeakMap<NodeData, KeptFedPart[]>()
 const fedConsumers = new WeakMap<ReturnType<typeof occurrenceTypeSolver>, WeakMap<SchemaResolver, readonly FedConsumer[]>>()
 const primitiveSchemas = new WeakMap<NodeSchema, boolean>()
+const plainSets = (_key: string, value: unknown): unknown => value instanceof Set ? [...value] : value instanceof Map ? [...value] : value
 const isPrimitiveSchema = (schema: NodeSchema | undefined): boolean => {
   if (schema === undefined) return false
   let known = primitiveSchemas.get(schema)
@@ -293,8 +299,8 @@ export function documentPrimitiveResolver(
       }
       return known
     }
-    const found: (readonly FedConsumer[] | undefined)[] = parts.map((part) =>
-      fedFieldsByFirstNode.get(part.graphs[0]!.nodes[0]!)?.find((kept) => stands(kept.asked) && samePart(kept.part, part))?.consumers)
+    const found: (KeptFedPart | undefined)[] = parts.map((part) =>
+      fedFieldsByFirstNode.get(part.graphs[0]!.nodes[0]!)?.find((kept) => stands(kept.asked) && samePart(kept.part, part)))
     const changed = parts.filter((_part, index) => found[index] === undefined)
     let walkedWhole = false
     if (changed.length > 0) {
@@ -336,11 +342,14 @@ export function documentPrimitiveResolver(
       for (const consumer of walked) split[partOf.get(JSON.stringify([consumer.terminal.graph, consumer.terminal.occurrence.node]))!]!.push(consumer)
       changed.forEach((part, index) => {
         const first = part.graphs[0]!.nodes[0]!
-        fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-3), { part, asked, consumers: split[index]! }])
-        found[parts.indexOf(part)] = split[index]!
+        const kept: KeptFedPart = { part, asked, consumers: split[index]!, specs: new Map() }
+        fedFieldsByFirstNode.set(first, [...(fedFieldsByFirstNode.get(first) ?? []).slice(-3), kept])
+        found[parts.indexOf(part)] = kept
       })
     }
-    const consumers = found.flatMap((list) => list!)
+    keptSpecs = new Map()
+    for (const kept of found) for (const graph of kept!.part.graphs) for (const node of graph.nodes) keptSpecs.set(node, kept!.specs)
+    const consumers = found.flatMap((kept) => kept!.consumers)
     if (comparingFedFields && !walkedWhole) {
       const whole = uncounted(() => fedByPrimitive(query(doc, base), primitives))
       const byPart = fedByPrimitive(consumers, primitives)
@@ -353,6 +362,8 @@ export function documentPrimitiveResolver(
     return consumers
   }
   let consumers: readonly FedConsumer[] | undefined
+  // The kept value widgets of the part each node is in, when the fields were found by part.
+  let keptSpecs: Map<NodeData, Map<string, EffectivePrimitiveSpec | undefined>> | undefined
   const cache = new Map<string, EffectivePrimitiveSpec | undefined>()
   // One trace of a graph's wires serves every primitive in it.
   const arrivingIn = new Map<GraphDef, ReturnType<typeof companionSourcesOf>>()
@@ -363,11 +374,26 @@ export function documentPrimitiveResolver(
     const key = JSON.stringify([graphId, node.id, instancePath ?? null])
     if (cache.has(key)) return cache.get(key)
     consumers ??= fedFields()
+    const kept = keptSpecs?.get(node)
+    if (kept?.has(key)) {
+      const spec = kept.get(key)
+      if (comparingFedFields && JSON.stringify(spec, plainSets) !== JSON.stringify(uncounted(() => workOut(graphId, node, instancePath, shape)), plainSets)) {
+        throw new Error(`The kept value widget of primitive '${node.id}' in graph '${graphId}' differs from a fresh one`)
+      }
+      cache.set(key, spec)
+      return spec
+    }
+    const effective = workOut(graphId, node, instancePath, shape)
+    kept?.set(key, effective)
+    cache.set(key, effective)
+    return effective
+  }
+  const workOut = (graphId: string, node: NodeData, instancePath: readonly NodeId[] | undefined, shape: PrimitiveShape): EffectivePrimitiveSpec | undefined => {
     const samePath = (path: readonly NodeId[]): boolean =>
       instancePath === undefined || JSON.stringify(path) === JSON.stringify(instancePath)
     const fed = new Map<string, FedField>()
     const paths = new Map<string, readonly NodeId[]>()
-    for (const consumer of consumers) {
+    for (const consumer of consumers!) {
       const sources = consumer.sources.filter((source) => 'occurrence' in source && source.graph === graphId &&
         source.occurrence.node === node.id && source.valueKey === shape.value.id && samePath(source.occurrence.instancePath))
       if (sources.length === 0) continue
@@ -445,11 +471,9 @@ export function documentPrimitiveResolver(
         effectiveShape = { ...shape, value: { ...shape.value, type } }
       }
     }
-    const effective = effectivePrimitiveSpec(node.id, effectiveShape,
+    return effectivePrimitiveSpec(node.id, effectiveShape,
       [...fed.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, field]) => field),
       explicit, explicitPrimitiveDefault(shape, limitValue) ?? explicitDefault)
-    cache.set(key, effective)
-    return effective
   }
   return resolvePrimitive
 }
