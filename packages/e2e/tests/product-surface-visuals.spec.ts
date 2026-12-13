@@ -1722,6 +1722,11 @@ test('Templates page presents loading error retry and empty search states', asyn
     await page.setViewportSize({ width, height })
     await content.evaluate(element => { element.scrollTop = 0 })
     await expect(bar).toBeVisible()
+    const rail = (await bar.boundingBox())!
+    for (const surface of await content.locator('.dinkster-template-picture, .dinkster-template-box').all()) {
+      const bounds = (await surface.boundingBox())!
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(rail.x)
+    }
     await expect(use).toBeInViewport()
     const action = (await use.boundingBox())!
     await page.screenshot({ path: testInfo.outputPath(`templates-overflow-top-${width}.png`), animations: 'disabled' })

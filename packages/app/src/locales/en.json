@@ -638,6 +638,7 @@
   "runs.chosen.backend": "Backend",
   "runs.chosen.submittedBy": "Submitted by",
   "runs.chosen.nodesProgress": "{done} of {total} done",
+  "runs.progress.nodesText": "{percent}%, {done} of {total, plural, one {# node} other {# nodes}}",
   "runs.chosen.started": "Started",
   "runs.chosen.delete": "Delete record",
   "runs.chosen.workflow": "Workflow",
@@ -645,7 +646,7 @@
   "runs.chosen.finished": "Finished",
   "runs.chosen.took": "Took",
   "runs.chosen.nodes": "Nodes",
-  "runs.chosen.nodesText": "{ran} nodes ran, {cached} from cache",
+  "runs.chosen.nodesText": "{ran, plural, one {# node ran} other {# nodes ran}}, {cached} from cache",
   "runs.chosen.ranOn": "Ran on",
   "runs.chosen.wasRunning": "The engine stopped while this was running.",
   "runs.chosen.neverStarted": "The engine stopped before this started.",
@@ -1214,7 +1215,6 @@
   "assets.selection.made": "Made",
   "assets.selection.folder": "Folder",
   "assets.selection.reveal": "Show in folder",
-  "assets.selection.copyPath": "Copy path",
   "assets.selection.locationPending": "Finding location...",
   "assets.selection.locationFailed": "Could not find its location.",
   "assets.scope.this": "This folder only",
@@ -3712,5 +3712,8 @@
   "workspaceRecovery.restored": "This is the newest copy of {title} kept by the browser. Later changes were not kept.",
   "workspaceRecovery.differingWindow": "{title} is different from your unsaved version. That version is open as \"{recoveredTitle}\".",
   "workspaceRecovery.differingWindowAt": "{title} is different from your unsaved version from {time}. That version is open as \"{recoveredTitle}\".",
-  "workspaceRecovery.missing": "The browser could not keep {title}. Open the file again."
+  "workspaceRecovery.missing": "The browser could not keep {title}. Open the file again.",
+  "assets.match.label": "Exact local matches",
+  "assets.match.choose": "Choose a local replacement",
+  "assets.fact.fileLocation": "File location"
 }

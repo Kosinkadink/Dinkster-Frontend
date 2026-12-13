@@ -220,7 +220,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   for (const sample of samples) {
     const name = sample.draws.find((draw) => draw.align === 'left')!
     const value = sample.draws.find((draw) => draw.align === 'right')!
-    expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
+    if (value.text !== '') expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
     if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
   }
   for (const sample of [...samples, ...policies]) {
@@ -252,11 +252,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
     expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
     if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Loading folders\.\.\.\//)
   }
-  expect(edits[0]).toBe(idle)
-  for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
-  expect(edits[6]).toBe(edits[3])
-  expect(edits[7]).toBe(edits[0])
-  expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
+  for (const name of edits) expect(name).toBe(idle)
   for (const [kind, name] of [['number', 'Width'], ['text', 'Caption'], ['multiline', 'Notes'], ['asset', 'Image']] as const) {
     await page.evaluate((kind) => (window as typeof window & {
       rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
@@ -787,12 +783,12 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
   }
 })
 
-test('Shared-line fields join exposed ends and keep the middle side part detached', async ({
+test('Shared-line fields keep their facts outside the whole node', async ({
   page,
 }) => {
   await openPage(page, 'row-states')
   for (const [id, place, value] of [
-    ['middle-field', 'below-node', '12'],
+    ['middle-field', 'right', '12'],
     ['last-field', 'right', '24'],
     ['first-field', 'left', '8'],
   ]) {
@@ -804,9 +800,7 @@ test('Shared-line fields join exposed ends and keep the middle side part detache
     const sideBox = await side.boundingBox()
     expect(fieldBox).not.toBeNull()
     expect(sideBox).not.toBeNull()
-    if (place === 'below-node')
-      expect(sideBox!.y).toBeGreaterThan(fieldBox!.y + fieldBox!.height)
-    else if (place === 'right')
+    if (place === 'right')
       expect(sideBox!.x).toBeGreaterThanOrEqual(
         fieldBox!.x + fieldBox!.width - 1,
       )
@@ -1456,18 +1450,21 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
         .getByTestId(`row-editing-${id}`)
         .locator('..')
         .locator('.dinkster-canvas-field-outline path')
-      await expect(outline).toHaveCSS(
-        'stroke',
-        await palette(
-          id === 'focus-number'
-            ? '--dinkster-border-keyboard-focus'
-            : '--dinkster-accent-rest-border',
-        ),
-      )
-      await expect(outline).toHaveCSS(
-        'stroke-width',
-        id === 'focus-number' ? '1px' : '2px',
-      )
+      await expect(outline.first()).toBeAttached()
+      for (const path of await outline.all()) {
+        await expect(path).toHaveCSS(
+          'stroke',
+          await palette(
+            id === 'focus-number'
+              ? '--dinkster-border-keyboard-focus'
+              : '--dinkster-accent-rest-border',
+          ),
+        )
+        await expect(path).toHaveCSS(
+          'stroke-width',
+          id === 'focus-number' ? '1px' : '2px',
+        )
+      }
     }
     await openPage(page, 'color-editing', theme)
     await cardsReady(page, 'color-editing', theme)
@@ -1475,11 +1472,14 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
       .getByTestId('color-editing-wired')
       .locator('..')
       .locator('.dinkster-canvas-field-outline path')
-    await expect(neutral).toHaveCSS(
-      'stroke',
-      await palette('--dinkster-border-subtle'),
-    )
-    await expect(neutral).toHaveCSS('stroke-width', '1px')
+    await expect(neutral.first()).toBeAttached()
+    for (const path of await neutral.all()) {
+      await expect(path).toHaveCSS(
+        'stroke',
+        await palette('--dinkster-border-subtle'),
+      )
+      await expect(path).toHaveCSS('stroke-width', '1px')
+    }
     await openPage(page, 'row-states', theme)
     await cardsReady(page, 'row-states', theme)
     const form = page.getByTestId('button-ask-form')
@@ -1497,11 +1497,14 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
       await palette('--dinkster-border-keyboard-focus'),
     )
     await expect(end.locator('..')).toHaveCSS('border-width', '1px')
-    await expect(formOutline).toHaveCSS(
-      'stroke',
-      await palette('--dinkster-accent-rest-border'),
-    )
-    await expect(formOutline).toHaveCSS('stroke-width', '2px')
+    await expect(formOutline.first()).toBeAttached()
+    for (const path of await formOutline.all()) {
+      await expect(path).toHaveCSS(
+        'stroke',
+        await palette('--dinkster-accent-rest-border'),
+      )
+      await expect(path).toHaveCSS('stroke-width', '2px')
+    }
   }
 })
 
@@ -1855,9 +1858,7 @@ for (const theme of ['dark'] as const) {
         }
         await page.setViewportSize({ width: 390, height: 1000 })
         await cardsReady(page, id, theme)
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(390)
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
         expect(errors).toEqual([])
       })
     }

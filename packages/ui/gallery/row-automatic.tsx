@@ -470,8 +470,7 @@ function AutomaticExampleView(props: {
       { x: 0, y: 0, width: width(), height: Infinity },
       sideSize(),
       1,
-      node.y + node.layout.height - screen.y + MARGIN / 2,
-      screen.y - node.y + MARGIN / 2,
+      { left: node.x, right: node.x + node.layout.width },
     );
     return { row, rowWidth, screen, ...layout };
   });
@@ -560,6 +559,7 @@ function AutomaticExampleView(props: {
                 onStep={() => undefined}
                 place={current().place}
                 sideTop={current().sideTop}
+                {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
                 {...(current().sideMaxHeight !== undefined
                   ? { sideMaxHeight: current().sideMaxHeight! }
                   : {})}

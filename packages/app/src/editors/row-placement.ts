@@ -8,11 +8,15 @@ export interface RowBox {
   /** World y of the node's top and bottom edges, for a side part placed over or under the node. */
   readonly nodeTop: number
   readonly nodeBottom: number
+  /** Omitted for standalone fields that have no surrounding node. */
+  readonly nodeLeft?: number
+  readonly nodeRight?: number
   /** Ends of the horizontal line that can join a side part without crossing another cell. */
   readonly sideEdges?: { readonly left: boolean; readonly right: boolean }
 }
 
 export interface RowPlacement extends CanvasSideLayout {
+  readonly node: { readonly left: number; readonly right: number }
   readonly sideEdges?: RowBox['sideEdges']
   /** Width of the box in screen pixels. */
   readonly rowWidth: number
@@ -56,17 +60,16 @@ export function rowPlacement(
     screen.y = Math.max(bounds.y, Math.min(screen.y, bounds.y + bounds.height - screen.height))
   }
   // Side parts use screen pixels even when their row magnifies.
+  const node = { left: (row.nodeLeft ?? row.rect.x) * scale + viewport.x, right: (row.nodeRight ?? row.rect.x + row.rect.width) * scale + viewport.x }
   return {
+    node,
     ...(row.sideEdges === undefined ? {} : { sideEdges: row.sideEdges }),
     rowWidth: screen.width,
     panelWidth: Math.min(rowWidth, bounds.width),
     rowScale: closed ? 1 : zoom,
     screen,
     scale: Math.min(1, scale),
-    ...canvasSideLayout(screen, bounds, side, Math.min(1, scale),
-      row.nodeBottom * scale + viewport.y - screen.y,
-      screen.y - (row.nodeTop * scale + viewport.y),
-      row.sideEdges),
+    ...canvasSideLayout(screen, bounds, side, Math.min(1, scale), node),
   }
 }
 

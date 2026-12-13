@@ -363,7 +363,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
     { kind: 'list' },
     ...(status()?.action !== undefined ? [{ kind: 'action' as const, id: status()!.action!.id }] : []),
     ...actions().map((action) => ({ kind: 'action' as const, id: action.id })),
-    ...(defaultValue === undefined ? [] : [{ kind: 'default' as const }]),
+    ...(defaultValue === undefined || placement().sideHidden ? [] : [{ kind: 'default' as const }]),
     ...(repeatPin === undefined ? [{ kind: 'filter' as const }] : []),
   ]
   const sameZone = (a: Zone, b: Zone): boolean => a.kind === b.kind && (a.kind !== 'action' || (b.kind === 'action' && a.id === b.id))
@@ -556,16 +556,16 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
       sideSize(),
     )
     const screen = canvasListBox(repeatPin === undefined ? row.screen : { ...row.screen, width: 0 }, bounds(), opening()?.heading ?? headingSize(), Math.max(1, row.scale))
-    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.sideEdges, opening()?.layout)
+    const layout = canvasListLayout(screen, bounds(), listSize(), sideSize(), row.scale, row.node, opening()?.layout)
     return {
       ...row,
-      screen,
+      screen: { ...screen, y: layout.rowTop },
       rowWidth: screen.width / Math.max(1, row.scale),
       ...layout,
       layout,
     }
   })
-  createEffect(on(() => [host.viewport(), bounds()], () => {
+  createEffect(on(() => [ed.rect, host.viewport(), bounds()], () => {
     setOpening(undefined)
     // Resolve opening measurements before holding the list and its side in place.
     const frame = requestAnimationFrame(() => setOpening({ layout: untrack(placement).layout, heading: untrack(headingSize) }))
@@ -636,6 +636,7 @@ export const InRowListImplementation: Component<WidgetEditorImplementationProps 
           zoomed={placement().rowScale > 1}
           place={placement().place}
           sideTop={placement().sideTop}
+          sideHidden={placement().sideHidden === true}
           {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
           sideMaxWidth={placement().sideMaxWidth}
           sideFullWidth={mount || lookup !== undefined}

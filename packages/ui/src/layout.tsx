@@ -716,39 +716,32 @@ export function ProductTable<T>(props: {
 }) {
   let scroll!: HTMLDivElement
   return (
-    <>
-    <div
-      ref={scroll}
-      class="dinkster-table-scroll"
-      data-variant={props.variant}
-      role="region"
-      aria-label={props.label}
-      tabindex="0"
-    >
-      <table class="dinkster-table">
-        <caption class="dinkster-visually-hidden">{props.label}</caption>
-        <thead>
-          <tr>
-            <For each={props.columns}>
-              {(column) => <th scope="col">{column.label}</th>}
+    <div class="dinkster-table-scroll dinkster-scroll-frame" data-variant={props.variant}>
+      <div ref={scroll} class="dinkster-scroll-viewport" role="region" aria-label={props.label} tabindex="0">
+        <table class="dinkster-table">
+          <caption class="dinkster-visually-hidden">{props.label}</caption>
+          <thead>
+            <tr>
+              <For each={props.columns}>
+                {(column) => <th scope="col">{column.label}</th>}
+              </For>
+            </tr>
+          </thead>
+          <tbody>
+            <For each={props.rows}>
+              {(row) => (
+                <tr>
+                  <For each={props.columns}>
+                    {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
+                  </For>
+                </tr>
+              )}
             </For>
-          </tr>
-        </thead>
-        <tbody>
-          <For each={props.rows}>
-            {(row) => (
-              <tr>
-                <For each={props.columns}>
-                  {(column) => <td data-label={props.variant === 'quiet' ? column.label : undefined}>{column.cell(row)}</td>}
-                </For>
-              </tr>
-            )}
-          </For>
-        </tbody>
-      </table>
+          </tbody>
+        </table>
+      </div>
+      <ProductScrollbar target={() => scroll} outside />
     </div>
-    <ProductScrollbar target={() => scroll} />
-    </>
   )
 }
 

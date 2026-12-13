@@ -14,6 +14,18 @@ test('path disclosures preserve their label and copy the whole value without cha
     const facts = page.getByRole('group', { name: 'Folder paths', exact: true })
     const path = facts.locator('code').first()
     const trigger = facts.getByRole('button', { name: full, exact: true })
+    await trigger.evaluate((element) => { element.style.width = '220px' })
+    await expect(path.locator('[aria-hidden="true"]')).toHaveText('.../dinkster/nightly')
+    const gap = await trigger.evaluate((element) => {
+      const label = element.querySelector('.dinkster-path [aria-hidden="true"]')!
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      return element.querySelector('.dinkster-icon')!.getBoundingClientRect().left - range.getBoundingClientRect().right
+    })
+    expect(gap).toBeGreaterThanOrEqual(0)
+    expect(gap).toBeLessThanOrEqual(4.5)
+    await trigger.evaluate((element) => { element.style.width = '' })
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     await expect(path.getByText(/^(\/home(?:\/[^/]+)*\/)?\.\.\..*\/nightly$/).filter({ visible: true })).toBeVisible()
     const label = (await path.textContent())!
     await page.getByRole('button', { name: 'Workflow overview', exact: true }).focus()
@@ -27,6 +39,15 @@ test('path disclosures preserve their label and copy the whole value without cha
     await expect(disclosure.locator('code')).toHaveCSS('font-family', /Noto Sans Mono/)
     const copy = disclosure.getByRole('button', { name: 'Copy', exact: true })
     await expect(copy).toBeFocused()
+    await expect(copy).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    const copyGap = await copy.evaluate((button) => {
+      const label = button.querySelector('[role="status"]')!
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      return range.getBoundingClientRect().left - button.querySelector('.dinkster-icon')!.getBoundingClientRect().right
+    })
+    expect(copyGap).toBeGreaterThanOrEqual(0)
+    expect(copyGap).toBeLessThanOrEqual(8.5)
     await copy.click()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(full)
     await expect(copy).toHaveText('Copy')
@@ -96,7 +117,7 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 390, height: 480 })
   await page.goto('/#tooltips')
-  const value = `/studio/${'archive/client-projects/paintings/'.repeat(40)}models`
+  const value = `/studio/${`archive/${'W'.repeat(90)}/paintings/`.repeat(40)}models`
   await page.getByRole('textbox', { name: 'Editable folder', exact: true }).fill(value)
   await page.getByRole('button', { name: 'Path in a dialog', exact: true }).click()
   const parent = page.getByRole('dialog', { name: 'Path in a dialog', exact: true })
@@ -108,6 +129,13 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(480)
   const text = detail.locator('.dinkster-pointer-choice-message')
   expect(await text.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+  for (const fraction of [0, 0.37, 1]) {
+    await text.evaluate((element, fraction) => { element.scrollTop = (element.scrollHeight - element.clientHeight) * fraction }, fraction)
+    const rail = (await detail.locator('.dinkster-scrollbar[data-axis="y"]').boundingBox())!
+    const parts = await text.locator('.dinkster-path-component').evaluateAll((elements) => elements.map(element => element.getBoundingClientRect().right))
+    expect(Math.max(...parts)).toBeLessThanOrEqual(rail.x)
+  }
+  await text.evaluate((element) => { element.scrollTop = 0 })
   await text.hover()
   await page.mouse.wheel(0, 400)
   await expect.poll(() => text.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
@@ -121,7 +149,81 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   await expect(parent).toHaveCount(0)
 })
 
-test('path fitting keeps whole folders in destination, root, tail, head order', async ({ page }) => {
+test('download folder choices keep their field width when paths have free-space details', async ({ page }) => {
+  for (const width of [390, 720]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('/?downloadState=ready#model-downloads')
+    const dialog = page.getByRole('dialog', { name: 'Download models', exact: true })
+    const chooser = dialog.getByRole('combobox', { name: 'Save to', exact: true })
+    await chooser.evaluate((element) => { element.style.width = '180px' })
+    await chooser.click()
+    const list = page.getByRole('listbox')
+    const fieldBounds = (await chooser.boundingBox())!
+    const listBounds = (await page.locator('.dinkster-select-list').boundingBox())!
+    expect(Math.abs(listBounds.width - fieldBounds.width)).toBeLessThanOrEqual(1)
+    const portable = list.getByRole('option').filter({ hasText: 'Portable models' })
+    await expect(portable).toContainText('/media/portable/models')
+    await expect(portable).toContainText('200 MB free')
+    await portable.click()
+    await expect(chooser).toHaveText('Portable models')
+    await expect(list).toHaveCount(0)
+  }
+})
+
+test('folder choices keep names closed, show whole paths open and copy through a separate plain path', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const unix = '/studio/client-projects/retained-source-footage/portrait-session/archive/checkpoints'
+  const windows = 'C:\\Users\\sam\\workspaces\\shared-installations\\dinkster\\models'
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 1000 })
+    await page.goto('about:blank')
+    await page.goto('/#tooltips')
+    const chooser = page.getByRole('combobox', { name: 'Folder choices', exact: true })
+    const path = page.locator('.dinkster-path-field[data-plain] > button')
+    await expect(chooser).toHaveText('Portraits')
+    const choiceBounds = (await chooser.boundingBox())!
+    const pathBounds = (await path.boundingBox())!
+    expect(pathBounds.y).toBeGreaterThanOrEqual(choiceBounds.y + choiceBounds.height)
+    expect(pathBounds.width).toBeGreaterThanOrEqual(choiceBounds.width - 1)
+    await chooser.click()
+    const options = page.getByRole('listbox').getByRole('option')
+    await expect(options.nth(0)).toHaveText(`Portraits${unix}`)
+    await expect(options.nth(1)).toHaveText(`Models${windows}`)
+    await expect(options.nth(2)).toHaveText('Ask each time')
+    await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true')
+    await expect(options.locator('button')).toHaveCount(0)
+    for (const option of await options.all()) {
+      expect(await option.evaluate((row) => {
+        const bounds = row.getBoundingClientRect()
+        return [...row.querySelectorAll('.dinkster-canvas-list-label, .dinkster-select-path')].every((text) => {
+          const content = text.getBoundingClientRect()
+          return content.top >= bounds.top && content.bottom <= bounds.bottom && text.scrollWidth <= text.clientWidth
+        })
+      })).toBe(true)
+    }
+    await options.nth(1).click()
+    await expect(chooser).toHaveText('Models')
+    await expect(page.getByRole('listbox')).toHaveCount(0)
+    await expect(path).toHaveCSS('border-width', '0px')
+    await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await path.click()
+    await page.mouse.move(width - 1, 999)
+    await expect(path).toHaveCSS('color', 'rgb(50, 230, 197)')
+    const popup = page.getByRole('dialog', { name: windows, exact: true })
+    await popup.getByRole('button', { name: 'Copy', exact: true }).click()
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(windows)
+    await page.keyboard.press('Escape')
+    await expect(path).toBeFocused()
+    await chooser.focus()
+    await chooser.press('ArrowDown')
+    await chooser.press('End')
+    await chooser.press('Enter')
+    await expect(chooser).toHaveText('Ask each time')
+    await expect(path).toHaveCount(0)
+  }
+})
+
+test('path fitting keeps whole trailing folders before adding the leading folders', async ({ page }) => {
   await page.goto('/#tooltips')
   await page.evaluate(() => document.fonts.ready)
   const input = page.getByRole('textbox', { name: 'Editable folder', exact: true })
@@ -133,20 +235,20 @@ test('path fitting keeps whole folders in destination, root, tail, head order', 
     [linux, 200, linux],
     [linux, 40, '/home/kosin/.../home/project'],
     [linux, 22, '/home/.../home/project'],
-    [linux, 20, '/home/.../project'],
-    [linux, 17, '/home/.../project'],
+    [linux, 20, '.../home/project'],
+    [linux, 17, '.../home/project'],
     [linux, 16, '.../home/project'],
     [linux, 11, '.../project'],
     [linux, 9, 'project'],
     [linux, 6, '...ect'],
     [windows, 33, 'C:\\Users\\...\\installations\\models'],
-    [windows, 30, 'C:\\Users\\kosin\\...\\models'],
+    [windows, 30, '...\\installations\\models'],
     [windows, 20, 'C:\\Users\\...\\models'],
     [windows, 12, '...\\models'],
-    ['alpha/beta/gamma/delta/end', 19, 'alpha/.../delta/end'],
-    ['alpha/beta/gamma/delta/end', 24, 'alpha/beta/.../delta/end'],
+    ['alpha/beta/gamma/delta/end', 19, '.../gamma/delta/end'],
+    ['alpha/beta/gamma/delta/end', 24, '.../beta/gamma/delta/end'],
     ['/unusually-long-first/a/end', 14, '.../a/end'],
-    ['/home/kosin/project/', 18, '/home/.../project/'],
+    ['/home/kosin/project/', 18, '.../kosin/project/'],
     ['/a/b/c/d/e', 10, '/a/b/c/d/e'],
     ['/home/very-long-destination', 12, '...stination'],
   ]

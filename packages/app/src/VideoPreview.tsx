@@ -1,5 +1,5 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
-import type { NodePreview } from '@dinkster/canvas'
+import { containRect, type NodePreview } from '@dinkster/canvas'
 import { CanvasItemStrip, ProductFieldError, ProductIconButton, ProductImage, ProductNotice } from '@dinkster/ui'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -477,11 +477,28 @@ export function VideoPreview(props: {
           }>
             <div class="video-preview-picture"><p class="app-preview-status" role="status">{message('videoPreview.cannotPreview')}</p></div>
           </Show>
-        }>{(poster) => <>
-          <div class="video-preview-picture"><ProductImage place="viewer" src={poster()} alt={props.ariaLabel ?? message('videoPreview.preview')} /></div>
-          <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{message(inspection()?.notice === undefined
-            ? 'videoPreview.cannotPlay' : 'videoPreview.stillFrame')}</ProductNotice>
-        </>
+        }>{(poster) => {
+          let picture!: HTMLDivElement
+          let image: HTMLImageElement | undefined
+          const [placement, setPlacement] = createSignal<{ width: string; height: string; left: string; top: string }>()
+          const measure = () => {
+            if (image === undefined) return
+            const fit = containRect({ x: 0, y: 0, width: picture.clientWidth, height: picture.clientHeight }, {
+              width: image.naturalWidth, height: image.naturalHeight,
+            })
+            setPlacement({ width: `${fit.width}px`, height: `${fit.height}px`, left: `${fit.x}px`, top: `${fit.y}px` })
+          }
+          const observer = new ResizeObserver(measure)
+          onCleanup(() => observer.disconnect())
+          return <>
+            <div class="video-preview-picture" ref={(element) => { picture = element; observer.observe(element) }}>
+              <ProductImage place="viewer" src={poster()} alt={props.ariaLabel ?? message('videoPreview.preview')} checker
+                placement={placement()} onLoad={(event) => { image = event.currentTarget; measure() }} />
+            </div>
+            <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{message(inspection()?.notice === undefined
+              ? 'videoPreview.cannotPlay' : 'videoPreview.stillFrame')}</ProductNotice>
+          </>
+        }
         }</Show>
       </>}>
       <div class="video-preview-picture">

@@ -247,7 +247,9 @@ export function TrimSpace(props: MediaSpaceProps) {
         onMove={(from, to, preview) => {
           video.transport.pause()
           const step = frames() ? 1 : 0.01
-          setDraft({ start: Number((roundHalfUp(from / step) * step).toFixed(2)), end: Number((roundHalfUp(to / step) * step).toFixed(2)) })
+          const places = frames() ? 0 : 2
+          setDraft({ start: Number((roundHalfUp(from / step) * step).toFixed(places)),
+            end: Number((roundHalfUp(to / step) * step).toFixed(places)) })
           seek(preview)
         }} onEnd={(cancelled) => {
           const moved = draft()

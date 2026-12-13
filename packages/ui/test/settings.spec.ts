@@ -5,6 +5,12 @@ test('settings changes survive navigation, search changes the same value, and ro
   await page.goto('/#settings')
   const settings = page.getByRole('region', { name: 'Settings', exact: true })
   const search = settings.getByRole('combobox', { name: 'Search settings' })
+  await page.setViewportSize({ width: 390, height: 900 })
+  const rail = settings.locator('.dinkster-settings-sidebar > nav ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(rail).toBeVisible()
+  const group = (await settings.locator('a[aria-current="page"]').boundingBox())!
+  expect(group.y + group.height).toBeLessThanOrEqual((await rail.boundingBox())!.y)
+  await page.setViewportSize({ width: 1280, height: 900 })
   await expect(search).toHaveAttribute('aria-expanded', 'false')
   await expect(search).not.toHaveAttribute('aria-controls')
   await expect(search).not.toHaveAttribute('aria-activedescendant')

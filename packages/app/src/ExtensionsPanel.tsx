@@ -49,7 +49,7 @@ export function ExtensionsPanel(props: {
     </Show>}</Show>
   </div>
   return <><div class="rail-panel-body extensions-panel" data-testid="extensions-panel">
-    <Show when={packs().length > 0} fallback={<ProductPanelMessage testId="extensions-empty" message={message('extensions.empty')} />}>
+    <Show when={packs().length > 0} fallback={<ProductPanelMessage tone="empty" testId="extensions-empty" message={message('extensions.empty')} />}>
       <div class="extension-pack-list">
         <Index each={packs()}>{(pack) => {
           const name = () => pack().manifest.displayName ?? extensionDisplayName(pack().manifest.id)

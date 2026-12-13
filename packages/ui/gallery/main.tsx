@@ -37,6 +37,7 @@ import {
   TriangleAlert,
   User,
   Users,
+  Wrench,
 } from 'lucide-solid'
 import {
   ProductAbout,
@@ -368,7 +369,7 @@ function Gallery() {
           fallback={<ProductLoading label="Loading selected page" />}
         >
           <Switch
-            fallback={<ProductPanelMessage message="Choose a gallery page" />}
+            fallback={<ProductPanelMessage tone="empty" message="Choose a gallery page" />}
           >
             <Match when={route() === '#color-input'}>
               <Section title="Color chooser" components="ProductColorInput, CanvasColorPicker, CanvasColorSquare">
@@ -1509,6 +1510,7 @@ function Gallery() {
                 components="ProductPanelMessage, ProductLoading"
               >
                 <ProductPanelMessage
+                  tone="empty"
                   message="No API keys yet."
                   action={
                     <ProductButton
@@ -1520,7 +1522,7 @@ function Gallery() {
                   }
                 />
                 <ProductLoading label="Loading packages" />
-                <ProductPanelMessage message="No matching packages." />
+                <ProductPanelMessage tone="empty" message="No matching packages." />
                 <ProductTable
                   label="Empty package table"
                   columns={[{ label: 'Package', cell: (row: string) => row }]}
@@ -1531,7 +1533,7 @@ function Gallery() {
                 <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
                 <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
                 <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
-                <ProductPanelMessage message="No packs installed" />
+                <ProductPanelMessage tone="empty" message="No packs installed" />
               </Section>
               <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
                 <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
@@ -1540,7 +1542,7 @@ function Gallery() {
                   <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 </div>
                 <div class="dinkster-gallery-message-host">
-                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
+                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" icon={Wrench} onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
                     The engine is not ready
                   </ProductNotice>
                 </div>
@@ -1550,7 +1552,7 @@ function Gallery() {
                 <ProductPanel fill="quiet" fit="message">
                   <div class="dinkster-stack">
                     <p class="dinkster-description">This explanation wraps within the message panel instead of stretching its background across the page.</p>
-                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
+                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton icon={Wrench} onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
                       The engine is not ready
                     </ProductNotice>
                   </div>

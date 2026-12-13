@@ -71,7 +71,7 @@ it('previews crop numbers during a drag and holds the released box until accepta
 
 it('writes a trim duration, not its end time, and zero when the end reaches the source end', () => {
   const values = { start_time: 0.5, duration: 2 }
-  const video = { ...source, media: { ...source.media, fps: 20 } }
+  const video = { ...source, sourceFps: 100, media: { ...source.media, fps: 100 } }
   let written: unknown
   let preview: unknown
   const element = root()
@@ -84,7 +84,7 @@ it('writes a trim duration, not its end time, and zero when the end reaches the 
   expect(written).toEqual({ start_time: 0.5, duration: 4 })
   drag(element, '[data-handle="end"]', [417, 10], [1000, 10])
   expect(written).toEqual({ start_time: 0.5, duration: 0 })
-  drag(element, '[data-handle="start"]', [83, 10], [58.4, 10], () => {
+  drag(element, '[data-handle="start"]', [83, 10], [58.3333333333, 10], () => {
     expect(preview).toEqual({ start_time: 0.35, duration: 0 })
   })
   expect(written).toEqual({ start_time: 0.35, duration: 0 })

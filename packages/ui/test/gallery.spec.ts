@@ -574,6 +574,10 @@ test('scrolling dropdown candidates follows the pointer without revealing pointe
     await trigger.press('End')
     await expect(list.getByRole('option').last()).toBeInViewport()
     await expect(trigger).toHaveAttribute('aria-activedescendant', (await list.getByRole('option').last().getAttribute('id'))!)
+    const rail = list.locator('..').locator(':scope > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    const last = (await list.getByRole('option').last().boundingBox())!
+    expect(last.x + last.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
   }
 })
 
@@ -622,6 +626,10 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   const listBox = (await list.boundingBox())!
   expect(track.x + track.width).toBeCloseTo(listBox.x + listBox.width - 1, 0)
   expect(track.width).toBe(8)
+  const row = list.locator('li').first()
+  await row.hover()
+  const rowBox = (await row.boundingBox())!
+  expect(rowBox.x + rowBox.width).toBeLessThanOrEqual(track.x)
 
   await list.evaluate((element) => { element.scrollTop = (element.scrollHeight - element.clientHeight) / 2 })
   await expect.poll(async () => (await thumb.boundingBox())!.y - track.y).toBeCloseTo((track.height - (await thumb.boundingBox())!.height) / 2, 0)
@@ -650,6 +658,29 @@ test('the drawn scrollbar replaces the browser bar, follows scrolling, drags and
   const stripThumb = (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!
   const stripBox = (await strip.boundingBox())!
   await expect.poll(async () => (await page.locator('[data-example="horizontal"] ~ .dinkster-scrollbar[data-axis="x"] .dinkster-scrollbar-thumb').boundingBox())!.x + stripThumb.width).toBeCloseTo(stripBox.x + stripBox.width - 1, 0)
+
+  const table = page.locator('[data-example="both"]')
+  const tableY = page.locator('[data-example="both"] + .dinkster-scrollbar[data-axis="y"]')
+  const tableX = page.locator('[data-example="both"] ~ .dinkster-scrollbar[data-axis="x"]')
+  await expect(tableY).toBeVisible()
+  await expect(tableX).toBeVisible()
+  for (const position of [0, 0.37, 1]) {
+    await table.evaluate((element, fraction) => {
+      element.scrollLeft = (element.scrollWidth - element.clientWidth) * fraction
+      element.scrollTop = (element.scrollHeight - element.clientHeight) * fraction
+    }, position)
+    const viewport = (await table.boundingBox())!
+    expect(viewport.x + viewport.width).toBeLessThanOrEqual((await tableY.boundingBox())!.x)
+    expect(viewport.y + viewport.height).toBeLessThanOrEqual((await tableX.boundingBox())!.y)
+  }
+  await expect.poll(async () => {
+    const thumb = (await tableY.locator('.dinkster-scrollbar-thumb').boundingBox())!
+    return thumb.y + thumb.height
+  }).toBeCloseTo((await table.boundingBox())!.y + (await table.boundingBox())!.height, 0)
+  await expect.poll(async () => {
+    const thumb = (await tableX.locator('.dinkster-scrollbar-thumb').boundingBox())!
+    return thumb.x + thumb.width
+  }).toBeCloseTo((await table.boundingBox())!.x + (await table.boundingBox())!.width, 0)
 })
 
 test('wheel input over drawn bars scrolls their own surface', async ({ page }) => {
@@ -1070,6 +1101,17 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await trigger.click()
     await page.getByRole('heading', { name: 'Menu filter', exact: true }).click()
     await expect(menu).toHaveCount(0)
+
+    await page.setViewportSize({ width, height: 180 })
+    await trigger.click()
+    const rail = page.locator('.dinkster-menu-popover > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    const audio = menu.getByRole('menuitem', { name: 'Audio', exact: true })
+    await audio.hover()
+    const row = (await audio.boundingBox())!
+    expect(row.x + row.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
+    await page.screenshot({ path: testInfo.outputPath(`menu-filter-scrolling-dark-${width}.png`) })
+    await input.press('Escape')
   }
 })
 
@@ -1640,6 +1682,25 @@ test('an unavailable segmented choice keeps its place and name, carries its reas
     await expect(page.getByRole('region', { name: 'Unavailable choices', exact: true })).toHaveScreenshot(`segmented-states-${theme}.png`)
   }
   await expectNoAxeViolations(page)
+})
+
+test('empty panel answers are plain secondary words while notices retain their surface and actions', async ({ page }) => {
+  await page.goto('/#lists')
+  const empty = page.getByRole('status').filter({ hasText: 'No API keys yet.' })
+  await expect(empty).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+  await expect(empty).toHaveCSS('border-top-width', '0px')
+  await expect(empty).toHaveCSS('border-radius', '0px')
+  await expect(empty).toHaveCSS('padding', '0px')
+  await expect(empty).toHaveCSS('color', await token(page, '--dinkster-text-secondary'))
+  await expect(empty.locator(':scope > svg')).toHaveCount(0)
+  await empty.getByRole('button', { name: 'Create key', exact: true }).click()
+  await expect(page.locator('.dinkster-toast')).toContainText('Create key chosen')
+  const notices = page.getByRole('heading', { name: 'Panel messages', exact: true }).locator('..')
+  const warning = notices.getByRole('status').filter({ hasText: 'Engine not connected' })
+  await expect(warning).toHaveCSS('background-color', await token(page, '--dinkster-surface-raised'))
+  await expect(warning.locator(':scope > svg')).toHaveCount(1)
+  await warning.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expect(page.locator('.dinkster-toast')).toContainText('Connection retry chosen')
 })
 
 test('menus support pointer dismissal, keyboard navigation and immediate sign out', async ({
@@ -2391,6 +2452,33 @@ test('context menus keep 12 px sides, one label column and a check column only w
   ).toHaveScreenshot('context-menus.png')
 })
 
+test('an animated context menu keeps its scrollbar usable and its rows clear in a short pane', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/#context-menus')
+  const panel = page.getByTestId('context-menu-example-mixed').getByTestId('context-menu')
+  await panel.evaluate(async (element) => {
+    await Promise.all(element.getAnimations().map((animation) => animation.finished))
+    element.parentElement!.style.height = '160px'
+  })
+  await page.setViewportSize({ width: 1000, height: 900 })
+  await panel.scrollIntoViewIfNeeded()
+  const rail = panel.locator('.dinkster-scrollbar[data-axis="y"]')
+  await expect(rail).toBeVisible()
+  const thumb = rail.locator('.dinkster-scrollbar-thumb')
+  const start = (await thumb.boundingBox())!
+  const track = (await rail.boundingBox())!
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(start.x + start.width / 2, track.y + track.height, { steps: 5 })
+  await page.mouse.up()
+  const last = panel.locator('[data-item-id="delete"]')
+  await expect(last).toBeVisible()
+  const end = (await last.boundingBox())!
+  const viewport = (await panel.boundingBox())!
+  expect(end.y + end.height).toBeLessThanOrEqual(viewport.y + viewport.height)
+  expect(end.x + end.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
+})
+
 test('the canvas corner bar keeps one width right-justified under the minimap, its menus open straight above it, and Run sits on its teal fill beside a neutral runs list', async ({
   page,
 }) => {
@@ -2474,6 +2562,14 @@ test('the canvas corner bar keeps one width right-justified under the minimap, i
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toBeInViewport()
   await page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes').click()
   await expect(page.getByTestId('canvas-chrome-corner-small').getByTestId('minimap-toggle-nodes')).toHaveAttribute('aria-checked', 'false')
+
+  await page.setViewportSize({ width: 390, height: 900 })
+  const figure = page.getByTestId('canvas-chrome-run-off')
+  await figure.scrollIntoViewIfNeeded()
+  const rail = page.locator('[data-testid="canvas-chrome-run-off"] ~ .dinkster-scrollbar[data-axis="x"]').first()
+  await expect(rail).toBeVisible()
+  const caption = (await figure.locator('figcaption').boundingBox())!
+  expect(caption.y + caption.height).toBeLessThanOrEqual((await rail.boundingBox())!.y)
 })
 
 test('product resize handles retain content, axes and CSS limits with pointer and keyboard', async ({ page }) => {
