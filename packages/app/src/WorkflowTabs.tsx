@@ -11,7 +11,8 @@ import Code from 'lucide-solid/icons/code'
 import File from 'lucide-solid/icons/file'
 import Plus from 'lucide-solid/icons/plus'
 import X from 'lucide-solid/icons/x'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
+import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
 import { ProductTextInput } from './ProductControls.js'
 import { useAppMessage } from './locale.js'
@@ -486,8 +487,9 @@ export function WorkflowTabs<T extends WorkflowTabItem>(props: WorkflowTabsProps
         </Show>
       </div>
       <Show when={menuPresence.value()} keyed>{(current) => (
-        <ContextMenu
-          menu={{ x: current.x, y: current.y, worldX: 0, worldY: 0, get groups() { return menuGroups(current.tab) } }}
+        <ProductCascadingMenu
+          anchor={current}
+          entries={menuFlat(menuGroups(current.tab))}
           closing={menuPresence.closing()}
           onInvoke={(item) => invokeMenu(current.tab, item)}
           onClose={(reason) => {

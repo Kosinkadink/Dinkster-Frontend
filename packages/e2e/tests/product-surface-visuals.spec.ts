@@ -1955,7 +1955,7 @@ test('Backend destinations stay reachable when the connection notice and actions
     }))
     if (width < 1440) {
       expect(actions.y).toBeGreaterThanOrEqual(message.y + message.height)
-      expect(actions.x + actions.width).toBeCloseTo(line.x + line.width, 0)
+      expect(actions.x).toBeCloseTo(line.x, 0)
     } else {
       expect(actions.y).toBeLessThan(message.y + message.height)
       expect(actions.x).toBeGreaterThanOrEqual(message.x + message.width)
@@ -2018,7 +2018,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
         expect(bounds!.x).toBeGreaterThanOrEqual(area!.x)
         expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(area!.x + area!.width)
       }
-      const selectedAddress = await row.locator('code.backend-address').evaluate((address) => {
+      const selectedAddress = await row.locator('.dinkster-facts code').evaluate((address) => {
         const selection = window.getSelection()!
         const range = document.createRange()
         range.selectNodeContents(address)

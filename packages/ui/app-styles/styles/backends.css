@@ -48,7 +48,7 @@
 .backend-row-actions,
 .backend-row-destinations { flex-wrap: nowrap; gap: var(--dinkster-space-4); font-size: var(--dinkster-type-metadata-size); line-height: var(--dinkster-type-metadata-line); }
 .backend-row-actions { flex-wrap: wrap; }
-.backend-row-actions > .dinkster-panel-message { flex-shrink: 0; }
+.backend-row-actions > .dinkster-panel-message { flex-shrink: 0; padding: 0; background: none; }
 .backend-row-destinations { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; margin-left: auto; gap: var(--dinkster-space-8); }
 .backends-panel > .dinkster-list { flex: none; }
 .backends-panel .dinkster-row-heading { min-height: var(--dinkster-type-body-line); }
@@ -77,9 +77,7 @@
 .backends-panel .dinkster-fact dd { min-width: 0; }
 .backend-engine-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--dinkster-space-4) var(--dinkster-space-8); }
 .backend-engine-status > span { min-width: 0; overflow-wrap: anywhere; }
-.backend-address { display: block; max-width: 100%; color: var(--dinkster-text-primary); font-family: var(--dinkster-font-mono); overflow-wrap: normal; user-select: text; }
-.backend-address > span,
-.backend-address-host > span { display: inline-block; max-width: 100%; vertical-align: top; overflow-wrap: anywhere; }
+
 .connection-profile-token-editor { display: grid; gap: var(--dinkster-space-8); min-width: 0; width: 100%; padding-top: var(--dinkster-space-8); }
 .connection-profile-token-editor label { display: grid; gap: var(--dinkster-space-4); min-width: 0; font-weight: var(--dinkster-weight-regular); }
 
@@ -102,6 +100,10 @@
 .agent-permissions-controls label:has(.product-checkbox:disabled) { cursor: not-allowed; opacity: var(--dinkster-interaction-disabled-opacity); }
 
 @container (max-width: 440px) {
+  .backends-panel .dinkster-row-details { padding-left: 0; }
+  .backends-panel .backend-row-destinations { margin-left: 0; justify-content: flex-start; }
+  .backends-panel .dinkster-facts { grid-template-columns: minmax(0, 1fr); }
+  .backends-panel .dinkster-fact { row-gap: var(--dinkster-space-4); }
   .backend-facts { grid-template-columns: minmax(0, 1fr); }
   .backend-card-header,
   .runtime-settings-toolbar { align-items: stretch; flex-direction: column; }
