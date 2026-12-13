@@ -209,6 +209,7 @@ test('wire 44 pack presentation updates live with exact fallback and no schema r
     return { x: canvas.left + badge.x + badge.width / 2, y: canvas.top + badge.y + badge.height / 2 }
   })
   await page.mouse.click(point.x, point.y)
+  await page.mouse.move(0, 0)
   const box = page.getByTestId('problem-box')
   await expect(box).toContainText('Choose red, not blue.')
   await expect(box.getByTestId('problem-box-apply-problem-fix')).toHaveText('Use red')
