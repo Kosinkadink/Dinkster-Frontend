@@ -529,7 +529,7 @@ it('assigns uppercase children with unique valid ids and refuses stale undo with
   expect(parentRow().textContent).toContain('7 files')
   expect(parentRow().textContent).not.toContain('This folder cannot be reached')
   expect(root.querySelector('[data-model-child="SEEDVR2"]')).toBeNull()
-  button('Try again').click()
+  button('Retry').click()
   await vi.waitFor(() => expect(parentRow().textContent).toContain('Could not read sub-folders'))
 })
 
@@ -627,7 +627,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(studioWarnings).toHaveLength(2)
   expect([...studioWarnings[0]!.querySelectorAll('code')].map((row) => row.textContent)).toEqual(['loras, vae'])
   expect(studioWarnings[0]!.textContent).toContain('Dinkster is not allowed to read these folders.')
-  expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Try again'])
+  expect([...studioWarnings[0]!.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Retry'])
   expect(studioWarnings[1]!.querySelector('code')?.textContent).toBe('clip')
   expect(studioWarnings[1]!.textContent).toContain('This folder cannot be reached')
   registerCatalog('zh', chinese)
@@ -662,7 +662,7 @@ it('groups matching child failures, preserves root and Mount warnings and retrie
   expect(app.logs.get().filter((entry) => entry.source === 'Storage').map((entry) => entry.message)).toEqual(initialFailures)
   expect(root.textContent).not.toContain('Permission denied:')
   expect(root.textContent).not.toContain('model root unavailable')
-  const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+  const retry = (row: Element) => [...row.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
   retry(root.querySelector('[data-mount-id="archive"]')!)
   await vi.waitFor(() => expect(warnings('[data-mount-id="archive"]')).toHaveLength(0))
   expect(root.textContent).not.toContain('Folder settings saved.')
@@ -1151,7 +1151,7 @@ it('changes mount saving access, requires a usable replacement and preserves a r
   expect(row('exports').textContent).toContain('New saves go here')
   let finishRefresh: (() => void) | undefined
   holdRefresh = () => new Promise<void>((resolve) => { finishRefresh = resolve })
-  ;[...row('offline').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Try again')!.click()
+  ;[...row('offline').querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!.click()
   await vi.waitFor(() => expect(finishRefresh).toBeDefined())
   mounts = mounts.map((row) => {
     if (row.id !== 'offline') return row
@@ -1327,7 +1327,7 @@ it('draws known places before slower reads finish and retries failed location re
   )
   expect(root.querySelector('[data-mount-id="outputs"]')).toBe(originalOutputsRow)
   expect(originalOutputsRow.textContent).not.toContain('Could not read paths')
-  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Try again"]')!.click()
+  root.querySelector<HTMLButtonElement>('.storage-places-heading button[aria-label="Retry"]')!.click()
   await vi.waitFor(() => expect(locationCalls).toBe(2))
   resolveLocations({ mounts: [{ ...mounts[0]!, path: '/data/outputs' }] })
   await vi.waitFor(() =>
