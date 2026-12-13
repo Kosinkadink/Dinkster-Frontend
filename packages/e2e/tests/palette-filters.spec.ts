@@ -216,6 +216,37 @@ test('type menus are independent, keyboard complete, and mutation free', async (
   await expect(palette).not.toBeVisible()
 })
 
+nativeTest('long type menus scroll below their button without covering the palette search', async ({ page }, testInfo) => {
+  for (const height of [640, 950]) {
+    await page.setViewportSize({ width: 1440, height })
+    const canvas = (await page.getByTestId('graph-canvas').boundingBox())!
+    await page.mouse.dblclick(canvas.x + canvas.width / 2, canvas.y + canvas.height / 2)
+    const palette = page.getByTestId('node-palette')
+    const search = page.getByTestId('palette-search')
+    const trigger = palette.getByRole('button', { name: 'Inputs', exact: true })
+    await trigger.click()
+    const surface = palette.locator('.dinkster-menu-popover')
+    await expect(surface).toBeVisible()
+    expect(await surface.getByRole('menuitemcheckbox').count()).toBeGreaterThan(20)
+    await expect.poll(async () => {
+      const [list, button] = await Promise.all([surface.boundingBox(), trigger.boundingBox()])
+      return list !== null && button !== null && list.y >= button.y + button.height && list.y + list.height <= height
+    }).toBe(true)
+    expect(await surface.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true)
+    await surface.evaluate(element => { element.scrollTop = element.scrollHeight })
+    await expect(surface.getByRole('menuitemcheckbox').last()).toBeInViewport({ ratio: 1 })
+    await surface.evaluate(element => { element.scrollTop = 0 })
+    await page.mouse.move(0, 0)
+    await page.screenshot({ path: testInfo.outputPath(`type-menu-below-${height}.png`) })
+    await search.click()
+    await expect(surface).toHaveCount(0)
+    await expect(search).toBeFocused()
+    await expect(palette).toBeVisible()
+    await search.press('Escape')
+    await expect(palette).not.toBeVisible()
+  }
+})
+
 test('backdrop pointerdown dismisses without reaching or panning the canvas', async ({ page }) => {
   const canvas = page.getByTestId('graph-canvas')
   const viewportBefore = await page.evaluate(() => window.__dinksterTest!.renderer!.getViewport())
