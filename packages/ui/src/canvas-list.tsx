@@ -22,7 +22,7 @@ import { ProductSearchTypeLabel } from './search.js'
 import {
   CanvasRowFrame,
   CanvasRowField,
-  canvasSideLayout,
+  canvasPanelLayout,
   canvasSideText,
   type CanvasBox,
   type CanvasSideLayout,
@@ -155,6 +155,7 @@ export function canvasListBox(row: CanvasBox, bounds: CanvasBox, heading: Canvas
 
 /** Where a list opened in a row goes and how it fits the visible canvas. */
 export interface CanvasListLayout extends CanvasSideLayout {
+  readonly rowTop: number
   /** The visible canvas width, at normal size. */
   readonly sideMaxWidth: number
   /** The rendered side height, used to keep its bottom fixed above the field. */
@@ -169,8 +170,8 @@ export interface CanvasListLayout extends CanvasSideLayout {
  * Lays out a list opened in a row and the row's side part on the visible
  * canvas, which never moves for them. The list goes under the row, or over
  * it when the room under it is too short and the room over it is larger,
- * and takes the room there is. Facts sit separately outside the node,
- * level with the field unless the window's edge requires sliding upward.
+ * and takes the room there is. Facts protect the whole field/list block
+ * and stay at their opening position as its contents change.
  * The side part's top is measured from the top of
  * the row and list together, as the row field's frame places it.
  *
@@ -186,24 +187,15 @@ export function canvasListLayout(
   opening?: CanvasListLayout,
 ): CanvasListLayout {
   const zoom = Math.max(1, scale)
-  const fieldHeight = row.height / zoom
-  const roomBelow = Math.max(0, (bounds.y + bounds.height - row.y) / zoom - fieldHeight)
-  const roomAbove = Math.max(0, (row.y - bounds.y) / zoom)
-  const listPlace = opening?.listPlace ?? (list <= roomBelow || roomBelow >= roomAbove ? 'below' : 'above')
-  const room = listPlace === 'below' ? roomBelow : roomAbove
-  const listHeight = Math.min(list, room)
-  const fits = list <= room ? {} : { listMaxHeight: room }
-  // The side part's top is measured from the column of row and list.
-  const offset = listPlace === 'above' ? listHeight : 0
-  const beside = canvasSideLayout(row, bounds, side, scale, node)
+  const layout = canvasPanelLayout(row, bounds, list, side, scale, node,
+    opening === undefined ? undefined : { ...opening, panelPlace: opening.listPlace })
   return {
-    ...beside,
-    sideTop: beside.sideTop + offset,
-    sideHeight: Math.min(side.height, beside.sideMaxHeight ?? Infinity),
+    ...layout,
+    sideHeight: side.height,
     sideMaxWidth: bounds.width / zoom,
-    listPlace,
-    listHeight,
-    ...fits,
+    listPlace: layout.panelPlace,
+    listHeight: layout.panelMaxHeight ?? list,
+    ...(layout.panelMaxHeight === undefined ? {} : { listMaxHeight: layout.panelMaxHeight }),
   }
 }
 
@@ -228,6 +220,7 @@ export function CanvasRowList(
     sideLeft?: number
     sideMaxWidth?: number
     sideFullWidth?: boolean
+    sideHidden?: boolean
     side?: JSX.Element
     onSideSize?: (size: CanvasSideSize) => void
     ref?: (element: HTMLDivElement) => void
@@ -487,6 +480,7 @@ export function CanvasRowList(
     {...(props.sideMaxHeight === undefined ? {} : { sideMaxHeight: props.sideMaxHeight })}
     {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
     {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
+    {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
     {...(props.side === undefined ? {} : { side: props.side })}
     {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
     panelPlace={props.listPlace ?? 'below'}
@@ -507,6 +501,7 @@ export function CanvasRowList(
       {...(props.sideLeft === undefined ? {} : { sideLeft: props.sideLeft })}
       {...(props.sideMaxWidth === undefined ? {} : { sideMaxWidth: props.sideMaxWidth })}
       {...(props.sideFullWidth === undefined ? {} : { sideFullWidth: props.sideFullWidth })}
+      {...(props.sideHidden === undefined ? {} : { sideHidden: props.sideHidden })}
       {...(props.side === undefined ? {} : { side: props.side })}
       {...(props.onSideSize === undefined ? {} : { onSideSize: props.onSideSize })}
       ref={(element) => { root = element; props.ref?.(element) }}

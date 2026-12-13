@@ -83,6 +83,33 @@ const options = (page: Page) => page.locator('[data-editor-surface="in-row-list"
 const active = (page: Page) => page.locator('[data-editor-surface="in-row-list"] [role=option][data-active="true"]')
 const openLabel = (page: Page) => page.locator('.widget-in-row-field input').getAttribute('aria-label')
 
+test('at half zoom facts sit below the whole list and its outline stays complete while filtering', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
+  await openLists(page, {}, 390)
+  await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
+    const node = renderer.getScene().nodes.find((item) => item.id === 'n1')!
+    const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'style')!
+    renderer.setViewport({ x: 50, y: 40 - (node.y + row.y) * 0.5, scale: 0.5 })
+  })
+  const point = await rowPoint(page, 'style')
+  await page.mouse.click(point.x, point.y)
+  await expect(filter(page)).toBeFocused()
+  const frame = page.locator('[data-editor-surface="in-row-list"] > .dinkster-canvas-field')
+  const facts = frame.locator('.dinkster-canvas-field-side')
+  await expect(frame).toHaveAttribute('data-side-joined', 'true')
+  const box = (await facts.boundingBox())!
+  const last = (await options(page).last().boundingBox())!
+  expect(box.y).toBeGreaterThanOrEqual(last.y + last.height)
+  await page.screenshot({ path: testInfo.outputPath('list-protected-block-50-dark.png') })
+  await filter(page).fill('LINE')
+  await expect(options(page)).toHaveCount(1)
+  await expect.poll(() => facts.boundingBox()).toEqual(box)
+  const outline = (await frame.locator('.dinkster-canvas-field-outline-path').first().boundingBox())!
+  expect(outline.y + outline.height + 1).toBeGreaterThanOrEqual(box.y + box.height)
+  await page.keyboard.press('Escape')
+})
+
 test('leaving an editor removes inspection while open number steps retain the editor', async ({ page }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openLists(page)

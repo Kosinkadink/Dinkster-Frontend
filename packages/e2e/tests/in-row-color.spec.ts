@@ -65,6 +65,41 @@ async function open(page: Page, key: string): Promise<void> {
   await expect(field(page)).toBeFocused()
 }
 
+test('at small zoom facts protect the whole picker, stay still during help, and hide when the window is too short', async ({ page }, testInfo) => {
+  await openPaint(page)
+  await page.evaluate(() => window.__dinksterTest!.app.dock.setOpen('right', false))
+  await page.setViewportSize({ width: 430, height: 900 })
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 50, y: 0, scale: 0.5 }))
+  await open(page, 'fill')
+  const frame = page.locator('.widget-in-row-field > .dinkster-canvas-field')
+  await expect(frame).toHaveAttribute('data-side-joined', 'true')
+  const square = page.getByTestId('color-picker-square')
+  const swatches = page.getByTestId('color-picker-swatches')
+  const pickerBox = (await square.boundingBox())!
+  const swatchBox = (await swatches.boundingBox())!
+  const facts = (await side(page).boundingBox())!
+  expect(facts.y).toBeGreaterThanOrEqual(swatchBox.y + swatchBox.height)
+  expect(facts.y + facts.height).toBeLessThanOrEqual(900)
+  const link = page.locator('[data-color-link="default"] .dinkster-canvas-side-link')
+  const initialLink = await link.boundingBox()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(square).toBeFocused()
+  await expect.poll(() => square.boundingBox()).toEqual(pickerBox)
+  await expect.poll(() => link.boundingBox()).toEqual(initialLink)
+  await page.screenshot({ path: testInfo.outputPath('color-protected-block-50-dark.png') })
+  await page.keyboard.press('Escape')
+  await page.setViewportSize({ width: 430, height: 350 })
+  await open(page, 'fill')
+  await expect(frame).toHaveAttribute('data-side-hidden', 'true')
+  await expect(side(page)).toBeHidden()
+  await expect(square).toBeVisible()
+  await page.keyboard.press('Alt+ArrowDown')
+  await expect(square).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(field(page)).toBeFocused()
+  await page.keyboard.press('Escape')
+})
+
 test('typed colors: the code is selected, half-typed text holds the last color, Enter stores a normalized code as one undo step', async ({ page }) => {
   await openPaint(page)
   await open(page, 'fill')

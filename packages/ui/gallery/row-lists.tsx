@@ -709,9 +709,9 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
     if (example().list !== undefined) screen = canvasListBox(screen, bounds, headingSize(), zoom)
     const nodeEdges = { left: node.x * s, right: (node.x + node.layout.width) * s }
     const layout: CanvasListLayout = example().list === undefined
-      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeEdges), sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
+      ? { ...canvasSideLayout(screen, bounds, sideSize(), s, nodeEdges), rowTop: screen.y, sideHeight: sideSize().height, listPlace: 'below', listHeight: 0, sideMaxWidth: bounds.width / zoom }
       : canvasListLayout(screen, bounds, listSize(), sideSize(), s, nodeEdges)
-    return { row, rowWidth: screen.width / zoom, screen, ...layout }
+    return { row, rowWidth: screen.width / zoom, screen: { ...screen, y: layout.rowTop }, ...layout }
   }
   createEffect(() => {
     const current = placement()
@@ -781,6 +781,7 @@ export function RowListExample(props: { example: ListExample; theme: 'dark' | 'l
               zoomed={scale() > 1}
               place={current().place}
               sideTop={current().sideTop}
+              sideHidden={current().sideHidden === true}
               {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               sideMaxWidth={current().sideMaxWidth}
               {...(current().sideMaxHeight !== undefined ? { sideMaxHeight: current().sideMaxHeight! } : {})}

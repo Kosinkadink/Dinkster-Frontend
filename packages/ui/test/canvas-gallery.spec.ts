@@ -1862,9 +1862,7 @@ for (const theme of ['dark'] as const) {
         }
         await page.setViewportSize({ width: 390, height: 1000 })
         await cardsReady(page, id, theme)
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(390)
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
         expect(errors).toEqual([])
       })
     }

@@ -1,5 +1,5 @@
 import { createEffect, createMemo, createSignal, type JSX } from 'solid-js'
-import { CanvasRowFocus, CanvasSidePart, canvasListLayout } from '@dinkster/ui'
+import { CanvasRowFocus, CanvasSidePart } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas, type RowBox } from './row-placement.js'
 import { useAppMessage } from '../locale.js'
 
@@ -69,8 +69,6 @@ export function RowFocusOverlay(props: {
   const enlarged = () => props.viewport().scale < 1 && props.focus.readout !== undefined && props.focus.note === undefined && !props.focus.tooltipOnly
   const placement = createMemo(() => {
     const row = rowPlacement(props.focus, props.viewport(), bounds(), sideSize(), !enlarged())
-    if (enlarged() && props.focus.readout?.choice)
-      return { ...row, ...canvasListLayout(row.screen, bounds(), 0, sideSize(), row.scale, row.node) }
     return { ...row, sideMaxWidth: row.sideMaxWidth ?? bounds().width / Math.max(1, row.scale) }
   })
   // A scene refresh updates inspection in place, without remounting its open list.

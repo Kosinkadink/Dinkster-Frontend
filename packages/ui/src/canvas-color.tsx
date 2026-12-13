@@ -13,10 +13,8 @@ import {
   CanvasSideAlternatives,
   CanvasSideLink,
   CanvasSidePart,
-  canvasSideLayout,
+  canvasPanelLayout,
   type CanvasBox,
-  type CanvasPanelPlace,
-  type CanvasSideLayout,
   type CanvasSideRepresentationProps,
   type CanvasSideSize,
 } from './canvas-field.js'
@@ -621,10 +619,8 @@ export function CanvasColorSide(props: {
 /**
  * Where an open color field's picker and side part go. The picker hangs
  * under the field, or over it when only there is room, at the field's
- * normal size; when neither holds it whole it takes the larger room and
- * scrolls. The field and picker are one column, and the side part sits
- * separately outside the node, level with the field, as `canvasSideLayout`
- * places it.
+ * normal size. Facts never cover the field or picker. Their shared block
+ * chooses its opening position once; facts that cannot fit are left out.
  * `row` and `bounds` are screen boxes; `panelHeight` and `side` are at
  * normal size.
  */
@@ -635,23 +631,7 @@ export function canvasColorLayout(
   side: CanvasSideSize,
   scale: number,
   node?: { readonly left: number; readonly right: number },
-): CanvasSideLayout & {
-  readonly panelPlace: CanvasPanelPlace
-  readonly panelMaxHeight?: number
-} {
-  const zoom = Math.max(1, scale)
-  const panel = panelHeight * zoom
-  const below = bounds.y + bounds.height - (row.y + row.height)
-  const above = row.y - bounds.y
-  const panelPlace: CanvasPanelPlace =
-    below >= panel || (above < panel && below >= above) ? 'below' : 'above'
-  const room = panelPlace === 'below' ? below : above
-  const shown = Math.min(panel, Math.max(0, room))
-  const facts = canvasSideLayout(row, bounds, side, scale, node)
-  return {
-    panelPlace,
-    ...(shown < panel ? { panelMaxHeight: shown / zoom } : {}),
-    ...facts,
-    sideTop: facts.sideTop + (panelPlace === 'above' ? shown / zoom : 0),
-  }
+  opening?: ReturnType<typeof canvasPanelLayout>,
+): ReturnType<typeof canvasPanelLayout> {
+  return canvasPanelLayout(row, bounds, panelHeight, side, scale, node, opening)
 }

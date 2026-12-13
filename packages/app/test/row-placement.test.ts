@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { canvasColorLayout, canvasListLayout } from '@dinkster/ui'
 import { rowPlacement, type RowBox } from '../src/editors/row-placement.js'
 
 const row: RowBox = {
@@ -62,5 +63,31 @@ describe('rowPlacement', () => {
       .toMatchObject({ place: 'right', sideTop: 0, screen: { y: 410 } })
     expect(rowPlacement(row, at(1), { x: 0, y: 470, width: 800, height: 400 }, { width: 200, height: 120 }))
       .toMatchObject({ place: 'right', sideTop: 0, screen: { y: 470 } })
+  })
+
+  it('puts facts under the whole open picker or list, not over its controls', () => {
+    const field = { x: 20, y: 40, width: 240, height: 26 }
+    const facts = { width: 200, height: 84 }
+    const color = canvasColorLayout(field, canvas(300, 500), 210, facts, 0.5)
+    const list = canvasListLayout(field, canvas(300, 500), 210, facts, 0.5)
+    for (const layout of [color, list]) {
+      expect(layout).toMatchObject({ place: 'below-field', rowTop: 40, sideTop: 236, sideHidden: false })
+      expect(layout.sideLeft).toBeUndefined()
+    }
+    expect(canvasColorLayout(field, canvas(300, 330), 210, facts, 0.5))
+      .toMatchObject({ rowTop: 10, sideTop: 236, sideHidden: false })
+    expect(canvasColorLayout(field, canvas(300, 319), 210, facts, 0.5))
+      .toMatchObject({ sideHidden: true })
+  })
+
+  it('holds the opened block and its facts while the picker help or list changes', () => {
+    const field = { x: 20, y: 40, width: 240, height: 26 }
+    const facts = { width: 200, height: 84 }
+    const color = canvasColorLayout(field, canvas(300, 330), 210, facts, 0.5)
+    expect(canvasColorLayout(field, canvas(300, 330), 210, { ...facts, height: 50 }, 0.5, undefined, color))
+      .toMatchObject({ rowTop: 10, sideTop: 236, place: 'below-field', sideHidden: false })
+    const list = canvasListLayout(field, canvas(300, 330), 210, facts, 0.5)
+    expect(canvasListLayout(field, canvas(300, 330), 90, facts, 0.5, undefined, list))
+      .toMatchObject({ rowTop: 10, sideTop: 236, place: 'below-field', sideHidden: false })
   })
 })

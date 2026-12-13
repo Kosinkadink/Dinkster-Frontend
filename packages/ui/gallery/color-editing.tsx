@@ -220,13 +220,11 @@ function ColorEditingExampleCard(props: {
         rowWidth,
         screen,
         panelPlace: 'below' as const,
+        panelMaxHeight: undefined,
         ...canvasSideLayout(screen, bounds, sideSize(), s),
       }
-    return {
-      rowWidth,
-      screen,
-      ...canvasColorLayout(screen, bounds, panelHeight(), sideSize(), s),
-    }
+    const layout = canvasColorLayout(screen, bounds, panelHeight(), sideSize(), s)
+    return { rowWidth, ...layout, screen: { ...screen, y: layout.rowTop } }
   }
 
   createEffect(() => {
@@ -327,6 +325,7 @@ function ColorEditingExampleCard(props: {
               rowWidth={current().rowWidth}
               place={current().place}
               sideTop={current().sideTop}
+              sideHidden={current().sideHidden === true}
               {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               onSideSize={setSideSize}
               side={focusSide()}
@@ -350,6 +349,7 @@ function ColorEditingExampleCard(props: {
               inputLabel={target()!.row.label}
               place={current().place}
               sideTop={current().sideTop}
+              sideHidden={current().sideHidden === true}
               {...(current().sideLeft === undefined ? {} : { sideLeft: current().sideLeft! })}
               {...(current().sideMaxHeight !== undefined
                 ? { sideMaxHeight: current().sideMaxHeight! }
