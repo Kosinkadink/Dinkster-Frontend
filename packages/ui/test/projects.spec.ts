@@ -39,6 +39,15 @@ test('path disclosures preserve their label and copy the whole value without cha
     await expect(disclosure.locator('code')).toHaveCSS('font-family', /Noto Sans Mono/)
     const copy = disclosure.getByRole('button', { name: 'Copy', exact: true })
     await expect(copy).toBeFocused()
+    await expect(copy).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    const copyGap = await copy.evaluate((button) => {
+      const label = button.querySelector('[role="status"]')!
+      const range = document.createRange()
+      range.selectNodeContents(label)
+      return range.getBoundingClientRect().left - button.querySelector('.dinkster-icon')!.getBoundingClientRect().right
+    })
+    expect(copyGap).toBeGreaterThanOrEqual(0)
+    expect(copyGap).toBeLessThanOrEqual(8.5)
     await copy.click()
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(full)
     await expect(copy).toHaveText('Copy')
