@@ -44,6 +44,7 @@ it('preserves saved mask, video and model-merge values and wires with named or p
   const translations = installed.flatMap((schema) => (schema.replacements ?? []).map((rule) => ({ rule, schema, interfaces: installed })))
   const targets = {
     ImageCompositeMasked: 'dinkster.image.composite_images',
+    ImageCompositeMaskedOriginalSize: 'dinkster.image.composite_images',
     FeatherMask: 'dinkster.image.adjust_mask',
     GrowMask: 'dinkster.image.adjust_mask',
     SaveWEBM: 'dinkster.video.save_video',
@@ -67,15 +68,16 @@ it('preserves saved mask, video and model-merge values and wires with named or p
     ModelMergeMOSSImage: 'dinkster.models.model_merge_moss_image',
     ModelMergeMiniMaxH3: 'dinkster.models.model_merge_minimax_h3',
   }
-  for (const [source, target] of Object.entries(targets)) {
-    const original = readFileSync(join(root, `fixtures/workflows/saved-widget-orders/${source}.json`))
-    expect(createHash('sha256').update(original).digest('hex')).toBe(hashes[source]!.original)
+  for (const [fixture, target] of Object.entries(targets)) {
+    const original = readFileSync(join(root, `fixtures/workflows/saved-widget-orders/${fixture}.json`))
+    expect(createHash('sha256').update(original).digest('hex')).toBe(hashes[fixture]!.original)
     const saved = JSON.parse(original.toString('utf8')) as JsonObject & {
       nodes: { id: number; type: string; widgets_values_named?: Record<string, Json>; inputs: { name: string }[]; outputs: { name: string }[] }[]
       links: [number, number, number, number, number, string][]
     }
     // The reference exporter writes both forms. The untouched named map is an
     // independent oracle for the same source-generated positional stream.
+    const source = saved.nodes.find((node) => node.id === 1)!.type
     const named = saved.nodes.find((node) => node.id === 1)!.widgets_values_named!
     const model = source.startsWith('ModelMerge')
     const field = (name: string) => model ? `ratios.${name.replace(/\.$/, '').replaceAll('.', '_')}`
@@ -90,7 +92,7 @@ it('preserves saved mask, video and model-merge values and wires with named or p
     for (const positional of [false, true]) {
       const workflow = structuredClone(saved)
       if (positional) for (const node of workflow.nodes) delete node.widgets_values_named
-      if (positional) expect(createHash('sha256').update(JSON.stringify(workflow)).digest('hex')).toBe(hashes[source]!.positional)
+      if (positional) expect(createHash('sha256').update(JSON.stringify(workflow)).digest('hex')).toBe(hashes[fixture]!.positional)
       const imported = importLitegraph(workflow, localResolve, undefined, translations, installed)
       expect(imported.diagnostics.filter((d) => d.severity === 'error' || d.code === 'import.translation.unmarkedWidgets'), `${source}/${positional}`).toEqual([])
       const graph = imported.document!.graphs[imported.document!.root]!
@@ -98,7 +100,13 @@ it('preserves saved mask, video and model-merge values and wires with named or p
       expect(node.type, `${source}/${positional}`).toBe(target)
       expect(node.values).toMatchObject(expected)
       if (model) expect(node.values).toEqual(expected)
-      if (source === 'ImageCompositeMasked') expect(node.values.fit).toBe(named.resize_source ? 'stretch' : 'original size')
+      if (source === 'ImageCompositeMasked') {
+        expect(node.values.fit).toBe(named.resize_source ? 'stretch' : 'original size')
+        expect(imported.diagnostics).toContainEqual(expect.objectContaining({
+          code: 'replace.case.warning',
+          message: 'See-through parts of the top picture now show what is behind them.',
+        }))
+      }
       if (source === 'SaveWEBM') expect(node.dynamic).toMatchObject({ format: { selected: named.codec }, video: { selected: 'images' } })
       const links = Object.values(graph.links)
       expect(links).toHaveLength(saved.links.length)

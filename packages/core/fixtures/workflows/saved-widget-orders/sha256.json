@@ -90,5 +90,9 @@
   "SaveWEBM": {
     "original": "1fab57ec1733772fcd4158d94cb51bb8d7d9d4a4ea070d967799218285723d72",
     "positional": "304d09eb396f50521bc29789e9f94ad7543e85ae88f16e23c4c12076b5670773"
+  },
+  "ImageCompositeMaskedOriginalSize": {
+    "original": "77138b73a8e146ac3d1e302b7ddcae3f8b0200ebfd5beeab5f7c41a138fd139a",
+    "positional": "f7887a6ee5cc4fdb3bbce6f102e372f4d8b5cc4c2f8065dddab3cf99a54ac46d"
   }
 }
