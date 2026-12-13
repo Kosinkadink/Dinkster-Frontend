@@ -2469,6 +2469,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     readonly node: EditorWorldRect
     readonly preview: EditorWorldRect
     readonly media: NodePreview
+    readonly sourceKey: string | undefined
     readonly loading: boolean
   }[]>([])
   const [valuePreviews, setValuePreviews] = createSolidSignal<readonly {
@@ -8335,6 +8336,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         }]
       }))
       const owner = JSON.stringify([tab.id, tab.store.doc.lineage, gid, viewedPath, lens.id, props.app.backendForTab(tab).id])
+      const previewSources = { ...model.previewSources }
       if (previewOwner !== owner || exec === undefined) executedPreviews.clear()
       const previewNodes = new Set(scene.nodes.map((node) => node.id))
       for (const id of executedPreviews.keys()) if (!previewNodes.has(id)) executedPreviews.delete(id)
@@ -8362,6 +8364,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         if (decoded === undefined || decoded.status !== undefined) continue
         const { animation: _animation, captionControls: _controls, savedCaptionHeight: _caption, ...content } = last.preview
         previews[node.id] = { ...content, ...decoded, state: 'cached', dimmed: true }
+        previewSources[node.id] = last.source
       }
       previewOwner = owner
       const regions = buttonBodyRegions.get(tab) ?? new Map<string, (scene: Scene) => Scene>()
@@ -8485,6 +8488,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               node: { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
               preview: mediaRect,
               media,
+              sourceKey: previewSources[node.id]?.key,
               loading,
             }]
           : []
@@ -10861,7 +10865,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                 opacity={currentItem().opacity}
                 canvas={canvasEl}
                 covers={covers()}
-                videoPlayback={props.app.videoPlayback.for(JSON.stringify(['node', activeTabId(), activeTab() && currentGraphId(activeTab()!), id, currentItem().media.src]))}
+                videoPlayback={props.app.videoPlayback.for(JSON.stringify(['node', activeTabId(), activeTab() && currentGraphId(activeTab()!), id, currentItem().sourceKey]))}
                 videoPreferences={(() => {
                   docTick()
                   const tab = activeTab()
