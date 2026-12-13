@@ -459,14 +459,14 @@ export async function checkDesignSystem(args = []) {
     const visitShortcut = (node) => {
       if (
         ts.isStringLiteralLike(node) &&
-        /(?:^|\/)(?:SuggestionSurface|ProductTabs)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
+        /(?:^|\/)(?:SuggestionSurface|ProductTabs|SearchSurface)(?:\.[cm]?[jt]sx?)?(?:[?#].*)?$/u.test(
           node.text,
         )
       )
         report(
           path,
           line(node),
-          'App-local SuggestionSurface and ProductTabs were removed; use ProductSuggestions or ProductTabs from @dinkster/ui',
+          'App-local SuggestionSurface, ProductTabs and SearchSurface were removed; use ProductSuggestions, ProductTabs or ProductSearchInput from @dinkster/ui',
         )
       if (
         shortcutsOnly &&

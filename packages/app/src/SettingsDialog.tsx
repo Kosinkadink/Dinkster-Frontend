@@ -331,7 +331,7 @@ function EngineSettingsPage(props: {
 }) {
   return <For each={props.backends}>{(backend, index) => <>
       <RuntimeSettingsPanel connection={backend.connection} backendLabel={backend.label}
-        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} alwaysOpen settingsPage onCopyId={props.onCopyId} />
+        categories={(category) => !['memory-budgets', 'memory-headroom', 'aimdo-policy'].includes(category)} onCopyId={props.onCopyId} />
       <AgentPermissionsPanel connection={backend.connection} backendLabel={backend.label} reserve={index() < props.backends.length - 1} />
     </>}</For>
 }

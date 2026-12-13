@@ -25,7 +25,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, onMount, Show, untrack, type JSX } from 'solid-js'
 import type { CollectionEntry, CollectionPage, CollectionPageRequest, CollectionSource } from '@dinkster/core'
 import { requestWithDeadline } from '@dinkster/client'
-import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
+import { createPageLoad, PageLoadError, ProductCopyButton, ProductDisclosure, ProductPanelMessage, ProductRetryButton, ProductSearchInput, ProductButton as SharedButton, ProductScrollbar } from '@dinkster/ui'
 import Grid2X2 from 'lucide-solid/icons/grid-2x2'
 import List from 'lucide-solid/icons/list'
 import X from 'lucide-solid/icons/x'
@@ -35,7 +35,6 @@ import { useAppMessage } from './locale.js'
 import { ProductSelect } from './ProductSelect.js'
 import { ProductButton } from './ProductControls.js'
 import { ProductEmptyState } from './ProductSurfaces.js'
-import { SearchInput } from './SearchSurface.js'
 import { CollectionImage } from './CollectionImage.js'
 import { pageLoadFailure } from './request-failure.js'
 import { useSignal } from './solid-adapter.js'
@@ -980,19 +979,23 @@ export function CollectionPanel(props: {
 
   const SearchControl = () => <Show when={props.search === undefined}>
     <span class="collection-search-field">
-      <SearchInput
+      <ProductSearchInput
         value={query()}
         placeholder={props.searchPlaceholder ?? message('collection.search.placeholder')}
-        controls={resultsId}
-        describedBy={descriptionId}
-        activeDescendant={selectedElementId()}
-        busy={loading()}
-        ariaLabel={props.searchLabel ?? message('collection.search.label')}
-        testId="collection-search"
-        clearTestId="collection-search-clear"
-        variant={props.navigation !== undefined || props.searchPriority !== 'primary' ? 'toolbar' : 'surface'}
-        inputRef={(element) => { searchEl = element }}
-        onClear={clearSearch}
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-haspopup="listbox"
+        aria-controls={resultsId}
+        aria-describedby={descriptionId}
+        aria-activedescendant={selectedElementId()}
+        aria-busy={loading()}
+        aria-label={props.searchLabel ?? message('collection.search.label')}
+        clearLabel={`Clear ${(props.searchLabel ?? message('collection.search.label')).toLocaleLowerCase()}`}
+        data-testid="collection-search"
+        density="panel"
+        autocomplete="off"
+        ref={(element) => { searchEl = element }}
         onInput={(event) => setQuery(event.currentTarget.value)}
         onKeyDown={searchKeyDown}
       />
