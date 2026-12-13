@@ -1185,7 +1185,7 @@ export function NodeMediaOverlay(props: {
   /** The pointer, in screen pixels, while it is over the canvas or a preview. */
   readonly pointer?: { readonly x: number; readonly y: number } | undefined
   /** Opens the video or sound in the viewer, from Open in the heading. */
-  readonly onOpen?: (() => void) | undefined
+  readonly onOpen?: ((index: number) => void) | undefined
   /** A list of videos shows a strip of them to choose from, as the Preview node shows a list. */
   readonly strip?: boolean
 }) {
@@ -1202,6 +1202,7 @@ export function NodeMediaOverlay(props: {
   })
   const [videoFacts, setVideoFacts] = createSolidSignal<string>()
   const [length, setLength] = createSolidSignal(0)
+  const [videoIndex, setVideoIndex] = createSolidSignal(0)
   const [videoDownload, setVideoDownload] = createSolidSignal<NonNullable<NodePreview['download']>>()
   const [actionFocused, setActionFocused] = createSolidSignal(false)
   const download = () => props.media.kind === 'video' ? videoDownload() : props.media.download
@@ -1260,7 +1261,7 @@ export function NodeMediaOverlay(props: {
             <Show when={props.onOpen}>
               {(open) => <ProductButton icon={Maximize2} size="compact" type="button" class="node-output-open"
                 data-tooltip-label={message(props.media.kind === 'video' ? 'mediaPlayer.openVideo' : 'mediaPlayer.openSound')}
-                aria-label={message(props.media.kind === 'video' ? 'mediaPlayer.openVideo' : 'mediaPlayer.openSound')} onClick={() => open()()} />}
+                aria-label={message(props.media.kind === 'video' ? 'mediaPlayer.openVideo' : 'mediaPlayer.openSound')} onClick={() => open()(videoIndex())} />}
             </Show>
           </div>
         }</Show>
@@ -1270,6 +1271,7 @@ export function NodeMediaOverlay(props: {
           }>
             <VideoPreview media={props.media} playback={props.videoPlayback} preferences={props.videoPreferences} onPreferences={props.onVideoPreferences}
               autoplay={props.autoplay} onFacts={setVideoFacts} onDownload={setVideoDownload} strip={props.strip}
+              onIndexChange={setVideoIndex}
               onActiveChange={props.onActiveChange} />
           </Show>
         </div>
@@ -2723,6 +2725,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
   // item stays the same object while that media does, so a preview refresh
   // does not restart the viewer's player.
   const [mediaViewerId, setMediaViewerId] = createSolidSignal<string>()
+  const [mediaViewerIndex, setMediaViewerIndex] = createSolidSignal(0)
   const mediaViewerItem = createMemo<{ readonly item: ExecutedImage; readonly title: string } | undefined>((previous) => {
     const id = mediaViewerId()
     const current = id === undefined ? undefined : mediaPreviewById().get(id)
@@ -2734,7 +2737,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       title: current.title,
       item: {
         key: `media:${id}:${media.audio?.identity ?? media.src}`, runtimeId: id, outputId: 'preview', descriptorIndex: 0,
-        url: media.src, kind: 'asset', mediaType: media.mime ?? `${media.kind}/${media.kind === 'video' ? 'mp4' : 'wav'}`, media,
+        url: media.src, kind: 'asset',
+        mediaType: media.mime?.startsWith(`${media.kind}/`) === true ? media.mime : `${media.kind}/${media.kind === 'video' ? 'mp4' : 'wav'}`, media,
         ...(media.download === undefined ? {} : { name: media.download.name }),
       },
     }
@@ -10964,7 +10968,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
                   const type = tab?.store.doc.graphs[currentGraphId(tab)]?.nodes[id]?.type
                   return type !== undefined && anyKindPreviewOutput(registry()?.resolve(type)) !== undefined
                 })()}
-                onOpen={currentItem().media.src === undefined ? undefined : () => setMediaViewerId(id)}
+                onOpen={currentItem().media.src === undefined ? undefined : (index) => {
+                  setMediaViewerIndex(index)
+                  setMediaViewerId(id)
+                }}
                 onVideoPreferences={(video) => {
                   const tab = activeTab()
                   if (tab) props.app.dispatchTo(tab, { command: 'view.setNodeVideo', params: { graphId: currentGraphId(tab), nodeId: id, video } })
@@ -11791,6 +11798,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           images={[viewer().item]}
           videoPlayback={props.app.videoPlayback}
           initialIndex={0}
+          initialVideoIndex={mediaViewerIndex()}
           provenance={mediaViewerProvenance(viewer().title)}
           tabs={props.app.pages}
           backendUrl={props.app.backends.get().find((backend) => backend.id === outputViewerProvenance()?.backendId)?.baseUrl}
