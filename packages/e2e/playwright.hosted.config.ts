@@ -156,6 +156,7 @@ export default defineConfig({
       env: {
         ...process.env,
         DINKSTER_NATIVE_BACKEND: nativeBackend,
+        DINKSTER_TEST_CACHE_DIR: resolve(frontendRoot, `.ci/vite-${frontendPort}`),
       },
       url: `http://127.0.0.1:${frontendPort}`,
       reuseExistingServer: false,
@@ -167,6 +168,7 @@ export default defineConfig({
       env: {
         ...process.env,
         DINKSTER_NATIVE_BACKEND: nativeBackend,
+        DINKSTER_TEST_CACHE_DIR: resolve(frontendRoot, `.ci/vite-${nativeFrontendPort}`),
       },
       url: `http://127.0.0.1:${nativeFrontendPort}`,
       reuseExistingServer: false,

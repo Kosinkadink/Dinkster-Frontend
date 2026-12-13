@@ -463,14 +463,22 @@ export interface ProductProjectFact {
 let pathTextContext: CanvasRenderingContext2D | null | undefined
 let pathFontsReady: Promise<FontFaceSet> | undefined
 
+/** A complete path wraps between folders, or inside one that exceeds the line. */
+export function ProductFullPath(props: { value: string }) {
+  return <code class="dinkster-path-full" dir="ltr">
+    <For each={props.value.match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For>
+  </code>
+}
+
 /** A read-only path opens its full value without replacing the shortened label. */
-export function ProductPath(props: { value: string; tooltip?: string }) {
+export function ProductPath(props: { value: string; tooltip?: string; copy?: () => Promise<void>; disabled?: boolean; plain?: boolean }) {
   const [open, setOpen] = createSignal(false)
   const id = createUniqueId()
   let anchor!: HTMLButtonElement
   return <Show when={props.tooltip === undefined} fallback={<ProductPathText {...props} />}>
-    <span class="dinkster-path-field">
+    <span class="dinkster-path-field" data-plain={props.plain ? '' : undefined}>
       <ProductButton ref={anchor} aria-haspopup="dialog" aria-expanded={open()} aria-controls={open() ? id : undefined}
+        disabled={props.disabled}
         onClick={() => setOpen(!open())}>
         <ProductPathText value={props.value} passive />
         <ProductIcon icon={Copy} />
@@ -478,8 +486,8 @@ export function ProductPath(props: { value: string; tooltip?: string }) {
       <Show when={open()}>
         <ProductPointerChoice id={id} anchor={anchor} aria-label={props.value} data-path=""
           onDismiss={() => { setOpen(false); anchor.focus({ preventScroll: true }) }}
-          message={<code class="dinkster-path-full"><For each={props.value.match(/[^/\\]*[/\\]|[^/\\]+$/g)}>{(part) => <><span class="dinkster-path-component">{part}</span><wbr /></>}</For></code>}
-          action={<ProductCopyButton checkOnSuccess copy={() => copyText(props.value)} />} />
+          message={<ProductFullPath value={props.value} />}
+          action={<ProductCopyButton fill="outline" checkOnSuccess disabled={props.disabled} copy={() => props.copy ? props.copy() : copyText(props.value)} />} />
       </Show>
     </span>
   </Show>
@@ -519,10 +527,6 @@ function ProductPathText(props: { value: string; tooltip?: string; passive?: boo
           : (start ? value.slice(0, folders[start]!.index) : '') +
             '...' + value.slice(folders[end - 1]!.index + folders[end - 1]![0].length)
       if (folders.length > 1 && fits(candidate(0, tail))) fitted = candidate(0, tail)
-      if (folders.length > 1 && fits(candidate(1, tail))) {
-        head = 1
-        fitted = candidate(head, tail)
-      }
       while (tail > head && fits(candidate(head, tail - 1))) {
         tail--
         fitted = candidate(head, tail)
@@ -555,9 +559,14 @@ function ProductPathText(props: { value: string; tooltip?: string; passive?: boo
   onMount(() => {
     const observer = new ResizeObserver(([entry]) => {
       available = entry?.contentRect.width ?? 0
+      if (props.passive) {
+        const button = path.parentElement!
+        const icon = button.querySelector('.dinkster-icon')!
+        available -= icon.getBoundingClientRect().width + parseFloat(getComputedStyle(button).columnGap)
+      }
       measure()
     })
-    observer.observe(path)
+    observer.observe(props.passive ? path.parentElement! : path)
     // Reading fonts.ready flushes layout; share it across mounted paths.
     void (pathFontsReady ??= document.fonts?.ready)?.then(measure)
     onCleanup(() => observer.disconnect())
