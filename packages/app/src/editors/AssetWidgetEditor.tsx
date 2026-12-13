@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createSignal as createSolidSignal, createUniqueId, For, onCleanup, Show, untrack, type Component } from 'solid-js'
 import { assetMultiSelect, formatByteSize, type CollectionEntry, type CollectionSource, type Json, type JsonObject, type ReadonlySignal } from '@dinkster/core'
 import { ProductImage, ProductInlineProblem, ProductLoading, ProductModelList, ProductPanelMessage, ProductPath, ProductProgress, ProductSelect, ProductButton as SharedButton, type ProductModel, ProductScrollbar } from '@dinkster/ui'
-import type { AssetGuessCandidate, AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
+import type { AssetUploadDestination, ModelDownloadJob } from '@dinkster/client'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { FileImportError } from '../desktop-bridge.js'
 import Check from 'lucide-solid/icons/check'
@@ -215,7 +215,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
   const [modelSubfolder, setModelSubfolder] = createSolidSignal('')
   const [inspectedModel, setInspectedModel] = createSolidSignal<{ modelId: string; versionId: string }>()
   const unresolvedAsset = ed.spec?.selection !== true && typeof ed.initial === 'string' ? ed.initial : undefined
-  const [assetMatchCandidates, setAssetMatchCandidates] = createSolidSignal<readonly AssetGuessCandidate[]>([])
+  const [assetMatchCandidates, setAssetMatchCandidates] = createSolidSignal<readonly AssetRef[]>([])
   const [assetMatchPending, setAssetMatchPending] = createSolidSignal(false)
   const [assetMatchError, setAssetMatchError] = createSolidSignal<string | undefined>(undefined)
   const assetAccept = (): readonly string[] => {
@@ -593,9 +593,10 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     try {
       const matches = await backend.connection.guessAssets([unresolvedAsset])
       if (!live) return
-      setAssetMatchCandidates(matches.flatMap((match) =>
-        match.candidates.filter((candidate) => assetGuessCandidateToRef(candidate) !== undefined),
-      ))
+      setAssetMatchCandidates(matches.flatMap((match) => match.candidates.flatMap((candidate) => {
+        const ref = assetGuessCandidateToRef(candidate)
+        return ref === undefined ? [] : [{ ...ref }]
+      })))
       setAssetMatchError(undefined)
     } catch (error) {
       if (live) setAssetMatchError(failureMessage(error))
@@ -604,11 +605,9 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     }
   }
 
-  const pickMatchedAsset = (candidate: AssetGuessCandidate): void => {
-    const ref = assetGuessCandidateToRef(candidate)
-    if (ref === undefined) return
+  const pickMatchedAsset = (ref: AssetRef): void => {
     setAssetSelectedModel(undefined)
-    pickAssetRef({ ...ref })
+    pickAssetRef(ref)
   }
 
   const abortAssetUploadAndClose = (): void => {
@@ -1068,12 +1067,12 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
             <Show when={assetMatchCandidates().length > 0}>
               <ProductSelect aria-label={message('assets.match.label')} placeholder={message('assets.match.choose')} disabled={assetUploading()}
                 options={assetMatchCandidates().map((candidate) => ({
-                  value: refKey(candidate as AssetRef), label: candidate.name, path: candidate.virtualPath,
+                  value: refKey(candidate), label: candidate.name, path: candidate.virtualPath,
                 }))}
                 value={assetSelection()[0] ? refKey(assetSelection()[0]!) : undefined}
                 selectedValues={assetMulti ? assetSelection().map(refKey) : undefined}
                 onSelect={(value) => {
-                  const candidate = assetMatchCandidates().find((candidate) => refKey(candidate as AssetRef) === value)
+                  const candidate = assetMatchCandidates().find((candidate) => refKey(candidate) === value)
                   if (candidate) pickMatchedAsset(candidate)
                 }} />
               <For each={assetSelection().filter((selected) => assetMatchCandidates().some((candidate) =>
