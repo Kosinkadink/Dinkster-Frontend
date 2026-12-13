@@ -12016,6 +12016,19 @@ export class AppState {
    * they can never disagree on capabilities - a $typed-lowered workflow
    * must not preview as an error closure while the actual queue succeeds.
    */
+  /** The list counts the last run gives each producer whose recipe is unchanged, worked out for one document. */
+  private readonly lastRunEstimates = new WeakMap<Tab, {
+    readonly document: WorkflowDocument
+    readonly registry: SchemaRegistry
+    readonly connection: ConnectionId
+    readonly execution: ExecutionState | undefined
+    readonly extensions: number
+    readonly facts: number
+    readonly files: number
+    readonly counts: ReturnType<typeof lastRunListCounts>
+    readonly fallback: ReturnType<typeof lastRunListCountChoices>
+  }>()
+
   compileInputForTab(tab: Tab, scope: ExecutionScope): CompileInput | undefined {
     const backend = this.backendForTab(tab)
     const registry = backend.registry.get()
@@ -12042,10 +12055,21 @@ export class AppState {
       Object.values(node.outputs ?? {}).some(output => output.typeId.startsWith('list<') && output.length !== undefined)))
     if (!hasListCounts) return input
     // Verify the producer recipe without last-run estimates; asking the comparison
-    // cache here would recursively compile this same tab.
-    const comparison = compile({ ...input, pickCandidate: () => 0 })
-    const counts = lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution)
-    const fallback = lastRunListCountChoices(comparison.ok ? comparison.artifact : undefined, execution)
+    // cache here would recursively compile this same tab. Several readers build this
+    // input after one edit, so the answer is kept while everything the compile reads is the same.
+    const extensions = this.extensionRevision.get()
+    const facts = backend.lookupGeneration.get(), files = backend.fileFacts.generation.get()
+    let estimates = this.lastRunEstimates.get(tab)
+    if (estimates === undefined || !sameExecutionDocument(estimates.document, input.document) || estimates.registry !== registry ||
+        estimates.connection !== backend.id || estimates.execution !== execution || estimates.extensions !== extensions ||
+        estimates.facts !== facts || estimates.files !== files) {
+      const comparison = compile({ ...input, pickCandidate: () => 0 })
+      estimates = { document: input.document, registry, connection: backend.id, execution, extensions, facts, files,
+        counts: lastRunListCounts(comparison.ok ? comparison.artifact : undefined, execution),
+        fallback: lastRunListCountChoices(comparison.ok ? comparison.artifact : undefined, execution) }
+      this.lastRunEstimates.set(tab, estimates)
+    }
+    const { counts, fallback } = estimates
     return { ...input,
       ...(fallback === undefined ? {} : { listCountFallback: fallback }),
       ...(counts === undefined ? {} : { listCountEstimateOf: (instancePath, node, port) => counts[occurrenceKey({ instancePath, node })]?.[port] }),
