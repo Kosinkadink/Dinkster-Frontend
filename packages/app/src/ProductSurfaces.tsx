@@ -110,18 +110,22 @@ export function ProductTable(props: {
   readonly testId?: string
   readonly ariaLabel?: string
 }) {
+  let scroll!: HTMLDivElement
   return (
-    <><div class="product-table-scroll" tabindex="0" aria-label={props.ariaLabel}>
-      <table
-        class={`product-table${props.class ? ` ${props.class}` : ''}`}
-        classList={{ 'product-table-sticky': props.stickyHeader === true }}
-        data-testid={props.testId}
-      >
-        <Show when={props.caption !== undefined}>
-          <caption>{props.caption}</caption>
-        </Show>
-        {props.children}
-      </table>
-    </div><ProductScrollbar /></>
+    <div class="product-table-scroll dinkster-scroll-frame">
+      <div ref={scroll} class="dinkster-scroll-viewport" tabindex="0" aria-label={props.ariaLabel}>
+        <table
+          class={`product-table${props.class ? ` ${props.class}` : ''}`}
+          classList={{ 'product-table-sticky': props.stickyHeader === true }}
+          data-testid={props.testId}
+        >
+          <Show when={props.caption !== undefined}>
+            <caption>{props.caption}</caption>
+          </Show>
+          {props.children}
+        </table>
+      </div>
+      <ProductScrollbar target={() => scroll} outside />
+    </div>
   )
 }

@@ -96,7 +96,7 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   await page.setViewportSize({ width: 390, height: 480 })
   await page.goto('/#tooltips')
-  const value = `/studio/${'archive/client-projects/paintings/'.repeat(40)}models`
+  const value = `/studio/${`archive/${'W'.repeat(90)}/paintings/`.repeat(40)}models`
   await page.getByRole('textbox', { name: 'Editable folder', exact: true }).fill(value)
   await page.getByRole('button', { name: 'Path in a dialog', exact: true }).click()
   const parent = page.getByRole('dialog', { name: 'Path in a dialog', exact: true })
@@ -108,6 +108,13 @@ test('a long path disclosure stays inside a short viewport and Escape keeps its 
   expect(bounds.y + bounds.height).toBeLessThanOrEqual(480)
   const text = detail.locator('.dinkster-pointer-choice-message')
   expect(await text.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true)
+  for (const fraction of [0, 0.37, 1]) {
+    await text.evaluate((element, fraction) => { element.scrollTop = (element.scrollHeight - element.clientHeight) * fraction }, fraction)
+    const rail = (await detail.locator('.dinkster-scrollbar[data-axis="y"]').boundingBox())!
+    const parts = await text.locator('.dinkster-path-component').evaluateAll((elements) => elements.map(element => element.getBoundingClientRect().right))
+    expect(Math.max(...parts)).toBeLessThanOrEqual(rail.x)
+  }
+  await text.evaluate((element) => { element.scrollTop = 0 })
   await text.hover()
   await page.mouse.wheel(0, 400)
   await expect.poll(() => text.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)

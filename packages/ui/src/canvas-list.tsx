@@ -42,6 +42,7 @@ export function CanvasRowPopup(props: {
   readonly children: JSX.Element
 }) {
   let popup!: HTMLDivElement
+  let viewport!: HTMLDivElement
   const place = () => {
     const zoom = Math.max(1, props.scale)
     const row = props.row
@@ -49,7 +50,7 @@ export function CanvasRowPopup(props: {
     const width = Math.min(bounds.width, Math.max(340, props.width ?? row.width / zoom))
     popup.style.width = `${width}px`
     const placed = placeFloatingSurface({
-      surface: { width, height: popup.scrollHeight + popup.offsetHeight - popup.clientHeight },
+      surface: { width, height: viewport.scrollHeight + popup.offsetHeight - viewport.clientHeight },
       anchor: { left: row.x, top: row.y, right: row.x + row.width, bottom: row.y + row.height },
       bounds: { left: bounds.x, top: bounds.y, right: bounds.x + bounds.width, bottom: bounds.y + bounds.height },
       direction: 'block',
@@ -65,10 +66,13 @@ export function CanvasRowPopup(props: {
   onMount(() => {
     const observer = new ResizeObserver(place)
     observer.observe(popup)
-    if (popup.firstElementChild) observer.observe(popup.firstElementChild)
+    if (viewport.firstElementChild) observer.observe(viewport.firstElementChild)
     onCleanup(() => observer.disconnect())
   })
-  return <div ref={popup} class="dinkster-canvas-row-popup">{props.children}<ProductScrollbar target={() => popup} /></div>
+  return <div ref={popup} class="dinkster-canvas-row-popup dinkster-scroll-frame">
+    <div ref={viewport} class="dinkster-scroll-viewport">{props.children}</div>
+    <ProductScrollbar target={() => viewport} outside />
+  </div>
 }
 
 /** One entry of a list opened in a row. */

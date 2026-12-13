@@ -7,6 +7,18 @@ test('a narrow page returns from a template to the search and blank workflow', a
   const search = page.getByRole('searchbox', { name: 'Search templates' })
   const tiles = page.getByRole('listbox', { name: 'Templates' })
   await expect(tiles).toBeVisible()
+  for (const width of [800, 390]) {
+    await page.setViewportSize({ width, height: 600 })
+    const hovered = tiles.getByRole('option', { name: width === 800 ? /Image to image/ : /Text to image/ })
+    await hovered.hover()
+    const rail = page.locator('.dinkster-templates-main > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    await expect.poll(async () => {
+      const tile = (await hovered.boundingBox())!
+      const bar = (await rail.boundingBox())!
+      return tile.x + tile.width <= bar.x
+    }).toBe(true)
+  }
   await page.setViewportSize({ width: 360, height: 1000 })
   const column = page.locator('.dinkster-templates-main').first()
   await expect.poll(() => column.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
