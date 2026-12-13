@@ -438,13 +438,13 @@ test('oversized root and child menus stay in a short viewport, flip left, and re
 }, async ({ page }, testInfo) => {
   const needs = page.getByRole('dialog', { name: 'Project needs', exact: true })
   if (await needs.isVisible()) await needs.getByRole('button', { name: 'Close', exact: true }).click()
+  // Dismiss the seed's migration notice before it can cover short-viewport controls.
+  const notice = page.getByTestId('fixes-notice')
+  if (await notice.isVisible()) await notice.getByRole('button', { name: 'Dismiss', exact: true }).click()
   await page.setViewportSize({ width: 700, height: 350 })
   await page.addStyleTag({ content: '.context-menu .menu-item { padding-top: 30px; padding-bottom: 30px; }' })
   await page.getByRole('button', { name: 'Toggle right rail' }).click()
   await page.getByRole('button', { name: 'Hide minimap' }).click()
-  // The seed's migration notice can cover the node header in this short viewport.
-  const notice = page.getByTestId('fixes-notice')
-  if (await notice.isVisible()) await notice.getByRole('button', { name: 'Dismiss', exact: true }).click()
   const canvas = await page.getByTestId('graph-canvas').boundingBox()
   expect(canvas).not.toBeNull()
   await page.evaluate(({ canvasWidth, canvasHeight }) => {

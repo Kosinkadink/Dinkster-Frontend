@@ -34,9 +34,11 @@ import { innerConstructAddress, matchBoundaryItem, outerConstructAddress } from 
 import { effectiveOccurrenceTopology, occurrenceMemberReferenced, type EffectiveLink } from '../compile/effective-topology.js'
 import { occurrenceDynamicView, type ValueOwner } from '../compile/occurrence-view.js'
 import { occurrenceTypeSolver, solveOccurrenceTypes } from '../compile/occurrence-solve.js'
+import { diag, type Diagnostic } from '../diagnostics.js'
 import type { ControllerMode, GraphDef, Json, JsonObject, NodeData, WorkflowDocument } from '../format/document.js'
 import { asNodeId, asPortId, isExactWidgetTapRef, isPortEndpoint, occurrenceKey, portAddressKey, portRefKey, sameEndpoint, type LinkEndpoint } from '../ids.js'
 import { subgraphDefIdOf } from '../invariants.js'
+import { messageName } from '../message-names.js'
 import { buildRerouteIndex, traceEndpoint } from '../reroute.js'
 import { boundaryItems, resolveDynamicAddress } from '../format/document.js'
 import { Formula, FormulaRefused, UNKNOWN, type FormulaNameKind, type FormulaOutcome, type FormulaValue, type FormulaValues } from '../mirror/formula.js'
@@ -61,7 +63,7 @@ import {
 } from '../schema/elaborate.js'
 import type { ButtonSpec, DescribedSpec, GroupSpec, InputSpec, NodeSchema, OptionRow } from '../schema/model.js'
 import { canonicalTypeIdOf, isUpstreamSpec, typeExprFromTypeId } from '../schema/model.js'
-import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, type IntegerWidgetValue } from '../schema/numeric-step.js'
+import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, stepNumericValue, type IntegerWidgetValue } from '../schema/numeric-step.js'
 import { solveGraphTypes } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
 import { effectiveWidgetDefault, readWhenUnset } from '../schema/widget-defaults.js'
@@ -399,6 +401,10 @@ function defaultValueOf(field: ElaboratedInput, name: string): Json | undefined 
 
 export type ActionViewHost = Pick<ActionHost, 'schemaOf' | 'schemaResolverFor' | 'fileFacts' | 'lookupAnswers'> & {
   readonly occurrenceViewFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof occurrenceDynamicView>
+  /** The wires of the occurrence at `path`, when the host works them out once for all the nodes it looks at there. */
+  readonly occurrenceTopologyFor?: (document: WorkflowDocument, path: readonly string[]) => ReturnType<typeof effectiveOccurrenceTopology>
+  /** Told when looking at a node reads another node, a wire's far end, the type solve or the whole workflow. */
+  readonly onOutsideRead?: () => void
 }
 
 interface View {
@@ -439,7 +445,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   const schema = node && host.schemaOf(doc, target.graphId, node, path)
   if (graph === undefined || node === undefined || schema === undefined) return undefined
   const base = buildGraphConnectivity(graph)(node.id)
-  const topology = path.length === 0 ? undefined : effectiveOccurrenceTopology(doc, resolve, {
+  const topology = path.length === 0 ? undefined : host.occurrenceTopologyFor?.(doc, path) ?? effectiveOccurrenceTopology(doc, resolve, {
     instancePath: path.slice(0, -1).map(asNodeId), node: asNodeId(path.at(-1)!),
   })
   const inputs = new Set<string>()
@@ -498,6 +504,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
     return type === undefined ? undefined : canonicalTypeIdOf(type)
   }
   const endpointRead = (graphId: string, instancePath: readonly string[], endpoint: LinkEndpoint, mode: 'value' | 'type', onRead?: (place: StepPlace, path: string) => void): Json | undefined => {
+    host.onOutsideRead?.()
     const sourceGraph = doc.graphs[graphId]
     if (sourceGraph === undefined) return undefined
     if (!isPortEndpoint(endpoint) && !isExactWidgetTapRef(endpoint)) {
@@ -570,6 +577,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   const contexts = new Map<string, FormulaContext>()
   let counts: ReturnType<typeof solveOccurrenceTypes>
   const listCountOf = (port: string): number | undefined => {
+    host.onOutsideRead?.()
     counts ??= solveOccurrenceTypes(doc, resolve, target.graphId, path.map(asNodeId))
     return counts?.listCountOf(node.id, 'input', port)
   }
@@ -587,6 +595,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
       return incomingTypes.get(port)
     },
     incomingCardinality: (port, source) => {
+      host.onOutsideRead?.()
       typeSolver ??= occurrenceTypeSolver(doc, resolve)
       return typeSolver.incomingCardinalityOf(graph.id, path.map(asNodeId), node.id, port, source)
     },
@@ -607,6 +616,43 @@ export interface StoredNumberFix {
   readonly after: IntegerWidgetValue
   /** The effective field declaration and storage owner when the fix was offered. */
   readonly stamp: string
+}
+
+/** Effective defaults can become invalid when another field changes their limits. They are never automatic correction targets. */
+export function defaultNumberProblems(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost): readonly Diagnostic[] {
+  const view = viewOf(doc, target, host)
+  if (view === undefined) return []
+  return elabInputsOf(view.elaborated).flatMap((field): Diagnostic[] => {
+    const widget = field.spec.widget
+    const path = valueKeyOf(field)
+    if (widget === undefined || !['INT', 'FLOAT'].includes(widget.widgetType) || field.derivedValue !== undefined || field.kept !== undefined ||
+      field.numericConstraintsPending === true || field.origin.kind === 'member' && field.origin.ghost === true || field.inactiveOption === true ||
+      view.connectivity.isInputConnected(path) || Object.hasOwn(view.node.values, path)) return []
+    const before = field.automatic?.value ?? readWhenUnset(field.spec)
+    if (!isIntegerWidgetValue(before)) return []
+    const limits = numericStepConstraints(widget)
+    const after = correctNumericValue(before, limits)
+    if (after === undefined || after === before) return []
+    const value = limits.integer && (typeof before === 'string' || Number.isInteger(before)) ? BigInt(before) : Number(before)
+    const corrected = limits.integer ? BigInt(after) : Number(after)
+    const other = stepNumericValue(after, corrected < value ? 1 : -1, limits)
+    const neighbours = [after, other].filter((candidate, index, all) => all.indexOf(candidate) === index &&
+      correctNumericValue(candidate, limits) === candidate).sort((a, b) => {
+      const left = limits.integer ? BigInt(a) : Number(a)
+      const right = limits.integer ? BigInt(b) : Number(b)
+      return left < right ? -1 : left > right ? 1 : 0
+    })
+    const correction = limits.min !== undefined && value < limits.min ? `Use ${limits.min} or more.`
+      : limits.max !== undefined && value > limits.max ? `Use ${limits.max} or less.` : `Use ${neighbours.join(' or ')}.`
+    const label = field.ownLabel ?? field.spec.displayName ?? field.spec.id
+    const detail = ` is ${before}. ${correction}`
+    const nodeMessage = `${label}${detail}`
+    return [diag('warning', 'schema', 'number.defaultOutsideLimits', `${view.node.title ?? view.schema.displayName}: ${nodeMessage}`, {
+      refs: [{ graphId: target.graphId, nodeId: target.nodeId, valueKey: path, portId: path, direction: 'input' }],
+      anchor: { occurrence: { instancePath: (target.instancePath ?? []).map(asNodeId), node: asNodeId(target.nodeId) } },
+      data: { nodeMessage, nodeMessageParts: [messageName('input', label), detail] },
+    })]
+  })
 }
 
 /** Wired, derived, unstored and not-yet-known values are never correction targets. */
@@ -680,6 +726,7 @@ export interface StoredRuleFix {
   readonly part: StepPart
   readonly rule: number
   readonly label: string
+  readonly description?: string
   readonly message: string
   readonly severity: 'error' | 'warning'
   readonly automaticFix?: 'itemOutsideList'
@@ -697,6 +744,8 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
   const failed = new Set(view.elaborated.diagnostics.filter((diagnostic) => diagnostic.code === 'node.rule.failed')
     .map((diagnostic) => diagnostic.data?.['rule']))
   if (failed.size === 0) return []
+  // The stamp below takes in every graph.
+  host.onOutsideRead?.()
   const incoming = elabInputsOf(view.elaborated).filter((field) => view.connectivity.isInputConnected(valueKeyOf(field)))
     .map((field) => {
       const path = valueKeyOf(field)
@@ -740,6 +789,7 @@ export function storedRuleFixes(doc: WorkflowDocument, target: StepPlace, host: 
       return outcome.kind === 'value'
     })
     return [{ kind: 'rule', rule: index, label: rule.fixLabel, message: diagnostic.message, severity: rule.severity ?? 'warning', fields, cause, stamp,
+      ...(rule.fixDescription === undefined ? {} : { description: rule.fixDescription }),
       ...(automatic ? { automaticFix: rule.automaticFix! } : {}),
       part: { ...target, prefix: '', steps } }]
   })
@@ -2008,7 +2058,7 @@ export async function runSteps(
 
 /** Declarations triggered by explicit field edits, never by their resulting writes. */
 export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, invocation: CommandInvocation, host: ActionViewHost,
-  instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string })[] {
+  instancePath: readonly string[] = []): readonly (StepPart & { readonly field: string; readonly label: string })[] {
   const targets = new Map<string, { place: StepPlace; fields: Set<string> }>()
   const wireGraphs = new Set<string>()
   const paths = new Map<string, readonly string[]>()
@@ -2100,7 +2150,8 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
       if (!specs?.length) return []
       const prefix = [...view.contexts].find(([, context]) => [...context.paths.values()].includes(field))?.[0]
       if (prefix === undefined) return []
-      return [{ ...place, field, prefix, steps: decodeSteps(specs) }]
+      const label = input?.ownLabel ?? input?.spec.displayName ?? input?.spec.id ?? field
+      return [{ ...place, field, label, prefix, steps: decodeSteps(specs) }]
     })
   })
 }
