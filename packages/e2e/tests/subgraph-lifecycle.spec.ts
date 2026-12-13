@@ -903,8 +903,8 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const outside = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'a')))
   await page.mouse.click(outside.x, outside.y, { button: 'right' })
   await page.locator('[data-item-id="core.node.mode"]').hover()
-  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveClass(/checked/)
-  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveAttribute('data-checked')
+  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveAttribute('data-checked')
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
   await expect.poll(modes).toEqual(['muted', 'muted', 'active', 'active'])
   const modeButton = await page.evaluate(() => {
@@ -916,7 +916,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
       y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
   })
   await page.mouse.click(modeButton.x, modeButton.y)
-  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveAttribute('data-checked', '')
   await page.locator('[data-item-id="core.node.mode.active"]').click()
   await expect.poll(modes).toEqual(['active', 'active', 'active', 'active'])
   await page.keyboard.press('Control+z')

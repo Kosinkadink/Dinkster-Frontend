@@ -1,7 +1,8 @@
 import { ProductScrollbar } from '../src/scroll.js'
 import { For } from 'solid-js'
 import type { MenuItem, ResolvedMenuGroup } from '@dinkster/core'
-import { ContextMenu } from '../../app/src/ContextMenu.js'
+import { ProductCascadingMenu } from '../src/cascading-menu.js'
+import { menuFlat } from '../../app/src/menu-target.js'
 
 const action = { kind: 'host', action: 'gallery' } as const
 const item = (id: string, label: string, more: Partial<MenuItem> = {}): MenuItem =>
@@ -30,7 +31,12 @@ const examples: readonly MenuExample[] = [
     id: 'no-icons',
     caption: 'No item has an icon: the labels start 12 px in, with no empty column.',
     groups: [
-      { group: 'a', items: [item('add-node', 'Add node...'), item('add-group', 'Add group'), item('add-value-source', 'Add value source')] },
+      { group: 'a', items: [item('add-node', 'Add node...'), item('add-group', 'Add group'), {
+        id: 'typed', label: 'Choose input', children: [
+          item('typed.image', 'Image', { socketType: { kind: 'concrete', name: 'IMAGE' } }),
+          item('typed.latent', 'Latent', { socketType: { kind: 'concrete', name: 'LATENT' } }),
+        ],
+      }] },
       { group: 'b', items: [item('paste', 'Paste', { shortcut: 'ctrl+v' }), item('empty-subgraph', 'Create empty subgraph')] },
     ],
   },
@@ -71,7 +77,7 @@ const examples: readonly MenuExample[] = [
   },
 ]
 
-/** The app's own context menu, open, in each column layout. */
+/** The shared menu used by the app, in each column layout. */
 export function ContextMenuGallery() {
   return (
     <div class="dinkster-canvas-examples">
@@ -79,8 +85,8 @@ export function ContextMenuGallery() {
         {(example) => (
           <><figure class="dinkster-canvas-example" data-testid={`context-menu-example-${example.id}`}>
             <div class="dinkster-canvas-example-stage dinkster-context-menu-stage">
-              <ContextMenu
-                menu={{ x: 12, y: 12, worldX: 0, worldY: 0, groups: example.groups }}
+              <ProductCascadingMenu
+                anchor={{ x: 12, y: 12 }} entries={menuFlat(example.groups)}
                 onInvoke={() => {}}
                 onClose={() => {}}
               />

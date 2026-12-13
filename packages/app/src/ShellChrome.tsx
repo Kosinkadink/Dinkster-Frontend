@@ -4,7 +4,8 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import X from 'lucide-solid/icons/x'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import Settings from 'lucide-solid/icons/settings'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
+import { menuFlat } from './menu-target.js'
 import { Icon } from './Icon.js'
 import {
   clampZoneSplit,
@@ -736,8 +737,9 @@ export function DockZoneHost(props: {
         </Show>
       )}</Index>
       <Show when={menuPresence.value()} keyed>{(menu) => (
-        <ContextMenu
-          menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups(menu.panel) } }}
+        <ProductCascadingMenu
+          anchor={menu}
+          entries={menuFlat(placementMenuGroups(menu.panel))}
           closing={menuPresence.closing()}
           onInvoke={(item) => invokePlacementMenu(menu.panel, item)}
           onClose={(reason) => {
@@ -846,8 +848,9 @@ export function FloatingPanelHost(props: {
       <ProductScrollbar />
       <ProductResizeHandle target={() => panelElement} label={message('common.resize', { label: props.panel.title })} />
       <Show when={menuPresence.value()} keyed>{(menu) => (
-        <ContextMenu
-          menu={{ x: menu.x, y: menu.y, worldX: 0, worldY: 0, get groups() { return placementMenuGroups() } }}
+        <ProductCascadingMenu
+          anchor={menu}
+          entries={menuFlat(placementMenuGroups())}
           closing={menuPresence.closing()}
           onInvoke={invokePlacementMenu}
           onClose={(reason) => {
