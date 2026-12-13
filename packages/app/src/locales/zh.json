@@ -3556,6 +3556,7 @@
   "assets.chooser.choose.fileMany": "选择文件",
   "assets.chooser.chooseModel": "选择{type}",
   "assets.chooser.close": "关闭{title}",
+  "assets.chooser.resetSpacing": "重置间距",
   "assets.chooser.use.image": "使用图片",
   "assets.chooser.use.video": "使用视频",
   "assets.chooser.use.audio": "使用音频",
