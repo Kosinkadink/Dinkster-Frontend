@@ -2457,6 +2457,7 @@ test('context menus keep 12 px sides, one label column and a check column only w
     }),
   )
   expect(menus).toEqual([
+    { id: 'typed', starts: [12], labels: [12], ends: [12], checks: 0, separators: [] },
     { id: 'icons', starts: [12], labels: [34], ends: [12], checks: 0, separators: [12] },
     { id: 'no-icons', starts: [12], labels: [12], ends: [12], checks: 0, separators: [12] },
     { id: 'mixed', starts: [12], labels: [34], ends: [12], checks: 0, separators: [12] },

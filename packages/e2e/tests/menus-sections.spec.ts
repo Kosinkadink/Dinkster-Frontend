@@ -182,7 +182,7 @@ test('right-click on a node opens the menu; mode item commits and undoes', async
   await expect(menu(page)).toBeVisible()
   await openSubmenu(page, 'core.node.mode')
   // Current mode is checked.
-  await expect(menuItem(page, 'core.node.mode.active')).toHaveClass(/checked/)
+  await expect(menuItem(page, 'core.node.mode.active')).toHaveAttribute('data-checked', '')
 
   await menuItem(page, 'core.node.mode.muted').click()
   await expect(menu(page)).not.toBeVisible()
@@ -310,7 +310,7 @@ test('keyboard: arrows enter and leave cascading panels, Enter invokes the activ
   // Availability can make the preceding run action disabled, so point at
   // Mode before proving keyboard traversal inside and back out of its tier.
   await menuItem(page, 'core.node.mode').hover()
-  await expect(menuItem(page, 'core.node.mode')).toHaveClass(/active/)
+  await expect(menuItem(page, 'core.node.mode')).toHaveAttribute('data-active', '')
   const composite = page.locator('.context-menu-cascade')
   await expect(page.locator('[role="menu"]')).toHaveCount(1)
   await page.keyboard.press('ArrowRight')
@@ -321,7 +321,7 @@ test('keyboard: arrows enter and leave cascading panels, Enter invokes the activ
   await expect(menuItem(page, 'core.node.mode')).toHaveAttribute('aria-controls', await submenu.getAttribute('id') ?? '')
   await expect(composite).toHaveAttribute('aria-activedescendant', await menuItem(page, 'core.node.mode.active').getAttribute('id') ?? '')
   await page.keyboard.press('ArrowDown')
-  await expect(menuItem(page, 'core.node.mode.muted')).toHaveClass(/active/)
+  await expect(menuItem(page, 'core.node.mode.muted')).toHaveAttribute('data-active', '')
   const activeId = await composite.getAttribute('aria-activedescendant')
   expect(activeId).toBe(await menuItem(page, 'core.node.mode.muted').getAttribute('id'))
   expect(await page.locator(`#${activeId}`).count()).toBe(1)

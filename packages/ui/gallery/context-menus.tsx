@@ -1,7 +1,8 @@
 import { ProductScrollbar } from '../src/scroll.js'
 import { For } from 'solid-js'
 import type { MenuItem, ResolvedMenuGroup } from '@dinkster/core'
-import { ContextMenu } from '../../app/src/ContextMenu.js'
+import { ProductCascadingMenu } from '../src/cascading-menu.js'
+import { menuFlat } from '../../app/src/menu-target.js'
 
 const action = { kind: 'host', action: 'gallery' } as const
 const item = (id: string, label: string, more: Partial<MenuItem> = {}): MenuItem =>
@@ -17,6 +18,14 @@ interface MenuExample {
 
 /** Menus shaped like the canvas right-click menus, one for each column layout. */
 const examples: readonly MenuExample[] = [
+  {
+    id: 'typed',
+    caption: 'Typed inputs keep their socket colors. Arrow keys enter and leave the submenu.',
+    groups: [{ group: 'a', items: [{ id: 'typed', label: 'Choose input', children: [
+      item('typed.image', 'Image', { socketType: { kind: 'concrete', name: 'IMAGE' } }),
+      item('typed.latent', 'Latent', { socketType: { kind: 'concrete', name: 'LATENT' } }),
+    ] }] }],
+  },
   {
     id: 'icons',
     caption: 'Every item has an icon: the icons, then the labels, start 12 px in.',
@@ -71,7 +80,7 @@ const examples: readonly MenuExample[] = [
   },
 ]
 
-/** The app's own context menu, open, in each column layout. */
+/** The shared menu used by the app, in each column layout. */
 export function ContextMenuGallery() {
   return (
     <div class="dinkster-canvas-examples">
@@ -79,8 +88,8 @@ export function ContextMenuGallery() {
         {(example) => (
           <><figure class="dinkster-canvas-example" data-testid={`context-menu-example-${example.id}`}>
             <div class="dinkster-canvas-example-stage dinkster-context-menu-stage">
-              <ContextMenu
-                menu={{ x: 12, y: 12, worldX: 0, worldY: 0, groups: example.groups }}
+              <ProductCascadingMenu
+                anchor={{ x: 12, y: 12 }} entries={menuFlat(example.groups)}
                 onInvoke={() => {}}
                 onClose={() => {}}
               />
