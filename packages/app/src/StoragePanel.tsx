@@ -606,31 +606,35 @@ export function StorageFolders(props: {
     <Show when={color}>{(fill) => <svg class="storage-place-color" aria-hidden="true" width="8" height="8"><rect width="100%" height="100%" rx="2" fill={fill()} /></svg>}</Show>
     <strong>{placeName(place)}</strong>
   </span>
-  const placeFacts = (place: Place) => {
-    const knownPath = () => place.location?.path ?? (place.mount ? path(place.mount) : undefined)
+  const placeFacts = (place: () => Place) => {
+    const knownPath = () => place().location?.path ?? (place().mount ? path(place().mount!) : undefined)
     return <span class="storage-place-facts">
       <Show when={knownPath()} fallback={
-        <Show when={place.mount && locations() === undefined && (locationsPage.pending() || locationsPage.error() !== undefined)}>
+        <Show when={place().mount && locations() === undefined && (locationsPage.pending() || locationsPage.error() !== undefined)}>
           <span class="storage-folder-path dinkster-description">
             {locationsPage.pending() ? message('storagePanel.readingPath') : '\u00a0'}
           </span>
         </Show>
       }>{(value) => <FolderPath value={value()} />}</Show>
-      <Show when={placeFiles(place) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place)! })}</span></Show>
+      <Show when={placeFiles(place()) !== undefined}><span class="storage-place-files">{message('storagePanel.files', { count: placeFiles(place())! })}</span></Show>
     </span>
   }
-  const placeDescription = (place: Place) => {
-    const location = place.location
-    const mount = place.mount
-    const readOnly = () => location?.mode === 'read' || mount?.mode === 'read'
+  const placeDescription = (place: () => Place) => {
+    const location = () => place().location
+    const mount = () => place().mount
+    const readOnly = () => location()?.mode === 'read' || mount()?.mode === 'read'
+    const availableSpace = () => {
+      const space = location()?.space
+      return space?.status === 'available' ? space : undefined
+    }
     return <span class="storage-folder-description">
       {placeFacts(place)}
-      <Show when={mount && !mount.saveError && mount.id === settings()?.outputMount}><span class="storage-folder-role"><ProductIcon icon={Check} />{message('storagePanel.saves')}</span></Show>
-      <Show when={mount && mount.id === locations()?.importMount}><span class="storage-folder-role"><ProductIcon icon={Upload} />{message('storagePanel.imports')}</span></Show>
-      <Show when={location && models()?.settings.downloadLocation === location.id}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}<Show when={location?.space?.status === 'available' ? location.space : undefined}>{(space) => <> - {message('modelDownloads.free', { size: formatByteSize(space().freeBytes) })}</>}</Show></span></Show>
+      <Show when={mount() && !mount()!.saveError && mount()!.id === settings()?.outputMount}><span class="storage-folder-role"><ProductIcon icon={Check} />{message('storagePanel.saves')}</span></Show>
+      <Show when={mount() && mount()!.id === locations()?.importMount}><span class="storage-folder-role"><ProductIcon icon={Upload} />{message('storagePanel.imports')}</span></Show>
+      <Show when={location() && models()?.settings.downloadLocation === location()!.id}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}<Show when={availableSpace()}>{(space) => <> - {message('modelDownloads.free', { size: formatByteSize(space().freeBytes) })}</>}</Show></span></Show>
       <Show when={readOnly()}><span class="storage-folder-role"><ProductIcon icon={Lock} />{message('storagePanel.readOnly')}</span></Show>
-      <Show when={mount && removal(mount.id)?.usedBy.length === 0}><span class="storage-folder-role">{message('storagePanel.delete.notUsed')}</span></Show>
-      <Show when={mount && !['ready', 'failed', 'scanning'].includes(mount.state)}><span>{mount!.state}</span></Show>
+      <Show when={mount() && removal(mount()!.id)?.usedBy.length === 0}><span class="storage-folder-role">{message('storagePanel.delete.notUsed')}</span></Show>
+      <Show when={mount() && !['ready', 'failed', 'scanning'].includes(mount()!.state)}><span>{mount()!.state}</span></Show>
     </span>
   }
   const mountStatus = (mount: MountDescriptor) => <>{mountFailure(mount)}<Show when={mount.saveError}>{(reason) => <ProductNotice tone="warning" action={
@@ -744,7 +748,7 @@ export function StorageFolders(props: {
     const savingHere = () => mount !== undefined && leaving()?.saving === true && leaving()?.id === mount.id
     return <Show when={leavingHere() || savingHere()} fallback={<ProductListRow dataAttributes={{ 'data-model-location': location.id, 'data-mount-id': mount?.id }}
       title={placeTitle(place, color)}
-      description={placeDescription(place)}
+      description={placeDescription(() => place)}
       descriptionOutsideAction
       trailing={<Show when={progress()} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
         {(current) => readingLabel(current())}
@@ -801,7 +805,7 @@ export function StorageFolders(props: {
     const size = () => placeBytes(place())
     return <Show when={leaving()?.model === false && leaving()?.id === mount().id} fallback={<ProductListRow dataAttributes={{ 'data-mount-id': mount().id }}
       title={placeTitle(place(), color())} {...(used ? { onActivate: () => props.onOpenAssets(mount().id) } : {})}
-      description={placeDescription(place())}
+      description={placeDescription(place)}
       descriptionOutsideAction
       trailing={<Show when={reading([mount()])} fallback={<Show when={size() !== undefined}>{formatByteSize(size()!)}</Show>}>
         {(progress) => <>{readingLabel(progress())}</>}
@@ -829,14 +833,14 @@ export function StorageFolders(props: {
     const download = models()?.settings.downloadLocation
     const rows = usedPlaces().filter((place) => place.location).map((place): OrderRow => ({
       id: place.location!.id, name: placeName(place), pinned: place.location!.id === download, size: placeBytes(place),
-      detail: <>{placeFacts(place)}<Show when={place.location!.id === download}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show></>,
+      detail: <>{placeFacts(() => place)}<Show when={place.location!.id === download}><span class="storage-folder-role"><ProductIcon icon={Download} />{message('storagePanel.downloads')}</span></Show></>,
     }))
     const order = models()?.locations.map((location) => location.id) ?? []
     rows.sort((left, right) => order.indexOf(left.id) - order.indexOf(right.id))
     return [...rows.filter((row) => row.pinned), ...rows.filter((row) => !row.pinned)]
   })
   const otherOrder = createMemo(() => places().filter((place) => placeUsed(place) && !place.location).map((place): OrderRow => ({
-    id: place.mount!.id, name: placeName(place), detail: placeFacts(place), size: placeBytes(place),
+    id: place.mount!.id, name: placeName(place), detail: placeFacts(() => place), size: placeBytes(place),
   })))
   const orderPage = () => <>
     <p class="dinkster-description">{message('storagePanel.orderNote')}</p>
