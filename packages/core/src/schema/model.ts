@@ -536,8 +536,8 @@ export interface UpstreamSpec {
 export const isUpstreamSpec = (value: unknown): value is UpstreamSpec =>
   typeof value === 'object' && value !== null && typeof (value as { upstream?: unknown }).upstream === 'string'
 
-/** A number field's limits and offset that may be worked out. */
-export type LookedNumberField = 'min' | 'max' | 'step' | 'offset' | 'precision'
+/** A number field's constraints and presentation that may be worked out. */
+export type LookedNumberField = 'min' | 'max' | 'step' | 'offset' | 'precision' | 'unit'
 /** Widget fields that may be a formula or a lookup. */
 export type LookedWidgetField = 'options' | 'completions' | LookedNumberField
 
@@ -571,6 +571,7 @@ export interface RuleSpec {
   readonly message: Formulated<string>
   readonly fix: readonly StepSpec[]
   readonly fixLabel?: string
+  readonly fixDescription?: string
   readonly severity?: 'error' | 'warning'
   readonly automaticFix?: 'itemOutsideList'
 }

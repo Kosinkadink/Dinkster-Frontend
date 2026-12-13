@@ -538,6 +538,8 @@ export function CanvasRowField(
     value: string
     /** The formatted readout before opening, when the input holds different raw text. */
     initialValue?: string
+    /** Display-only text after the input, excluded from selection and copying. */
+    unit?: string
     onInput: (text: string) => void
     onKeyDown?: (event: KeyboardEvent) => void
     inputRef?: (element: HTMLInputElement) => void
@@ -643,7 +645,7 @@ export function CanvasRowField(
       label.style.width = `${measureWidth(ctx, shown) + namePadding}px`
       input.style.width = `${valueWidth + controlPadding}px`
     }
-    createEffect(() => { void [props.value, props.placeholder, props.label, props.rowWidth, props.mark]; fit() })
+    createEffect(() => { void [props.value, props.placeholder, props.label, props.rowWidth, props.mark, props.unit]; fit() })
     const observer = new ResizeObserver(fit)
     observer.observe(label.parentElement!)
     void document.fonts?.ready.then(fit)
@@ -723,6 +725,9 @@ export function CanvasRowField(
         <span class="dinkster-canvas-field-mark">{props.mark}</span>
       </Show>
       {control}
+      <Show when={props.unit}>
+        <span class="dinkster-canvas-field-unit" aria-hidden="true">{props.unit}</span>
+      </Show>
       <Show when={props.onStep}>
         {(step) => (
           <button

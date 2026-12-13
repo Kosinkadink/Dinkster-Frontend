@@ -61,8 +61,9 @@ and canvas. It exports:
 `pnpm build:ui` builds `packages/ui/dist/dinkster.css`, its relative `fonts/`
 assets (including the font license), and `manifest.json` with the package
 version and SHA-256 of each file. The framework-free stylesheet is exported
-as `@dinkster/ui/styles.css`. Its classes live only in `packages/ui/styles.css`;
-the build adds the same semantic variables the app uses and expands the shared
+as `@dinkster/ui/styles.css`. Its classes live in `packages/ui/styles.css` and
+`packages/ui/app-styles`; app rules are scoped to `html[data-dinkster-app]` in
+the same output. The build adds semantic variables and expands the shared
 768px breakpoint. Consumers copy the entire distribution, not the CSS alone.
 Use `dinkster-root` on the page root and `data-density="site"` for 14px site
 text; the default density is the app's 13px. The full-width shell has a 44px
@@ -163,7 +164,16 @@ every core tab once.
   settling). Both default to rise; callers do not need to choose an arrival.
   Reduced motion disables both animations.
   `pending` covers the whole read, `value` retains the previous answer during
-  refresh, and `error` exposes a failed read. A newer `load` supersedes an older
+  refresh, and `error` retains a failed read's message during a same-scope retry
+  until success replaces it. `ProductRetryButton` owns Try again with a
+  counterclockwise arrow and a visible outline; inside canvas nodes it uses
+  the arrow alone with a Try again tooltip. Pending keeps the message, words
+  and button position, disables another press and replaces the arrow with a
+  spinner. Another failure restores the same action without counts or new
+  words. Refresh uses a clockwise arrow for an unbroken list; Check again
+  re-examines the computer. Named operations such as Run again, Restart engine,
+  Upload again and Sign in again keep their names.
+  A newer `load` supersedes an older
   completion; Solid owner disposal cancels timers and ignores late answers.
   A project list can use `ProductProjectListHeader` with an `id` outside the
   loading region and `ProductProjectRows` with that `labelledBy` inside it;
@@ -258,7 +268,14 @@ every core tab once.
   contain shared links. `ProductCodeBlock` preserves selectable multiline text
   and wraps long values without widening the page. `ProductCopyValue` adds a
   neutral Copy button, holds it pending until the clipboard write finishes,
-  and shows a dismissible error on refusal. Its caller owns success feedback
+  and uses `ProductCopyButton` for transient feedback without reflow. On refusal
+  the button reads Copy failed for two seconds, then returns to its normal
+  label; its copy icon stays. Icon-only copy controls show that label without
+  hover and use a check for two seconds on success. No failure banner is added.
+  Worded controls reserve their widest state label. Copy menu items close before
+  the clipboard result; refusal shows the same small label by a surviving trigger
+  for two seconds, or an ordinary short error toast if there is no visible trigger.
+  Its caller owns success feedback
   through `onCopied` and must discard show-once secrets when the page leaves;
   the component stores nothing. `ProductDisclosure` uses native details/summary
   keyboard behavior for inactive history, initially closed unless `open`.
@@ -341,7 +358,9 @@ cases. A violation exits nonzero with its source path and line.
   explicitly so style/class props cannot bypass the check.
 - Class names must be static names defined by that stylesheet. Conditional
   choices between shared classes are supported; caller-provided class strings
-  and `classList` are not.
+  and `classList` are not. Product source cannot reference `parseHTMLUnsafe`,
+  `setHTMLUnsafe` or `shadowrootmode`; their closed declarative trees cannot be
+  inspected by the DOM/browser class monitor. Use enrolled DOM APIs instead.
 - Native buttons, inputs, selects, textareas and dialogs belong only in the
   enumerated shared primitive implementations. Screens use Product components.
   The check also covers imperative control creation and class/style attributes.

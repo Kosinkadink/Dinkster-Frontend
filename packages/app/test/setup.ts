@@ -1,4 +1,18 @@
-import { beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach, expect, vi } from 'vitest'
+import type { watchSharedClasses } from '../../e2e/shared-classes.js'
+
+export let classes: ReturnType<typeof watchSharedClasses>
+if (typeof document !== 'undefined') {
+  const { sharedClasses, watchSharedClasses } = await import('../../e2e/shared-classes.js')
+  beforeEach(() => {
+    classes = watchSharedClasses(sharedClasses)
+  })
+  afterEach(() => {
+    const errors = classes.flush()
+    classes.dispose()
+    expect(errors).toEqual([])
+  })
+}
 
 // Unrelated DOM checks use reduced motion; motion checks opt into animated frames.
 beforeEach(() => {
@@ -19,6 +33,9 @@ beforeEach(() => {
 // happy-dom has no top layer; browser tests cover native popover placement.
 if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.showPopover !== 'function') {
   HTMLElement.prototype.showPopover = () => {}
+}
+if (typeof HTMLElement !== 'undefined' && typeof HTMLElement.prototype.hidePopover !== 'function') {
+  HTMLElement.prototype.hidePopover = () => {}
 }
 
 // happy-dom decodes no video; browser tests check presented frames and seeking.

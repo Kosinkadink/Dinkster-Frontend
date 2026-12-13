@@ -359,7 +359,7 @@ describe('combo search', () => {
       await vi.waitFor(() => expect(optionLabels(mounted.root)).toEqual(['new-a']))
       expect(mounted.onClose).not.toHaveBeenCalled()
       completion.reject(new Error('Command transport unavailable'))
-      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Could not refresh'))
+      await vi.waitFor(() => expect(mounted.root.textContent).toContain('Refresh failed'))
       expect(optionLabels(mounted.root)).toEqual(['old-a', 'old-b'])
       expect(mounted.onClose).not.toHaveBeenCalled()
       expect(mounted.root.querySelector('[role="option"][data-saved="true"]')?.textContent).toBe('old-a')
@@ -623,7 +623,7 @@ describe('combo search', () => {
       expect(mounted.root.querySelector('[data-action="refresh"]')).toBeNull()
       setState({ kind: 'unavailable', reason: 'failed', refreshing: false })
       await flushMicrotasks()
-      expect(mounted.root.querySelector('[data-action="retry"]')?.textContent).toBe('Try again')
+      expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Retry')
       expect(mounted.root.querySelector('.dinkster-canvas-side-controls')?.textContent).toBe('Defaultfallback')
       expect(mounted.root.querySelector('input')).toBe(filter)
       expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
@@ -669,8 +669,8 @@ describe('combo search', () => {
     refresh.reject(new Error('offline'))
     await flushMicrotasks()
     expect([...mounted.root.querySelectorAll('[role="option"]')].map((option) => option.textContent)).toEqual(['remote-a', 'remote-b'])
-    expect(mounted.root.textContent).toContain('Could not refresh')
-    expect(mounted.root.querySelector('[data-action="retry"]')?.textContent).toBe('Try again')
+    expect(mounted.root.textContent).toContain('Refresh failed')
+    expect(mounted.root.querySelector('[data-action="retry"]')?.getAttribute('aria-label')).toBe('Retry')
     expect(mounted.dispatchEditTo).not.toHaveBeenCalled()
     const filter = mounted.root.querySelector<HTMLInputElement>('input')!
     filter.value = 'remote-b'

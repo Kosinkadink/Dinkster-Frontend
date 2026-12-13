@@ -45,6 +45,7 @@ import {
   boardMediaKindOf,
   canonicalJson,
   canonicalTypeIdOf,
+  formatDate,
   regionOutputMetadataOf,
   automaticValuesOfJob,
   companionSourcesOf,
@@ -129,9 +130,11 @@ import {
   registerSchemaRules,
   isImportRule,
   isSameTypeMigration,
+  planReplacement,
   replacementInvocation,
   scanReplacements,
   stepNumericValue,
+  defaultNumberProblems,
   storedNumberFixes,
   storedSaveTargetFixes,
   type StoredSaveTargetFix,
@@ -143,6 +146,7 @@ import {
   type StoredProblemFix,
   type PressOutcome,
   type PressOptions,
+  type StepPlace,
   subgraphDefIdOf,
   resetMenuContributions,
   schemaForEditorRole,
@@ -200,7 +204,7 @@ import {
 import { lookupAnswersOf, recordRunAnswers } from './lookup-demand.js'
 import { FileFacts } from './file-facts.js'
 import { pictureDescriptorFacts, videoInputFacts } from './video-frames.js'
-import { videoTiming } from './video-preview.js'
+import { VideoPlaybackMemory, videoTiming } from './video-preview.js'
 import { editorInputSource } from './in-node-editor-source.js'
 import {
   DINKSTER_GRAPH_FEATURE_PLACEMENT,
@@ -262,7 +266,7 @@ import { batch, createComponent } from 'solid-js'
 import { layoutGroups, moveTabToGroup, repairEditorLayout } from './editor-layout.js'
 import pkg from '../package.json'
 import { WorkflowPersistenceCodec } from './workflow-persistence-codec.js'
-import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, writeRecoveryStorage, type RecoveryStorage } from './workflow-recovery-storage.js'
+import { beginRecoveryCheckpoint, completeRecoveryCheckpoint, incompleteRecoveryDocuments, recoveryStorage, refreshRecoveryStorage, stageRefreshRecovery, subscribeRecoveryChanges, writeRecoveryStorage, type RecoveryStorage } from './workflow-recovery-storage.js'
 import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './command-geometry.js'
 import { WorkflowCommandWorker } from './workflow-command-worker.js'
 import type { WorkflowCommandResult, WorkflowEditAnalysis } from './workflow-command.js'
@@ -295,6 +299,7 @@ import {
 import {
   importAssetBasenamesForNames,
   importAssetDigestHintsForNames,
+  isAbsoluteImportAssetPath,
   planImportAssetAutoresolution,
   type ImportAssetDigestHint,
 } from './import-asset-autoresolve.js'
@@ -812,6 +817,7 @@ const decodeWorkspaceExecutionEvent = (value: unknown): NormalizedEvent | undefi
         kind: 'log', execution, timestamp,
         level: value['level'], message: value['message'], seq: value['seq'],
         ...(value['code'] === undefined ? {} : { code: value['code'] as string }),
+        ...(value['level'] === 'info' && value['logOnly'] === true ? { logOnly: true as const } : {}),
         ...(value['runtimeNodeId'] === undefined ? {} : { runtimeNodeId: value['runtimeNodeId'] as string }),
         ...(value['emittedAt'] === undefined ? {} : { emittedAt: value['emittedAt'] as number }),
         ...(value['origin'] === undefined ? {} : { origin: value['origin'] as 'stdout' | 'stderr' | 'logging' | 'capture' }),
@@ -1911,6 +1917,7 @@ interface PersistedTabs {
     readonly title: string
     readonly doc: unknown
     readonly recoveredAt?: number
+    readonly recoveredFrom?: { readonly title: string; readonly time?: number }
     readonly importPending?: true
     readonly documentRevision?: number
     readonly documentDirty?: true
@@ -1956,7 +1963,7 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
         : {}),
       tabs: parsed.tabs
         .filter(
-          (t): t is { title: string; doc: unknown; recoveredAt?: number; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
+          (t): t is { title: string; doc: unknown; recoveredAt?: number; recoveredFrom?: PersistedTabs['tabs'][number]['recoveredFrom']; documentRevision?: unknown; documentDirty?: unknown; unsaved?: unknown; savedWorkflow?: unknown; savedWorkflowRevision?: number; library?: PersistedTabs['tabs'][number]['library']; editorKind?: unknown; viewState?: unknown } =>
             typeof t === 'object' && t !== null && typeof (t as { title?: unknown }).title === 'string' && t.importPending !== true,
         )
         .map((t) => {
@@ -1965,6 +1972,11 @@ function parsePersistedTabs(raw: string | null): PersistedTabs | undefined {
             title: t.title,
             doc: t.doc,
             ...(typeof t.recoveredAt === 'number' && Number.isFinite(t.recoveredAt) ? { recoveredAt: t.recoveredAt } : {}),
+            ...(typeof t.recoveredFrom?.title === 'string' ? { recoveredFrom: {
+              title: t.recoveredFrom.title,
+              ...(typeof t.recoveredFrom.time === 'number' && Number.isFinite(t.recoveredFrom.time)
+                ? { time: t.recoveredFrom.time } : {}),
+            } } : {}),
             ...(decodeSavedWorkflow(t.savedWorkflow) === undefined ? {} : { savedWorkflow: decodeSavedWorkflow(t.savedWorkflow)! }),
             ...(Number.isSafeInteger(t.savedWorkflowRevision) && t.savedWorkflowRevision! >= 0 ? { savedWorkflowRevision: t.savedWorkflowRevision } : {}),
             ...(typeof t.documentRevision === 'number' && Number.isSafeInteger(t.documentRevision) && t.documentRevision >= 0
@@ -2110,11 +2122,12 @@ function mergePersistedTabs(
       const id = persistedTabId(tab)
       const document = id ? documents.get(id) : undefined
       const saved = id ? savedWorkflows.get(id) : undefined
-      const { unsaved: _unsaved, library: _library, recoveredAt: _recoveredAt, ...membershipTab } = tab
+      const { unsaved: _unsaved, library: _library, recoveredAt: _recoveredAt, recoveredFrom: _recoveredFrom, ...membershipTab } = tab
       const mergedTab = document ? committedPersistedTab({
         ...membershipTab,
         doc: document.doc,
         ...(document.recoveredAt === undefined ? {} : { recoveredAt: document.recoveredAt }),
+        ...(document.recoveredFrom === undefined ? {} : { recoveredFrom: document.recoveredFrom }),
         ...(document.unsaved === undefined ? {} : { unsaved: document.unsaved }),
         ...(document.library === undefined ? {} : { library: document.library }),
         ...(document.documentRevision === undefined ? {} : { documentRevision: document.documentRevision }),
@@ -2715,6 +2728,7 @@ export class AppState {
   /** Default backend's connection (single-backend code path; always exists). */
   readonly connection: Backend['connection']
   readonly store = new ExecutionStore()
+  readonly videoPlayback = new VideoPlaybackMemory()
   readonly iterationSelections = createSignal<Readonly<Record<string, Readonly<Record<string, number>>>>>({})
 
   selectRegionIteration(execution: ExecutionState, runtimeId: string, index: number): void {
@@ -3204,9 +3218,17 @@ export class AppState {
   readonly conversionNotices = createSignal<readonly {
     readonly tab: Tab; readonly graphId: string; readonly nodeId: string; readonly instancePath: readonly string[]
     readonly labels: readonly string[]
+    readonly refused?: boolean
     readonly kept: readonly { readonly labels: readonly string[]; readonly reason: string }[]
     readonly owners: readonly { readonly graphId: string; readonly nodeId: string; readonly value: string | undefined }[]
   }[]>([])
+  private conversionNoticeDismissals = 0
+
+  dismissConversionNotices(notices: ReturnType<AppState['conversionNotices']['get']>): void {
+    this.conversionNoticeDismissals++
+    if (notices.length > 0) this.conversionNotices.update((current) => current.filter((notice) => !notices.includes(notice)))
+  }
+
   readonly queueRefusal = createSignal<Tab | undefined>(undefined)
   homeRecovery: HomeRecovery | undefined
   readonly frozenEditRefusal = createSignal<{ readonly tabId: string } | undefined>(undefined)
@@ -3396,7 +3418,10 @@ export class AppState {
   /** Local multi-window sessions owned by the same-origin SharedWorker. */
   private readonly workspaceSessions = new Map<string, { readonly tab: Tab; readonly session: SharedDocumentSession }>()
   private readonly workspacePromotions = new Map<string, { tab: Tab; promise: Promise<void>; controller: AbortController }>()
+  private readonly workspacePromotionBases = new WeakMap<DocumentSession, { readonly document: WorkflowDocument; readonly revision: number }>()
   private readonly workspaceReplacements = new WeakSet<Tab>()
+  private readonly workspaceRecoveredStores = new WeakMap<DocumentSession, number | undefined>()
+  private readonly recoveredWorkflowNotices = new Map<string, NonNullable<PersistedTabs['tabs'][number]['recoveredFrom']>>()
   private readonly workspaceRecoveryDocuments = new Map<string, {
     readonly initial: WorkflowDocument
     readonly document: WorkflowDocument
@@ -3439,6 +3464,9 @@ export class AppState {
   private readonly workspaceExecutionEvents = new Set<string>()
   private readonly pendingExecutionEvents = new Map<string, Promise<void>>()
   private readonly receiveWorkspaceEvent = (event: MessageEvent<unknown>): void => this.receiveWorkspaceExecution(event.data)
+  private readonly unsubscribeRecoveryChanges = subscribeRecoveryChanges(scope => {
+    if (!this.disposed && scope === tabsKey()) this.reconcilePersistedTabs()
+  })
   private readonly handleBeforeUnload = (): void => {
     this.flushPersistTabs(true)
   }
@@ -3866,6 +3894,7 @@ export class AppState {
       const loaded = loadDocument(entry.doc)
       if (!loaded.document) continue
       const tab = this.makeTab(loaded.document, entry.title, undefined, entry.editorKind ?? GRAPH_EDITOR_KIND)
+      this.workspaceRecoveredStores.set(tab.store, entry.recoveredAt)
       if (entry.savedWorkflow !== undefined) this.savedWorkflows.set(tab.id, entry.savedWorkflow)
       this.savedWorkflowRevisions.set(tab.id, entry.savedWorkflowRevision ?? 0)
       const libraryBackend = this.backends.get().find((backend) => backend.baseUrl === entry.library?.baseUrl)
@@ -3911,6 +3940,10 @@ export class AppState {
     this.tabs.set(tabs)
     this.dirtyTabs.set(new Set(tabs.filter((tab) => !tab.execution && (persisted !== undefined || local.protocol !== 'dinkster') &&
       persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.unsaved !== false && !this.isEmptyUnsavedTab(tab)).map((tab) => tab.id)))
+    for (const tab of tabs) {
+      const notice = persisted?.tabs.find((entry) => persistedTabId(entry) === tab.id)?.recoveredFrom
+      if (notice !== undefined && this.isTabDirty(tab.id)) this.reportRecoveredWorkflow(tab, notice)
+    }
     for (const tab of tabs) if (!this.isTabDirty(tab.id) && !this.savedWorkflows.has(tab.id) && !this.libraryLinks.has(tab.id)) {
       this.savedWorkflows.set(tab.id, {
         token: uuidv4(), title: tab.title, sourceDigest: persistedWorkflowDigest(tab.store.doc),
@@ -4064,6 +4097,7 @@ export class AppState {
     for (const controller of this.projectNeedsChecks.values()) controller.abort()
     this.projectNeedsChecks.clear()
     this.flushPersistTabs(true)
+    this.unsubscribeRecoveryChanges()
     this.unsubscribeBoardRecovery()
     this.unsubscribeBoardResults()
     this.unsubscribeRequestFailures()
@@ -4373,6 +4407,7 @@ export class AppState {
         let tab = liveById.get(record.id)
         if (!tab) {
           tab = this.makeTab(record.document, record.title, undefined, record.editorKind ?? GRAPH_EDITOR_KIND)
+          if (this.workspaceRecoveryDocuments.has(record.id)) this.workspaceRecoveredStores.set(tab.store, undefined)
           this.workspaceRecoveryDocuments.delete(record.id)
           this.markTabDirty(tab)
         } else {
@@ -4530,8 +4565,11 @@ export class AppState {
   }
 
   private async promoteWorkspaceTab(tab: Tab, generation: number, signal: AbortSignal): Promise<void> {
-    const sourceDocument = tab.store.doc
-    const sourceRevision = tab.store.revision
+    // A repeated attempt must still recognize edits made during the first open.
+    const base = this.workspacePromotionBases.get(tab.store) ?? { document: tab.store.doc, revision: tab.store.revision }
+    this.workspacePromotionBases.set(tab.store, base)
+    const sourceDocument = base.document
+    const sourceRevision = base.revision
     const registry = (): SchemaRegistry | undefined => {
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
       return live ? this.registryForTab(live) ?? this.keptRegistryForTab(live) : undefined
@@ -4546,7 +4584,7 @@ export class AppState {
     try {
       session = await connectSharedWorkerSession(
         tab.id,
-        tab.store.doc,
+        sourceDocument,
         coreCommandRegistry([], resolve),
         {
           actorId: this.workspaceActorId,
@@ -4561,10 +4599,11 @@ export class AppState {
         () => this.tabs.get().find((candidate) => candidate.id === tab.id)?.store === tab.store ? tab.store.doc : undefined,
         this.workspaceReplacements.has(tab),
         signal,
+        this.workspaceRecoveredStores.has(tab.store),
       )
       const live = this.tabs.get().find((candidate) => candidate.id === tab.id)
       const sourceChanged = tab.store.doc !== sourceDocument || tab.store.revision !== sourceRevision
-      const sameDocument = JSON.stringify(session.doc) === JSON.stringify(tab.store.doc)
+      const sameDocument = canonicalJson(session.doc) === canonicalJson(tab.store.doc)
       const latestWasAdopted = !sourceChanged || sameDocument
       if (generation !== this.workspaceAuthorityGeneration || !this.workspaceAuthorityEnabled ||
         live?.store !== tab.store || this.collabTabs.get().has(tab.id) || !latestWasAdopted) {
@@ -4617,6 +4656,21 @@ export class AppState {
       this.tabs.set(this.tabs.get().map((candidate) => candidate === current ? replacement : candidate))
       const saved = this.savedWorkflows.get(tab.id)
       if (saved) this.applySavedWorkflow(replacement, saved)
+      // Untouched authority adopts recovery before this point. Only an edited,
+      // differing authority leaves a restored document needing its own identity.
+      if (this.workspaceRecoveredStores.has(tab.store) && !sameDocument) {
+        const document = { ...tab.store.doc, lineage: asLineageId(uuidv4()) }
+        const recovered = this.makeTab(document, `${current.title} (recovered)`, undefined, current.editorKind)
+        this.setSavedWorkflow(recovered.id, { token: uuidv4() })
+        this.tabTargets.update((targets) => new Map(targets).set(recovered.id, backend.id))
+        this.markTabDirty(recovered)
+        const time = this.workspaceRecoveredStores.get(tab.store)
+        this.reportRecoveredWorkflow(recovered, { title: current.title, ...(time === undefined ? {} : { time }) })
+        batch(() => {
+          this.tabs.update((tabs) => tabs.flatMap((candidate) => candidate.id === tab.id ? [candidate, recovered] : [candidate]))
+          this.activeTabId.set(recovered.id)
+        })
+      }
     } catch (error) {
       session?.close()
       if (signal.aborted) return
@@ -5315,6 +5369,7 @@ export class AppState {
             title: t.title,
             doc: t.store.doc as unknown,
             recoveredAt: Date.now(),
+            ...(this.recoveredWorkflowNotices.has(t.id) ? { recoveredFrom: this.recoveredWorkflowNotices.get(t.id)! } : {}),
             ...([...this.pendingImports.get()].some((store) => store.doc.lineage === t.id) ? { importPending: true as const } : {}),
             unsaved: this.isTabDirty(t.id),
             ...(savedWorkflow === undefined ? {} : { savedWorkflow }),
@@ -6548,6 +6603,12 @@ export class AppState {
     return this.filterKeptNumberFixes(tab, [...fixes.values()], document, options.keptOnly)
   }
 
+  scanTabDefaultNumberProblems(tab: Tab): readonly Diagnostic[] {
+    if (isReadOnlyTab(tab) || this.registryForTab(tab) === undefined) return []
+    return [...this.tabNodePlaces(tab, tab.store.doc)].flatMap((place) =>
+      defaultNumberProblems(tab.store.doc, place, createActionHost(this, undefined, place)))
+  }
+
   private filterKeptNumberFixes(tab: Tab, fixes: readonly StoredProblemFix[], document: WorkflowDocument, keptOnly = false, prune = true): readonly StoredProblemFix[] {
     const kept = this.keptNumberFixes.get(tab.store)
     return fixes.filter((fix) => {
@@ -7082,7 +7143,8 @@ export class AppState {
               if (link === undefined) continue
               if ('node' in link.from && link.from.node === item.nodeId)
                 wire('output', 'port' in link.from ? link.from.port : link.from.tap, 'tap' in link.from)
-              if ('node' in link.to && link.to.node === item.nodeId && 'port' in link.to)
+              if ('node' in link.to && link.to.node === item.nodeId && 'port' in link.to &&
+                  !plan.describedDiscards?.includes(link.to.port))
                 wire('input', link.to.port)
             }
             for (const id of plan.dropNets) {
@@ -7092,7 +7154,9 @@ export class AppState {
             for (const edit of plan.netSinkEdits ?? []) {
               if (edit.from.node !== item.nodeId) continue
               const port = sinkPorts.get(JSON.stringify([edit.net, edit.from.port])) ?? edit.from.port
-              if (edit.to === undefined) wire('input', port)
+              if (edit.to === undefined) {
+                if (!plan.describedDiscards?.includes(edit.from.port)) wire('input', port)
+              }
               else sinkPorts.set(JSON.stringify([edit.net, edit.to.port]), port)
             }
           }
@@ -7227,7 +7291,14 @@ export class AppState {
     if (!registry) return
     const missing = new Map<string, number>()
     const unreadable: Diagnostic[] = []
+    const unconverted: Diagnostic[] = []
+    const converted = new Set<string>()
+    const unambiguous = new Set<string>()
     for (const graph of Object.values(tab.store.doc.graphs)) for (const node of Object.values(graph.nodes)) {
+      const metadata = node.ext?.['importer.inputs']
+      const imported = metadata !== null && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata as JsonObject : undefined
+      if (typeof imported?.['type'] === 'string' && imported['type'] !== node.type && registry.resolve(node.type)?.type === node.type)
+        converted.add(JSON.stringify([graph.id, node.id]))
       const message = this.unreadableNodeMessage(registry, node.type)
       if (message !== undefined) {
         unreadable.push(diag('error', 'schema', 'schema.unreadableNode', message, {
@@ -7244,14 +7315,42 @@ export class AppState {
         registry.resolve(node.type)
       )
         continue
+      if (imported !== undefined) {
+        const rules = this.replacementRegistryFor(registry).rulesFor(node.type)
+        const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()))
+        const available = results.filter((result) => result.plan !== undefined).length
+        if (available < 2)
+          unambiguous.add(JSON.stringify([graph.id, node.id]))
+        const decline = results.map((result) => result.decline).find((result) => result !== undefined)
+        const labels = imported['labels']
+        const label = decline === undefined || labels === null || typeof labels !== 'object' || Array.isArray(labels)
+          ? undefined : (labels as JsonObject)[decline.input]
+        unconverted.push(diag('warning', 'schema', 'schema.unresolvedType', 'The imported node was not converted.', {
+          blocksExecution: true,
+          refs: [{ graphId: graph.id, nodeId: node.id }], data: {
+            nodeType: node.type, nodeName: node.title ?? imported['name'] ?? node.type,
+            conversionDecline: node.ext?.['importer.unmarkedWidgets'] === true ? { kind: 'unmarkedWidgets' }
+              : available > 0 ? { kind: available > 1 ? 'ambiguous' : 'review' }
+              : decline === undefined ? { kind: rules.length === 0
+              ? this.backendForTab(tab).comfyTranslationsUnavailable.get() ? 'registryUnavailable' : 'noRule'
+              : 'unavailable' }
+              : { ...decline, input: typeof label === 'string' ? label : decline.input },
+          },
+        }))
+        continue
+      }
       missing.set(node.type, (missing.get(node.type) ?? 0) + 1)
     }
     const backend = this.backendForTab(tab)
     batch(() => {
       this.problems.update((problems) => [
-        ...problems.filter((entry) => entry.owner !== tab.id || entry.origin !== 'schema' ||
-          !['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code)),
-        ...unreadable.map((entry) => ({ ...entry, owner: tab.id })),
+        ...problems.filter((entry) => entry.owner !== tab.id ||
+          !(entry.origin === 'schema' && ['schema.unresolvedType', 'schema.unreadableNode'].includes(entry.code) ||
+            ['import.schema.missing', 'import.registry.unreachable', 'import.translation.ambiguous'].includes(entry.code) &&
+            entry.refs?.some((ref) => converted.has(JSON.stringify([ref.graphId, ref.nodeId]))) ||
+            entry.code === 'import.translation.ambiguous' &&
+            entry.refs?.some((ref) => unambiguous.has(JSON.stringify([ref.graphId, ref.nodeId]))))),
+        ...[...unreadable, ...unconverted].map((entry) => ({ ...entry, owner: tab.id })),
       ])
       this.reportProblems(tab.id,
         [...missing].map(([type, count]) =>
@@ -7727,8 +7826,22 @@ export class AppState {
     })
   }
 
+  private reportRecoveredWorkflow(tab: Tab, notice: NonNullable<PersistedTabs['tabs'][number]['recoveredFrom']>): void {
+    this.recoveredWorkflowNotices.set(tab.id, notice)
+    this.reportProblems(Symbol('workspace-recovered-workflow'), [diag(
+      'warning', 'command', 'workspace.recovery.differingWindow',
+      t(notice.time === undefined ? 'workspaceRecovery.differingWindow' : 'workspaceRecovery.differingWindowAt', {
+        title: notice.title, recoveredTitle: tab.title,
+        ...(notice.time === undefined ? {} : { time: formatDate(notice.time, { hour: 'numeric', minute: '2-digit' }) }),
+      }), { data: { recoveredTabId: tab.id } },
+    )])
+  }
+
   private markTabClean(tabId: string): void {
     this.dismissImportProblems(tabId)
+    this.recoveredWorkflowNotices.delete(tabId)
+    this.problems.update((problems) => problems.filter((problem) =>
+      problem.code !== 'workspace.recovery.differingWindow' || problem.data?.['recoveredTabId'] !== tabId))
     if (!this.dirtyTabs.get().has(tabId)) return
     this.dirtyTabs.update((ids) => {
       const next = new Set(ids)
@@ -7806,7 +7919,8 @@ export class AppState {
         (d.code !== 'compile.schema.unknown' || !unreadable?.has(String(d.data?.['nodeType']))))
         .map((d): OwnedDiagnostic => ({ ...d, owner })),
     ])
-    if (tab !== undefined && unreadable?.size) this.reportUnresolvedTypes(tab)
+    if (tab !== undefined && (unreadable?.size || diags.some((diagnostic) => diagnostic.code === 'compile.schema.unknown')))
+      this.reportUnresolvedTypes(tab)
   }
 
   /** Drop an owner's Problems entries (tab close/replace). */
@@ -8485,17 +8599,9 @@ export class AppState {
         if (!outcome.ok) return outcome
         if (numberFixes.length > 0 && outcome.forward.length > 0)
           this.reportNumberAdjustments(tab, numberFixes, outcome, outcome.doc, true)
-        const parts = editAnalysis?.parts ?? []
         const steps = editAnalysis?.edit?.stepsOutcome
-        this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path)
-        const message = steps?.kind === 'failed'
-          ? steps.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : steps?.message
-        const diagnostics = message === undefined ? [] : parts.map((part) => diag('warning', 'command', 'onEdit.result', message,
-          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
-        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
-          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
-        this.reportProblems(tab.id, diagnostics)
-        return { ...outcome, diagnostics: [...outcome.diagnostics, ...diagnostics] }
+        void this.reportUnconvertedEdit(tab, steps, tab.graphStack.get() !== stack || tab.instancePath.get() !== path, editAnalysis?.parts)
+        return outcome
       } })
   }
 
@@ -8520,13 +8626,28 @@ export class AppState {
     return result instanceof Promise ? result.then(remember) : remember(result)
   }
 
-  private reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false): void {
+  private async reportUnconvertedEdit(tab: Tab, outcome: PressOutcome | undefined, leftView = false,
+    parts: ReturnType<typeof onEditParts> = []): Promise<void> {
     tab = this.tabs.get().find((current) => current.id === tab.id && current.store.doc.lineage === tab.store.doc.lineage) ?? tab
     // After navigation, name the edited root use rather than an unrelated use now in view.
     const graphId = leftView ? tab.store.doc.root : currentGraphId(tab)
     const instancePath = leftView ? [] : viewInstancePath(tab) ?? []
+    const refused = outcome?.kind === 'failed'
+    let unconverted = outcome?.unconverted ?? []
+    if (refused) {
+      const document = tab.store.doc
+      const dismissals = this.conversionNoticeDismissals
+      const current = await this.scanTabProblemsInBackground(tab).catch(() => undefined)
+      if (current === undefined || tab.store.doc !== document || !this.tabs.get().includes(tab) ||
+        this.conversionNoticeDismissals !== dismissals) return
+      const invalid = (target: StepPlace): boolean => current.fixes.some((fix) =>
+        fix.part.graphId === target.graphId && fix.part.nodeId === target.nodeId) ||
+        [...(current.defaultNumbers ?? []), ...this.problems.get().filter((problem) => problem.owner === tab.id)].some((problem) =>
+          problem.refs?.some((ref) => ref.graphId === target.graphId && ref.nodeId === target.nodeId))
+      unconverted = [...unconverted, ...parts.map((part) => ({ target: part, label: part.label }))].filter(({ target }) => !invalid(target))
+    }
     const grouped = new Map<string, { labels: string[]; kept: Map<string, string[]>; owners: { graphId: string; nodeId: string }[] }>()
-    for (const { target, label, reason } of outcome?.unconverted ?? []) {
+    for (const { target, label, reason } of unconverted) {
       const path = target.instancePath ?? []
       const nodeId = path[instancePath.length] ?? target.nodeId
       const entry = grouped.get(nodeId) ?? { labels: [], kept: new Map<string, string[]>(), owners: [{ graphId, nodeId }] }
@@ -8539,6 +8660,7 @@ export class AppState {
     if (grouped.size > 0) this.conversionNotices.update((notices) => [
       ...notices.filter((notice) => notice.tab.store !== tab.store || notice.graphId !== graphId || !grouped.has(notice.nodeId)),
       ...[...grouped].map(([nodeId, entry]) => ({ tab, graphId, nodeId, instancePath, labels: entry.labels,
+        ...(refused ? { refused: true } : {}),
         kept: [...entry.kept].map(([reason, labels]) => ({ reason, labels })),
         owners: entry.owners.map((owner) => ({ ...owner, value: JSON.stringify(tab.store.doc.graphs[owner.graphId]?.nodes[owner.nodeId]) })),
       })),
@@ -8585,17 +8707,8 @@ export class AppState {
         if (stored === undefined && tab.store === store && store.doc === prepared.currentDocument && this.tabs.get().includes(tab)) {
           result = await this.dispatchCorrectedEditTo(tab, invocation, reportFailure)
         }
-        if (result.ok) this.reportUnconvertedEdit(tab, outcome)
-        const message = outcome.kind === 'failed' && result.ok
-          ? outcome.message?.replace(/^Nothing was changed\. /, 'The field changed, but its steps were not applied. ') : outcome.message
-        const diagnostics = outcome.message === undefined ? [] : parts.map((part) => diag(
-          'warning', 'command', 'onEdit.result', message!,
-          { refs: [{ graphId: part.graphId, nodeId: part.nodeId, valueKey: part.field, portId: part.field }] }))
-        this.problems.update((problems) => problems.filter((problem) => problem.owner !== tab.id || problem.code !== 'onEdit.result' ||
-          !parts.some((part) => problem.refs?.some((ref) => ref.graphId === part.graphId && ref.nodeId === part.nodeId && ref.valueKey === part.field))))
-        this.reportProblems(tab.id, diagnostics)
-        if (diagnostics.length > 0) reportFailure(diagnostics)
-        return { ...result, diagnostics: [...result.diagnostics, ...diagnostics] }
+        if (result.ok) void this.reportUnconvertedEdit(tab, outcome, false, parts)
+        return result
       })
     }
     return this.dispatchCorrectedEditTo(tab, invocation, reportFailure, prepared)
@@ -10070,7 +10183,12 @@ export class AppState {
       candidate.instancePath === tab.instancePath)
     const basenameNames = importAssetBasenamesForNames(names)
     try {
-      const matches = await backend.connection.guessAssets(names, importAssetDigestHintsForNames(names, digestHints))
+      const relativeNames = names.filter((name) => !isAbsoluteImportAssetPath(name))
+      const matches = [...await backend.connection.guessAssets(relativeNames, importAssetDigestHintsForNames(relativeNames, digestHints))]
+      for (const name of names.filter(isAbsoluteImportAssetPath)) {
+        const asset = await backend.connection.resolveAssetPath(name, LIBRARY_SCOPE)
+        matches.push({ query: name, candidates: asset === undefined ? [] : [{ ...asset, confidence: 'path', held: true }] })
+      }
       const basenameMatches = basenameNames.length > 0 ? await backend.connection.guessAssets(basenameNames) : []
       await this.workspacePromotions.get(tab.id)?.promise
       const current = liveTab()
@@ -10749,8 +10867,9 @@ export class AppState {
           label: t('blueprint.showInLibrary'),
           icon: Library,
           onSelect: () => {
-            if (!this.tabs.get().includes(tab) || !this.backends.get().includes(backend) || this.backendForTab(tab) !== backend || activeProjectId() !== project) return
-            this.activeTabId.set(tab.id)
+            const current = this.liveTabContinuing(tab.store)
+            if (!current || !this.backends.get().includes(backend) || this.backendForTab(current) !== backend || activeProjectId() !== project) return
+            this.activeTabId.set(current.id)
             this.blueprintLibraryRequest.set({})
             this.modalPanel.set('')
             setPanelOpen(this.panels, this.dock, 'library', 'left', true)
@@ -13886,6 +14005,16 @@ export class AppState {
       current = next.session
     }
     return this.tabs.get().find((tab) => !isReadOnlyTab(tab) && tab.store === current)
+  }
+
+  /** View-only edits and identical-document authority swaps preserve execution answers. */
+  isContinuingExecutionDocument(session: DocumentSession, document: WorkflowDocument, current: Tab): boolean {
+    for (let next = this.sessionContinuations.get(session); next; next = this.sessionContinuations.get(session)) {
+      if (next.previous === undefined || next.adopted === undefined || !sameExecutionDocument(document, next.previous)) return false
+      document = next.adopted
+      session = next.session
+    }
+    return session === current.store && sameExecutionDocument(document, current.store.doc)
   }
 
   /** Follow node identity only through an identical-document authority swap. */

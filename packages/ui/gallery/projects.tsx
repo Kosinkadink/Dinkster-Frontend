@@ -587,7 +587,7 @@ export function ProjectsGallery() {
               fill="solid"
               onClick={() => setActivity(`Opened ${project().name}`)}
             >
-              {state() === 'failed' ? 'Try again' : 'Open'}
+              {state() === 'failed' ? 'Retry' : 'Open'}
             </ProductButton>
           </Show>
         }

@@ -108,9 +108,9 @@ export function ProductAuthCard(props: {
   )
 }
 
-export function ProductPanel(props: { fill?: 'quiet'; children: JSX.Element }) {
+export function ProductPanel(props: { fill?: 'quiet'; fit?: 'message' | undefined; children: JSX.Element }) {
   return (
-    <div class="dinkster-panel" data-fill={props.fill}>
+    <div class="dinkster-panel" data-fill={props.fill} data-fit={props.fit}>
       {props.children}
     </div>
   )
@@ -764,11 +764,16 @@ export function ProductDialogEmptyState(props: {
   )
 }
 
-export function ProductLoading(props: { label: string }) {
+export function ProductLoading(props: { label: string; presentation?: 'value' }) {
+  const label = () => `${props.label.trim().replace(/(?:\.{3}|\u2026)$/, '')}...`
   return (
-    <div class="dinkster-actions" role="status">
-      <span class="dinkster-spinner" aria-hidden="true" />
-      <span>{props.label}</span>
-    </div>
+    <Show when={props.presentation !== 'value'} fallback={
+      <span class="dinkster-description" role="status">{label()}</span>
+    }>
+      <div class="dinkster-loading" role="status">
+        <span class="dinkster-spinner" aria-hidden="true" />
+        <span>{label()}</span>
+      </div>
+    </Show>
   )
 }

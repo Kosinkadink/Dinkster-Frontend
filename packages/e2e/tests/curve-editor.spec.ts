@@ -76,7 +76,6 @@ test.beforeEach(async ({ page }, testInfo) => {
     protocol: 1,
     state: 'ready',
     detail: 'Engine healthy',
-    progress: { done: 8, total: 8, phase: 'Engine healthy' },
   } }))
   // The direct engine has no supervisor cache; seed it from the live catalog.
   await page.route('/api/nodes/provisional*', (route) => route.fulfill({ json: table }))
@@ -393,7 +392,7 @@ test('edits in the node, undoes, reloads, runs and draws the wired histogram of 
     [...window.__dinksterTest!.app.store.executions.get().values()].map((execution) => execution.ref.prompt))
   const editorHeader = await headerPoint(page, 'editor')
   await page.mouse.click(editorHeader.x, editorHeader.y, { button: 'right' })
-  await page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' }).click()
+  await page.locator('[data-item-id="core.node.queueSelection"]').click()
   const newPrompt = (existing: readonly unknown[]) =>
     [...window.__dinksterTest!.app.store.executions.get().values()]
       .find((execution) => !existing.includes(execution.ref.prompt))?.ref.prompt

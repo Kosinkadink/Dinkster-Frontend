@@ -34,7 +34,11 @@ test('in: filters by declared input type with residual text ranking', async ({ p
   await expect(page.locator('[data-key="entry:dinkster.latent.vae_decode"]')).toBeVisible()
   await expect(page.locator('[data-key="entry:dinkster.image.load_image"]')).not.toBeVisible()
   await search.fill('in:latent')
-  await expect(page.locator('[data-key="entry:dinkster.sampling.k_sampler"]')).toBeVisible()
+  const sampler = page.locator('[data-key="entry:dinkster.sampling.k_sampler"]')
+  const count = Number(await rows(page).first().getAttribute('aria-setsize'))
+  // Only near-visible results mount; navigate the list to reveal the matching node.
+  for (let index = 0; index < count && !await sampler.isVisible(); index++) await search.press('ArrowDown')
+  await expect(sampler).toBeVisible()
 })
 
 nativeTest('long node names do not overlap their row context or preview pack', async ({ page }) => {
@@ -151,6 +155,10 @@ test('closing the palette resets kind filters', async ({ page }) => {
 })
 
 test('type menus are independent, keyboard complete, and mutation free', async ({ page }) => {
+  await page.evaluate(async () => {
+    const app = window.__dinksterTest!.app
+    await app.settleWorkflow(app.activeTab()!)
+  })
   await openPalette(page)
   const palette = page.getByTestId('node-palette')
   const search = page.getByTestId('palette-search')
@@ -188,8 +196,9 @@ test('type menus are independent, keyboard complete, and mutation free', async (
   await page.keyboard.press('Escape')
   await expect(inputTrigger).toBeFocused()
   await inputTrigger.click()
-  await search.click()
+  await palette.click({ position: { x: 4, y: 4 } })
   await expect(menu).toHaveCount(0)
+  await search.click()
   await expect(search).toBeFocused()
   await outputTrigger.focus()
   await outputTrigger.press('Enter')

@@ -108,6 +108,9 @@ async function openauditInteractionFixture(page: Page): Promise<void> {
     const tab = window.__dinksterTest!.app.activeTab()
     return tab?.id === 'audit-interaction' && 'status' in tab.store
   })
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => [node.id, node.node.type]).sort(),
+  )).toEqual([['n0', 'auditPlacementTest'], ['n1', 'auditPlacementTest']])
 }
 
 test.beforeEach(async ({ page }, testInfo) => {
@@ -126,6 +129,9 @@ test.beforeEach(async ({ page }, testInfo) => {
     return backend.connection.status.get() === 'connected' &&
       backend.schemaState.get().status === 'ready' && backend.workerCatalog.get().status === 'ready'
   })).toBe(true)
+  await expect.poll(() => page.evaluate(() =>
+    window.__dinksterTest!.renderer!.getScene().nodes.map((node) => [node.id, node.node.type]).sort(),
+  )).toEqual([['n0', 'dinkster.image.empty_image'], ['n1', 'dinkster.utilities.preview']])
   await identityViewport(page)
 })
 
@@ -247,6 +253,8 @@ test('marquee-selected node and reroute move together and undo atomically', asyn
 
   const start = await pointOn(page, 'n0', { kind: 'header' })
   await drag(page, start, { x: start.x + 80, y: start.y + 40 })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs.g0!.nodes.n0!.position)
+    .toEqual({ x: 280, y: 240 })
   let doc = await activeDoc(page)
   expect(doc.view.graphs.g0!.nodes.n0!.position).toEqual({ x: 280, y: 240 })
   expect(doc.view.graphs.g0!.reroutes!.r0!.position).toEqual({ x: 580, y: 300 })
@@ -261,8 +269,8 @@ test('dragging a node commits ONE node.move; undo/redo round-trips', async ({ pa
   const start = await pointOn(page, 'n0', { kind: 'header' })
   await drag(page, start, { x: start.x + 100, y: start.y + 50 })
 
-  const moved = await activeDoc(page)
-  expect(moved.view.graphs['g0']!.nodes['n0']!.position).toEqual({ x: 180, y: 170 })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['g0']!.nodes['n0']!.position)
+    .toEqual({ x: 180, y: 170 })
 
   await page.keyboard.press('Control+z')
   const undone = await activeDoc(page)
@@ -277,8 +285,7 @@ test('dragging a connected input pin into space disconnects; undo restores', asy
   const pin = await pointOn(page, 'n1', { kind: 'pin', direction: 'in', portId: 'input' })
   await drag(page, pin, { x: pin.x + 150, y: pin.y + 150 })
 
-  const after = await activeDoc(page)
-  expect(Object.keys(after.graphs['g0']!.links)).toHaveLength(0)
+  await expect.poll(async () => Object.keys((await activeDoc(page)).graphs['g0']!.links)).toHaveLength(0)
 
   await page.keyboard.press('Control+z')
   const restored = await activeDoc(page)
@@ -356,8 +363,8 @@ test('double-clicking a subgraph instance\'s mark drills in; breadcrumb navigate
   await identityViewport(page)
   const inner = await pointOn(page, 'n0', { kind: 'header' })
   await drag(page, inner, { x: inner.x + 50, y: inner.y + 25 })
-  const doc = await activeDoc(page)
-  expect(doc.view.graphs['g1']!.nodes['n0']!.position).toEqual({ x: 150, y: 125 })
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['g1']!.nodes['n0']!.position)
+    .toEqual({ x: 150, y: 125 })
 
   await page.getByTestId('graph-breadcrumb').locator('.crumb').first().click()
   await expect(page.getByTestId('graph-breadcrumb')).not.toBeVisible()
@@ -421,7 +428,7 @@ test('clicking a link selects it; Delete removes it in ONE undo step', async ({ 
 
   const before = await revision(page)
   await page.keyboard.press('Delete')
-  expect(await revision(page)).toBe(before + 1)
+  await expect.poll(() => revision(page)).toBe(before + 1)
   const after = await activeDoc(page)
   expect(Object.keys(after.graphs['g0']!.links)).toHaveLength(0)
   await expect(canvas).toHaveAttribute('data-link-selection', '0')
@@ -450,20 +457,19 @@ test('dragging NW commits position and size atomically; undo restores both', asy
   await expect(page.getByTestId('graph-canvas')).toHaveCSS('cursor', 'nwse-resize')
   await drag(page, corner, { x: corner.x - 60, y: corner.y - 40 })
 
-  expect(await revision(page)).toBe(before + 1)
+  await expect.poll(() => revision(page)).toBe(before + 1)
   const doc = await activeDoc(page)
   expect(doc.view.graphs['g0']!.nodes['n0']!.size).toEqual({
     width: Math.round(corner.width + 60), height: Math.round(corner.height + 40),
   })
   expect(doc.view.graphs['g0']!.nodes['n0']!.position).toEqual({ x: corner.nodeX - 60, y: corner.nodeY - 40 })
-  const resized = await resizePoint(page, 'n0')
-  expect(resized.width).toBe(Math.round(corner.width + 60))
+  await expect.poll(async () => (await resizePoint(page, 'n0')).width).toBe(Math.round(corner.width + 60))
 
   await page.keyboard.press('Control+z')
   const undone = await activeDoc(page)
   expect(undone.view.graphs['g0']!.nodes['n0']!.size).toBeUndefined()
+  await expect.poll(async () => (await resizePoint(page, 'n0')).width).toBe(corner.width)
   const back = await resizePoint(page, 'n0')
-  expect(back.width).toBe(corner.width)
   expect(back.nodeX).toBe(corner.nodeX)
   expect(back.nodeY).toBe(corner.nodeY)
 })
@@ -471,8 +477,7 @@ test('dragging NW commits position and size atomically; undo restores both', asy
 test('resize clamps to the natural minimum size', async ({ page }) => {
   const corner = await resizePoint(page, 'n0')
   await drag(page, corner, { x: corner.x - 500, y: corner.y - 500 })
-  const doc = await activeDoc(page)
-  expect(doc.view.graphs['g0']!.nodes['n0']!.size).toEqual({
+  await expect.poll(async () => (await activeDoc(page)).view.graphs['g0']!.nodes['n0']!.size).toEqual({
     width: Math.round(corner.minWidth),
     height: Math.round(corner.minHeight),
   })
@@ -511,6 +516,9 @@ test('double-click Add node arms a title-centered ghost and commits only on the 
   // Keyed widget defaults are materialized at creation - never positional.
   expect(node.values['steps']).toBeDefined()
   expect(doc.view.graphs['g0']!.nodes[id]!.position).toEqual({ x: Math.round(ghost.x), y: Math.round(ghost.y) })
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.renderer!.getScene().nodes.some((node) => node.id === id),
+  id)).toBe(true)
   const sceneNode = await page.evaluate((id) => {
     const node = window.__dinksterTest!.renderer!.getScene().nodes.find((candidate) => candidate.id === id)!
     return { x: node.x, y: node.y, width: node.layout.width, headerHeight: node.layout.headerHeight }
@@ -623,6 +631,10 @@ test('selection toolbox keeps a 16px outline gap and clickable edge actions acro
     }, scale)
     await page.mouse.click(...xy(await pointOn(page, 'n0', { kind: 'header' })))
     await expect(canvas).toHaveAttribute('data-selection', '1')
+    await expect.poll(() => page.evaluate(() =>
+      window.__dinksterTest!.renderer!.getToolboxLayout()?.buttons.some(({ button }) =>
+        button.id === 'core.queueUpToHere' && button.reason === undefined && button.disabled !== true),
+    )).toBe(true)
 
     const geometry = await page.evaluate(() => {
       const renderer = window.__dinksterTest!.renderer!
@@ -664,6 +676,5 @@ test('selection toolbox keeps a 16px outline gap and clickable edge actions acro
 test('selection toolbox: delete button removes the selected node', async ({ page }) => {
   await page.mouse.click(...xy(await pointOn(page, 'n0', { kind: 'header' })))
   await page.mouse.click(...xy(await toolboxButtonPoint(page, 'core.delete')))
-  const doc = await activeDoc(page)
-  expect(doc.graphs['g0']!.nodes['n0']).toBeUndefined()
+  await expect.poll(async () => (await activeDoc(page)).graphs['g0']!.nodes['n0']).toBeUndefined()
 })

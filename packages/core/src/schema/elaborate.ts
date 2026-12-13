@@ -575,6 +575,7 @@ export function lookedAnswerValue(widget: Pick<WidgetSpec, 'widgetType' | 'optio
   if (field === 'precision') {
     return typeof answer === 'number' && Number.isInteger(answer) && answer >= 0 && answer <= 100 ? answer : undefined
   }
+  if (field === 'unit') return typeof answer === 'string' ? answer : undefined
   if (answer === null) return field === 'step' ? undefined : null
   const integer = numericStepConstraints(widget).integer
   const fits = typeof answer === 'number' && Number.isFinite(answer) && (!integer || Number.isSafeInteger(answer))
@@ -858,6 +859,9 @@ export interface ElaborateOptions {
   /** Held media facts. Sizes are width x height text for each ordered list item. */
   readonly inputFacts?: (path: string) => (Readonly<Partial<Record<FileFactName, number>>> & {
     readonly sizes?: readonly string[]
+    readonly clipCount?: number
+    /** Picture frames covered by each temporal latent cell, including zero-frame guides. */
+    readonly frameSizes?: readonly number[]
     readonly kind?: string
     /** Facts deferred to execution, rather than unavailable or invalid file facts. */
     readonly pending?: readonly FileFactName[]
@@ -2080,7 +2084,7 @@ function elaboratePass(
       const value = valueOf(name)
       return isAssetRefValue(value) ? value.digest : undefined
     })
-    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
+    for (const name of new Set([...names.assets, ...names.inputs])) if (needed(name)) for (const fact of ['filename', 'kind', 'width', 'height', 'frames', 'fps', 'duration', 'sizes', 'clip_count', 'frame_sizes'] as const) facts.setLazy(`${fact}(${name})`, () => {
       const value = valueOf(name)
       const path = where.get(name)
       const reference = fixed.get(name)
@@ -2088,6 +2092,10 @@ function elaboratePass(
       const held = path === undefined || reference !== undefined ? undefined : options.inputFacts?.(path)
       if (path !== undefined && reference === undefined && !linked(path) && value == null && held === undefined) readEmpty = path
       if (fact === 'sizes') return held?.sizes
+      if (fact === 'clip_count') return held?.clipCount !== undefined && Number.isSafeInteger(held.clipCount) && held.clipCount >= 0
+        ? BigInt(held.clipCount) : undefined
+      if (fact === 'frame_sizes') return held?.frameSizes?.every(size => Number.isSafeInteger(size) && size >= 0)
+        ? held.frameSizes.map(size => BigInt(size)) : undefined
       if (fact === 'kind' && held?.kind !== undefined) return held.kind
       if (fact !== 'filename' && fact !== 'kind') {
         const numeric = (held ?? (isAssetRefValue(value) ? options.fileFacts?.(value.digest) : undefined))?.[fact]
@@ -2362,7 +2370,7 @@ function elaboratePass(
       const value = found === undefined ? undefined : lookedAnswerValue(widget, field, found)
       if (found !== undefined && value === undefined && states[field] !== undefined) states[field] = wrongShape(states[field])
       if (value === undefined) {
-        if (field !== 'options' && field !== 'completions') numericConstraintsPending = true
+        if (field !== 'options' && field !== 'completions' && field !== 'unit') numericConstraintsPending = true
         if (field === 'offset') fields[OFFSET_UNKNOWN] = true
         continue
       }

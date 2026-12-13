@@ -119,6 +119,12 @@ describe('canvas tooltip provider', () => {
     const text = 'Result: 512 x 768, 128 images\nfrom the selected batch'
     expect(resolveCanvasTooltip({ kind: 'note', row: { text } }, { detailed: false })).toEqual({ lines: [text] })
     expect(resolveCanvasTooltip({ kind: 'note', row: { text: '' } }, { detailed: false })).toBeUndefined()
+    const lookup = { tone: 'warning', text: 'Could not load note' }
+    expect(resolveCanvasTooltip({ kind: 'note', row: { text: 'Counting...', unknown: true, lookup } }, { detailed: false }))
+      .toEqual({ lines: ['Could not load note'] })
+    expect(resolveCanvasTooltip({ kind: 'note', row: { text: '17 choices', lookup } }, { detailed: false }))
+      .toEqual({ lines: ['17 choices'] })
+    expect(resolveCanvasTooltip({ kind: 'lookupRetry' }, { detailed: false })).toEqual({ lines: ['Retry'] })
   })
 
   it('shows toolbox labels and disabled reasons', () => {
@@ -470,6 +476,15 @@ describe('canvas tooltip provider', () => {
     expect(resolveCanvasTooltip({ ...target, keptNumberNote: undefined }, { detailed: false })?.lines).toEqual(['Value: 14'])
   })
 
+  it('reads the whole automatic number instead of the declared default, while preserving a stored value', () => {
+    const row = { inputId: 'fps', valueKey: 'fps', label: 'fps',
+      spec: { widgetType: 'FLOAT', options: {}, default: 24 }, automatic: { value: 1234567, state: 'worked-out' } }
+    for (const [values, expected] of [[{}, '1234567.0'], [{ fps: 99 }, '99.0']] as const) {
+      const target = { kind: 'widget', hit: { node: { node: { type: 'Source', values } }, row } }
+      expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([`Value: ${expected}`])
+    }
+  })
+
   it('titles a row inside its member box with its full name, as for a kept row', () => {
     const row = { inputId: 'loras.lora0.name', valueKey: 'loras.lora0.name', label: 'name', name: 'lora 1 name', spec: { widgetType: 'STRING', options: {} } }
     const node = { node: { type: 'Stack', values: {} } }
@@ -523,7 +538,26 @@ describe('canvas tooltip provider', () => {
     }
     expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([
       line,
-      'Stored: 8. Used again when the wire is removed.',
+      'Stored: 8.0. Used again when the wire is removed.',
+    ])
+  })
+
+  it.each([
+    ['FLOAT', {}, -11, 0, '-11.0', '0.0'],
+    ['INT', {}, -11, 8, '-11', '8'],
+    ['FLOAT', { precision: 0 }, -11, 0, '-11', '0'],
+    ['FLOAT', { precision: 4 }, -1.234567, 8, '-1.234567', '8.0'],
+    ['FLOAT', { unit: 'ms', unitSpace: true }, -11, 0, '-11.0 ms', '0.0 ms'],
+  ])('uses the %s row formatting for arriving and stored numbers (%j)', (widgetType, options, arriving, stored, arrivingText, storedText) => {
+    const row = { inputId: 'amount', valueKey: 'amount', label: 'amount', spec: { widgetType, options } }
+    const target = {
+      kind: 'widget', connected: true,
+      hit: { node: { node: { type: 'Numbers', values: { amount: stored } } }, row },
+      companion: { value: arriving, state: 'expected' },
+    }
+    expect(resolveCanvasTooltip(target, { detailed: false })?.lines).toEqual([
+      `Arriving: ${arrivingText}`,
+      `Stored: ${storedText}. Used again when the wire is removed.`,
     ])
   })
 

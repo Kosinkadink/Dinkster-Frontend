@@ -686,10 +686,11 @@ export interface SelectedInputPreview {
 export function selectedPreviewAssetForNode(
   node: Scene['nodes'][number],
   previewRendererFor: WidgetRegistry['previewRendererFor'],
+  values: Readonly<Record<string, Json>> = node.node.values,
 ): SelectedPreviewAsset | undefined {
   if (node.layout === undefined) return undefined
   return selectedPreviewAssetForRows(
-    node.node.values,
+    values,
     node.layout.rows.flatMap((row) => row.kind === 'widget'
       ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey }]
       : []),
@@ -697,7 +698,7 @@ export function selectedPreviewAssetForNode(
   )
 }
 
-/** First supported output representation satisfied by this node's stored state. */
+/** First supported output representation satisfied by this node's effective values. */
 export function representedPreviewAssetForNode(
   node: Scene['nodes'][number],
   schema: NodeSchema,
@@ -705,6 +706,7 @@ export function representedPreviewAssetForNode(
   graph?: GraphDef,
   resolveSchema?: (type: string) => NodeSchema | undefined,
   mediaOutputs?: ReadonlyMap<string, MediaBeforeRun>,
+  values: Readonly<Record<string, Json>> = node.node.values,
 ): SelectedPreviewAsset | undefined {
   if (node.layout === undefined) return undefined
   if (graph !== undefined && resolveSchema !== undefined && node.elaborated !== undefined) {
@@ -727,7 +729,7 @@ export function representedPreviewAssetForNode(
       return selected !== undefined && values.includes(selected)
     })) continue
     const selected = selectedPreviewAssetForRows(
-      node.node.values,
+      values,
       node.layout.rows.flatMap((row) =>
         row.kind === 'widget' && row.inputId === represents.input
           ? [{ widgetType: row.spec.widgetType, valueKey: row.valueKey }]
@@ -1092,7 +1094,7 @@ export function deriveSceneOverlays(args: {
   const runLogsByNode = new Map<string, ExecutionLogEntry[]>()
   if (exec !== undefined) {
     for (const entry of exec.logs) {
-      if (entry.runtimeNodeId === undefined) continue
+      if (entry.runtimeNodeId === undefined || (entry.level === 'info' && entry.logOnly === true)) continue
       const sceneNodeId = sceneNodeOfRuntime.get(entry.runtimeNodeId)
       if (sceneNodeId === undefined) continue
       const list = runLogsByNode.get(sceneNodeId)
@@ -1501,8 +1503,19 @@ export function deriveSceneOverlays(args: {
     const schema = n.isSubgraph ? undefined : args.resolveSchema?.(n.node.type)
     const anyKindInput = schema === undefined || anyKindPreviewOutput(schema) === undefined ? undefined : anyKindPreviewInput(schema)
     const media = viewedSnapshot.media?.get(n.id) ?? noMedia
+    const sources = derived.sources.get(n.id)
+    // The file row and its picture use the same resolved source. An unknown
+    // wire must not revive the dormant file kept for when it is disconnected.
+    const previewValues = sources === undefined ? n.node.values : {
+      ...n.node.values,
+      ...Object.fromEntries([...sources].map(([id, source]) => {
+        const display = derived.companions[n.id]?.[id]
+        return [id, source.kind === 'literal' ? parseTypedLiteralWire(source.value)?.value ?? source.value
+          : display?.stale === true ? null : display?.value ?? null]
+      })),
+    }
     const representedAsset = schema !== undefined && !args.frozen && mirrorsOn
-      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, args.def, args.resolveSchema, media.outputs) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
+      ? representedPreviewAssetForNode(n, schema, args.previewRendererFor, args.def, args.resolveSchema, media.outputs, previewValues) ?? (anyKindInput === undefined || n.isSubgraph || args.def === undefined || args.resolveSchema === undefined
         ? undefined
         : chosenUpstreamAsset(args.def, n.id, anyKindInput, args.resolveSchema, args.previewRendererFor, undefined, media))
       : undefined
@@ -1520,8 +1533,10 @@ export function deriveSceneOverlays(args: {
       ...(args.retainedRuntimeIds === undefined ? {} : { retainedRuntimeIds: args.retainedRuntimeIds }),
       companionSources: derived.sources,
       values: args.values,
-      selectedAsset: mirrorsOn && viewedSnapshot.pending ? undefined
-        : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor),
+      // An edit anywhere makes the answer pending. Until the new one arrives every node keeps
+      // what it showed under the last answer; nodes show nothing only before the first answer.
+      selectedAsset: mirrorsOn && viewedSnapshot.pending && viewedSnapshot.media === undefined ? undefined
+        : representedAsset ?? selectedPreviewAssetForNode(n, args.previewRendererFor, previewValues),
       loader: args.loader,
       ...(args.typeDisplayNames === undefined ? {} : { typeDisplayNames: args.typeDisplayNames }),
       outputKey: `${args.outputPreviewKeyPrefix ?? ''}\u0000${exec?.key ?? 'none'}\u0000${gid}\u0000${JSON.stringify(instancePath ?? [])}\u0000${n.id}`,

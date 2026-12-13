@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 import { chooseOption } from '../../e2e/choices.js'
 
 test('project menu lists the current project, at most eight others, and its actions', async ({

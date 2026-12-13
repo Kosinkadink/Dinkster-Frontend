@@ -577,7 +577,7 @@ test('canvas pin and widget tooltips use scene coordinates and hide on mouse-dow
 
 test('mismatch noodle midpoint grab-dot tooltip names the shown nodes and types', async ({ page }) => {
   await expect(page.getByTestId('queue-button')).toBeEnabled({ timeout: 15_000 })
-  const point = await page.evaluate(async () => {
+  await page.evaluate(async () => {
     const test = window.__dinksterTest!
     test.app.registerSchemas([
       {
@@ -602,7 +602,11 @@ test('mismatch noodle midpoint grab-dot tooltip names the shown nodes and types'
         target: { position: { x: 520, y: 180 } },
       } } } },
     }, 'Tooltip mismatch')
-    const renderer = test.renderer!
+  })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().links.some((link) => link.id === 'bad'),
+    undefined, { timeout: 5000 })
+  const point = await page.evaluate(() => {
+    const renderer = window.__dinksterTest!.renderer!
     const link = renderer.getScene().links.find((candidate) => candidate.id === 'bad')!
     const canvas = document.querySelector('[data-testid=graph-canvas]')!.getBoundingClientRect()
     const world = { x: (link.x1 + link.x2) / 2, y: (link.y1 + link.y2) / 2 }

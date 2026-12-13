@@ -23,6 +23,7 @@ interface DinksterBridgeSceneNode {
     headerHeight: number
     minimized?: true
     preview?: { x: number; y: number; width: number; height: number; compact?: true }
+    textOutput?: { x: number; y: number; width: number; height: number; folded?: true }
     advancedGroup?: { y: number; height: number }
     boxes?: ReadonlyArray<{ id: string; y: number; height: number; closed?: true }>
     rows: ReadonlyArray<{
@@ -34,6 +35,7 @@ interface DinksterBridgeSceneNode {
       inputId?: string
       viewId?: string
       representationId?: string
+      readOnly?: boolean
       shapeChain?: { peer: string; closed: boolean }
       repeatPin?: { side: 'in' | 'out'; port: string }
       derivedValue?: unknown
@@ -293,6 +295,7 @@ interface DinksterTestBridge {
   app: {
     shell: {
       activityBarVisible: { set(visible: boolean): void }
+      rightWidth: { set(width: number): void }
     }
     store: {
       executions: {
@@ -367,6 +370,7 @@ interface DinksterTestBridge {
     enableWorkspaceAuthority(): Promise<void>
     disableWorkspaceAuthority(keepLocalTabs: boolean): void
     activeTab(): DinksterBridgeTab | undefined
+    settleWorkflow(tab: DinksterBridgeTab): Promise<DinksterBridgeTab | undefined>
     createWorkflow(): Promise<DinksterBridgeTab>
     renameTab(id: string, title: string): Promise<string | undefined>
     executionForTab(tab: DinksterBridgeTab): import('@dinkster/client').ExecutionState | undefined

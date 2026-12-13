@@ -30,10 +30,13 @@ import {
   elaborateInterface,
   fileRowPinType,
   groupBoxKey,
+  isNumberWidget,
   isUpstreamSpec,
   lineKeyOf,
   materializeFramesOf,
+  numberWidgetUnit,
   normalizedComboOptions,
+  numericStepConstraints,
   resettableWidgetsOf,
   resolveWidgetRepresentation,
   selectedMember,
@@ -70,10 +73,8 @@ import { IN_NODE_EDITORS, canvasPaintTokens, type DesignTokens } from './tokens.
 export interface NoteLookupLine {
   readonly tone: 'busy' | 'info' | 'warning'
   readonly text: string
-  /** The call Try again asks for again. */
+  /** The call Retry asks for again. */
   readonly retry?: LookupCallSpec
-  /** Measured warning and action spans, for painting and hit testing alike. */
-  readonly retryInline?: { readonly offset: number; readonly width: number }
 }
 
 /**
@@ -98,32 +99,33 @@ export function noteLookupLine(state: LookedState, label: (port: string) => stri
       // A file the host has not checked yet is waited for, with no Try again.
       if (state.reason === 'file-unchecked') return { tone: 'info', text: translate('canvas.lookup.fileUnchecked') }
       return {
-        tone: 'info',
+        tone: state.reason === 'offline' ? 'info' : 'warning',
         text: translate(state.reason === 'offline' ? 'canvas.lookup.offline' : 'canvas.lookup.noteFailed'),
         ...(state.call === undefined ? {} : { retry: state.call }),
       }
   }
 }
 
-/** Rows a lookup note takes: its text, the state line, and Try again under that. */
-export const noteLookupRows = (line: NoteLookupLine): number =>
-  line.retry === undefined ? canvasPaintTokens.node.lookupNote.stateRows : canvasPaintTokens.node.lookupNote.retryRows
+/** A failed unknown note replaces its loading placeholder; a kept answer stays. */
+export const noteLookupRows = (line: NoteLookupLine, unknown = false): number =>
+  unknown && line.tone === 'warning' ? 1 : canvasPaintTokens.node.lookupNote.stateRows
 
-/** The retry's local box; a warning's action follows its words when it fits. */
+/** The compact retry ends the state line, sharing its first-line centre. */
 export function noteLookupRetryRect(row: Extract<LayoutRow, { kind: 'note' }>, nodeWidth: number): {
   readonly x: number; readonly y: number; readonly width: number; readonly height: number
 } | undefined {
   const line = row.lookup
   if (line?.retry === undefined) return undefined
   const inset = canvasPaintTokens.widget.labelInset
-  const room = (row.width ?? nodeWidth - row.inset * 2) - inset * 2
-  const inline = line.retryInline !== undefined && line.retryInline.offset + line.retryInline.width <= room
-  const unit = row.height / noteLookupRows(line)
+  const width = row.width ?? nodeWidth - row.inset * 2
+  const rows = noteLookupRows(line, row.unknown)
+  const unit = row.height / rows
+  const size = canvasPaintTokens.node.lookupNote.retrySize
   return {
-    x: row.inset + inset + (inline ? line.retryInline!.offset : 0),
-    y: row.y + unit * (inline ? 1 : noteLookupRows(line) - 1),
-    width: inline ? line.retryInline!.width : room,
-    height: unit,
+    x: row.inset + width - inset - size,
+    y: row.y + unit * (rows - 0.5) - size / 2,
+    width: size,
+    height: size,
   }
 }
 
@@ -641,6 +643,8 @@ export interface NodeLayout {
   readonly resizeHeightOffset?: number
   /** The manual size stored in view state, when the user resized the node. */
   readonly sizeOverride?: { readonly width: number; readonly height: number }
+  /** The saved preview height does not depend on the surrounding rows. */
+  readonly previewHeight?: number
   readonly headerHeight: number
   readonly title: string
   /** Quieter text after the title of a subgraph's Inputs panel ("of Soften", "defaults"). */
@@ -1007,14 +1011,16 @@ export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignToken
       },
     }
   }
-  // The node's resize surplus is the preview's: its text boxes keep their
-  // own heights, and the request opens the panel at that size later.
+  // Older workflows use the node's resize surplus until the preview's
+  // independent height is saved. Text boxes keep their own heights.
   const defaultHeight = previewPanelDefaultHeight(tokens)
   const baseHeight = boxedMinHeight(layout, tokens)
   const defaultActiveHeight = baseHeight + tokens.previewGap + defaultHeight
-  const activeHeight = layout.height > layout.minHeight
-    ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
-    : defaultActiveHeight
+  const activeHeight = layout.previewHeight !== undefined
+    ? baseHeight + tokens.previewGap + Math.max(previewPanelMinHeight(tokens), layout.previewHeight)
+    : layout.height > layout.minHeight
+      ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
+      : defaultActiveHeight
   const activePanelHeight = activeHeight - baseHeight - tokens.previewGap
   const minHeight = baseHeight + tokens.previewGap + compactHeight
   const height = minHeight
@@ -1044,9 +1050,8 @@ export function withFoldedPreviewRegion(layout: NodeLayout, tokens: DesignTokens
 }
 
 /**
- * Activate the in-body preview region while preserving the persisted total
- * size as a request. The preview takes all of the node's resize surplus;
- * text boxes keep their own heights.
+ * Activate the preview at its saved height. Older workflows use the node's
+ * resize surplus until that height is saved; text boxes keep their own heights.
  */
 export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
   if (layout.minimized) {
@@ -1081,9 +1086,11 @@ export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): Nod
   const minHeight = boxedMinHeight(layout, tokens) + tokens.previewGap + panelMinHeight
   // A layout without manual-resize surplus carries no size request for the
   // panel: open it at the default height rather than the shrink floor.
-  const height = layout.height > layout.minHeight
-    ? Math.max(minHeight, layout.height)
-    : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
+  const height = layout.previewHeight !== undefined
+    ? boxedMinHeight(layout, tokens) + tokens.previewGap + Math.max(panelMinHeight, layout.previewHeight)
+    : layout.height > layout.minHeight
+      ? Math.max(minHeight, layout.height)
+      : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
   const rows = ownHeightRows(layout, tokens)
   const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), layout.headerHeight) + (layout.trailingButtonNoticeHeight ?? 0)
   return {
@@ -1264,6 +1271,8 @@ export interface LayoutOptions {
   readonly titleEndInset?: number
   /** Manual size override from view state (view.setNodeSize). */
   readonly size?: SizeOverride
+  /** Preview height saved separately from the total node size. */
+  readonly previewHeight?: number
   /** Persisted minimized presentation state. */
   readonly minimized?: true
   /** Per-section collapse overrides from view state (view.setSectionCollapsed). */
@@ -1712,14 +1721,7 @@ export function layoutNode(
                   return input?.spec.displayName ?? port
                 })
                 if (line === undefined) return {}
-                const paint = canvasPaintTokens.node.lookupNote
-                return { lookup: {
-                  ...line,
-                  ...(line.tone !== 'warning' || line.retry === undefined ? {} : { retryInline: {
-                    offset: Math.max(paint.markMinRadius, tokens.fontSize * paint.markRadiusScale) * 2 + paint.textGap * 2 + measure(line.text, 'label'),
-                    width: measure(translate('canvas.lookup.tryAgain'), 'label'),
-                  } }),
-                } }
+                return { lookup: line }
               })()),
             } }
           : { button: {
@@ -2080,7 +2082,7 @@ export function layoutNode(
     : row.fieldStatus !== undefined
     ? row.fieldStatus.height
     : row.note?.lookup !== undefined
-    ? tokens.rowHeight * noteLookupRows(row.note.lookup)
+    ? tokens.rowHeight * noteLookupRows(row.note.lookup, row.note.unknown)
     : row.kind !== 'widget' || row.widget === undefined
     ? tokens.rowHeight
     : (row.widget!.viewId === 'core.text'
@@ -2445,6 +2447,25 @@ export function layoutNode(
   const titleWidth = measure(title, titleRenamed ? 'renamedTitle' : 'title') +
     (elaborated.titleSuffix === undefined ? 0 : measure(` ${elaborated.titleSuffix}`, 'title'))
   let width = Math.max(tokens.nodeMinWidth, titleWidth + TITLE_START + (options.titleEndInset ?? tokens.padX) + canvasPaintTokens.node.titleWidthPadding)
+  const numericFieldWidth = (label: string, spec: WidgetSpec): number => {
+    if (spec.options['unit'] === undefined && spec.looked?.unit === undefined) {
+      return measure(label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth
+    }
+    let valueWidth: number = canvasPaintTokens.node.widgetValueMinWidth
+    const maximum = spec.options['max']
+    if (typeof maximum === 'number' && Number.isFinite(maximum)) {
+      const precision = numericStepConstraints(spec).integer ? 0 : spec.options['precision']
+      const decimals = typeof precision === 'number' ? precision : 1
+      const minimum = spec.options['min']
+      const bounds = typeof minimum === 'number' && Number.isFinite(minimum) ? [minimum, maximum] : [maximum]
+      for (const bound of bounds) {
+        valueWidth = Math.max(valueWidth, measure(bound.toFixed(decimals) + numberWidgetUnit(spec), 'value'))
+      }
+    }
+    return measure(label, 'label') + tokens.rowGeometry.stepperLabelInset + canvasPaintTokens.widget.labelValueGap +
+      valueWidth + tokens.rowGeometry.stepperZone * 2 +
+      (spec.chain === undefined ? 0 : canvasPaintTokens.widget.opener.trailingReserve)
+  }
   let fieldDepth = 0
   for (const [index, row] of rows.entries()) {
     const depth = rowDepth[index]!
@@ -2462,8 +2483,11 @@ export function layoutNode(
       content = measure(`+ ${row.label}`, 'label') + canvasPaintTokens.node.growthWidthPadding + (row.inset - tokens.padX) * 2
     } else if (row.kind === 'note') {
       // The state line's words follow a mark about as wide as a letter and a gap.
-      const line = row.lookup === undefined ? 0 : measure(row.lookup.text, 'label') + tokens.fontSize + canvasPaintTokens.node.lookupNote.textGap
-      content = Math.max(measure(row.text, 'label'), line) + row.inset * 2
+      const paint = canvasPaintTokens.node.lookupNote
+      const line = row.lookup === undefined ? 0 : measure(row.lookup.text, 'label') + tokens.fontSize + paint.textGap +
+        (row.lookup.retry === undefined ? 0 : paint.retrySize + paint.textGap)
+      const text = row.unknown && row.lookup?.tone === 'warning' ? '' : row.text
+      content = Math.max(measure(text, 'label'), line) + row.inset * 2
     } else if (row.kind === 'button') {
       content = measure(row.label, 'label') + canvasPaintTokens.node.growthWidthPadding + extra
     } else if (row.kind === 'fieldStatus') {
@@ -2479,6 +2503,9 @@ export function layoutNode(
       // Label + a value area floor; widget content depth lives in the
       // expanded editor, so rows never force extreme widths.
       content = measure(row.label, 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + extra
+      if (row.kind === 'widget' && isNumberWidget(row.spec)) {
+        content = Math.max(content, numericFieldWidth(row.label, row.spec) + extra)
+      }
       if (row.kind === 'widget' && row.viewId === 'core.mount') {
         content = Math.max(content, measure(row.label, 'label') + measure(translate('mountWidget.default'), 'value') +
           canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.portLabelPadding * 2 + tokens.rowHeight + extra)
@@ -2528,6 +2555,15 @@ export function layoutNode(
     if (line.length < 2) continue
     const lineExtra = (fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) - fieldInset(0)) * 2
     width = Math.max(width, line.reduce((sum, row) => sum + measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth + tokens.padX * 2, 0) + (line.length - 1) * cellGap + lineExtra)
+    if (line.some(row => row.widget !== undefined && isNumberWidget(row.widget.spec) &&
+      (row.widget.spec.options['unit'] !== undefined || row.widget.spec.looked?.unit !== undefined))) {
+      // Shared cells have equal widths, and a chain shortens the last one.
+      const cellWidth = Math.max(...line.map(row => row.widget !== undefined && isNumberWidget(row.widget.spec)
+        ? numericFieldWidth(row.widget.label, row.widget.spec)
+        : measure(cellLabel(row), 'label') + canvasPaintTokens.node.widgetLabelPadding + canvasPaintTokens.node.widgetValueMinWidth))
+      width = Math.max(width, cellWidth * line.length + (line.length - 1) * cellGap +
+        fieldInset(rowDepth[rowIndex.get(line[0]!)!]!) * 2)
+    }
   }
   if (options.allBoxesOpen !== true && [...decls.values()].some((decl) => decl.closed)) {
     // Opening or closing a section or group never changes the node's width:
@@ -2726,6 +2762,7 @@ export function layoutNode(
     minWidth,
     minHeight,
     ...(sizeOverride ? { sizeOverride: { width: sizeOverride.width, height: sizeOverride.height } } : {}),
+    ...(options.previewHeight === undefined ? {} : { previewHeight: options.previewHeight }),
     headerHeight: tokens.headerHeight,
     title,
     titleRenamed,

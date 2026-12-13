@@ -161,7 +161,10 @@ test('nested retained wires stay listed and marked through every subgraph view',
   await openRailPanel(page, 'Problems')
   await expect(problemEntries(page, 'It no longer has old_count. A wire is still connected to it.')).toHaveCount(1)
   await expect(problemEntries(page, 'It no longer has old_steps. A wire is still connected to it.')).toHaveCount(1)
-  await expect(problems(page).locator('.dinkster-problem-block-heading')).toHaveText('Controlsin Caller2 places')
+  await expect(problems(page).getByTestId('problem-box-line')).toContainText([
+    'Controls in Caller 2 places',
+    'Controls in Caller 2 places',
+  ])
   await expect(page.getByTestId('status-problems')).toHaveText('2 problems')
   await expect(page.getByTestId('status-problems')).toHaveAttribute('data-severity', 'error')
   const initial = await problems(page).getByTestId('problem-box-line').allTextContents()

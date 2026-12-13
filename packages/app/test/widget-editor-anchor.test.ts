@@ -104,6 +104,11 @@ describe('widgetEditorAnchorAlive', () => {
     const changed = { ...row, parts: { ...parts, reads: { image: 'other' } } }
     expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), changed])], 't0', 'g0', undefined, true)).toBe(false)
     expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), row])], 't0', 'g0', undefined, false)).toBe(false)
+    ed.contentCurrent = () => true
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), row])], 't0', 'g0', undefined, false)).toBe(true)
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), changed])], 't0', 'g0', undefined, false)).toBe(false)
+    ed.contentCurrent = () => false
+    expect(widgetEditorAnchorAlive(ed, [node([widgetRow(), row])], 't0', 'g0', undefined, true)).toBe(false)
   })
 
   it('closes when the rebuilt row carries a different widget spec', () => {

@@ -3,7 +3,7 @@ import {
   test as base,
   type Locator,
   type Page,
-} from '@playwright/test'
+} from './shared-class-test.js'
 
 export async function waitForProductFonts(page: Page): Promise<void> {
   await page.evaluate(async () => {

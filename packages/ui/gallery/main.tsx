@@ -14,6 +14,7 @@ import { render } from 'solid-js/web'
 import { canvasPaintTokens, canvasTypePaintForTheme, modelKindColorMap } from '@dinkster/canvas'
 import { semanticTokensForTheme } from '@dinkster/core'
 import components from '@dinkster/branding/components' with { type: 'json' }
+import rules from '@dinkster/branding/rules' with { type: 'json' }
 import {
   Bell,
   CircleAlert,
@@ -48,6 +49,8 @@ import {
   ProductBrandMark,
   ProductCodeBlock,
   ProductCommandBlock,
+  ProductContextMenu,
+  ProductCopyButton,
   ProductCopyValue,
   ProductCountStrip,
   ProductDisclosure,
@@ -57,6 +60,7 @@ import {
   ProductButton,
   ProductAssetField,
   ProductByteSizeInput,
+  createActionFailure,
   ProductCheckbox,
   ProductColorInput,
   ProductConfirmation,
@@ -127,6 +131,7 @@ import { ModelDownloadsGallery } from './model-downloads.js'
 import { EngineStatesGallery } from './engine-states.js'
 import { PageTabsGallery } from './page-tabs.js'
 import { SearchGallery } from './search.js'
+import { SuggestionsGallery } from './suggestions.js'
 import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
@@ -328,6 +333,8 @@ function Gallery() {
             ? 'Scrollbars'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#suggestions'
+            ? 'Text suggestions'
             : route() === '#message-names'
             ? 'Names in messages'
             : route() === '#refusals'
@@ -774,6 +781,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#search'}>
               <SearchGallery />
+            </Match>
+            <Match when={route() === '#suggestions'}>
+              <SuggestionsGallery />
             </Match>
             <Match when={route() === '#board'}>
               <BoardGallery />
@@ -1320,7 +1330,7 @@ function Gallery() {
               </Section>
               <Section title="Plain navigation rows" components="ProductList, ProductListRow">
                 <ProductList label="Asset folders" variant="plain">
-                  <ProductListRow title="Renders" description={<code>/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
+                  <ProductListRow title="Renders" description={<code class="dinkster-mono">/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
                 </ProductList>
               </Section>
               <Section title="Rows with progress" components="ProductList, ProductListRow, ProductProgress">
@@ -1483,9 +1493,32 @@ function Gallery() {
               </Section>
               <Section title="Panel messages" components="ProductPanelMessage, ProductButton">
                 <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
-                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
+              </Section>
+              <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
+                <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
+                <div class="dinkster-gallery-message-host">
+                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
+                </div>
+                <div class="dinkster-gallery-message-host">
+                  <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
+                    The engine is not ready
+                  </ProductNotice>
+                </div>
+                <p class="dinkster-description">{rules.messages.layout.exceptions}</p>
+              </Section>
+              <Section title="Fitted message panel" components="ProductPanel, ProductNotice, ProductButton">
+                <ProductPanel fill="quiet" fit="message">
+                  <div class="dinkster-stack">
+                    <p class="dinkster-description">This explanation wraps within the message panel instead of stretching its background across the page.</p>
+                    <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>}>
+                      The engine is not ready
+                    </ProductNotice>
+                  </div>
+                </ProductPanel>
               </Section>
             </Match>
             <Match when={route() === '#message-names'}>
@@ -1497,6 +1530,12 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#refusals'}>
+              <Section title="Failed button press" components="ProductRefusal">
+                {(() => {
+                  const failure = createActionFailure()
+                  return <><ProductButton icon={Download} onClick={(event) => failure.show(event.currentTarget, 'The download could not be completed.')}>Download</ProductButton><failure.Notice /></>
+                })()}
+              </Section>
               <Section title="Pointer refusals" components="ProductRefusal">
                 <ProductButton onClick={(event) => setRefusal({ x: event.clientX, y: event.clientY })}>Show pointer refusal</ProductButton>
                 <Show when={refusal()} keyed>{(point) => <ProductRefusal balanced ref={(element) => queueMicrotask(() => {
@@ -1671,6 +1710,25 @@ function Gallery() {
                 <ProductCommandBlock value="sudo ln -s /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap" />
                 <ProductCommandBlock value="sudo apparmor_parser -r /etc/apparmor.d/bwrap" />
               </Section>
+              <Section title="Copy menus" components="ProductMenu, ProductContextMenu">
+                <p>Menus close immediately. Refusal labels stay by a surviving trigger; right-click menus use a short toast.</p>
+                <div class="dinkster-actions">
+                  <ProductMenu label="Copy menu" icon={Ellipsis} iconOnly items={[
+                    { label: 'Copy details', copy: true, onSelect: () => Promise.reject(new Error('Clipboard refused')) },
+                  ]} />
+                  <ProductContextMenu label="Copy context menu" items={[
+                    { label: 'Copy details', copy: true, onSelect: () => Promise.reject(new Error('Clipboard refused')) },
+                  ]}><span>Right-click for Copy details</span></ProductContextMenu>
+                </div>
+              </Section>
+              <Section title="Copy feedback" components="ProductCopyButton">
+                <p>A refused copy changes only its own label for two seconds. Icon-only controls keep the copy icon and show their label without hover.</p>
+                <div class="dinkster-actions">
+                  <ProductCopyButton fill="outline" label="Copy path" copy={() => Promise.reject(new Error('Clipboard refused'))} />
+                  <ProductCopyButton fill="outline" label="Copy image" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.reject(new Error('Clipboard refused'))} />
+                  <ProductCopyButton fill="outline" label="Copy value" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.resolve()} />
+                </div>
+              </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">
                 <ProductCodeBlock
                   label="Example recovery codes"
@@ -1683,23 +1741,27 @@ function Gallery() {
                   alt="Example QR code linking to dinkster.org, not an enrollment secret"
                 />
               </Section>
-              <Section title="Inactive history" components="ProductDisclosure">
-                <ProductDisclosure title="Revoked tokens (1)">
-                  <ProductList label="Revoked tokens">
-                    <ProductListRow
-                      title="Old publishing token"
-                      description="Revoked today"
-                    />
-                  </ProductList>
-                </ProductDisclosure>
-                <ProductDisclosure title="Expired tokens (1)" open>
-                  <ProductList label="Expired tokens">
-                    <ProductListRow
-                      title="Release token"
-                      description="Expired yesterday"
-                    />
-                  </ProductList>
-                </ProductDisclosure>
+              <Section title="Inactive history" components="ProductPanel, ProductDisclosure, ProductList">
+                <ProductPanel fill="quiet">
+                  <ProductDisclosure title="Revoked tokens (1)">
+                    <ProductList label="Revoked tokens" variant="plain">
+                      <ProductListRow
+                        title="Old publishing token"
+                        description="Revoked today"
+                      />
+                    </ProductList>
+                  </ProductDisclosure>
+                </ProductPanel>
+                <ProductPanel fill="quiet">
+                  <ProductDisclosure title="Expired tokens (1)" open>
+                    <ProductList label="Expired tokens" variant="plain">
+                      <ProductListRow
+                        title="Release token"
+                        description="Expired yesterday"
+                      />
+                    </ProductList>
+                  </ProductDisclosure>
+                </ProductPanel>
               </Section>
               <Section
                 title="Signed-out shell"

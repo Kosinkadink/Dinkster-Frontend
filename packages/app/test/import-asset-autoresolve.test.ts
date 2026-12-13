@@ -98,6 +98,21 @@ describe('planImportAssetAutoresolution', () => {
     expect(result.provenance[0]?.original).toBe('SD1.5/model.safetensors')
   })
 
+  it('keeps absolute files unresolved rather than substituting another file with the same name', () => {
+    for (const name of ['/outside/picture.png', 'C:\\outside\\picture.png', '\\\\server\\share\\picture.png']) {
+      const refs = [ref(name), ref('picture.png')]
+      const matches = [match(name, [candidate('picture.png', B, 'name')]), match('picture.png', [candidate('picture.png', B, 'name')])]
+      const unresolved = planImportAssetAutoresolution(refs, matches, [])
+      expect(unresolved.auto[name]).toBeUndefined()
+      expect(unresolved.auto['picture.png']?.digest).toBe(`blake3:${B}`)
+      const exact = planImportAssetAutoresolution(refs, [match(name, [candidate('picture.png', A, 'path')]), matches[1]!], [])
+      expect(exact.auto[name]?.digest).toBe(`blake3:${A}`)
+      expect(planImportAssetAutoresolution(refs, [match(name, [candidate('picture.png', A, 'path')])], [
+        { name, digest: `blake3:${B}` },
+      ]).auto[name]).toBeUndefined()
+    }
+  })
+
   it.each(['name-insensitive', 'stem', 'other'] as const)('never auto-resolves the %s tier', (confidence) => {
     expect(plan('model.safetensors', [match('model.safetensors', [candidate('model.safetensors', A, confidence)])]).auto['model.safetensors']).toBeUndefined()
   })

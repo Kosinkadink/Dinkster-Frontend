@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from '../../e2e/visual.js'
+import { expect, test, waitForProductFonts, type Locator, type Page } from '../../e2e/visual.js'
 import { chooseOption } from '../../e2e/choices.js'
 import axe from 'axe-core'
 import { build } from 'vite'
@@ -47,7 +47,7 @@ for (const control of [
       if (!output || !('output' in output)) throw new Error('Missing control focus bundle')
       const script = output.output.find((item) => item.type === 'chunk')
       if (!script) throw new Error('Missing control focus script')
-      await page.addStyleTag({ content: await readFile(new URL('../../app/src/styles/product-controls.css', import.meta.url), 'utf8') })
+      await page.evaluate(() => document.documentElement.setAttribute('data-dinkster-app', ''))
       await page.addScriptTag({ content: script.code })
       await page.evaluate(() => {
         (window as typeof window & { controlFocus: { mount: () => void } }).controlFocus.mount()
@@ -763,8 +763,24 @@ for (const width of [1280, 390]) {
       page.on('pageerror', (error) => errors.push(error.message))
       await page.setViewportSize({ width, height: 900 })
       await page.goto(`/#${section}`)
-      await page.evaluate(() => document.fonts.ready)
+      await waitForProductFonts(page)
+      if (section === 'controls') {
+        for (const label of ['Picture', 'Video']) {
+          const image = page.getByRole('button', { name: label, exact: true }).locator('img')
+          await expect(image).toHaveAttribute('data-ready', 'true')
+          await image.evaluate((element: HTMLImageElement) => element.decode())
+        }
+      }
+      // Font metrics feed the gallery's queued list and scrollbar measurements.
+      await page.evaluate(() => new Promise<void>((resolve) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }))
       await expect(page.getByRole('main')).toBeVisible()
+      if (section === 'controls') {
+        await page.locator('.dinkster-asset-field img').evaluateAll((images) =>
+          Promise.all(images.map((image) => (image as HTMLImageElement).decode())),
+        )
+      }
       if (section === 'confirmations') {
         expect(await page.evaluate(() => window.scrollY)).toBe(0)
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
@@ -903,6 +919,46 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
   }
 })
 
+test('a filtered menu retains its keyboard choice when catalog facts arrive', async ({ page }) => {
+  await page.goto('/?theme=dark#menu-filter')
+  const result = await build({
+    configFile: false,
+    plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/menu-refresh.tsx', import.meta.url)),
+      name: 'menuRefresh', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing menu refresh bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing menu refresh script')
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    const fixture = window as typeof window & {
+      menuRefresh: { mount: () => { refresh: () => void } }
+      refreshMenu: () => void
+    }
+    fixture.refreshMenu = fixture.menuRefresh.mount().refresh
+  })
+  const trigger = page.getByRole('button', { name: 'Choose a source', exact: true })
+  await trigger.click()
+  const input = page.getByRole('textbox', { name: 'Filter sources', exact: true })
+  const active = page.getByRole('menu').locator('[data-active]')
+  await input.press('ArrowDown')
+  await expect(active).toHaveAccessibleName('Audio')
+  await page.evaluate(() => (window as typeof window & { refreshMenu: () => void }).refreshMenu())
+  await expect(page.getByRole('menuitem', { name: 'Audio', exact: true })).toHaveAccessibleDescription('Catalog ready')
+  await expect(active).toHaveAccessibleName('Audio')
+  await expect(input).toBeFocused()
+  await input.fill('Image')
+  await expect(active).toHaveAccessibleName('Image')
+  await input.press('Escape')
+  await trigger.click()
+  await expect(input).toHaveValue('')
+  await expect(active).toHaveAccessibleName('Image')
+})
+
 test('described menu choices keep separate accessible descriptions, checks and ordinary item behavior', async ({ page }) => {
   for (const theme of ['dark']) {
     for (const width of [1280, 390]) {
@@ -1016,6 +1072,7 @@ test('copy retains focus while the clipboard is pending', async ({ page }) => {
 test('clipboard refusal keeps the value selectable and reports no success', async ({
   page,
 }) => {
+  await page.clock.install()
   await page.addInitScript(() => {
     navigator.clipboard.writeText = async () => {
       throw new Error('Clipboard refused')
@@ -1023,8 +1080,12 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
   })
   await page.setViewportSize({ width: 390, height: 900 })
   await page.goto('/#account-data')
-  await page.getByRole('region', { name: 'Example API key', exact: true }).getByRole('button', { name: 'Copy', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveText(/Could not copy/)
+  const value = page.getByRole('region', { name: 'Example API key', exact: true })
+  const before = await value.boundingBox()
+  await value.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(value.getByRole('button', { name: 'Copy failed', exact: true })).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  expect(await value.boundingBox()).toEqual(before)
   await expect(
     page.locator('.dinkster-toast').filter({ hasText: 'Copied.' }),
   ).toHaveCount(0)
@@ -1046,8 +1107,43 @@ test('clipboard refusal keeps the value selectable and reports no success', asyn
     fullPage: true,
   })
   await expectNoAxeViolations(page)
-  await page.getByRole('button', { name: 'Dismiss error', exact: true }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await page.clock.runFor(2000)
+  await expect(value.getByRole('button', { name: 'Copy', exact: true })).toBeVisible()
+  const feedback = page.getByRole('region', { name: 'Copy feedback', exact: true })
+  await feedback.scrollIntoViewIfNeeded()
+  const bounds = await feedback.boundingBox()
+  await feedback.getByRole('button', { name: 'Copy path', exact: true }).click()
+  await feedback.getByRole('button', { name: 'Copy image', exact: true }).click()
+  await page.mouse.move(0, 0)
+  await expect(feedback.getByRole('button', { name: 'Copy failed', exact: true })).toHaveCount(2)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await feedback.getByRole('button', { name: 'Copy value', exact: true }).click()
+  await expect(feedback.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  expect(await feedback.boundingBox()).toEqual(bounds)
+  await expect(page).toHaveScreenshot('copy-feedback-390.png', { fullPage: true })
+  await page.clock.runFor(2000)
+  await expect(feedback.getByRole('button', { name: 'Copy path', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy image', exact: true })).toBeVisible()
+  await expect(feedback.getByRole('button', { name: 'Copy value', exact: true })).toBeVisible()
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toHaveCount(0)
+  const menus = page.getByRole('region', { name: 'Copy menus', exact: true })
+  const menu = menus.getByRole('button', { name: 'Copy menu', exact: true })
+  await menu.click()
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await expect(menu).toHaveAttribute('aria-expanded', 'false')
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(page.getByRole('tooltip').filter({ hasText: 'Copy failed' })).toBeVisible()
+  await page.clock.runFor(2000)
+  await menus.getByText('Right-click for Copy details', { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Copy details', exact: true }).click()
+  await page.clock.runFor(300)
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  const toast = page.getByRole('alert')
+  await expect(toast).toHaveText('Copy failed')
+  await expect(toast.getByRole('button')).toHaveCount(1)
+  await page.clock.runFor(10000)
+  await expect(toast).toHaveCount(0)
 })
 
 test('enabled controls expose actual hover, keyboard focus and pressed states', async ({
@@ -1454,6 +1550,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Package viewed', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   const account = page
     .getByRole('banner')
     .getByRole('button', { name: 'Account menu: Alex Morgan' })
@@ -1476,6 +1574,8 @@ test('menus support pointer dismissal, keyboard navigation and immediate sign ou
   await expect(
     page.getByText('Signed out', { exact: true }).first(),
   ).toBeVisible()
+  await page.getByRole('button', { name: 'Dismiss notification' }).click()
+  await expect(page.locator('.dinkster-toast')).toBeEmpty()
   await page.setViewportSize({ width: 390, height: 900 })
   await trigger.click()
   const bounds = await page.getByRole('menu').boundingBox()
@@ -1559,7 +1659,7 @@ test('secret dialog keeps its title and Close fixed without revealing the combin
       else if (namesFirst) state.answerAuthority(true)
       else state.answerNames(outcome === 'empty' ? [] : ['selected-service'])
     }, { namesFirst, outcome })
-    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Try again' })).toBeVisible()
+    if (outcome === 'failure') await expect(dialog.getByRole('button', { name: 'Retry' })).toBeVisible()
     else await expect(dialog.getByLabel('Scope', { exact: true })).toBeVisible()
     expect(await title.boundingBox()).toEqual(initialTitle)
     expect(await close.boundingBox()).toEqual(initialClose)
@@ -1588,19 +1688,25 @@ test('secret form masks credentials, retains failed edits, and clears them after
   const width = await actionWidth(save)
   const icon = save.locator('svg[aria-hidden="true"]')
   await expect(icon).toBeVisible()
-  const saveIcon = await icon.innerHTML()
   await save.click()
   const saving = dialog.getByRole('button', { name: 'Saving...', exact: true })
   await expect(saving).toBeDisabled()
   expect(await actionWidth(saving)).toBe(width)
-  expect(await saving.locator('svg').innerHTML()).toBe(saveIcon)
+  await expect(saving.locator('svg')).toHaveCount(0)
+  await expect(saving.locator('.dinkster-spinner')).toBeVisible()
   await page.clock.fastForward(601)
   await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await expect(value).toHaveValue('private-gallery-credential')
-  const retry = dialog.getByRole('button', { name: 'Try again', exact: true })
-  expect(await actionWidth(retry)).toBe(width)
+  const retry = dialog.getByRole('button', { name: 'Retry', exact: true })
+  // Finish the refusal's queued layout before comparing retry geometry.
+  await page.clock.runFor(32)
+  const retryBounds = await retry.boundingBox()
   await expect(retry.locator('svg[aria-hidden="true"]')).toBeVisible()
   await retry.click()
+  await expect(retry).toHaveAttribute('aria-busy', 'true')
+  await expect(retry.locator('.dinkster-spinner')).toBeVisible()
+  expect(await retry.boundingBox()).toEqual(retryBounds)
+  await expect(dialog.getByRole('alert')).toContainText('Could not save this secret. Secret access is not permitted.')
   await page.clock.fastForward(601)
   await expect(dialog).toHaveCount(0)
   await open.click()
@@ -1694,6 +1800,7 @@ test('forms retain edits after refusal and disable save after undo and successfu
   await expect(name).toHaveValue('Retained name')
   await expect(save).toBeEnabled()
   await expect(save).toBeFocused()
+  await page.clock.runFor(32)
   await expect(page).toHaveScreenshot('form-rejected.png', { fullPage: true })
   await page.getByText('Reject the next save', { exact: true }).click()
   await expect(page.getByLabel('Reject the next save')).not.toBeChecked()
@@ -1751,14 +1858,26 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   page,
 }) => {
   await page.clock.install({ time: new Date('2026-01-01T00:00:00Z') })
+  await page.clock.pauseAt(new Date('2026-01-01T00:00:01Z'))
   await page.goto('/#messages')
   await expect(page.getByRole('note').getByRole('button')).toHaveCount(0)
   const region = page.locator('.dinkster-toast')
   await expect(region).toHaveRole('status')
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
-  await expect(region).toHaveText('Changes saved')
+  await expect(region).toHaveText('Changes saved', { useInnerText: true })
+  await page.clock.runFor(32)
+  // Keep the actual CSS halfway frame without letting screenshot animation cleanup finish it.
+  await region.locator('.dinkster-toast-lifetime:visible').evaluate(async (bar) => {
+    for (const animation of bar.getAnimations()) {
+      animation.pause()
+      await animation.ready
+      animation.currentTime = 2500
+      animation.playbackRate = 0
+    }
+  })
   await expect(page).toHaveScreenshot('toast-visible.png', { fullPage: true })
+  await page.clock.resume()
   await expectNoAxeViolations(page)
   await page.getByRole('button', { name: 'Dismiss notification' }).focus()
   await page.clock.pauseAt(new Date('2026-01-01T00:01:00Z'))
@@ -1772,14 +1891,15 @@ test('toasts expire and can be dismissed; notices cannot be dismissed', async ({
   ).toBeFocused()
   await page.getByRole('button', { name: 'Show success toast' }).focus()
   await page.clock.fastForward(2999)
-  await expect(region).toHaveText('Changes saved')
+  await expect(region).toHaveText('Changes saved', { useInnerText: true })
   await page.clock.fastForward(1)
   await page.clock.fastForward(200)
   await expect(region).toBeEmpty()
   await page.getByRole('button', { name: 'Show success toast' }).click()
-  await region.hover()
+  await page.clock.runFor(32)
+  await region.locator('.dinkster-toast-message:visible').hover()
   await page.clock.fastForward(6000)
-  await expect(region).toHaveText('Changes saved')
+  await expect(region).toHaveText('Changes saved', { useInnerText: true })
   await page.mouse.move(0, 0)
   await page.getByRole('button', { name: 'Dismiss notification' }).click()
   await page.clock.fastForward(200)
@@ -1860,6 +1980,7 @@ test('dialog contains focus, Escape restores its opener and removal requires con
   await page.clock.runFor(5000)
   await page.clock.runFor(200)
   await expect(page.locator('.dinkster-toast')).toBeEmpty()
+  await page.clock.resume()
   await page.setViewportSize({ width: 390, height: 900 })
   await opener.click()
   await expect(dialog).toBeVisible()
@@ -1998,7 +2119,7 @@ test('mobile keyboard navigation moves focus into the page while desktop navigat
     page.getByRole('heading', { name: 'Forms', exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeHidden()
   await expect(page.getByRole('main')).toBeFocused()
   await page.screenshot({
@@ -2050,7 +2171,7 @@ test('mobile navigation selects immediately and closes; desktop selection does n
   await toggle.click()
   await page.getByRole('link', { name: 'Forms', exact: true }).click()
   await expect(
-    page.getByText('Loading selected page', { exact: true }),
+    page.getByText('Loading selected page...', { exact: true }),
   ).toBeVisible()
   await expect(page).toHaveScreenshot('mobile-page-loading.png', {
     fullPage: true,
