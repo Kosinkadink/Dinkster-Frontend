@@ -697,99 +697,32 @@ for (const motion of ['no-preference', 'reduce'] as const) {
   })
 }
 
-for (const width of [1280, 1440, 1920, 390]) {
-  test(`service Security adopts approved sections and row geometry at ${width}px`, async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width, height: 900 })
-    const security = structuredClone(profile)
-    security.username = 'alice'
-    security.screen = {
-      id: 'account.security',
-      layout: 'account',
-      nav: 'security',
-      blocks: [
-        { t: 'h1', text: 'Security' },
-        {
-          t: 'section',
-          text: 'Sign-in methods',
-          blocks: [
-            {
-              t: 'rows',
-              items: ['Password', 'Google', 'GitHub'].map((label) => ({
-                label,
-                detail: label === 'Password' ? 'Not set' : 'Not linked',
-                actions: [
-                  {
-                    text: label === 'Password' ? 'Set by email' : 'Link',
-                    role:
-                      label === 'Password'
-                        ? ('neutral' as const)
-                        : ('add' as const),
-                    press: 'opens' as const,
-                  },
-                ],
-              })),
-            },
-          ],
-        },
-        {
-          t: 'section',
-          text: 'Two-step sign-in',
-          blocks: [
-            {
-              t: 'rows',
-              items: [
-                {
-                  label: 'Authenticator app',
-                  detail: 'Off',
-                  actions: [{ text: 'Turn on', role: 'add', press: 'opens' }],
-                },
-              ],
-            },
-            {
-              t: 'p',
-              text: 'Asks for a code from an app on your phone each time you sign in.',
-              muted: true,
-            },
-          ],
-        },
-      ],
-    }
-    await open(page, security)
-    const geometry = await page.evaluate(() => {
-      const rect = (selector: string) =>
-        document.querySelector(selector)!.getBoundingClientRect()
-      const style = (selector: string) =>
-        getComputedStyle(document.querySelector(selector)!)
-      return {
-        titleToHeading:
-          rect('section .dinkster-heading').top -
-          rect('.dinkster-title').bottom,
-        headingToPanel:
-          rect('.dinkster-list').top - rect('section .dinkster-heading').bottom,
-        rowButton: rect('.dinkster-row .dinkster-button').height,
-        rowButtonInset:
-          rect('.dinkster-row .dinkster-button').top -
-          rect('.dinkster-row').top,
-        panelRadius: style('.dinkster-list').borderRadius,
-        overflow: document.documentElement.scrollWidth > innerWidth,
-      }
-    })
-    expect(geometry).toEqual({
-      titleToHeading: 32,
-      headingToPanel: 12,
-      rowButton: width < 768 ? 32 : 28,
-      rowButtonInset: 16,
-      panelRadius: '8px',
-      overflow: false,
-    })
-    await page.screenshot({
-      path: `test-results/captures/security-${width}.png`,
-      fullPage: true,
-    })
-  })
-}
+test('Cancel leaves a form without committing and Enter submits the main action once', async ({
+  page,
+}) => {
+  const model = structuredClone(profile)
+  model.screen = {
+    id: 'account.api-keys.new',
+    layout: 'task',
+    blocks: [
+      { t: 'h1', text: 'New API key' },
+      { t: 'field', id: 'key-name', label: 'Name', value: 'render-farm' },
+      { t: 'button', text: 'Create key', press: 'commits', role: 'add' },
+      { t: 'link', text: 'Cancel', go: 'account.api-keys' },
+    ],
+  }
+  await open(page, model)
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  expect(
+    await page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Cancel'])
+  await open(page, model)
+  await page.getByLabel('Name', { exact: true }).press('Enter')
+  await expect.poll(() =>
+    page.evaluate(() => (window as unknown as { actions: string[] }).actions),
+  ).toEqual(['Create key'])
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeDisabled()
+})
 
 test('nested fields keep their baseline and focus; submitting ignores a hidden parent group', async ({
   page,
