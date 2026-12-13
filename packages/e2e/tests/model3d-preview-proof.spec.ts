@@ -551,7 +551,7 @@ test('mesh formats render and animation seeking changes pixels without moving au
     const host = document.createElement('div'); host.style.cssText = 'width:400px;height:300px'; document.body.append(host)
     const urls: string[] = []
     const source = (data: BlobPart): string => { const url = URL.createObjectURL(new Blob([data])); urls.push(url); return url }
-    const threePath = '/node_modules/.vite/deps/three.js'
+    const threePath = '/node_modules/three/build/three.module.js'
     const exporterPath = '/node_modules/three/examples/jsm/exporters/USDZExporter.js'
     const THREE = await import(threePath)
     const imports = document.createElement('script'); imports.type = 'importmap'
