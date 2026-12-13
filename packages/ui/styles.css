@@ -46,6 +46,7 @@
 .dinkster-scroll-frame:has(> .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
 .dinkster-scroll-frame:has(> .dinkster-scrollbar[data-axis='x']:not([hidden])) { padding-bottom: var(--dinkster-scrollbar-size); }
 .dinkster-scroll-viewport { min-width: 0; min-height: 0; overflow: auto; }
+.dinkster-pointer-choice-message:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-template-content:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .collection-items:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .workflow-queue-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
