@@ -1248,8 +1248,8 @@ describe('ASSET widget modal integration', () => {
     mounted.unmount()
   })
 
-  it('retries matching, lists complete candidates, and commits one explicit pick', async () => {
-    const mounted = unresolvedAssetEditor()
+  it.each([false, true])('keeps complete match facts and commits only Apply with multiple selection %s', async (multi) => {
+    const mounted = unresolvedAssetEditor({}, undefined, multi ? { kind: 'list', element: { kind: 'concrete', name: 'ASSET' } } : undefined)
     const candidate = {
       digest: `blake3:${'a'.repeat(64)}`,
       name: 'held-model.safetensors',
@@ -1259,9 +1259,11 @@ describe('ASSET widget modal integration', () => {
       size: 123456,
       mediaType: 'application/x-safetensors',
     }
+    const second = { ...candidate, digest: `blake3:${'b'.repeat(64)}`, name: 'other-copy.safetensors', virtualPath: 'archive/other-copy.safetensors', size: 456789 }
     mounted.connection.guessAssets.mockResolvedValue([{ query: mounted.ed.initial as string, candidates: [
       { digest: candidate.digest, name: 'incomplete.safetensors', confidence: 'name', held: true },
       candidate,
+      ...(multi ? [second] : []),
     ] }])
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-retry-match"]')!.click()
     await new Promise<void>((resolve) => queueMicrotask(resolve))
@@ -1270,7 +1272,7 @@ describe('ASSET widget modal integration', () => {
     expect(mounted.connection.guessAssets).toHaveBeenCalledWith([mounted.ed.initial])
     chooser.click()
     const row = document.querySelector<HTMLDivElement>('[role="option"]')!
-    expect(document.querySelectorAll('[role="option"]')).toHaveLength(1)
+    expect(document.querySelectorAll('[role="option"]')).toHaveLength(multi ? 2 : 1)
     expect(row.textContent).toContain(candidate.name)
     expect(row.textContent).toContain(candidate.virtualPath)
     expect(row.textContent).not.toContain(candidate.digest)
@@ -1282,13 +1284,23 @@ describe('ASSET widget modal integration', () => {
     expect(selected.textContent).toContain('121 KB')
     expect(selected.textContent).toContain(candidate.digest)
     expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    if (multi) {
+      document.querySelectorAll<HTMLDivElement>('[role="option"]')[1]!.click()
+      const selections = mounted.root.querySelectorAll('[data-testid="asset-match-selected"]')
+      expect(selections).toHaveLength(2)
+      expect(selections[0]!.textContent).toContain(candidate.virtualPath)
+      expect(selections[0]!.textContent).toContain('121 KB')
+      expect(selections[1]!.textContent).toContain(second.virtualPath)
+      expect(selections[1]!.textContent).toContain('446 KB')
+      expect(mounted.dispatchTo).not.toHaveBeenCalled()
+    }
     mounted.root.querySelector<HTMLButtonElement>('[data-testid="asset-apply"]')!.click()
     expect(mounted.dispatchTo).toHaveBeenCalledOnce()
     expect(mounted.dispatchTo).toHaveBeenCalledWith(mounted.ed.tab, {
       command: 'node.setValue',
       params: {
         graphId: 'g0', nodeId: 'n0', inputId: 'ckpt_name',
-        value: {
+        value: multi ? [candidate, second].map(({ confidence: _confidence, held: _held, ...ref }) => ref) : {
           digest: candidate.digest,
           name: candidate.name,
           size: candidate.size,
