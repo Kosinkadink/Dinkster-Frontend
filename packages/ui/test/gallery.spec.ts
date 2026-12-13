@@ -519,6 +519,10 @@ test('scrolling dropdown candidates follows the pointer without revealing pointe
     await trigger.press('End')
     await expect(list.getByRole('option').last()).toBeInViewport()
     await expect(trigger).toHaveAttribute('aria-activedescendant', (await list.getByRole('option').last().getAttribute('id'))!)
+    const rail = list.locator('..').locator(':scope > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    const last = (await list.getByRole('option').last().boundingBox())!
+    expect(last.x + last.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
   }
 })
 
@@ -1009,6 +1013,17 @@ test('opt-in menus filter labels and keep keyboard editing, enabled selection an
     await trigger.click()
     await page.getByRole('heading', { name: 'Menu filter', exact: true }).click()
     await expect(menu).toHaveCount(0)
+
+    await page.setViewportSize({ width, height: 180 })
+    await trigger.click()
+    const rail = page.locator('.dinkster-menu-popover > .dinkster-scrollbar[data-axis="y"]')
+    await expect(rail).toBeVisible()
+    const audio = menu.getByRole('menuitem', { name: 'Audio', exact: true })
+    await audio.hover()
+    const row = (await audio.boundingBox())!
+    expect(row.x + row.width).toBeLessThanOrEqual((await rail.boundingBox())!.x)
+    await page.screenshot({ path: testInfo.outputPath(`menu-filter-scrolling-dark-${width}.png`) })
+    await input.press('Escape')
   }
 })
 
