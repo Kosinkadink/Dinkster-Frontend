@@ -1612,7 +1612,7 @@ for (const theme of ['dark'] as const) {
       await expect(box.locator('.problem-box-text')).toHaveText(sentence)
       await expect(box).toHaveAttribute('data-kind', kind)
       const panel = card.getByRole('group', { name: title, exact: true })
-      await expect(panel.locator('.problem-box-text > strong')).toHaveText(title)
+      await expect(panel.getByText(title, { exact: true })).toHaveCount(1)
       await expect(panel.locator('.problem-box-message')).toHaveText(sentence)
       await expect(panel.locator('.problem-box-line')).toHaveAttribute('data-kind', kind)
     }

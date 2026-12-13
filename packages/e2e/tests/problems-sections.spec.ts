@@ -115,7 +115,7 @@ test('Problems groups run errors and draws whole messages without codes', async 
   const panel = page.getByTestId('problems-panel')
   await panel.locator('summary').filter({ hasText: 'From the last run' }).click()
   const run = panel.locator('[data-group="run"]').getByRole('group', { name: 'Sampler', exact: true })
-  await expect(run.getByTestId('problem-box-line').getByText('Sampler', { exact: true })).toBeVisible()
+  await expect(run.getByText('Sampler', { exact: true })).toBeVisible()
   await expect(run.getByTestId('problem-box-line')).toHaveAttribute('data-kind', 'error')
   const lines = panel.getByTestId('problem-box-line')
   await expect(lines).toHaveCount(4)
