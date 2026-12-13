@@ -308,7 +308,7 @@ test('library pause wait notices keep existing content in place, surface bounded
   await expect(projectsBanner.locator('[role="alert"]')).toContainText(
     'Library update did not start: it is still in use. Nothing was changed.',
   )
-  await expect(openButton).toHaveText('Try again')
+  await expect(openButton).toHaveText('Retry')
   expect(await listHeading.boundingBox()).toEqual(listHeadingBefore)
   expect(await detailHeading.boundingBox()).toEqual(detailHeadingBefore)
   expect(await factsCard.boundingBox()).toEqual(factsBefore)

@@ -494,8 +494,10 @@ test('live inventory loading, cancellation, empty, and error states stay bounded
     }
     await route.fulfill({ json: [] })
   })
-  await page.route('**/api/choices/comfy.files.loras', (route) =>
-    route.fulfill({ status: 503, body: 'inventory unavailable' }))
+  let lorasRecovered = false
+  await page.route('**/api/choices/comfy.files.loras', (route) => lorasRecovered
+    ? route.fulfill({ json: ['failurexRecovered'] })
+    : route.fulfill({ status: 503, body: 'inventory unavailable' }))
   const textarea = await openEditor(page)
   const before = await revision(page)
 
@@ -517,8 +519,19 @@ test('live inventory loading, cancellation, empty, and error states stay bounded
   await page.screenshot({ path: `${PROOF_DIR}/05-after-empty-keeps-editor-unobstructed.png`, animations: 'disabled' })
 
   await textarea.fill('<lora:failure')
-  await expect(surface.getByRole('status')).toContainText('Suggestions unavailable:')
+  await expect(surface.getByRole('status')).toContainText('Suggestions could not be loaded.')
+  await expect(surface.getByRole('status')).not.toContainText('Suggestions unavailable:')
+  await expect(surface.getByRole('status').locator('svg[aria-hidden="true"]')).toBeVisible()
+  await expect(surface.getByRole('button')).toHaveCount(0)
   await page.screenshot({ path: `${PROOF_DIR}/06-after-provider-failure-is-contained.png`, animations: 'disabled' })
   expect(await revision(page)).toBe(before)
   await expect(textarea).toHaveValue('<lora:failure')
+  await expect(textarea).toBeFocused()
+
+  lorasRecovered = true
+  await textarea.press('x')
+  await expect(surface.getByRole('option')).toHaveText('<lora:failurexRecovered:1.0>LoRA')
+  await expect(surface).not.toContainText('Suggestions could not be loaded.')
+  await expect(textarea).toBeFocused()
+  expect(await revision(page)).toBe(before)
 })

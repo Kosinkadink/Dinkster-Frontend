@@ -100,7 +100,7 @@ export const defaultProductStrings = {
   fieldNewSeed: 'new seed',
   fieldNumbers: 'Type {count} numbers separated by commas',
   loading: 'Loading',
-  tryAgain: 'Try again',
+  tryAgain: 'Retry',
   version: 'Version',
   copy: 'Copy',
   copied: 'Copied',

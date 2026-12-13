@@ -80,7 +80,7 @@ export function AppPreviewSurface(props: {
     props.surface.preview?.status === 'unavailable' || props.surface.preview?.status === 'failed'
   const videoPlayer = (): boolean => {
     const preview = props.surface.preview
-    return preview?.kind === 'video' && preview.mime?.startsWith('image/') !== true
+    return preview?.kind === 'video'
   }
   const loadingLabel = (): string => {
     if (props.surface.preview?.statusMessage !== undefined) return props.surface.preview.statusMessage

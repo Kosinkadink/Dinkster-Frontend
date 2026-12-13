@@ -1,4 +1,5 @@
 import { expect, nativeTest as test, selectProductOption, waitForWorkspaceReady, type Page } from './fixtures.js'
+import type { DinksterConnection } from '@dinkster/client'
 
 test.use({ hasTouch: true })
 
@@ -183,6 +184,7 @@ test('choosing the stored row again stages an empty selection and Clear commits 
   const folder = { id: 'plates', path: '/studio/plates', mode: 'readwrite', state: 'ready', kind: 'media/image' }
   await page.route('**/api/mounts', (route) => route.fulfill({ json: { mounts: [folder] } }))
   await page.route(/\/api\/mounts(?:\/plates)?\/entries/, (route) => route.fulfill({ json: { entries: [{ ...stored, virtualPath: 'mounts/plates/old.png', kind: 'media/image' }] } }))
+  await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).invalidateMountSettings())
   await openAsset(page)
   const name = (await value(page))!.name
   await page.getByTestId('asset-editor').getByRole('option').filter({ hasText: name }).click()
@@ -551,6 +553,9 @@ test.describe('multi-select on list-of-asset declarations', () => {
       document.graphs.g0!.nodes.asset!.values.image = [a, b]
       await app.openDocument(document, 'Asset Widget')
     }, [ref(1), ref(2)] as const)
+    await page.evaluate(async () => {
+      await (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).fetchMountSettings({ fresh: true })
+    })
   })
 
   test('shows staged chips, deselects via chip remove, and Apply commits one array', async ({ page }) => {

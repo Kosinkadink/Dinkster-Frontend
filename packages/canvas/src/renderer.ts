@@ -2228,6 +2228,7 @@ export class CanvasRenderer {
       readonly arrow?: 'open' | 'folded' | undefined
       readonly label: string
       readonly icon?: 'image' | 'film' | 'audio-lines' | undefined
+      readonly iconColor?: string | undefined
       readonly detail: string
       readonly detailParts?: readonly string[] | undefined
       readonly detailColor: string
@@ -2255,7 +2256,7 @@ export class CanvasRenderer {
       x += arrowWidth + paint.gap
     }
     if (caption.icon !== undefined) {
-      paintToolboxIcon(ctx, caption.icon, x, cy - t.fontSize / 2, t.fontSize, caption.detailColor)
+      paintToolboxIcon(ctx, caption.icon, x, cy - t.fontSize / 2, t.fontSize, caption.iconColor ?? caption.detailColor)
       x += t.fontSize + paint.gap
     }
     const right = rect.x + rect.width - paint.padRight
@@ -5796,13 +5797,22 @@ export class CanvasRenderer {
           const room = width - canvasPaintTokens.widget.labelInset * 2
           ctx.fillStyle = t.colors.label
           ctx.textAlign = 'left'
-          const unit = row.lookup === undefined ? row.height : row.height / noteLookupRows(row.lookup)
-          ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
+          const rows = row.lookup === undefined ? 1 : noteLookupRows(row.lookup, row.unknown)
+          const unit = row.height / rows
+          const showText = !(row.unknown && row.lookup?.tone === 'warning')
+          if (showText) ctx.fillText(fitText(ctx, row.text.replace(/[\r\n]+/g, ' '), Math.max(0, room)), textX, rowY + unit / 2)
           if (row.lookup !== undefined) {
             const retry = noteLookupRetryRect(row, l.width)
-            this.paintNoteLookup(ctx, row.lookup, textX, rowY + unit, unit, room,
-              this.overlay.hoveredButton?.nodeId === node.id && this.overlay.hoveredButton.key === `lookup:${row.noteId}`,
-              retry === undefined ? undefined : { x: node.x + retry.x, y: node.y + retry.y + retry.height / 2 })
+            const statusRoom = room - (retry === undefined ? 0 : retry.width + canvasPaintTokens.node.lookupNote.textGap)
+            this.paintNoteLookup(ctx, row.lookup, textX, rowY + (showText ? unit : 0), unit, statusRoom)
+            if (retry !== undefined) {
+              const inset = t.rowGeometry.fieldInsetY
+              paintButton(node.x + retry.x, node.y + retry.y - inset, retry.width, retry.height + inset * 2,
+                '', `lookup:${row.noteId}`, true, (chrome, color) => {
+                  const size = canvasPaintTokens.node.lookupNote.retryIconSize
+                  paintButtonIcon(ctx, 'rotate-ccw', chrome.x + (chrome.width - size) / 2, chrome.y + (chrome.height - size) / 2, size, color)
+                })
+            }
           }
         } else if (row.kind === 'button') {
           {
@@ -5818,8 +5828,9 @@ export class CanvasRenderer {
           const rowAlpha = ctx.globalAlpha
           ctx.fillStyle = t.colors.widgetBackground
           const paint = canvasPaintTokens.widget
+          const connected = this.connectedInputPins.has(`${sceneNode.id}\u0000${row.valueKey}`)
           ctx.fillRect(node.x + t.padX, rowY + t.rowGeometry.fieldInsetY, l.width - t.padX * 2, row.height - t.rowGeometry.fieldInsetY * 2)
-          ctx.globalAlpha = rowAlpha * paint.fallback.opacity
+          ctx.globalAlpha = rowAlpha * (connected ? paint.connectedOpacity : paint.fallback.opacity)
           const usable = Math.max(0, l.width - t.padX * 2 - paint.fallback.textInset * 2)
           const valueWidth = rowValueWidth(ctx, row.label, row.text.split('\n').reduce((longest, line) =>
             measureWidth(ctx, line) > measureWidth(ctx, longest) ? line : longest, ''), usable - paint.labelValueGap)
@@ -5832,8 +5843,12 @@ export class CanvasRenderer {
           ctx.fillStyle = t.colors.value
           ctx.textAlign = 'right'
           for (const [index, line] of lines.entries()) {
-            ctx.fillText(line,
-              node.x + l.width - t.padX - paint.fallback.textInset, rowY + t.rowHeight * (index + 0.5))
+            const right = node.x + l.width - t.padX - paint.fallback.textInset
+            const center = rowY + t.rowHeight * (index + 0.5)
+            ctx.fillText(line, right, center)
+            if (connected) {
+              paintStaleValueStrikethrough(ctx, line, right, center, 'right', t.colors.value)
+            }
           }
           ctx.textAlign = 'left'
           ctx.globalAlpha = rowAlpha
@@ -6022,13 +6037,16 @@ export class CanvasRenderer {
           label: panel !== undefined ? this.previewHeadingControls[node.id] === false ? '' : 'Preview'
             : folded ? 'Preview' : previewIcon === undefined && (rowText !== undefined || previewKind !== undefined) ? '=' : '',
           icon: panel === undefined && !folded ? previewIcon : undefined,
+          iconColor: previewKind?.color ?? t.colors.valueMark,
           detail: preview.statusCaption !== undefined ? preview.statusCaption
             : panel !== undefined && this.previewHeadingControls[node.id] !== undefined
             ? ''
             : panel !== undefined || folded
             ? detailParts!.join(' ')
             : rowText ?? statusLabel,
-          detailColor: preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
+          detailColor: panel === undefined && !folded && preview.kind === 'video' && preview.status === 'unavailable' && preview.image === undefined && preview.statusMessage !== undefined && preview.statusCaption === undefined
+            ? t.colors.label
+            : preview.state === 'estimate' && (panel !== undefined || folded) ? t.colors.companionEstimate : previewKind?.color ?? t.colors.valueMark,
           detailParts,
           detailFont: smallFont,
           ...(folded && preview.image !== undefined ? { thumbnail: preview.image, thumbnailSize: preview } : {}),
@@ -6891,7 +6909,7 @@ export class CanvasRenderer {
    * A lookup note's state line and its retry action. Stale answers warn at
    * full strength; other informational states keep their quiet appearance.
    */
-  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number, hovered: boolean, retry?: { x: number; y: number }): void {
+  private paintNoteLookup(ctx: CanvasRenderingContext2D, line: NoteLookupLine, x: number, top: number, unit: number, room: number): void {
     const t = this.tokens
     const alpha = ctx.globalAlpha
     const paint = canvasPaintTokens.node.lookupNote
@@ -6925,20 +6943,6 @@ export class CanvasRenderer {
     ctx.textAlign = 'left'
     ctx.fillText(fitText(ctx, line.text, Math.max(0, room - gap)), x + gap, cy)
     ctx.globalAlpha = alpha
-    if (retry === undefined) return
-    const label = fitText(ctx, translate('canvas.lookup.tryAgain'), room - (retry.x - x))
-    const ry = retry.y
-    ctx.fillStyle = hovered ? t.colors.value : t.colors.label
-    ctx.fillText(label, retry.x, ry)
-    ctx.save()
-    ctx.strokeStyle = t.colors.valueMark
-    ctx.lineWidth = paint.retryUnderline.stroke
-    ctx.setLineDash([...paint.retryUnderline.dash])
-    ctx.beginPath()
-    ctx.moveTo(retry.x, ry + paint.retryUnderline.offset)
-    ctx.lineTo(retry.x + ctx.measureText(label).width, ry + paint.retryUnderline.offset)
-    ctx.stroke()
-    ctx.restore()
   }
 
   private paintEditorSpace(
@@ -7524,7 +7528,8 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
       : tokens.colors.companionValue
   if (words === undefined) ctx.font = `italic ${valueFont}`
   const selected = summary === undefined ? undefined : rowSummary(ctx, summary, Math.max(0, available - nameWidth))
-  const availableWidth = rowValueWidth(ctx, row.label, selected?.text ?? text, available, nameWidth, labelFloor)
+  const availableWidth = row.viewId === 'core.asset' ? Math.max(0, available - nameWidth)
+    : rowValueWidth(ctx, row.label, selected?.text ?? text, available, nameWidth, labelFloor)
   ctx.globalAlpha = companionAlpha ?? prevAlpha
   const textY = y + rowHeight / 2
   const textRight = x + field.right

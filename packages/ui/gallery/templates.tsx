@@ -383,7 +383,7 @@ export function TemplatesGallery(props: {
           drawing={drawing}
           loadingLabel="Loading templates..."
           empty={state() === 'empty'
-            ? 'No templates yet. Packs you add can bring their own.'
+            ? <p class="dinkster-description" role="status">No templates yet</p>
             : 'No template matches. Try other words or another group.'}
         >
           <Show when={current()}>

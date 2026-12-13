@@ -2096,6 +2096,19 @@ describe('rows retained by wires', () => {
       ['mode.steps', undefined, true],
     ])
     const fine = { ...node, dynamic: { mode: { selected: 'fine' } } }
+    for (const unwired of [graph, { ...graph, links: {} }]) {
+      expect(elabOutputsOf(elaborateInterface(schema, fine, buildGraphConnectivity(unwired)(asNodeId('source')))))
+        .toEqual([])
+    }
+    const bothGraph = { ...graph, links: { ...graph.links,
+      output: { ...outputGraph.links['wire']!, id: 'output' },
+    } } as unknown as GraphDef
+    for (const wired of [outputGraph, bothGraph]) {
+      expect(elabOutputsOf(elaborateInterface(schema, fine, buildGraphConnectivity(wired)(asNodeId('source'))))
+        .map(item => [item.spec.id, item.kept])).toEqual([
+        ['mode.passes', 'Not used while Mode is Fine. Its wire gives nothing.'],
+      ])
+    }
     expect(elabOutputsOf(elaborateInterface(schema, fine, taps('mode.passes')))
       .map(item => [item.spec.id, item.kept])).toEqual([
       ['mode.passes', 'Not used while Mode is Fine. Its wire gives nothing.'],

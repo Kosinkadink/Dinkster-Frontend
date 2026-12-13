@@ -448,6 +448,7 @@ export interface VideoInspection {
   readonly count: number
   readonly canSelectFrame: boolean
   readonly thumbnailCount?: number
+  readonly notice?: string
   request(kind: 'frame' | 'thumbs', options: RenditionOptions): Promise<RenditionResult>
   select(index: number, signal?: AbortSignal): Promise<PeekMedia & { readonly inspection: VideoInspection }>
   /** The first frame of video `index` as a still picture, for a strip of the videos in a list. */
@@ -572,6 +573,7 @@ export async function videoInspectionFor(
     return {
       ...videoTiming(result.video?.descriptor.meta),
       index, count,
+      ...(result.video?.notice === undefined ? {} : { notice: result.video.notice }),
       canSelectFrame: capability('frame') !== undefined,
       ...(thumbnailCount === undefined ? {} : { thumbnailCount }),
       request: (kind, options) => {

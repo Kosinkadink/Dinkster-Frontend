@@ -2553,30 +2553,32 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             {(description) => <p class="app-view-description">{description()}</p>}
           </Show>
         </div>
-        <SharedProductButton
-          data-testid="app-view-arrange-toggle"
-          aria-pressed={arrange()}
-          disabled={frozen() || !activeTab()}
-          onClick={() => {
-            const tab = activeTab()
-            if (tab) props.app.setTabAppArrange(tab.id, !arrange())
-          }}
-        >
-          <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
-        </SharedProductButton>
-        <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
-          <SharedProductButton fill="solid"
-            data-testid="app-view-queue"
+        <div class="app-view-actions">
+          <SharedProductButton
+            data-testid="app-view-arrange-toggle"
+            aria-pressed={arrange()}
             disabled={frozen() || !activeTab()}
             onClick={() => {
               const tab = activeTab()
-              if (tab) void props.app.queue(tab)
+              if (tab) props.app.setTabAppArrange(tab.id, !arrange())
             }}
           >
-            <ProductIcon icon={Play} /> {message('appView.queue')}
+            <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
           </SharedProductButton>
-        </Show>
-        <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+          <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
+            <SharedProductButton intent="add"
+              data-testid="app-view-queue"
+              disabled={frozen() || !activeTab()}
+              onClick={() => {
+                const tab = activeTab()
+                if (tab) void props.app.queue(tab)
+              }}
+            >
+              <ProductIcon icon={Play} /> {message('appView.queue')}
+            </SharedProductButton>
+          </Show>
+          <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+        </div>
       </header>
       <Show when={arrange() && gestureEdit.refusal()}>
         {(text) => <ProductNotice tone="error" testId="app-layout-gesture-error">{text()}</ProductNotice>}
