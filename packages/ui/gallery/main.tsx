@@ -1327,6 +1327,12 @@ function Gallery() {
                   <ProductListRow title="Renders" description={<code>/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
                 </ProductList>
               </Section>
+              <Section title="Separate place cards" components="ProductList, ProductListRow, ProductPath">
+                <ProductList label="Storage places" variant="cards">
+                  <ProductListRow title="Outputs" description={<ProductPath value="/home/sam/Dinkster/Outputs" />} trailing="24 files" />
+                  <ProductListRow title="Imports" description={<ProductPath value="/home/sam/Dinkster/Imports" />} trailing="7 files" />
+                </ProductList>
+              </Section>
               <Section title="Rows with progress" components="ProductList, ProductListRow, ProductProgress">
                 <ProductList label="Model downloads" variant="plain">
                   <ProductListRow title="Studio checkpoint" description="Checkpoint" trailing="42%" expanded={progressOpen()} onToggle={setProgressOpen}

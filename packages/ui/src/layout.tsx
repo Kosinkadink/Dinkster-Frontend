@@ -631,7 +631,7 @@ export function ProductSection(props: {
 
 export function ProductList(props: {
   label: string
-  variant?: 'plain' | 'grouped'
+  variant?: 'plain' | 'grouped' | 'cards'
   children: JSX.Element
 }) {
   return (

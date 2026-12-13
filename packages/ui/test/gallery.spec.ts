@@ -222,6 +222,16 @@ test('list rows expand independently of their sibling menu and navigation does n
   await expect(navigate).not.toHaveAttribute('aria-pressed')
   await navigate.click()
   await expect(page.getByRole('status').filter({ hasText: 'Renders opened' }).first()).toBeVisible()
+  const places = page.getByRole('list', { name: 'Storage places', exact: true })
+  await expect(places.getByRole('listitem')).toHaveCount(2)
+  const outputPath = places.getByRole('button', { name: '/home/sam/Dinkster/Outputs', exact: true })
+  await outputPath.click()
+  const fullPath = page.getByRole('dialog', { name: '/home/sam/Dinkster/Outputs', exact: true })
+  await expect(fullPath).toBeVisible()
+  await expect(fullPath.getByRole('button', { name: 'Copy', exact: true })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(fullPath).toHaveCount(0)
+  await expect(outputPath).toBeFocused()
   const downloads = page.getByRole('list', { name: 'Model downloads' })
   const downloadToggle = downloads.getByRole('button', { name: 'Studio checkpoint Checkpoint 42%', exact: true })
   const progress = downloads.getByRole('progressbar', { name: 'Downloading Studio checkpoint', exact: true })
@@ -781,6 +791,19 @@ for (const width of [1280, 390]) {
         await expect(page.getByRole('button', { name: 'Keep the key', exact: true })).toBeFocused()
       }
       if (section === 'lists') {
+        const cards = page.getByRole('list', { name: 'Storage places', exact: true }).getByRole('listitem')
+        const first = await cards.nth(0).boundingBox()
+        const second = await cards.nth(1).boundingBox()
+        expect(second!.y - (first!.y + first!.height)).toBe(8)
+        for (const card of await cards.all()) {
+          const paint = await card.evaluate((element) => {
+            const style = getComputedStyle(element)
+            return { background: style.backgroundColor, radius: style.borderRadius, border: style.borderTopWidth }
+          })
+          expect(paint.background).not.toBe('rgba(0, 0, 0, 0)')
+          expect(paint.radius).toBe('8px')
+          expect(paint.border).toBe('1px')
+        }
         const heading = page.getByRole('list', { name: 'Places', exact: true }).locator('.dinkster-row-heading').first()
         const name = await heading.locator('strong').boundingBox()
         const actions = await heading.getByRole('button', { name: 'Folder actions' }).boundingBox()
