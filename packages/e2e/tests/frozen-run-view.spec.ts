@@ -241,7 +241,11 @@ test('the frozen line sits centred on the row of the canvas controls and drops a
   const line = page.getByTestId('frozen-banner')
   for (const [width, row] of [[1440, 'top'], [640, 'below'], [1440, 'top']] as const) {
     await page.setViewportSize({ width, height: 900 })
-    await expect(line).toHaveAttribute('data-row', row)
+    await expect.poll(async () => {
+      const lineBox = (await line.boundingBox())!
+      const toolbarBox = (await page.locator('.canvas-stage-toolbar').boundingBox())!
+      return lineBox.y >= toolbarBox.y + toolbarBox.height ? 'below' : 'top'
+    }).toBe(row)
     const stage = (await page.locator('.canvas-stage').boundingBox())!
     const toolbar = (await page.locator('.canvas-stage-toolbar').boundingBox())!
     const box = (await line.boundingBox())!

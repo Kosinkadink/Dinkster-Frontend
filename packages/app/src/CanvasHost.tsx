@@ -10615,21 +10615,25 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       if (!stage || !toolbar) return
       const place = (): void => {
         const area = stage.getBoundingClientRect()
-        const half = line.offsetWidth / 2 + FROZEN_LINE_CLEARANCE
+        const first = line.firstElementChild as HTMLElement | null
+        const width = first?.offsetWidth ?? 0
+        const half = width / 2 + FROZEN_LINE_CLEARANCE
         const centre = area.left + area.width / 2
         const path = stage.querySelector<HTMLElement>('.breadcrumb[data-row="top"]')
-        const controls = [...toolbar.children, ...(path ? [path] : [])].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
+        const controls = [...toolbar.children, ...toolbar.querySelectorAll('button'), ...(path ? [path] : [])].map((child) => child.getBoundingClientRect()).filter((box) => box.width > 0)
         const firstRow = Math.min(...controls.map((box) => box.top))
         const touches = controls.some((box) => box.top === firstRow && box.left < centre + half && box.right > centre - half)
-        line.dataset['row'] = touches || line.offsetWidth > area.width - 2 * FROZEN_LINE_CLEARANCE ? 'below' : 'top'
+        line.dataset['row'] = touches || width > area.width - 2 * FROZEN_LINE_CLEARANCE ? 'below' : 'top'
+        line.style.setProperty('--canvas-notice-controls-bottom', `${Math.max(...controls.map((box) => box.bottom)) - area.top}px`)
       }
       const observer = new ResizeObserver(place)
-      for (const element of [stage, toolbar, line, ...toolbar.children]) observer.observe(element)
+      for (const element of [stage, toolbar, line, ...line.children, ...toolbar.children]) observer.observe(element)
       const children = new MutationObserver(() => {
-        for (const child of toolbar.children) observer.observe(child)
+        for (const child of [...toolbar.children, ...line.children]) observer.observe(child)
         place()
       })
-      children.observe(toolbar, { childList: true })
+      children.observe(toolbar, { childList: true, subtree: true })
+      children.observe(line, { childList: true })
       stage.addEventListener('canvas-chrome-layout', place)
       place()
       onCleanup(() => { observer.disconnect(); children.disconnect(); stage.removeEventListener('canvas-chrome-layout', place) })
@@ -11920,8 +11924,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         onZoomTo={(scale) => zoomCanvasTo?.(scale)}
       />
 
+      <div ref={placeFrozenLine} class="frozen-banners">
       <Show when={props.stoppedSession}>{(stopped) =>
-        <div ref={placeFrozenLine} class="frozen-banner" data-testid="workflow-session-recovery" role="status">
+        <div class="frozen-banner" data-testid="workflow-session-recovery" role="status">
           <span class="frozen-words" data-tone="warning">
             <Icon icon={TriangleAlert} />
             <strong class="frozen-label">{message('shell.workflow.recovery.failed')}</strong>
@@ -11934,7 +11939,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         </div>
       }</Show>
       <Show when={missingModels().length > 0}>
-        <div ref={placeFrozenLine} class="frozen-banner" data-testid="missing-models-banner" role="status">
+        <div class="frozen-banner" data-testid="missing-models-banner" role="status">
           <span class="frozen-words">
             <Icon icon={TriangleAlert} />
             <span class="frozen-label">{message('modelPresence.missingSummary', { count: missingModels().length })}</span>
@@ -11956,7 +11961,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <Show when={activeTab()?.readOnlyDocument && activeTab()}>
         {(tab) => (
-          <div ref={placeFrozenLine} class="frozen-banner" data-testid="blueprint-readonly-banner">
+          <div class="frozen-banner" data-testid="blueprint-readonly-banner">
             <span class="frozen-words">
               <Icon icon={Snowflake} />
               <span class="frozen-label">{message('frozen.label')}</span>
@@ -11970,7 +11975,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       </Show>
       <Show when={frozenInfo()}>
         {(f) => (
-          <div ref={placeFrozenLine} class="frozen-banner" data-testid="frozen-banner" data-sync={f().sync}>
+          <div class="frozen-banner" data-testid="frozen-banner" data-sync={f().sync}>
             <span class="frozen-words" data-tooltip-label={f().tooltip}>
               <Icon icon={Snowflake} />
               <span class="frozen-label">{message('frozen.label')}</span>
@@ -12007,6 +12012,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           </div>
         )}
       </Show>
+      </div>
 
       <Show when={stack().length > 1}>
         <CanvasGraphPath levels={stack().map(breadcrumbName)} onNavigate={(depth) => {

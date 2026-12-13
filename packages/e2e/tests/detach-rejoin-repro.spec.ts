@@ -235,6 +235,7 @@ test('a stopped session keeps its workflow visible and opens an editable copy wi
   await expect(banner).toContainText('Editing stopped')
   await expect(banner).toContainText('in this tab.')
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBe(2)
+  await page.setViewportSize({ width: 900, height: 1000 })
   await banner.getByRole('button', { name: 'Open as copy', exact: true }).click()
   await expect(banner).toHaveCount(0)
   const copyId = await page.evaluate(async () => {
