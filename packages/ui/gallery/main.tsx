@@ -862,6 +862,18 @@ function Gallery() {
                 <ProductField label="Search pictures" description={searchQuery() ? `Matching: ${searchQuery()}` : 'All pictures'}>
                   {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear picture search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
                 </ProductField>
+                <ProductField label="Toolbar search">
+                  {(attributes) => <ProductSearchInput {...attributes} density="panel" clearLabel="Clear toolbar search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+                <ProductField label="Empty search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear empty search" placeholder="Search pictures" />}
+                </ProductField>
+                <ProductField label="Unavailable search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear unavailable search" value="Portrait" disabled />}
+                </ProductField>
+                <ProductField label="Read-only search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear read-only search" value="Portrait" readOnly />}
+                </ProductField>
               </Section>
             </Match>
             <Match when={route() === '#tooltips'}>
