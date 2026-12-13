@@ -57,6 +57,7 @@ export function RowFocusOverlay(props: {
   focus: RowFocusState
   viewport: () => { x: number; y: number; scale: number }
   boundary: HTMLElement
+  reserveSideSpace: (bounds: DOMRect) => void
   /** Switch the row's look; called only with a choice other than the current one. */
   onRepresentation: (id: string) => void
   onClose: (restoreFocus: boolean) => void
@@ -132,7 +133,10 @@ export function RowFocusOverlay(props: {
           sideMaxWidth={placement().sideMaxWidth}
           {...(props.focus.sideFullWidth === undefined ? {} : { sideFullWidth: props.focus.sideFullWidth })}
           {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
-          onSideSize={setSideSize}
+          onSideSize={(size, bounds) => {
+            setSideSize(size)
+            props.reserveSideSpace(bounds)
+          }}
           {...(props.focus.markOnly || props.focus.tooltipOnly || props.focus.defaultText === undefined && props.focus.keptValue === undefined && props.focus.help === undefined && props.focus.representation === undefined && props.focus.note === undefined && props.focus.arriving === undefined && props.focus.cancellation === undefined ? {} : { side })}
         />
       </div>
