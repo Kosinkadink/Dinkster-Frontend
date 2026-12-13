@@ -222,7 +222,8 @@ test('the keyboard: Alt+Down walks the picker, Enter returns to the text, Tab st
   await expect.poll(() => page.evaluate(() => (window as unknown as { queuedTint?: unknown }).queuedTint)).toBe('#00ff00')
 })
 
-test('opacity: a field that declares it keeps it, another drops it with a note; an integer color has no steppers and stores a whole number', async ({ page }) => {
+test('opacity: a field that declares it keeps it, another drops it with a note; an integer color has no steppers and stores a whole number', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('dinkster.theme', 'dark'))
   await openPaint(page)
   await open(page, 'tint')
   await expect(page.getByTestId('color-picker-opacity')).toBeVisible()
@@ -269,9 +270,11 @@ test('opacity: a field that declares it keeps it, another drops it with a note; 
   const savedFixed = await savedLink.boundingBox()
   const reading = side(page).locator('.dinkster-canvas-side-fact').first()
   const opening = (await side(page).boundingBox())!
+  await page.screenshot({ path: testInfo.outputPath('color-help-closed-dark.png') })
   for (const control of ['square', 'hue', 'opacity', 'swatches']) {
     await page.keyboard.press('Alt+ArrowDown')
     await expect(page.getByTestId(`color-picker-${control}`)).toBeFocused()
+    await page.screenshot({ path: testInfo.outputPath(`color-help-${control}-dark.png`) })
     await expect.poll(() => defaultLink.boundingBox()).toEqual(fixed)
     await expect.poll(() => savedLink.boundingBox()).toEqual(savedFixed)
     const expanded = (await side(page).boundingBox())!

@@ -1454,18 +1454,21 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
         .getByTestId(`row-editing-${id}`)
         .locator('..')
         .locator('.dinkster-canvas-field-outline path')
-      await expect(outline).toHaveCSS(
-        'stroke',
-        await palette(
-          id === 'focus-number'
-            ? '--dinkster-border-keyboard-focus'
-            : '--dinkster-accent-rest-border',
-        ),
-      )
-      await expect(outline).toHaveCSS(
-        'stroke-width',
-        id === 'focus-number' ? '1px' : '2px',
-      )
+      await expect(outline.first()).toBeAttached()
+      for (const path of await outline.all()) {
+        await expect(path).toHaveCSS(
+          'stroke',
+          await palette(
+            id === 'focus-number'
+              ? '--dinkster-border-keyboard-focus'
+              : '--dinkster-accent-rest-border',
+          ),
+        )
+        await expect(path).toHaveCSS(
+          'stroke-width',
+          id === 'focus-number' ? '1px' : '2px',
+        )
+      }
     }
     await openPage(page, 'color-editing', theme)
     await cardsReady(page, 'color-editing', theme)
@@ -1473,11 +1476,14 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
       .getByTestId('color-editing-wired')
       .locator('..')
       .locator('.dinkster-canvas-field-outline path')
-    await expect(neutral).toHaveCSS(
-      'stroke',
-      await palette('--dinkster-border-subtle'),
-    )
-    await expect(neutral).toHaveCSS('stroke-width', '1px')
+    await expect(neutral.first()).toBeAttached()
+    for (const path of await neutral.all()) {
+      await expect(path).toHaveCSS(
+        'stroke',
+        await palette('--dinkster-border-subtle'),
+      )
+      await expect(path).toHaveCSS('stroke-width', '1px')
+    }
     await openPage(page, 'row-states', theme)
     await cardsReady(page, 'row-states', theme)
     const form = page.getByTestId('button-ask-form')
@@ -1495,11 +1501,14 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
       await palette('--dinkster-border-keyboard-focus'),
     )
     await expect(end.locator('..')).toHaveCSS('border-width', '1px')
-    await expect(formOutline).toHaveCSS(
-      'stroke',
-      await palette('--dinkster-accent-rest-border'),
-    )
-    await expect(formOutline).toHaveCSS('stroke-width', '2px')
+    await expect(formOutline.first()).toBeAttached()
+    for (const path of await formOutline.all()) {
+      await expect(path).toHaveCSS(
+        'stroke',
+        await palette('--dinkster-accent-rest-border'),
+      )
+      await expect(path).toHaveCSS('stroke-width', '2px')
+    }
   }
 })
 

@@ -205,9 +205,13 @@ test('walking with Tab and Shift+Tab through an open list never changes the choi
   await expect.poll(() => openLabel(page)).toBe('style')
   await page.keyboard.press('End')
   await page.keyboard.press('Shift+Tab')
-  // From the first stop Shift+Tab wraps to the last row, the sampler choice.
+  // From the first stop Shift+Tab wraps to the last row, then the sampler.
+  await expect.poll(() => openLabel(page)).toBe('caption')
+  await page.keyboard.press('Shift+Tab')
   await expect.poll(() => openLabel(page)).toBe('sampler')
   await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Tab')
+  await expect.poll(() => openLabel(page)).toBe('caption')
   await page.keyboard.press('Tab')
   await expect.poll(() => openLabel(page)).toBe('style')
   await page.keyboard.press('Escape')
@@ -249,7 +253,7 @@ test('Escape, Ctrl+Enter and composition never pick the highlight', async ({ pag
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Escape')
   await expect(filter(page)).toHaveCount(0)
-  await expect(page.getByTestId('row-focus')).toBeVisible()
+  await expect(page.getByTestId('row-focus')).toHaveCount(0)
   expect(await value(page, 'style')).toBe('style-portrait-a')
   await page.mouse.click(style.x, style.y)
   await page.keyboard.press('ArrowDown')
@@ -290,7 +294,7 @@ test('a long list reaches its last entry past the render window and stores its e
   await expect.poll(() => value(page, 'many')).toBe(9980)
 })
 
-test('zoomed in, an open list hangs from its magnified field at the field width inside one outline', async ({ page }) => {
+test('zoomed in, an open list hangs from its magnified field with separately outlined facts', async ({ page }) => {
   await openLists(page)
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 100, y: 0, scale: 1.5 }))
   const many = await rowPoint(page, 'many')
@@ -304,8 +308,7 @@ test('zoomed in, an open list hangs from its magnified field at the field width 
   expect(list.x).toBeCloseTo(row.x, 0)
   expect(list.width).toBeCloseTo(row.width, 0)
   expect(list.y).toBeCloseTo(row.y + row.height, 0)
-  // The field, its list and its side part share one outline.
-  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(1)
+  await expect(surface.locator('.dinkster-canvas-field-outline-path')).toHaveCount(2)
 })
 
 test('an open list\'s side part is only as tall as what it shows, and shows a cut name in full while it is highlighted', async ({ page }) => {
