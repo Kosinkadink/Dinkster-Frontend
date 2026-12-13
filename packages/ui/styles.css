@@ -42,7 +42,7 @@
 .dinkster-scrollbar[data-axis='x'] > .dinkster-scrollbar-thumb { top: 0; bottom: 0; }
 .dinkster-scrollbar-thumb:hover { background-color: var(--dinkster-border-hover); }
 .dinkster-scrollbar[data-dragging] > .dinkster-scrollbar-thumb { background-color: var(--dinkster-border-strong); }
-.dinkster-scroll-frame { display: grid; min-width: 0; min-height: 0; overflow: hidden; }
+.dinkster-scroll-frame { display: grid; grid-template-rows: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
 .dinkster-scroll-frame:has(> .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
 .dinkster-scroll-frame:has(> .dinkster-scrollbar[data-axis='x']:not([hidden])) { padding-bottom: var(--dinkster-scrollbar-size); }
 .dinkster-scroll-viewport { min-width: 0; min-height: 0; overflow: auto; }
@@ -50,6 +50,18 @@
 .collection-items:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .workflow-queue-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .execution-log-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.activity-log-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.project-needs-content:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.project-import-results > .dinkster-page-load:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.widget-editor-host-ui-content:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.asset-quick-model-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.asset-chooser-files .asset-model-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-board-card-inputs:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-nav:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-refusal > span:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.app-tooltip[data-scrollable] > [role='tooltip']:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-canvas-list[data-scroll='whole']:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
+.dinkster-template-tiles:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-search-section-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-select-list > [role='listbox']:has(~ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .dinkster-scrollbar-example-list:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
@@ -59,6 +71,8 @@
 .dinkster-text-list-rows:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .markdown-editor-preview:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])),
 .runtime-setting-metadata code:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
+:is(.assets-panel, .asset-chooser) .collection-items:has(+ .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
+:is(.minimap-menu, .canvas-zoom-menu):has(> .dinkster-scrollbar[data-axis='y']:not([hidden])) { padding-right: var(--dinkster-scrollbar-size); }
 :root[data-shell-topbar] { scroll-padding-top: calc(var(--dinkster-top-bar-height) + var(--dinkster-space-16)); }
 .dinkster-shell { display: grid; min-height: 100dvh; grid-template: var(--dinkster-top-bar-height) 1fr / var(--dinkster-sidebar-width) minmax(0, 1fr); }
 /* Mounted controls can establish keyboard focus before the first paint. */
@@ -533,7 +547,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-model-hide { margin-left: auto; }
 .dinkster-models .dinkster-row-details > .dinkster-list { margin-right: calc(-1 * var(--dinkster-space-12)); }
 .dinkster-model-gallery { width: min(380px, 100%); }
-.dinkster-table-scroll { max-width: 100%; overflow: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
+.dinkster-table-scroll { max-width: 100%; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); }
 .dinkster-table { width: 100%; border-collapse: collapse; text-align: left; }
 .dinkster-table :is(th, td) { padding: var(--dinkster-space-12) var(--dinkster-space-16); }
 .dinkster-table td { border-top: var(--dinkster-border-width) solid var(--dinkster-border-subtle); }
@@ -1672,7 +1686,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-canvas-field[data-side-past='true'][data-place='left'] .dinkster-canvas-field-panel[data-place='below'] { border-bottom-left-radius: 0; }
 .dinkster-canvas-field[data-panel='below'][data-side='true'][data-place='below-field'] .dinkster-canvas-field-panel { border-radius: 0; }
 .dinkster-canvas-field[data-panel='above'][data-side='true'][data-place='above-field'] .dinkster-canvas-field-panel { border-radius: 0; }
-.dinkster-canvas-row-popup { position: absolute; z-index: 2; display: flex; flex-direction: column; box-sizing: border-box; overflow-y: auto; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-high); color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); }
+.dinkster-canvas-row-popup { position: absolute; z-index: 2; display: flex; flex-direction: column; box-sizing: border-box; border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-control); background: var(--dinkster-surface-panel); box-shadow: var(--dinkster-elevation-high); color: var(--dinkster-text-primary); font-family: var(--dinkster-font-family); font-size: var(--dinkster-type-canvas-size); line-height: var(--dinkster-type-canvas-line); }
 .dinkster-canvas-list { position: relative; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; background: var(--dinkster-surface-panel); }
 .dinkster-canvas-list[data-scroll='whole'] { overflow-y: auto; }
 .dinkster-canvas-list-entries { position: relative; flex: 0 1 auto; overflow-y: auto; padding: var(--dinkster-space-4) 0; }
