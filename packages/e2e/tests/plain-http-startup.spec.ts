@@ -1,6 +1,23 @@
 import { writeFile } from 'node:fs/promises'
 import { expect, nativeTest as test, mockProjectPacks } from './fixtures.js'
 
+test('production app does not expose mutable test handles', async ({ page }) => {
+  await page.route(/\/(?:api|supervisor)\//, (route) => route.fulfill({
+    status: 503,
+    json: { error: 'backend-unavailable' },
+  }))
+  await page.goto('/?mode=test&__dinksterTest=true')
+  await expect(page.getByTestId('dinkster-menu-button')).toBeVisible()
+  expect(
+    await page.evaluate(() => Object.hasOwn(window, '__dinksterTest')),
+  ).toBe(false)
+  await page.getByTestId('settings-button').click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(
+    await page.evaluate(() => Object.hasOwn(window, '__dinksterTest')),
+  ).toBe(false)
+})
+
 test('opens the editor on non-localhost plain HTTP without randomUUID', async ({
   page,
 }, info) => {
