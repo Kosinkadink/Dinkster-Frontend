@@ -356,7 +356,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
       clearAssetPreview()
-      setAssetError('Asset previews require a native Dinkster backend')
+      setAssetError('Asset previews require a native Dinkster engine')
       return
     }
     const request = ++assetPreviewRequest
@@ -445,7 +445,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
       if (!online || ed.spec?.widgetType !== 'ASSET') return
       const backend = props.backend()
       if (backend.protocol !== 'dinkster') {
-        setAssetSourcesError('Asset browsing requires a native Dinkster backend')
+        setAssetSourcesError('Asset browsing requires a native Dinkster engine')
         return
       }
       const asset = assetSelection()[0]
@@ -473,7 +473,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (ed.spec?.widgetType !== 'ASSET') return false
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetError('Asset uploads require a native Dinkster backend')
+      setAssetError('Asset uploads require a native Dinkster engine')
       return false
     }
     if (!props.current()) return false
@@ -586,7 +586,7 @@ export const AssetFilePicker: Component<AssetFilePickerProps> = (props) => {
     if (unresolvedAsset === undefined || assetMatchPending()) return
     const backend = props.backend()
     if (backend.protocol !== 'dinkster') {
-      setAssetMatchError('Retry matching requires a native Dinkster backend')
+      setAssetMatchError('Retry matching requires a native Dinkster engine')
       return
     }
     setAssetMatchPending(true)
@@ -1244,7 +1244,7 @@ export const AssetPicker: Component<AssetPickerProps> = (props) => {
         />
       </div></Show>
       <Show when={sourceVisited()}><div class="asset-editor-mode" hidden={browseFiles()}>
-        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster backend.</ProductNotice>}>
+        <Show when={props.backend().connection} fallback={<ProductNotice tone="error">Source selections require a native Dinkster engine.</ProductNotice>}>
           {(connection) =>
           <AssetSelectionEditor
             connection={connection()}

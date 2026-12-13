@@ -72,7 +72,7 @@ const encodeOwnedCursor = (owner: string, cursor: string | undefined): string | 
 const decodeOwnedCursor = (owner: string, cursor: string | undefined): string | undefined => {
   if (cursor === undefined) return undefined
   const [minted, raw] = JSON.parse(cursor) as [string, string]
-  if (minted !== owner) throw new Error('collection continuation belongs to another backend')
+  if (minted !== owner) throw new Error('collection continuation belongs to another machine')
   return raw
 }
 
@@ -510,7 +510,7 @@ export async function boardContinuationSources(app: AppState, board: BoardEntry,
   readonly blueprints: CollectionSource; readonly errors: readonly string[] }> {
   const backend = app.backends.get().find((candidate) => candidate.baseUrl === board.baseUrl && candidate.protocol === 'dinkster')
   const registry = backend?.registry.get()
-  if (!backend || !registry) throw new Error('This Board\'s backend is unavailable')
+  if (!backend || !registry) throw new Error('This Board\'s machine is unavailable')
   const document = board.session.doc
   const current = () => stillWanted() && app.boards.entries.get().includes(board) &&
     board.session.doc === document && app.backends.get().includes(backend) && backend.registry.get() === registry

@@ -428,7 +428,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     mountsFail = true
     previewFails = true
     await page.evaluate(() => (window.__dinksterTest!.app.backends.get()[0]!.connection as DinksterConnection).disconnect())
-    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The backend is not connected.')
+    await expect(editor.locator('.asset-chooser-files').getByRole('status')).toHaveText('The engine is not connected.')
     await expect(editor.getByRole('alert')).toHaveCount(0)
     await expect(editor.getByTestId('asset-upload-trigger')).toHaveCount(0)
     await expect(editor).not.toContainText('Could not load')

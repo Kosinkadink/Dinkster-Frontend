@@ -330,7 +330,7 @@ describe('SettingsDialog search', () => {
     await vi.waitFor(() => expect(limit).toBeNull())
     await vi.waitFor(() => expect(root.querySelector('#library-storage-limit')).toBeNull())
     expect(clear()).toBeUndefined()
-    expect(root.textContent).toContain('The backend cannot confirm which files are in use.')
+    expect(root.textContent).toContain('The engine cannot confirm which files are in use.')
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('Apply limit')
     unmount()
@@ -478,7 +478,7 @@ describe('SettingsDialog search', () => {
     enabled = false
     clear().click()
     confirm().click()
-    await vi.waitFor(() => expect(root.textContent).toContain('The backend cannot confirm which files are in use.'))
+    await vi.waitFor(() => expect(root.textContent).toContain('The engine cannot confirm which files are in use.'))
     expect(clear()).toBeUndefined()
     expect(root.querySelector('dialog')).toBeNull()
     expect(root.textContent).not.toContain('owner_completeness_unknown')

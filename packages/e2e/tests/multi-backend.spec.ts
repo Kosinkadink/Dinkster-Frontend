@@ -132,7 +132,7 @@ test('frozen views route outputs through the run backend, surviving removal', as
   await expect(page.getByTestId('backend-row')).toHaveCount(1)
   await expect(page.getByTestId('tab-target')).toHaveCount(0) // single-backend again
   await expect(page.getByTestId('execution-row')).toHaveCount(1)
-  await expect(page.getByTestId('backend-group')).toHaveText(`${secondBackend} - backend removed or disconnected`)
+  await expect(page.getByTestId('backend-group')).toHaveText(`${secondBackend} - machine removed or disconnected`)
   await test.info().attach('Removed backend outputs', {
     body: await page.screenshot({ path: test.info().outputPath('removed-backend-outputs.png'), animations: 'disabled' }), contentType: 'image/png',
   })

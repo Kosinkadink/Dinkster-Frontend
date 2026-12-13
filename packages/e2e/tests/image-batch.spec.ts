@@ -81,7 +81,7 @@ for (const kind of ['IMAGE', 'POINTS'] as const) for (const nested of kind === '
   }))
   const pager = page.getByTestId('node-output-pager')
   if (!batchSupported) {
-    const reason = 'IMAGE batch preview unavailable: backend does not advertise the PNG batch parameter.'
+    const reason = 'IMAGE batch preview unavailable: engine does not advertise the PNG batch parameter.'
     await expect(pager.getByRole('alert')).toHaveText(reason)
     await expect(pager.getByRole('button')).toHaveCount(0)
     // The caption row paints the same reason.

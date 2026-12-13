@@ -910,7 +910,7 @@ test('Back returns the left panel to Backends after Storage opens from a backend
   await page.getByTestId('backends-sidebar-toggle').click()
   await page.getByTestId('backends-panel').getByRole('button', { name: 'Storage' }).first().click()
   await expect(page.getByTestId('storage-panel')).toBeVisible()
-  await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Backends')
+  await expect(page.getByTestId('navigation-back')).toHaveAccessibleName('Back to Machines')
   await expect(page.getByTestId('navigation-forward')).toBeDisabled()
 
   await page.getByTestId('navigation-back').click()
