@@ -493,8 +493,10 @@ export function CanvasRowFrame(
             observer.observe(element)
             onCleanup(() => observer.disconnect())
             if (openingFrame !== undefined) cancelAnimationFrame(openingFrame)
-            // Let loaded alternatives measure before fixing the opening width.
-            openingFrame = requestAnimationFrame(() => {
+            // Measure alternatives in the bundled font before fixing the opening width.
+            openingFrame = requestAnimationFrame(async () => {
+              await document.fonts?.ready
+              if (!element.isConnected) return
               opening = {
                 // Keep fractional CSS pixels so locking the width cannot wrap another line.
                 width: element.getBoundingClientRect().width,
@@ -1175,6 +1177,7 @@ export function CanvasSideRepresentation(props: CanvasSideRepresentationProps) {
 export function CanvasSideLink(props: {
   children: JSX.Element
   onClick: (event: MouseEvent) => void
+  label?: string | undefined
   ref?: (element: HTMLButtonElement) => void
   expanded?: boolean
   controls?: string | undefined
@@ -1184,6 +1187,7 @@ export function CanvasSideLink(props: {
       ref={props.ref}
       type="button"
       class="dinkster-canvas-side-link"
+      aria-label={props.label}
       aria-expanded={props.expanded}
       aria-controls={props.controls}
       onPointerDown={(event) => event.preventDefault()}

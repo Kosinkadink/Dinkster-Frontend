@@ -32,7 +32,7 @@ import {
   registerCoreWidgets,
   widgetRegistrationDoors,
 } from '@dinkster/widgets'
-import { CanvasSidePart, ProductLink, ProductSection, ProductScrollbar } from '../src/index.js'
+import { CanvasSidePart, ProductLink, ProductLoading, ProductSection, ProductScrollbar } from '../src/index.js'
 
 const NODE_WIDTH = 300
 const MARGIN = 16
@@ -185,7 +185,7 @@ interface RangeExample {
 }
 
 const rangeExamples: readonly RangeExample[] = [
-  { id: 'range-loading', title: 'Loading', caption: 'The range line has the spinner and says loading. Any number is accepted meanwhile.', row: 'strength', held: {} },
+  { id: 'range-loading', title: 'Loading', caption: 'The range line says loading... in quiet text. Any number is accepted meanwhile.', row: 'strength', held: {} },
   { id: 'range-ready', title: 'Ready', caption: 'The range line shows the numbers, as for any number.', row: 'strength', held: readyFor('sd') },
   {
     id: 'range-stale',
@@ -354,10 +354,9 @@ function RangeExampleView(props: { example: RangeExample }) {
             key: t(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
             value: (
               <>
-                <Show when={fact.busy === true}>
-                  <span class="dinkster-spinner dinkster-canvas-side-spinner" aria-hidden="true" />
+                <Show when={fact.busy === true} fallback={fact.text}>
+                  <ProductLoading presentation="value" label={fact.text} />
                 </Show>
-                {fact.text}
                 <Show when={fact.note}>{(note) => <span class="dinkster-canvas-side-note">{note()}</span>}</Show>
               </>
             ),

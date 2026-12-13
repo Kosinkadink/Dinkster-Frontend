@@ -293,13 +293,13 @@ test('Run again reopens the producing document and queues a FRESH submission', a
   // Swept before it started and unstamped: the reason, but nothing to run again or open.
   const unstamped = entryFor(page, 'job-int-queued-2')
   await unstamped.click()
-  await expect(unstamped.locator('.run-chosen-reason')).toHaveText('The engine stopped before this started.')
+  await expect(unstamped.getByTestId('chosen-run').locator('.run-chosen-reason')).toHaveText('The engine stopped before this started.')
   await expect(unstamped.getByTestId('chosen-run-again')).toHaveCount(0)
   await expect(unstamped.getByTestId('chosen-run-open')).toHaveCount(0)
 
   const stamped = entryFor(page, INTERRUPTED_JOB_ID)
   await stamped.click()
-  await expect(stamped.locator('.run-chosen-reason')).toHaveText('The engine stopped while this was running.')
+  await expect(stamped.getByTestId('chosen-run').locator('.run-chosen-reason')).toHaveText('The engine stopped while this was running.')
   // An interrupted run kept no outputs: once its record has loaded, only the reason shows, never a load failure.
   await expect(stamped.getByText('Loading retained outputs...')).toHaveCount(0)
   await expect(stamped.getByText(/Could not load outputs/)).toHaveCount(0)
