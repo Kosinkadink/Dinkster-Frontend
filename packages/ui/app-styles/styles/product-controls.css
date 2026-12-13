@@ -20,35 +20,6 @@
 .product-table th { color: var(--dinkster-text-secondary); background: var(--dinkster-surface-raised); font-weight: var(--dinkster-weight-bold); }
 .product-table-sticky thead { position: sticky; top: 0; z-index: 1; }
 
-.product-tabs { min-width: 0; color: var(--dinkster-text-primary); }
-.product-tablist { position: relative; display: flex; gap: var(--dinkster-space-4); border-bottom: 1px solid var(--dinkster-border-subtle); }
-.product-tablist[aria-orientation='vertical'] { flex-direction: column; border-right: 1px solid var(--dinkster-border-subtle); border-bottom: 0; }
-.product-tab {
-  min-height: var(--dinkster-control-compact-height);
-  padding: var(--dinkster-space-4) var(--dinkster-space-12);
-  border: 0;
-  border-bottom: 2px solid transparent;
-  color: var(--dinkster-text-secondary);
-  background: transparent;
-  font: inherit;
-  cursor: pointer;
-}
-.product-tab:hover:not(:disabled) { color: var(--dinkster-text-primary); background: var(--dinkster-interaction-hover); }
-.product-tab[aria-selected='true'] { color: var(--dinkster-text-primary); background: var(--dinkster-surface-raised); }
-.product-tab-mark { position: absolute; pointer-events: none; border-bottom: 2px solid var(--dinkster-border-selected); transition: left var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve), top var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve), width var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve), height var(--dinkster-motion-tab-mark) var(--dinkster-motion-curve); }
-.product-tablist[aria-orientation='vertical'] > .product-tab-mark { border-bottom: 0; border-right: 2px solid var(--dinkster-border-selected); }
-.product-tabs { --tab-content-offset: var(--dinkster-motion-tab-offset); }
-.product-tabs[data-tab-direction='backward'] { --tab-content-offset: calc(-1 * var(--dinkster-motion-tab-offset)); }
-.product-tabpanel:not([hidden]) { animation: dinkster-tab-arrival var(--dinkster-motion-tab-content) ease-out; }
-@keyframes dinkster-tab-arrival { from { opacity: 0; transform: translateX(var(--tab-content-offset)); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .product-tab-mark { transition: none; } .product-tabpanel:not([hidden]) { animation: none; } }
-.product-tab:focus-visible,
-.product-tabpanel:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-focus); outline-offset: 1px; }
-/* Dock tabs sit outside .dinkster-root, whose pointer rule hides rings after a click; a clicked tab would otherwise look selected twice. */
-:root[data-control-focus='pointer'] :is(.product-tab, .product-tabpanel):focus-visible { outline: none; }
-.product-tab:disabled { color: var(--dinkster-text-disabled); cursor: default; }
-.product-tabpanel { padding: var(--dinkster-space-12); background: var(--dinkster-surface-inset); }
-
 .product-slider { appearance: none; display: flex; align-items: center; min-width: calc(var(--dinkster-space-32) * 2.5); min-height: var(--dinkster-control-compact-height); touch-action: none; cursor: pointer; }
 .product-slider:focus-visible { outline: var(--dinkster-focus-ring-width) solid var(--dinkster-border-keyboard-focus); outline-offset: 1px; border-radius: var(--dinkster-radius-control); }
 .product-slider[data-pointer-focus='true']:focus { outline: none; }
