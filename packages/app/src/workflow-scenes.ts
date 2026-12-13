@@ -1,7 +1,7 @@
-import { buildSceneKept, defaultTokens, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
+import { buildSceneKept, defaultTokens, structuralEqual, type BuildSceneInput, type OutputTextMap, type Scene, type SceneKeep, type WidgetMeasure } from '@dinkster/canvas'
 import {
-  asNodeId, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
-  type NodeSchema, type SchemaResolver, type WorkflowDocument,
+  asNodeId, changedAroundUses, documentResolver, occurrenceDynamicView, occurrenceTypeSolver, setLocale, type OccurrenceSolveKeep, subgraphDefIdOf,
+  uncounted, type NodeSchema, type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
 import type { ViewRead } from './workflow-view-worker.js'
 import { videoInputFacts } from './video-frames.js'
@@ -33,6 +33,12 @@ export type WorkflowScenes = readonly { readonly scene: Scene; readonly path: re
 export interface WorkflowSceneKeeps {
   readonly prior: ReadonlyMap<string, WorkflowGraphKeep>
   readonly next: Map<string, WorkflowGraphKeep>
+  /**
+   * Whether the host has answered the question with this key. A caller that
+   * discards the pictures of a call with unanswered questions passes it, so
+   * a question still unanswered does not make that call build a kept picture again.
+   */
+  readonly answered?: (key: string) => boolean
 }
 
 /** What is kept for one graph: its picture, and its solve by each of the two solvers the pictures share. */
@@ -40,7 +46,39 @@ export interface WorkflowGraphKeep {
   readonly scene?: SceneKeep
   readonly types?: OccurrenceSolveKeep
   readonly projection?: OccurrenceSolveKeep
+  /** Held under the root graph: the pictures of the graphs seen through subgraph nodes, as last built together. */
+  readonly uses?: KeptUses
 }
+
+/** One answer the host gave while a picture was built. */
+interface HostRead {
+  readonly method: string
+  readonly args: readonly unknown[]
+  readonly answer: unknown
+}
+
+/**
+ * The picture of each graph seen through a subgraph node, by its path. One
+ * stands while its graphs are the same and laid out the same, nothing
+ * changed in the group of wired nodes the first node of its path is in at
+ * the top level, no graph gained or lost a use, and the host gives every
+ * answer it gave before.
+ */
+interface KeptUses {
+  readonly graphs: WorkflowDocument['graphs']
+  /** Everything else a picture depends on, the same for all of them. */
+  readonly whole: readonly unknown[]
+  readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly views: WorkflowDocument['view']
+  readonly byPath: ReadonlyMap<string, { readonly entry: WorkflowScenes[number]; readonly reads: readonly HostRead[] }>
+}
+
+declare const __DINKSTER_COMPARE_INTERFACES__: boolean
+const comparing = typeof __DINKSTER_COMPARE_INTERFACES__ !== 'undefined' && __DINKSTER_COMPARE_INTERFACES__
+// Sizes cannot change while the caller passes keeps, and a kept picture asks for none.
+const SIZE_READS = new Set(['measure', 'widgetMeasure', 'representations', 'unavailable'])
+// Stands among the recorded answers for the facts of one video input.
+const INPUT_FACTS = 'inputFacts'
 
 /**
  * Scene construction runs with captured host measurement and fact answers.
@@ -52,15 +90,44 @@ export interface WorkflowGraphKeep {
 export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRead) => unknown,
   factCache = new Map<string, ReturnType<typeof videoInputFacts>>(), keeps?: WorkflowSceneKeeps): WorkflowScenes {
   setLocale(input.locale)
-  // The pictures hold functions made here. Those must not reach the last pictures, or each picture would hold the one before it.
+  // The pictures hold functions made here. Those must not reach the last pictures, or each picture would hold the one before it:
+  // whatever holds the last pictures is cleared before returning.
   let keeping = keeps
-  const ask = (method: string, args: readonly unknown[]): unknown => read?.({ key: JSON.stringify([method, args]), method, args })
+  // The answers the picture now being built got from the host, sizes apart.
+  let reads: HostRead[] | undefined
+  const ask = (method: string, args: readonly unknown[]): unknown => {
+    const answer = read?.({ key: JSON.stringify([method, args]), method, args })
+    if (reads !== undefined && !SIZE_READS.has(method)) reads.push({ method, args, answer })
+    return answer
+  }
   const base = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const resolve = documentResolver(input.document, base)
   const fileFacts: NonNullable<BuildSceneInput['fileFacts']> = (digest) => ask('file', [digest]) as ReturnType<NonNullable<BuildSceneInput['fileFacts']>>
   const inputFacts = new Map<string, ReturnType<NonNullable<BuildSceneInput['inputFacts']>>>()
+  // Worked out here from the files the host knows, so a kept picture checks the facts themselves and not the questions behind them.
+  const inputFactsOf: NonNullable<BuildSceneInput['inputFacts']> = (graphId, nodeId, field) => {
+    const key = JSON.stringify([graphId, nodeId, field])
+    if (!inputFacts.has(key)) {
+      const graph = input.document.graphs[graphId]
+      const recording = reads
+      reads = undefined
+      if (!factCache.has(key)) factCache.set(key, graph && videoInputFacts(graph, base, fileFacts, nodeId, field))
+      const chosen = factCache.get(key)
+      inputFacts.set(key, !input.recordedInputFacts || chosen && !chosen.pending?.length ? chosen
+        : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>)
+      reads = recording
+    }
+    const answer = inputFacts.get(key)
+    reads?.push({ method: INPUT_FACTS, args: [graphId, nodeId, field], answer })
+    return answer
+  }
+  const answersSame = (asked: HostRead): boolean => {
+    if (asked.method === INPUT_FACTS) return structuralEqual(inputFactsOf(...(asked.args as Parameters<typeof inputFactsOf>)), asked.answer)
+    const answer = ask(asked.method, asked.args)
+    return keeping?.answered?.(JSON.stringify([asked.method, asked.args])) === false || structuralEqual(answer, asked.answer)
+  }
   const widgetMeasure: WidgetMeasure = (spec) => ask('widgetMeasure', [spec]) as ReturnType<WidgetMeasure>
   widgetMeasure.representations = (spec) => ask('representations', [spec]) as ReturnType<NonNullable<WidgetMeasure['representations']>>
   widgetMeasure.unavailable = (spec) => ask('unavailable', [spec]) as boolean
@@ -75,6 +142,39 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     projection: occurrenceTypeSolver(input.document, resolve, { estimateOf: listCountEstimateOf, ...(input.live ? { fileFacts } : {}), ...keptBy('projection') }) }
   const result: { scene: Scene; path: readonly string[]; outputTexts?: OutputTextMap }[] = []
   const currentGraph = input.current.graphId
+  // Pictures seen through subgraph nodes are kept only by a call that builds all of them, so each is checked against the call before.
+  const whole = [input.typeDisplayNames, input.typeAcceptance, input.locale, input.seedControllerEnabled, input.schemasPending, input.live,
+    input.recordedInputFacts === true, input.importMirrorPreviews, input.document.root, input.document.occurrenceTopologies,
+    input.document.occurrenceListCounts, input.document.environment, input.document.ext, input.document.previews, JSON.stringify([input.listCountChoices, input.listCountFallback])]
+  let usesBefore = keeping === undefined || input.onlyCurrent ? undefined : keeping.prior.get(input.document.root)?.uses
+  const sameSchemas = (before: ReadonlyMap<string, NodeSchema>): boolean => before === input.schemas ||
+    before.size === input.schemas.size && [...before].every(([type, schema]) => input.schemas.get(type) === schema)
+  let uses = usesBefore !== undefined && usesBefore.whole.length === whole.length && usesBefore.whole.every((value, index) => value === whole[index]) &&
+    sameSchemas(usesBefore.schemas) ? usesBefore : undefined
+  let changedParts = uses === undefined ? undefined : changedAroundUses(uses.graphs, input.document.graphs)
+  let usesNow = keeping === undefined || input.onlyCurrent ? undefined : new Map<string, { entry: WorkflowScenes[number]; reads: readonly HostRead[] }>()
+  // The graphs a picture of `graphId` can show: the graph and every graph used inside it.
+  const laidOutSame = (graphId: string, seen = new Set<string>()): boolean => {
+    if (seen.has(graphId)) return true
+    seen.add(graphId)
+    if (uses?.views.graphs[graphId] !== input.document.view.graphs[graphId] || uses?.graphs[graphId] !== input.document.graphs[graphId]) return false
+    return Object.values(input.document.graphs[graphId]?.nodes ?? {}).every((node) => {
+      const child = subgraphDefIdOf(node.type)
+      return child === undefined || laidOutSame(child, seen)
+    })
+  }
+  // The subgraph nodes a picture is seen through, each in the graph that holds it.
+  const ownersLaidOutSame = (path: readonly string[]): boolean => {
+    let holder: string | undefined = input.document.root
+    for (const id of path) {
+      if (holder === undefined || uses?.views.graphs[holder]?.nodes[id] !== input.document.view.graphs[holder]?.nodes[id]) return false
+      // A graph between the top level and the one shown is itself shown by a kept picture only if it is the same graph.
+      if (holder !== input.document.root && uses?.graphs[holder] !== input.document.graphs[holder]) return false
+      const type: string | undefined = input.document.graphs[holder]?.nodes[id]?.type
+      holder = type === undefined ? undefined : subgraphDefIdOf(type)
+    }
+    return true
+  }
   const visit = (graphId: string, path: readonly string[], ancestors: ReadonlySet<string>): void => {
     if (ancestors.has(graphId)) return
     const isCurrent = graphId === currentGraph && JSON.stringify(path) === JSON.stringify(input.current.path)
@@ -86,6 +186,35 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
     }
   }
   const build = (graphId: string, path: readonly string[], isCurrent: boolean): void => {
+    if (path.length === 0 || isCurrent || usesNow === undefined) {
+      result.push(buildOne(graphId, path, isCurrent))
+      return
+    }
+    const key = JSON.stringify([graphId, path])
+    const before = uses?.byPath.get(key)
+    if (before !== undefined && !changedParts!.usesChanged && !changedParts!.groupChanged(input.document.root, path[0]!) &&
+        uses!.views.occurrenceReroutes === input.document.view.occurrenceReroutes &&
+        ownersLaidOutSame(path) && laidOutSame(graphId) &&
+        before.reads.every(answersSame)) {
+      if (comparing) {
+        const fresh = structuredClone(uncounted(() => buildOne(graphId, path, false)))
+        if (!structuralEqual(fresh.scene, before.entry.scene) || !structuralEqual(fresh.outputTexts, before.entry.outputTexts)) {
+          throw new Error(`Kept picture of graph ${graphId} seen through ${path.join('/')} differs from a fresh one`)
+        }
+      }
+      usesNow.set(key, before)
+      result.push(before.entry)
+      return
+    }
+    reads = []
+    // A picture holds functions made in this call, and through them all this call worked out. The copy kept is what the
+    // page would be sent: the picture's values alone.
+    const entry = structuredClone(buildOne(graphId, path, false))
+    usesNow.set(key, { entry, reads })
+    reads = undefined
+    result.push(entry)
+  }
+  const buildOne = (graphId: string, path: readonly string[], isCurrent: boolean): WorkflowScenes[number] => {
     const kept = buildSceneKept({
       document: input.document, graphId, resolve, schemasPending: input.schemasPending,
       ...(keeping === undefined ? {} : { keepToken: JSON.stringify([input.locale, input.live, input.recordedInputFacts === true]) }),
@@ -105,22 +234,14 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       ...(input.live ? {
         lookupAnswers: (lookup, args) => ask('lookup', [lookup, args]) as ReturnType<NonNullable<BuildSceneInput['lookupAnswers']>>,
         fileFacts,
-        inputFacts: (graphId, nodeId, field) => {
-          const key = JSON.stringify([graphId, nodeId, field])
-          if (!inputFacts.has(key)) {
-            const graph = input.document.graphs[graphId]
-            if (!factCache.has(key)) factCache.set(key, graph && videoInputFacts(graph, base, fileFacts, nodeId, field))
-            const chosen = factCache.get(key)
-            inputFacts.set(key, !input.recordedInputFacts || chosen && !chosen.pending?.length ? chosen
-              : ask('input', [graphId, nodeId, field, chosen]) as ReturnType<NonNullable<BuildSceneInput['inputFacts']>>)
-          }
-          return inputFacts.get(key)
-        },
+        inputFacts: inputFactsOf,
       } satisfies Partial<BuildSceneInput> : {}),
       storedValueProblem: (row, value) => ask('problem', [graphId, path, row, value]) as boolean,
       occurrenceView: occurrenceDynamicView(input.document, resolve, path, path.length === 0 ? graphId : input.document.root),
     }, path.length === 0 ? keeping?.prior.get(graphId)?.scene : undefined)
-    if (kept.keep !== undefined) keeping?.next.set(graphId, { ...keeping.next.get(graphId), scene: kept.keep })
+    // Only a picture seen directly starts from what the last one remembered. What a picture seen through a subgraph node
+    // remembers would never be read, and it holds every node of that picture with all that was worked out for it.
+    if (kept.keep !== undefined && path.length === 0) keeping?.next.set(graphId, { ...keeping.next.get(graphId), scene: kept.keep })
     const scene = kept.scene
     const outputTexts = input.importMirrorPreviews === undefined ? undefined : deriveSceneOverlays({
       scene, exec: undefined, graphId, doc: input.document, def: input.document.graphs[graphId],
@@ -129,9 +250,18 @@ export function workflowScenes(input: WorkflowScenesInput, read?: (query: ViewRe
       loader: { sourceFor: () => undefined, peekSource: () => undefined, resolve: () => undefined },
       values: undefined,
     }).outputTexts
-    result.push({ scene, path, ...(outputTexts === undefined ? {} : { outputTexts }) })
+    return { scene, path, ...(outputTexts === undefined ? {} : { outputTexts }) }
   }
   visit(input.onlyCurrent ? currentGraph : input.document.root, input.onlyCurrent ? input.current.path : [], new Set())
+  if (usesNow !== undefined) {
+    keeping?.next.set(input.document.root, { ...keeping.next.get(input.document.root),
+      uses: { graphs: input.document.graphs, whole, schemas: input.schemas, views: input.document.view, byPath: usesNow } })
+  }
+  // The pictures and what the solves kept ask these solvers after this call, and would hold all they solved here: the
+  // solve of every graph and of every graph seen through a subgraph node. A later question solves again.
+  solvers.types.forget()
+  solvers.projection.forget()
   keeping = undefined
+  usesBefore = uses = changedParts = usesNow = undefined
   return result
 }

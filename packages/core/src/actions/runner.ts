@@ -64,7 +64,7 @@ import {
 import type { ButtonSpec, DescribedSpec, GroupSpec, InputSpec, NodeSchema, OptionRow } from '../schema/model.js'
 import { canonicalTypeIdOf, isUpstreamSpec, typeExprFromTypeId } from '../schema/model.js'
 import { correctNumericValue, integerWidgetValue, isIntegerWidgetValue, numericStepConstraints, stepNumericValue, type IntegerWidgetValue } from '../schema/numeric-step.js'
-import { solveGraphTypes } from '../schema/solve.js'
+import { graphWiresOf, solveGraphTypes, wireTouchedNodes } from '../schema/solve.js'
 import { typesCompatible } from '../schema/type-relations.js'
 import { effectiveWidgetDefault, readWhenUnset } from '../schema/widget-defaults.js'
 import { isProjectDefaultTarget, isSaveTarget, type SaveTarget } from '../schema/save-target.js'
@@ -450,11 +450,15 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   })
   const inputs = new Set<string>()
   const outputs = new Set<string>()
+  const outputPorts = new Set<string>()
   const widgetTaps = new Set<string>()
   for (const link of [...(topology?.links ?? []), ...(topology?.projectedParentLinks ?? [])]) {
     for (const [end, ports] of [[link.to, inputs], [link.from, outputs]] as const) {
       if (end.graphId !== graph.id || JSON.stringify(end.instancePath) !== JSON.stringify(path)) continue
-      if (isPortEndpoint(end.endpoint) && end.endpoint.node === node.id) ports.add(end.endpoint.port)
+      if (isPortEndpoint(end.endpoint) && end.endpoint.node === node.id) {
+        ports.add(end.endpoint.port)
+        if (ports === outputs) outputPorts.add(end.endpoint.port)
+      }
       if (ports === outputs && isExactWidgetTapRef(end.endpoint) && end.endpoint.node === node.id) {
         ports.add(end.endpoint.tap)
         widgetTaps.add(end.endpoint.tap)
@@ -463,7 +467,7 @@ function viewOf(doc: WorkflowDocument, target: StepPlace, host: ActionViewHost, 
   }
   const connectivity: Connectivity = topology === undefined ? base : {
     isInputConnected: (port) => [...inputs].some((input) => portAddressKey(input) === portAddressKey(port)),
-    isOutputConnected: (port) => outputs.has(port),
+    isOutputConnected: (port, kind) => (kind === 'port' ? outputPorts : kind === 'tap' ? widgetTaps : outputs).has(port),
     isWidgetTapConnected: (port) => widgetTaps.has(port),
     inputPorts: () => [...inputs], outputPorts: () => [...outputs],
   }
@@ -2120,8 +2124,13 @@ export function onEditParts(before: WorkflowDocument, after: WorkflowDocument, i
   for (const graphId of wireGraphs) {
     const previous = before.graphs[graphId], current = after.graphs[graphId]
     if (previous === undefined || current === undefined) continue
+    // Seen directly, a field's driver is found along the wires of this graph alone, so only a node at an end of a
+    // changed wire can have a new one. Seen through a subgraph node, the wires around the graph count too.
+    const seenThrough = graphId !== after.root && (paths.get(graphId) ?? instancePath).length > 0
+    const touched = seenThrough ? undefined : wireTouchedNodes(graphWiresOf(previous), graphWiresOf(current))
     for (const node of Object.values(current.nodes)) {
       if (previous.nodes[node.id] === undefined) continue
+      if (touched !== undefined && !touched.all && !touched.nodes.has(node.id)) continue
       const place = { graphId, nodeId: node.id, ...(graphId === after.root ? {} : { instancePath: paths.get(graphId) ?? instancePath }) }
       const view = viewOf(after, place, host)
       if (view === undefined) continue

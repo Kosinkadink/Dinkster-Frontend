@@ -241,7 +241,7 @@ it('shows recorded history newest first and keeps current generations, imports a
   expect(document.body.textContent).not.toContain('No recorded installation history')
   unavailable = false
   empty = true
-  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click()
   await settle()
   expect(document.body.textContent).not.toContain('No recorded installation history')
   expect(document.body.textContent).not.toContain('History')
@@ -446,7 +446,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(facts().textContent).not.toContain('0.1.2')
   nightlyUnavailable = false
   noBuild = true
-  facts().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+  facts().querySelector<HTMLButtonElement>('[aria-label="Retry"]')!.click()
   await settle()
   expect(facts().textContent).toContain('No selected build')
   expect(facts().textContent).not.toContain('0.3.7')
@@ -492,7 +492,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   subscribeRequestFailures((failure) => replayed.push(failure), true)()
   expect(replayed.some((failure) => failure.path === '/supervisor/installations/usage'
     && failure.serverMessage === 'Project library cannot be read')).toBe(true)
-  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usageTry again')
+  expect(summary().querySelector('p')?.textContent).toBe('StoppedCould not read usage.Retry')
   expect(facts().textContent).toContain('0.3.7')
   expect(facts().textContent).toContain('2 GB')
   usageUnavailable = false
@@ -502,7 +502,7 @@ it('keeps recorded facts with their selected installation through late replies, 
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(summary().textContent).toContain('used by 1 project')
   expect(summary().textContent).not.toContain('1 projects')
-  expect(summary().querySelector('[aria-label="Try again"]')).toBeNull()
+  expect(summary().querySelector('[aria-label="Retry"]')).toBeNull()
   usageUnavailable = true
   usageDenied = true
   globalThis.dispatchEvent(new Event('focus'))
@@ -552,8 +552,8 @@ it('selects installations independently of the running engine and opens setup in
 it('does not invent stopped status when the installation list is readable but engine status is not', async () => {
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable] }) }} />, document.body)
   await settle()
-  expect(rows()).toEqual(['StableCould not read engine status'])
-  expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Could not read engine status')
+  expect(rows()).toEqual(['StableCould not read engine status.'])
+  expect(document.querySelector('.dinkster-project-header')?.textContent).toContain('Could not read engine status.')
   dispose()
 })
 
@@ -567,7 +567,7 @@ it('offers setup only after a failed installations read recovers to a known empt
   expect(document.body.textContent).toContain('Registry is unavailable')
   expect(document.querySelector('[data-testid="setup-form"]')).toBeNull()
   unavailable = false
-  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click()
   await settle()
   expect(document.body.textContent).not.toContain('Registry is unavailable')
   expect(document.querySelector('[data-testid="setup-form"]')).not.toBeNull()
@@ -636,13 +636,15 @@ it('shows sandbox repair commands separately and copies only the chosen command'
   const secondCopy = document.querySelectorAll<HTMLButtonElement>('button[aria-label="Copy"]')[1]!
   secondCopy.click()
   await settle()
-  expect(secondCopy.getAttribute('aria-label')).toBe('Copy failed')
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy')
+  expect(secondCopy.getAttribute('data-tooltip-label')).toBe('Could not copy')
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.querySelector('button[aria-label="Copied"]')).toBeNull()
   secondCopy.click()
   await settle()
   expect(copy).toHaveBeenLastCalledWith(commands[1])
-  expect(secondCopy.getAttribute('aria-label')).toBe('Copied')
+  expect(secondCopy.getAttribute('aria-label')).toBe('Copy')
+  expect(secondCopy.getAttribute('data-tooltip-label')).toBe('')
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.body.textContent).toContain('Not available on this computer')
   available = true
@@ -904,7 +906,7 @@ it('shows pack requests and edits all internet addresses with provenance and fie
   expect(posts).toBe(2)
   expect(input().value).toBe('https://unread.example')
   addressUnavailable = false
-  dialog().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+  dialog().querySelector<HTMLButtonElement>('[aria-label="Retry"]')!.click()
   await settle()
   expect([...dialog().querySelectorAll('button')].find((button) => button.textContent === 'Allow')?.disabled).toBe(false)
   expect(input().value).toBe('https://unread.example')
@@ -928,7 +930,7 @@ it('does not turn unavailable pack metadata into an empty installed pack list', 
   expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
   expect(document.body.textContent).not.toContain('No packs installed')
   unavailable = false
-  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!.click()
+  ;[...document.querySelectorAll('button')].find((button) => button.textContent === 'Retry')!.click()
   await settle()
   expect(document.body.textContent).toContain('No packs installed')
   expect(document.body.textContent).not.toContain('Snapshot cannot report pack requests')
@@ -1055,7 +1057,7 @@ it('isolates project details immediately, restores known answers, and retries fa
     expect(detail().querySelector('[role="alert"]')?.textContent).toContain('Could not read packs')
     expect(detail().textContent).not.toContain('Private needs failure')
     answer = pending()
-    detail().querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+    detail().querySelector<HTMLButtonElement>('[aria-label="Retry"]')!.click()
     await vi.advanceTimersByTimeAsync(500)
     expect(loading('Loading project...')).toBeUndefined()
     finish({ packs: [{ pack: 'valley-tools', version: null }], extra: [], unknown: [] })
@@ -1167,7 +1169,7 @@ it('loads Default details and distinguishes missing output bytes from installati
     await vi.waitFor(() => expect(button('Open')?.disabled).toBe(false))
     expect(document.querySelector('.dinkster-project-header h2')?.textContent).toBe('Default')
     expect(document.body.textContent).not.toContain('Could not load project')
-    expect(button('Try again')).toBeUndefined()
+    expect(button('Retry')).toBeUndefined()
     expect(needsReads).toBe(1)
     await vi.waitFor(() => expect(document.querySelector('button[aria-label="gone.png"]')).not.toBeNull())
     const knownOutput = document.querySelector<HTMLButtonElement>('button[aria-label="gone.png"]')!
@@ -1185,7 +1187,7 @@ it('loads Default details and distinguishes missing output bytes from installati
       { digest: `blake3:${'b'.repeat(64)}`, status: 'missing' },
       { digest: `blake3:${'c'.repeat(64)}`, status: 'available' },
     ] })
-    document.querySelector<HTMLButtonElement>('[aria-label="Try again"]')!.click()
+    document.querySelector<HTMLButtonElement>('[aria-label="Retry"]')!.click()
     await vi.waitFor(() => expect(knownOutput.textContent).toContain('File missing'))
     expect(knownOutput.isConnected).toBe(true)
     for (const name of ['gone.png', 'gone.wav']) {
@@ -1246,23 +1248,38 @@ it('keeps search absent on project pages and shows live opening status even with
   }
 })
 
-it('explains a failed open with the project name and tries again on the installation it runs on', async () => {
-  const navigation = shell({
+it.each([false, true])('shows one project failure line in the banner and selected row (requires update: %s)', async (requiresEditorUpdate) => {
+  const [opening, setOpening] = createSignal<ReturnType<ProjectsPageShell['opening']>>({
     projectId: 'p-valley',
     line: 'Starting Nightly',
-    failed: 'Nightly did not start',
+    failed: 'Nightly did not start.',
+    requiresEditorUpdate,
     reason: 'port 3639 is taken',
   })
+  const navigation = { ...shell(), opening, selectedProjectId: () => 'p-valley',
+    openProject: vi.fn(() => setOpening({ projectId: 'p-valley', line: 'Starting Nightly' })) }
   const data = source(projects)
   data.projectInstallation = async () => nightly.root
   render(() => <ProjectsView shell={navigation} source={data} />, document.body)
   await settle()
-  expect(document.body.textContent).toContain('Nightly did not start, so Valley matte paintings could not open.')
+  const failure = requiresEditorUpdate
+    ? 'Update this installation to open Valley matte paintings.' : 'Could not open Valley matte paintings.'
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
   const row = document.querySelector('[role="option"][data-state="failed"]')!
+  expect(row.textContent).toContain(failure)
+  expect(row.getAttribute('aria-selected')).toBe('true')
   expect(row.querySelector('[data-tooltip-label="port 3639 is taken"]')).not.toBeNull()
-  const again = [...document.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!
+  const label = requiresEditorUpdate ? 'Check again' : 'Retry'
+  const again = [...document.querySelectorAll('button')].find((button) => button.textContent === label)!
   again.click()
   expect(navigation.openProject).toHaveBeenCalledWith('p-valley', nightly, 'Valley matte paintings')
+  await settle()
+  expect(document.querySelector('[data-testid="projects-open"]')?.textContent).toBe(label)
+  expect(document.querySelector('[data-testid="projects-open"]')?.getAttribute('aria-busy')).toBe('true')
+  document.querySelector<HTMLButtonElement>('[data-testid="projects-open"]')!.click()
+  expect(navigation.openProject).toHaveBeenCalledTimes(1)
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain(failure)
+  expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain(failure)
 })
 
 it('keeps outputs hidden for one project only, across page loads', async () => {
@@ -1573,7 +1590,8 @@ it('offers the selected project window and account actions and omits unavailable
     expect(openWindow).toHaveBeenCalledWith(selected.id)
     document.querySelector<HTMLButtonElement>('[aria-label="Project actions"]')!.click()
     menuItem('Account link')!.click()
-    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Project: Film grain tests'))
+    await vi.waitFor(() => expect(document.querySelector('dialog')?.textContent).toContain('Film grain tests'))
+    expect(document.querySelector('dialog')?.textContent).not.toContain('Project:')
     expect(getProject).toHaveBeenCalledWith(selected.id, expect.any(AbortSignal))
     setAvailable(false)
     await settle()
@@ -1719,7 +1737,8 @@ it('offers no Delete for the default project', async () => {
 })
 
 it('does not open a project when the process cannot say which installation it runs on', async () => {
-  const navigation = shell()
+  const [view, setView] = createSignal<ReturnType<ProjectsPageShell['view']>>({ kind: 'projects', newProject: false })
+  const navigation: ProjectsPageShell = { ...shell(), view, showProjects: (options) => setView({ kind: 'projects', newProject: options?.newProject ?? false }) }
   const data = {
     ...source(projects),
     installations: async () => Promise.reject(new Error('GET /supervisor/installations failed: 500')),
@@ -1731,8 +1750,13 @@ it('does not open a project when the process cannot say which installation it ru
   expect(open.disabled).toBe(true)
   expect(open.getAttribute('aria-hidden')).toBe('true')
   expect(document.body.textContent).not.toContain('No installation')
-  expect(document.body.textContent).toContain('Could not read installations')
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe('Could not read installations.Retry')
   expect(navigation.openProject).not.toHaveBeenCalled()
+  button('New')!.click()
+  await settle()
+  const choice = document.querySelector<HTMLButtonElement>('#new-project-runs-on')!
+  expect(choice.disabled).toBe(true)
+  expect(choice.textContent).toBe('Could not read installations')
 })
 
 it('offers setup for each selected project and offers Open only after setup completes', async () => {
@@ -1935,7 +1959,7 @@ it('keeps failed, empty and deleted-only project lists distinct without a detail
   expect(document.body.textContent).not.toContain('No projects yet')
   expect(document.querySelector('.dinkster-projects-detail')?.textContent?.trim()).toBe('')
   unavailable = false
-  button('Try again')!.click()
+  button('Retry')!.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('No projects yet')
@@ -1974,10 +1998,10 @@ it('keeps selection working when the process cannot list workflows or outputs', 
   expect(document.querySelector('h2')?.textContent).toBe('Bookshop diorama')
   expect(document.querySelector('[role="option"][aria-selected="true"]')?.textContent).toContain('Bookshop diorama')
   unavailable = false
-  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Retry"]')) retry.click()
   await settle()
   expect(document.body.textContent).toContain('Could not load outputs')
-  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Try again"]')) retry.click()
+  for (const retry of document.querySelectorAll<HTMLButtonElement>('[aria-label="Retry"]')) retry.click()
   await settle()
   expect(document.querySelector('[role="alert"]')).toBeNull()
   expect(document.body.textContent).toContain('No workflows yet')
@@ -2323,7 +2347,7 @@ it.each(['found', 'unconfirmed'] as const)('restores only the shown replacement 
       dialog()!.close()
       await vi.advanceTimersByTimeAsync(0)
       discoverable = true
-      button('Try again')!.click()
+      button('Retry')!.click()
       await vi.advanceTimersByTimeAsync(750)
     }
     const selections = () => [...document.querySelectorAll<HTMLElement>('[data-project-selection]')]
@@ -2426,10 +2450,10 @@ it('shows one message at a time: a failed or empty check, then what a restore do
   const table = () => [...dialog().querySelectorAll('tbody td')].map((cell) => cell.textContent)
   try {
     await settle(); button('Restore')!.click(); await settle()
-    expect(messages()).toEqual(['Could not check what can be restored Try again'])
+    expect(messages()).toEqual(['Could not check what can be restored. Retry'])
     expect(dialog().textContent).not.toContain('History cannot be read.')
     expect(dialogButton('Restore')!.disabled).toBe(true)
-    mode = 'empty'; dialogButton('Try again')!.click(); await settle()
+    mode = 'empty'; dialogButton('Retry')!.click(); await settle()
     expect(dialog().textContent).toContain('Nothing can be restored.')
     expect(dialogButton('Restore')).toBeUndefined()
     expect(dialogButton('Cancel')).toBeDefined()
@@ -2457,10 +2481,10 @@ it('shows one message at a time: a failed or empty check, then what a restore do
     checkRead = undefined; mode = 'error'
     dialogButton('Restore')!.click(); await settle(); await settle()
     expect(posts).toBe(3)
-    expect(messages()).toEqual(['Could not check what can be restored Try again'])
+    expect(messages()).toEqual(['Could not check what can be restored. Retry'])
     expect(table()).toEqual(['Dinkster', '2.0', '1.9'])
     expect(dialogButton('Restore')!.disabled).toBe(true)
-    mode = 'available'; dialogButton('Try again')!.click(); await settle()
+    mode = 'available'; dialogButton('Retry')!.click(); await settle()
     expect(messages()).toEqual([])
     expect(dialogButton('Restore')!.disabled).toBe(false)
     // A refused start whose new check offers nothing shows only that nothing can be restored.

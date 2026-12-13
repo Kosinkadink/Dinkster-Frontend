@@ -747,7 +747,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       await openDock(page, toggle)
       const state = page.getByTestId('dock-zone-left').getByRole('alert').filter({ hasText: name === 'library' ? 'Could not load workflows' : 'Could not load assets' })
       await expect(state).not.toContainText('Engine not connected')
-      await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+      await expect(state.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
       await page.mouse.move(width / 2, height / 2)
       await page.keyboard.press('Escape')
       await expect(page.getByTestId('app-tooltip')).toBeHidden()
@@ -766,7 +766,7 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
   }
   recover = true
   await openDock(page, 'library-toggle')
-  await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Try again', exact: true }).click()
+  await page.getByTestId('dock-zone-left').getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(page.getByTestId('dock-zone-left').getByRole('alert')).toHaveCount(0)
   await expect(page.getByTestId('library-overlay')).toBeVisible()
   await expect(page.getByTestId('status-connection')).not.toHaveAttribute('data-state', 'disconnected')
@@ -797,8 +797,8 @@ test('HTTP metadata errors expose shell status and panel retries', async ({ page
       } else if (name === 'storage') {
         await expect(state).toHaveText('No folders used by this project.')
       } else {
-        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Try again' : `Could not load ${name} Try again`)
-        await expect(state.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+        await expect(state).toHaveText(name === 'resources' ? 'Engine not connected Retry' : `Could not load ${name}. Retry`)
+        await expect(state.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
       }
       await page.mouse.move(width / 2, height / 2)
       await page.keyboard.press('Escape')
@@ -862,7 +862,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
     if (state === 'loading') await expect(presentation.getByRole('status')).toContainText('Loading workflows')
     if (state === 'error') {
       const error = presentation.getByRole('alert')
-      await expect(error).toHaveText('Could not load workflows Try again')
+      await expect(error).toHaveText('Could not load workflows. Retry')
       await expect(error.getByTestId('collection-retry')).toBeEnabled()
     }
     if (state === 'empty') {
@@ -905,7 +905,7 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openRail(page, 'Runs')
   await chooseRunScope(page, 'all')
   const runs = page.getByTestId('runs-panel')
-  await expect(runs.getByRole('alert')).toHaveText('Could not load runs Try again')
+  await expect(runs.getByRole('alert')).toHaveText('Could not load runs. Retry')
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
     await page.screenshot({ path: testInfo.outputPath(`runs-read-failed-${width}.png`), animations: 'disabled' })
@@ -917,10 +917,10 @@ test('Library Assets and Runs use shared empty and loading states', async ({ pag
   await openDock(page, 'assets-toggle')
   await page.locator('[data-testid=asset-kind][data-kind=models]').click()
   const models = page.getByTestId('asset-models')
-  await expect(models.getByRole('alert')).toHaveText('Could not read models Try again')
+  await expect(models.getByRole('alert')).toHaveText('Could not read models. Retry')
   await page.screenshot({ path: testInfo.outputPath('models-read-failed.png'), animations: 'disabled' })
   await page.unroute('**/collection-visual/api/models/settings?*')
-  await models.getByRole('button', { name: 'Try again', exact: true }).click()
+  await models.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(models.getByRole('alert')).toHaveCount(0)
   await expect(models).toContainText('No model folders')
 })
@@ -1140,6 +1140,10 @@ test('A reopened workflow draws from the kept node definitions until the real on
   await expect(rename).toBeFocused()
   await expect(rename).toHaveValue('Retained draft')
   const localTab = await page.evaluateHandle(() => window.__dinksterTest!.app.activeTab()!)
+  await page.waitForFunction(() => {
+    const host = window as unknown as { releaseRenamePromotion?: () => void }
+    return typeof host.releaseRenamePromotion === 'function'
+  })
   await page.evaluate(() => {
     const host = window as unknown as { releaseRenamePromotion: () => void }
     host.releaseRenamePromotion()
@@ -1340,10 +1344,10 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await page.getByTestId('settings-button').click()
   await page.getByRole('region', { name: 'Settings', exact: true }).getByRole('link', { name: 'Storage', exact: true }).click()
   const panel = page.getByTestId('library-storage-settings')
-  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Try again')
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes. Retry')
   await page.screenshot({ path: testInfo.outputPath('storage-first-failure.png') })
   state = 'ready'
-  await panel.getByRole('button', { name: 'Try again', exact: true }).click()
+  await panel.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(panel.getByRole('switch', { name: 'Read folders while a workflow runs', exact: true })).toBeEnabled()
   await expect(panel.getByText('37 bytes', { exact: true })).toBeVisible()
   await expect(panel.getByText('513 bytes', { exact: true })).toHaveCount(0)
@@ -1398,16 +1402,16 @@ test('Storage settings distinguish accounting policy and permission failures', a
   await screenshot(page, 'storage-unavailable-900')
   state = 'failed'
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
-  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes Try again')
+  await expect(panel.getByRole('alert')).toHaveText('Could not load storage sizes. Retry')
   await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('storage-refresh-failure.png') })
   state = 'forbidden'
-  await panel.getByRole('button', { name: 'Try again', exact: true }).click()
+  await panel.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(panel.getByRole('alert')).toHaveText('You do not have access to storage sizes')
   await expect(panel.getByRole('switch', { name: 'Limit the space run files may use', exact: true })).toHaveCount(0)
   await expect(panel.getByRole('button', { name: 'Refresh', exact: true })).toBeVisible()
   await expect(panel.getByText('The limit could not be read.', { exact: true })).toBeVisible()
-  await expect(panel.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Retry', exact: true })).toHaveCount(0)
   await screenshot(page, 'storage-forbidden-900')
   state = 'ready'
   await panel.getByRole('button', { name: 'Refresh', exact: true }).click()
@@ -1448,7 +1452,7 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
         ? route.fulfill({ status: 503, body: 'Session fixture unavailable' })
         : route.fulfill({ json: { sessions: mode === 'ready' ? [{
           protocolVersion: 1, sessionId: 'shared-workflow-session', scope: 'shared',
-          documentId: 'A workflow available for collaboration', revision: 17, snapshotRevision: 12,
+          documentId: 'private-workflow-id', title: 'Film, shot 12', revision: 17, snapshotRevision: 12,
         }] : [] } })
     }
     if (path.endsWith('/api/mounts')) return route.fulfill({ json: { mounts: [] } })
@@ -1492,21 +1496,22 @@ test('Collaboration discovery distinguishes unavailable loading empty and failed
   await capture('loading')
   mode = 'empty'
   release()
-  await expect(page.getByTestId('collab-empty')).toContainText('No shared sessions')
+  await expect(page.getByTestId('collab-empty')).toHaveText('Nobody else is sharing right now.')
   await capture('empty')
   mode = 'error'
   await page.getByTestId('collab-refresh').click()
   await expect(page.getByTestId('collab-list-error')).toContainText(['Could not load shared workflows', 'Could not load Boards'])
-  await expect(page.getByTestId('collab-refresh')).toHaveAttribute('aria-busy', 'false')
+  await expect(page.getByTestId('collab-refresh')).toBeEnabled()
+  await expect(page.getByTestId('collab-refresh')).not.toHaveAttribute('aria-busy', 'true')
   await capture('error')
   mode = 'empty'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-empty')).toContainText('No shared sessions')
+  await expect(page.getByTestId('collab-empty')).toHaveText('Nobody else is sharing right now.')
   await expect(page.getByTestId('collab-list-error')).toHaveCount(0)
   mode = 'ready'
   await page.getByTestId('collab-refresh').click()
-  await expect(page.getByTestId('collab-session')).toContainText('A workflow available for collaboration')
-  await expect(page.getByTestId('collab-session')).toContainText('Revision 17')
+  await expect(page.getByTestId('collab-session')).toContainText('Film, shot 12')
+  await expect(page.getByTestId('collab-session')).not.toContainText(/private-workflow-id|Revision 17/)
   await expect(page.getByTestId('collab-join')).toBeEnabled()
   await capture('ready')
 })
@@ -1524,11 +1529,23 @@ test('App view explains an empty flow and an empty arrangement group', async ({ 
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
   await expect(page.getByTestId('app-view-empty')).toHaveText('Nothing here yet. Right-click a widget or a node preview on the canvas to add it.')
+  let headerWidths: number[] | undefined
   for (const [width, height] of [[1440, 900], [900, 700]] as const) {
     await page.setViewportSize({ width, height })
+    const title = (await page.locator('.app-view-title').boundingBox())!
+    const actions = await Promise.all(['app-view-arrange-toggle', 'app-view-queue'].map(async id => (await page.getByTestId(id).boundingBox())!))
+    headerWidths ??= actions.map(action => action.width)
+    expect(actions.map(action => action.width)).toEqual(headerWidths)
+    for (const action of actions) expect(Math.abs(action.y - title.y)).toBeLessThanOrEqual(1)
     await page.mouse.move(0, 0)
     await screenshot(page, `app-flow-empty-${width}`)
   }
+  await page.setViewportSize({ width: 650, height: 700 })
+  const wrappedTitle = (await page.locator('.app-view-title').boundingBox())!
+  const wrappedActions = await Promise.all(['app-view-arrange-toggle', 'app-view-queue'].map(async id => (await page.getByTestId(id).boundingBox())!))
+  expect(wrappedActions.map(action => action.width)).toEqual(headerWidths)
+  expect(wrappedActions[0]!.y).toBeGreaterThanOrEqual(wrappedTitle.y + wrappedTitle.height)
+  expect(wrappedActions[1]!.y).toBe(wrappedActions[0]!.y)
   await page.getByTestId('app-view-arrange-toggle').click()
   await page.getByTestId('app-layout-add-group').click()
   await expect(page.getByText('Move a control, preview, or text block into this group.', { exact: true })).toBeVisible()
@@ -1605,8 +1622,14 @@ test('Templates page presents loading error retry and empty search states', asyn
       await screenshot(page, `gallery-${state}-${width}`)
       await page.screenshot({ path: testInfo.outputPath(`gallery-${state}-${width}.png`), animations: 'disabled' })
       if (state !== 'loading') {
-        const message = gallery.locator('.dinkster-templates-main .dinkster-panel-message')
+        const message = state === 'empty'
+          ? gallery.getByRole('status')
+          : gallery.locator('.dinkster-templates-main .dinkster-panel-message')
         await expect(message).toBeVisible()
+        if (state === 'empty') {
+          await expect(gallery.locator('.dinkster-templates-main .dinkster-panel-message')).toHaveCount(0)
+          expect(await message.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
+        }
         expect(Math.abs((await message.boundingBox())!.x - (await gallery.locator('input[type="search"]').boundingBox())!.x)).toBeLessThanOrEqual(1)
       }
     }
@@ -1616,15 +1639,15 @@ test('Templates page presents loading error retry and empty search states', asyn
   await expect.poll(() => release !== undefined).toBe(true)
   mode = 'error'
   release?.()
-  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates. Retry')
   await expect(gallery).not.toContainText('GET /api/templates')
   await expect(gallery.getByRole('listbox', { name: 'Makes', exact: true })).toHaveCount(0)
   await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
-  await expect(gallery.getByRole('button', { name: 'Try again', exact: true })).toBeEnabled()
+  await expect(gallery.getByRole('button', { name: 'Retry', exact: true })).toBeEnabled()
   expect((await gallery.getByRole('alert').boundingBox())!.x).toBe((await gallery.getByRole('searchbox').boundingBox())!.x)
   await capture('error')
   mode = 'settings-error'
-  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(gallery.getByRole('status')).toHaveText('No templates yet')
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await capture('empty')
@@ -1634,11 +1657,11 @@ test('Templates page presents loading error retry and empty search states', asyn
     const connection = app.backends.get().find((backend) => backend.baseUrl === '/gallery-visual')!.connection as unknown as { ingest(event: { type: string }): void }
     connection.ingest({ type: 'mounts_changed' })
   })
-  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates Try again')
+  await expect(gallery.getByRole('alert')).toHaveText('Could not load templates. Retry')
   await expect(gallery.getByText('No templates yet', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('templates-refresh-failure.png') })
   mode = 'empty'
-  await gallery.getByRole('button', { name: 'Try again', exact: true }).click()
+  await gallery.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(gallery.getByRole('alert')).toHaveCount(0)
   await gallery.getByRole('searchbox', { name: 'Search templates' }).fill('unmatched-template-507')
   await expect(gallery.getByRole('status')).toHaveText('No templates yet')
@@ -1663,10 +1686,34 @@ test('Templates page presents loading error retry and empty search states', asyn
   await gallery.getByRole('option', { name: 'All 2', exact: true }).click()
   await gallery.getByRole('listbox', { name: 'Templates', exact: true }).getByRole('option', { name: /^Image starter / }).click()
   const detail = gallery.locator('.dinkster-template-detail')
-  const bar = gallery.locator('.dinkster-template-detail + .dinkster-scrollbar[data-axis="y"]')
+  const content = detail.locator('.dinkster-template-content')
+  const bar = detail.locator('.dinkster-scrollbar[data-axis="y"]')
+  const use = detail.getByRole('button', { name: 'Use template', exact: true })
   await expect(detail).toContainText(description)
   await expect(bar).not.toBeVisible()
+  await expect(use).toBeInViewport()
   await page.screenshot({ path: testInfo.outputPath('templates-short-detail.png'), animations: 'disabled' })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    const geometry = await detail.evaluate(element => {
+      const content = element.querySelector<HTMLElement>('.dinkster-template-content')!
+      const actions = element.querySelector<HTMLElement>('.dinkster-template-actions')!
+      const button = actions.querySelector('button')!
+      const style = getComputedStyle(actions)
+      return {
+        contentBottom: content.getBoundingClientRect().bottom,
+        actionTop: actions.getBoundingClientRect().top,
+        actionHeight: actions.getBoundingClientRect().height,
+        expectedHeight: button.getBoundingClientRect().height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+        scrollRange: content.scrollHeight - content.clientHeight,
+      }
+    })
+    await page.screenshot({ path: testInfo.outputPath(`templates-short-detail-${width}.png`), animations: 'disabled' })
+    expect(geometry.actionHeight).toBeCloseTo(geometry.expectedHeight, 0)
+    expect(geometry.contentBottom).toBeCloseTo(geometry.actionTop, 0)
+    expect(geometry.scrollRange).toBeLessThanOrEqual(8)
+    await expect(use).toBeInViewport()
+  }
 
   description = 'This template describes a repeatable image workflow with editable controls and a final preview. '.repeat(180)
   await page.evaluate(() => {
@@ -1675,23 +1722,35 @@ test('Templates page presents loading error retry and empty search states', asyn
     connection.ingest({ type: 'mounts_changed' })
   })
   await expect(detail).toContainText(description)
-  await expect(bar).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('templates-overflow-top.png'), animations: 'disabled' })
-  const thumb = bar.locator('.dinkster-scrollbar-thumb')
-  const top = (await thumb.boundingBox())!
-  await detail.hover()
-  await page.mouse.wheel(0, 500)
-  await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
-  await expect.poll(() => detail.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
-  const handle = (await thumb.boundingBox())!
-  const track = (await bar.boundingBox())!
-  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
-  await page.mouse.up()
-  await expect.poll(() => detail.evaluate((element) => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
-  await expect(detail.getByRole('button', { name: 'Use template', exact: true })).toBeInViewport()
-  await page.screenshot({ path: testInfo.outputPath('templates-overflow-bottom.png'), animations: 'disabled' })
+  for (const [width, height] of [[1440, 900], [900, 700]] as const) {
+    await page.setViewportSize({ width, height })
+    await content.evaluate(element => { element.scrollTop = 0 })
+    await expect(bar).toBeVisible()
+    const rail = (await bar.boundingBox())!
+    for (const surface of await content.locator('.dinkster-template-picture, .dinkster-template-box').all()) {
+      const bounds = (await surface.boundingBox())!
+      expect(bounds.x + bounds.width).toBeLessThanOrEqual(rail.x)
+    }
+    await expect(use).toBeInViewport()
+    const action = (await use.boundingBox())!
+    await page.screenshot({ path: testInfo.outputPath(`templates-overflow-top-${width}.png`), animations: 'disabled' })
+    const thumb = bar.locator('.dinkster-scrollbar-thumb')
+    const top = (await thumb.boundingBox())!
+    await content.hover()
+    await page.mouse.wheel(0, 500)
+    await expect.poll(async () => (await thumb.boundingBox())!.y).toBeGreaterThan(top.y)
+    await expect.poll(() => content.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    const handle = (await thumb.boundingBox())!
+    const track = (await bar.boundingBox())!
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(handle.x + handle.width / 2, track.y + track.height, { steps: 5 })
+    await page.mouse.up()
+    await expect.poll(() => content.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThanOrEqual(1)
+    await expect(use).toBeInViewport()
+    expect(await use.boundingBox()).toEqual(action)
+    await page.screenshot({ path: testInfo.outputPath(`templates-overflow-bottom-${width}.png`), animations: 'disabled' })
+  }
 })
 
 test('Badge popover empty and unavailable states preserve focus and actions', async ({ page }) => {
@@ -1859,7 +1918,7 @@ test('Backend destinations stay reachable when the connection notice and actions
   const panel = fixture.getByTestId('backends-panel')
   const row = panel.getByTestId('backend-row').first()
   const notice = row.getByRole('status')
-  await expect(notice).toHaveText('Engine not connected Try again')
+  await expect(notice).toHaveText('Engine not connected Retry')
   for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 900 })
     await page.mouse.move(0, 0)
@@ -1985,7 +2044,7 @@ test('Saved connection rows retain actions, credential editing and connection fa
   await expect(fixture).toHaveAttribute('data-saved-token', 'true')
   await expect(row.getByTestId('profile-token-editor-input')).toBeHidden()
   await expect(row.getByTestId('profile-connect')).toBeDisabled()
-  await expect(row.getByTestId('profile-connect')).toHaveText('Try again')
+  await expect(row.getByTestId('profile-connect')).toHaveText('Retry')
   await capture('connecting')
   await page.evaluate(() => (window as unknown as { connectionVisual: { fail(): void } }).connectionVisual.fail())
   await expect(fixture.getByRole('alert')).toContainText('Studio render server')
@@ -2099,7 +2158,7 @@ test('Projects page preserves names, rename drafts and per-project actions', asy
   await expect(listFailure).toBeVisible()
   const draft = fixture.getByRole('textbox', { name: 'Name', exact: true })
   await draft.fill('Keep this draft')
-  await listFailure.getByRole('button', { name: 'Try again', exact: true }).click()
+  await listFailure.getByRole('button', { name: 'Retry', exact: true }).click()
   await expect(fixture.getByRole('option')).toHaveCount(3)
   await expect(draft).toHaveValue('Keep this draft')
   await expect(fixture.getByRole('button', { name: 'Create', exact: true })).toBeEnabled()
@@ -2115,6 +2174,11 @@ test('Projects page preserves names, rename drafts and per-project actions', asy
       if (state === 'actions-dark') {
         await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
         await expect(page.getByRole('menuitem')).toHaveText(['Open in new window', 'Rename', 'Account link', 'Delete'])
+      }
+      for (const text of ['No workflows yet', 'No outputs yet']) {
+        const empty = fixture.getByRole('status').filter({ hasText: text })
+        await expect(empty).toBeVisible()
+        expect(await empty.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgba(0, 0, 0, 0)')
       }
       const bounds = await fixture.boundingBox()
       for (const control of await fixture.locator('button:visible, input:visible').all()) {
@@ -2135,8 +2199,8 @@ test('Projects page preserves names, rename drafts and per-project actions', asy
   await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Account link', exact: true }).click()
   const account = page.getByRole('dialog', { name: 'Account link', exact: true })
-  await expect(account).toContainText('Project: Studio production with a long descriptive project name')
-  await expect(account).toContainText('No account projects are available to link.')
+  await expect(account).toContainText('Studio production with a long descriptive project name')
+  await expect(account).toContainText('Your account has no projects yet.')
   await account.getByRole('button', { name: 'Close', exact: true }).click()
   await fixture.getByRole('button', { name: 'Project actions', exact: true }).click()
   await page.getByRole('menuitem', { name: 'Rename', exact: true }).click()

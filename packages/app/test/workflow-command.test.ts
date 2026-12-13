@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
-import { applyOps, documentResolver, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
+import { applyOps, coreCommandRegistry, documentResolver, DocumentStore, loadDocument, parseDinksterSchema, type CommandInvocation, type Json, type NodeSchema, type WorkflowDocument } from '@dinkster/core'
 import { buildScene, commandForScene, defaultTokens, groupItemGeometry } from '@dinkster/canvas'
 import { workflowCommand, type WorkflowCommandInput } from '../src/workflow-command.js'
+import { WorkflowWorkerReceiver, WorkflowWorkerSender, type WorkflowWorkerSnapshot } from '../src/workflow-worker-snapshot.js'
 
 it('preserves saved ratio anchors and shared-side edits through replay and undo', async () => {
   for (const behavior of ['keep_ratio', 'share_number'] as const) {
@@ -254,4 +255,35 @@ it.each([false, true])('uses measured drop bounds only while the edit preserves 
     const after = applyOps(document as unknown as Json, measured.forward) as unknown as WorkflowDocument
     expect(after.view.graphs.root!.groupMembership!.nodes).toEqual(extra?.command === 'view.setNodeSize' ? {} : { node: 'grp0' })
   }
+})
+
+it('gives the command worker the documents before and after an edit with their unchanged nodes shared, and a store takes them uncopied', () => {
+  const node = (id: string) => ({ id, type: 'plain', values: { amount: 1 } })
+  const store = new DocumentStore(loadDocument({ format: 'dinkster-workflow', formatVersion: 1, lineage: 'shared-nodes', root: 'root',
+    graphs: { root: { id: 'root', name: 'Root', nextOrdinal: 3, nodes: { a: node('a'), b: node('b') }, links: {}, nets: {}, reroutes: {} } },
+    view: { graphs: {} },
+  }).document!, coreCommandRegistry())
+  const sender = new WorkflowWorkerSender()
+  const receiver = new WorkflowWorkerReceiver(true)
+  type Input = { document: WorkflowDocument; schemas: ReadonlyMap<string, NodeSchema>; beforeEdit?: WorkflowDocument }
+  const cross = (input: Input): Input => {
+    let sent: WorkflowWorkerSnapshot<Input> | undefined
+    sender.send({ postMessage: (message: WorkflowWorkerSnapshot<Input>) => { sent = structuredClone(message) } }, 1, input)
+    return receiver.receive(sent!)
+  }
+  const first = cross({ document: store.doc, schemas: new Map() })
+  const before = store.doc
+  expect(store.dispatch({ command: 'node.setTitle', params: { graphId: 'root', nodeId: 'a', title: 'Renamed' } }).ok).toBe(true)
+  const second = cross({ document: store.doc, schemas: new Map(), beforeEdit: before })
+
+  expect(second.document).toEqual(store.doc)
+  expect(second.beforeEdit).toEqual(before)
+  expect(second.document.graphs.root!.nodes.b).toBe(first.document.graphs.root!.nodes.b)
+  expect(second.beforeEdit!.graphs.root!.nodes.b).toBe(second.document.graphs.root!.nodes.b)
+  expect(second.beforeEdit!.graphs.root!.nodes.a).not.toBe(second.document.graphs.root!.nodes.a)
+  expect(Object.isFrozen(second.document.graphs.root!.nodes.a)).toBe(true)
+  expect(new DocumentStore(second.beforeEdit!, coreCommandRegistry()).doc).toBe(second.beforeEdit)
+  // A document from anywhere else is still copied before a store holds it.
+  const foreign = JSON.parse(JSON.stringify(before)) as WorkflowDocument
+  expect(new DocumentStore(foreign, coreCommandRegistry()).doc).not.toBe(foreign)
 })

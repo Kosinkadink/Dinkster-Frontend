@@ -7,7 +7,7 @@ import {
   untrack,
 } from 'solid-js'
 import { render } from 'solid-js/web'
-import { History, Mail, Search, Settings, Users } from 'lucide-solid'
+import { History, Mail, Plus, Settings, Users } from 'lucide-solid'
 import {
   ProductButton,
   ProductCheckbox,
@@ -451,6 +451,7 @@ export function adminView(options: AdminOptions) {
                   read={read}
                   loadingLabel={`Loading ${section()}...`}
                   loadingPlacement="start"
+                  presentation="inline"
                   arrival="fade"
                   inert={current.pending() && current.value() !== undefined}
                   known={
@@ -481,7 +482,6 @@ export function adminView(options: AdminOptions) {
                           }}
                         >
                           <span class="dinkster-templates-search">
-                            <ProductIcon icon={Search} />
                             <ProductSearchInput
                               clearLabel="Clear account search"
                               aria-label="Search accounts"
@@ -510,6 +510,7 @@ export function adminView(options: AdminOptions) {
                       >
                         <ProductButton
                           intent="add"
+                          icon={Plus}
                           disabled={current.value() === undefined}
                           onClick={() => {
                             if (current.value() === undefined) return
@@ -539,6 +540,7 @@ export function adminView(options: AdminOptions) {
                                 when={accounts().length}
                                 fallback={
                                   <ProductPanelMessage
+                                    tone="empty"
                                     message={
                                       answeredSearch()
                                         ? 'No matching accounts'
@@ -586,7 +588,7 @@ export function adminView(options: AdminOptions) {
                                 <Show
                                   when={invitations().length}
                                   fallback={
-                                    <ProductPanelMessage message="No invitations yet" />
+                                    <ProductPanelMessage tone="empty" message="No invitations yet" />
                                   }
                                 >
                                   <ProductList
@@ -734,7 +736,7 @@ export function adminView(options: AdminOptions) {
                           )}
                         </For>
                         <Show when={!changes().length}>
-                          <ProductPanelMessage message="No changes yet" />
+                          <p>No changes yet</p>
                         </Show>
                         {paging(changes().length)}
                       </Show>

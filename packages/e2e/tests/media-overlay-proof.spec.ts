@@ -376,6 +376,183 @@ test('chosen video has no duplicate picture outside its fitted player at fractio
   expect(colored, 'a visible video excluded by the player cap keeps its poster').toBeGreaterThan(200)
 })
 
+test('refused video renditions show plain wording with or without a poster while supported videos keep playing', async ({ page }, testInfo) => {
+  const reason = 'video cannot be represented by the browser preview codec'
+  const notice = 'The preview cannot play this video.'
+  const stillFrame = `${notice} Showing a still frame.`
+  let posterAvailable = true
+  const silent = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
+  const supportedAv = readFileSync(resolve(fixtureDir, 'supported-audio-video.mp4'))
+  await page.route('**/api/values*', async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const rendition = query.get('rendition')
+    const output = query.get('outputId')
+    const refused = output === 'mp4' || (output === 'list' && query.get('element') === '1')
+    if (!refused) {
+      if (rendition !== null && (output === 'webm' || output === 'list')) {
+        return route.fulfill({ contentType: output === 'webm' ? 'video/webm' : 'video/mp4', body: output === 'webm' ? silent : supportedAv })
+      }
+      return serveValue(route)
+    }
+    if (rendition === 'preview') {
+      await route.fulfill({ status: 406, json: { available: false, reason: 'rendition_unavailable', error: reason } })
+    } else if (rendition === 'poster') {
+      if (posterAvailable) await route.fulfill({ contentType: 'image/png', body: png })
+      else await route.fulfill({ status: 404, json: { available: false, reason: 'rendition_unavailable', error: 'No still frame' } })
+    } else {
+      await route.fulfill({ json: {
+        available: true, descriptor: { typeId: 'VIDEO', fingerprint: 'proof-mp4' },
+        renditions: [{ kind: 'preview', mime: 'video/mp4', default: true }, { kind: 'poster', mime: 'image/png' }],
+      } })
+    }
+  })
+  await page.evaluate(() => {
+    window.__dinksterTest!.app.settings.set('execution.videoAutoplay', false)
+    window.__dinksterTest!.app.settings.set('features.appView.enabled', true)
+  })
+  await installMediaProof(page)
+  const preview = page.locator('.node-media-overlay[data-node-id="mp4"]')
+  await expect(preview).toBeVisible()
+  await expect(preview.locator('img')).toBeVisible()
+  await expect(preview).toContainText(stillFrame)
+  await expect(preview).not.toContainText(reason)
+  await expect(preview).not.toContainText('This video could not be played.')
+  await expect(preview.locator('video')).toHaveCount(0)
+  await page.route(`**/api/assets/${encodeURIComponent(`blake3:${'d'.repeat(64)}`)}`, (route) =>
+    route.fulfill({ contentType: 'video/webm', body: webm }))
+  await page.evaluate(() => {
+    const store = window.__dinksterTest!.app.store as unknown as Pick<import('@dinkster/client').ExecutionStore, 'executions' | 'hydrateArtifacts'>
+    const execution = [...store.executions.get().values()][0]!
+    store.hydrateArtifacts(execution.ref, [...execution.artifacts, {
+      nodeId: 'mp4', digest: `blake3:${'d'.repeat(64)}`, name: 'refused-original.webm',
+      size: 4043, mediaType: 'video/webm', virtualPath: 'output/refused-original.webm',
+    }])
+  })
+  const original = preview.locator('a[download="refused-original.webm"]')
+  await expect(original).toHaveCount(1)
+  await preview.hover()
+  const originalDownload = page.waitForEvent('download')
+  await original.click()
+  const savedOriginal = await originalDownload
+  expect(savedOriginal.suggestedFilename()).toBe('refused-original.webm')
+  expect(readFileSync((await savedOriginal.path())!)).toEqual(webm)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-node-dark.png'), animations: 'disabled' })
+  await preview.getByRole('button', { name: 'Open video', exact: true }).click()
+  const originalViewer = page.getByTestId('output-viewer')
+  await expect(originalViewer).toContainText(stillFrame)
+  await expect(originalViewer.locator('video')).toHaveCount(0)
+  await expect(originalViewer.locator('a[download="refused-original.webm"]')).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('refused-original-viewer-dark.png'), animations: 'disabled' })
+  await page.keyboard.press('Escape')
+  await expect(originalViewer).toHaveCount(0)
+  await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.dispatch({
+    command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' },
+  }))
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: 0, scale: 1 }))
+  const supported = page.locator('.node-media-overlay[data-node-id="webm"]')
+  await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await supported.getByRole('button', { name: 'Loop video', exact: true }).click()
+  await supported.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => supported.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
+  await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: -700, y: -390, scale: 1 }))
+  const list = page.locator('.node-media-overlay[data-node-id="list"]')
+  await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await list.getByRole('button', { name: 'Loop video', exact: true }).click()
+  await list.getByRole('button', { name: 'Play video', exact: true }).click()
+  await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.ended)).toBe(true)
+  await list.getByRole('button', { name: 'Next video', exact: true }).click()
+  await expect(list.locator('img')).toBeVisible()
+  await expect(list).toContainText(stillFrame)
+  await expect(list).not.toContainText(reason)
+  await expect(list.locator('video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-list-dark.png'), animations: 'disabled' })
+  await list.getByRole('button', { name: 'Next video', exact: true }).click()
+  await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await expect(list).not.toContainText(reason)
+  const navigation = list.getByRole('group', { name: 'Video outputs', exact: true })
+  const goodNavigation = await navigation.boundingBox()
+  expect(goodNavigation).not.toBeNull()
+  await page.screenshot({ path: testInfo.outputPath('refused-video-list-good-dark.png'), animations: 'disabled' })
+  posterAvailable = false
+  await list.getByRole('button', { name: 'Previous video', exact: true }).click()
+  await expect(list).toContainText(notice)
+  await expect(list).not.toContainText('Showing a still frame.')
+  await expect(list).not.toContainText(reason)
+  await expect(list.locator('.video-preview-picture img')).toHaveCount(0)
+  await expect(list.locator('video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-list-no-poster-dark.png'), animations: 'disabled' })
+  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  const viewer = page.getByRole('dialog')
+  await expect(viewer).toBeVisible()
+  await expect(viewer).toContainText(notice)
+  await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/2\s*\/\s*3/)
+  await expect(viewer.locator('video, img')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-viewer-dark.png'), animations: 'disabled' })
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click()
+  await list.hover()
+  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await expect(viewer).toContainText(notice)
+  await viewer.getByRole('button', { name: 'Next video', exact: true }).click()
+  await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click()
+  const refusedNavigation = await navigation.boundingBox()
+  expect(refusedNavigation).not.toBeNull()
+  expect(refusedNavigation!.x).toBeCloseTo(goodNavigation!.x, 0)
+  expect(refusedNavigation!.y).toBeCloseTo(goodNavigation!.y, 0)
+  expect(refusedNavigation!.width).toBeCloseTo(goodNavigation!.width, 0)
+  await expect(list.getByTestId('media-heading-facts')).toHaveCount(0)
+  const emptyMessage = list.getByRole('status').filter({ hasText: notice })
+  await expect(emptyMessage).toBeVisible()
+  await list.getByRole('button', { name: 'Next video', exact: true }).click()
+  await expect.poll(() => list.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await expect(list.getByTestId('media-heading-facts')).toContainText('96 x 64')
+  await expect(emptyMessage).toHaveCount(0)
+  await list.hover()
+  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/3\s*\/\s*3/)
+  await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await page.screenshot({ path: testInfo.outputPath('supported-video-viewer-dark.png'), animations: 'disabled' })
+  await viewer.getByRole('button', { name: 'Previous video', exact: true }).click()
+  await expect(viewer).toContainText(notice)
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click()
+  await list.hover()
+  await list.getByRole('button', { name: 'Open video', exact: true }).click()
+  await expect(viewer.getByRole('group', { name: 'Video outputs', exact: true })).toContainText(/3\s*\/\s*3/)
+  await expect.poll(() => viewer.locator('video').evaluate((video: HTMLVideoElement) => video.videoWidth)).toBeGreaterThan(0)
+  await viewer.getByRole('button', { name: 'Close', exact: true }).click()
+  posterAvailable = true
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'app')
+  })
+  const appPoster = page.getByTestId('app-preview-surface').filter({ hasText: stillFrame })
+  await expect(appPoster.locator('img')).toBeVisible()
+  await expect(appPoster.locator('video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-app-dark.png'), animations: 'disabled' })
+  posterAvailable = false
+  await page.reload()
+  await waitForWorkspaceReady(page)
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.setTabEditorKind(app.activeTab()!.id, 'graph')
+  })
+  await installGraph(page)
+  await expect(page.locator('.node-media-overlay[data-node-id="webm"] video')).toBeVisible()
+  await expect(preview).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-node-no-poster-dark.png'), animations: 'disabled' })
+  await page.evaluate(() => {
+    const app = window.__dinksterTest!.app
+    app.activeTab()!.store.dispatch({ command: 'previews.expose', params: { graphId: 'g0', nodeId: 'mp4' } })
+    app.setTabEditorKind(app.activeTab()!.id, 'app')
+  })
+  const appRefusal = page.getByTestId('app-preview-surface').filter({ hasText: notice })
+  await expect(appRefusal).toBeVisible()
+  await expect(appRefusal).not.toContainText('Showing a still frame.')
+  await expect(appRefusal).not.toContainText(reason)
+  await expect(appRefusal.locator('img, video')).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('refused-video-app-no-poster-dark.png'), animations: 'disabled' })
+})
+
 test('node playback survives a discarded preview cache when returning from App view', async ({ page }, testInfo) => {
   const clip = readFileSync(resolve(fixtureDir, 'visible-2s.webm'))
   await page.route('**/api/values*', async (route) => {

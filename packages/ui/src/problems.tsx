@@ -22,6 +22,7 @@ export interface ProductProblemBlock {
   /** Where the node is, such as its subgraph; its marked names are drawn as names. */
   readonly context?: string | MessageParts
   readonly detail?: string
+  readonly count?: number
   readonly lines: readonly ProblemBoxViewLine[]
 }
 
@@ -66,8 +67,7 @@ export function ProductProblems(props: {
     while (root !== null && !/^(?:auto|scroll)$/u.test(getComputedStyle(root).overflowY)) root = root.parentElement
     const scroll = root ?? document.documentElement
     visibility = new IntersectionObserver((entries) => {
-      const ends = new Set(entries.map((entry) => entry.target.closest<HTMLElement>('.dinkster-problem-group-list') ?? scroll)
-        .filter((host) => host.scrollTop > 0 && host.scrollHeight - host.clientHeight - host.scrollTop < 1))
+      const atEnd = scroll.scrollTop > 0 && scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 1
       const width = scroll.clientWidth
       batch(() => {
         for (const entry of entries) {
@@ -77,8 +77,8 @@ export function ProductProblems(props: {
         }
       })
       // Replacing estimated heights must not move the final card away from a jump to the end.
-      if (ends.size > 0) queueMicrotask(() => {
-        if (panel.isConnected) for (const host of ends) host.scrollTop = host.scrollHeight
+      if (atEnd) queueMicrotask(() => {
+        if (panel.isConnected) scroll.scrollTop = scroll.scrollHeight
       })
     }, { root, rootMargin: '160px 0px' })
     sizes = new ResizeObserver((entries) => {
@@ -147,7 +147,7 @@ export function ProductProblems(props: {
         </div>
       }}</For>
   return <div ref={panel} class="dinkster-problems" aria-label={props.label}>
-    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage message={props.emptyLabel} /></Show>}>
+    <Show when={props.blocks.length > 0} fallback={<Show when={props.emptyLabel}><ProductPanelMessage tone="empty" message={props.emptyLabel} /></Show>}>
       <For each={[...groups().keys()]}>{(key) => {
         const group = () => groups().get(key)!
         const members = () => props.blocks.filter((block) => block.group === key)
@@ -160,7 +160,7 @@ export function ProductProblems(props: {
               if (open) setOpened((previous) => new Set([...previous, key]))
             }} title={<><span class="dinkster-problem-group-title"><Show when={group().kind === 'info'} fallback={<TriangleAlert class="dinkster-problem-group-icon" aria-hidden="true" />}>
               <Server class="dinkster-problem-group-icon" aria-hidden="true" />
-            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + block.lines.length, 0)}</span>
+            </Show><strong>{group().title}</strong><span class="dinkster-metadata">{members().reduce((count, block) => count + (block.count ?? block.lines.length), 0)}</span>
               </span><Show when={groupOpen(group()) && members().flatMap((block) => block.lines).filter((line) => line.actions.length > 0).length > 1 && action()}>{(action) =>
                 <span class="dinkster-problem-group-action"><ProductButton density="panel" fill="solid"
                   disabled={action().disabled}

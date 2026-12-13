@@ -79,7 +79,7 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
     const requested = new Map<string, ViewRead>()
     // Widget sizes are only known to be unchanged while the page names what they depend on.
     const keeps = task.input.widgetMeasureKey === undefined || task.input.widgetMeasureKey !== cachedWidgetMeasureKey ? undefined
-      : { prior: kept, next: new Map(kept) }
+      : { prior: kept, next: new Map(kept), answered: (key: string) => task.answers.has(key) }
     const result = workflowScenes(task.input, (query) => {
       if (query.method === 'measure' && measureAnswers.has(query.key)) return measureAnswers.get(query.key)
       if (task.input.widgetMeasureKey !== undefined && WIDGET_MEASURE_METHODS.has(query.method) && widgetMeasureAnswers.has(query.key)) {

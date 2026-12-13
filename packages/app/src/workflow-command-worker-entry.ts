@@ -13,7 +13,7 @@ registerCatalog('zh', chinese)
 
 const pending = new Map<number, { readonly input: WorkflowEvaluationInput; readonly answers: Map<string, unknown> }>()
 const measureAnswers = new Map<string, unknown>()
-const snapshots = new WorkflowWorkerReceiver()
+const snapshots = new WorkflowWorkerReceiver(true)
 // What the last complete scan of each workflow remembered, apart for the numbers-only scan.
 const scanKeeps = new Map<string, ProblemScanKeep>()
 let running = Promise.resolve()
@@ -45,15 +45,17 @@ self.onmessage = ({ data }: MessageEvent<{ id: number; answers?: ReadonlyMap<str
         return task.answers.get(query.key)
       }
       setLocale(task.input.locale)
-      const scanKey = 'invocation' in task.input ? undefined : `${task.input.document.lineage} ${task.input.numbersOnly === true}`
+      // An edit's checks scan the workflow as the Problems list does, so each starts from what the other last remembered.
+      const scanKey = `${task.input.document.lineage} ${'invocation' in task.input ? !task.input.checkItems : task.input.numbersOnly === true}`
       let scanKeep: ProblemScanKeep | undefined
-      const result = 'invocation' in task.input ? await workflowCommand(task.input, read) : scanWorkflowProblems(task.input, {
+      const scanKeeping = { prior: scanKeeps.get(scanKey), out: (keep: ProblemScanKeep) => { scanKeep = keep } }
+      const result = 'invocation' in task.input ? await workflowCommand(task.input, read, scanKeeping, () => missing.size > 0) : scanWorkflowProblems(task.input, {
         lookupAnswers: (lookup, args) => read({ key: lookupArgsJson(['lookup', lookup, args], true), method: 'lookup', args: [lookup, args] }) as ReturnType<NonNullable<ActionViewHost['lookupAnswers']>>,
         fileFacts: (digest) => read({ key: JSON.stringify(['file', [digest]]), method: 'file', args: [digest] }) as ReturnType<NonNullable<ActionViewHost['fileFacts']>>,
-      }, { prior: scanKeeps.get(scanKey!), out: (keep) => { scanKeep = keep } })
+      }, scanKeeping)
       if (missing.size > 0) self.postMessage({ id: data.id, reads: [...missing.values()] })
       else {
-        if (scanKey !== undefined && scanKeep !== undefined) {
+        if (scanKeep !== undefined) {
           scanKeeps.delete(scanKey)
           scanKeeps.set(scanKey, scanKeep)
           // Two per workflow the receiver can hold; the one unused longest goes first.

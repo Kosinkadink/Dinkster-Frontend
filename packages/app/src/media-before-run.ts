@@ -118,6 +118,12 @@ export function mediaBeforeRun(graph: GraphDef, resolve: (type: string) => NodeS
     const source = 'inputId' in current
       ? companionSourceOf(graph, { node: asNodeId(current.nodeId), tap: asPortId(current.inputId) }, index, defaultValue, resolve)
       : { kind: 'producer' as const, node: asNodeId(current.nodeId), output: asPortId(current.outputId) }
+    if (source?.kind === 'literal') {
+      const value = parseTypedLiteralWire(source.value)?.value ?? source.value
+      return isAssetRefValue(value) && (value.mediaType.startsWith('image/') || value.mediaType.startsWith('video/'))
+        ? { asset: value as unknown as AssetRef, rendition: value.mediaType.startsWith('video/') ? 'video' : 'image', edits: edits.reverse() }
+        : undefined
+    }
     if (source?.kind !== 'producer' || visited.has(source.node)) return undefined
     visited.add(source.node)
     const producer = graph.nodes[source.node]
@@ -319,6 +325,7 @@ const zero: Ratio = [0n, 1n]
 /**
  * Applies the edits to a file of the given size, length and frame rate, the
  * way a run applies them. A string says which edit keeps nothing.
+ * A known media kind takes precedence over timing facts: stills have frames too.
  *
  * Trims follow the run step by step: Trim Video turns frames into seconds
  * over the frames that reach it (round(duration * fps)), and a trim at
@@ -330,10 +337,9 @@ const zero: Ratio = [0n, 1n]
  * frames sit off even spacing, a trim gives only a run knows.
  */
 export function applyMediaEdits(facts: { readonly width: number; readonly height: number; readonly duration?: number; readonly fps?: number; readonly frameCount?: number; readonly tickRate?: number; readonly startTime?: number; readonly unevenFrames?: number },
-  edits: readonly MediaEdit[]): EditedMedia | string {
+  edits: readonly MediaEdit[], video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined): EditedMedia | string {
   let box = { x: 0, y: 0, width: facts.width, height: facts.height }
   let size = { width: facts.width, height: facts.height }
-  const video = facts.fps !== undefined || facts.duration !== undefined || facts.frameCount !== undefined
   const videoEdits: Json[] = []
   let fps = facts.fps !== undefined && facts.fps > 0 ? facts.fps : undefined
   const sourceCount = facts.frameCount ?? (fps !== undefined && facts.duration !== undefined ? Math.round(facts.duration * fps) : undefined)

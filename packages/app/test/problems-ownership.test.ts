@@ -647,6 +647,52 @@ describe('workflow asset presence', () => {
     }
   })
 
+  it('retires missing-file warnings after scan answers without rereading known metadata', async () => {
+    const { backend } = await nativeSetup()
+    vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
+    backend.fileFacts.reset(true)
+    const presence = vi.spyOn(backend.connection, 'checkAssetAvailability').mockResolvedValue([
+      { digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'available' },
+    ])
+    vi.spyOn(backend.connection, 'fetchAssetLocations').mockResolvedValue([])
+    const metadata = vi.spyOn(backend.connection, 'fetchAssetMetadata').mockImplementation(async (digest) =>
+      ({ digest, metadata: { facts: { width: 13 } } }))
+    await app.openDocument(document, 'Retained facts')
+    const tab = app.activeTab()!
+    app.setTabTarget(tab.id, backend.id)
+    const missing = () => app.problems.get().filter((problem) => problem.owner === tab.id && problem.code === 'asset.availability.missing')
+    await vi.waitFor(() => expect(missing()).toHaveLength(2))
+    await Promise.all([backend.fileFacts.ensure(first.digest), backend.fileFacts.ensure(other.digest)])
+    const reads = metadata.mock.calls.length
+    const answer = deferred<Awaited<ReturnType<typeof backend.connection.checkAssetAvailability>>>()
+    presence.mockImplementation(async (digests) => {
+      expect(digests).toEqual([first.digest])
+      return answer.promise
+    })
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    expect(missing()).toHaveLength(2)
+    answer.resolve([{ digest: first.digest, status: 'available' }])
+    await vi.waitFor(() => expect(missing()).toEqual([]))
+    expect(metadata).toHaveBeenCalledTimes(reads)
+    expect(backend.fileFacts.read(first.digest)?.width).toBe(13)
+    expect(backend.fileFacts.read(other.digest)?.width).toBe(13)
+    const refreshed = deferred<Awaited<ReturnType<typeof backend.connection.checkAssetAvailability>>>()
+    presence.mockReturnValue(refreshed.promise)
+    backend.connection.ingest({ type: 'mounts_changed' })
+    expect(backend.fileFacts.read(first.digest)).toBeUndefined()
+    expect(backend.fileFacts.snapshot()(other.digest)).toBeUndefined()
+    expect(backend.fileFacts.displayRead(first.digest)?.width).toBe(13)
+    refreshed.resolve([{ digest: first.digest, status: 'missing' }, { digest: other.digest, status: 'available' }])
+    await vi.waitFor(() => expect(backend.fileFacts.read(other.digest)?.width).toBe(13))
+    await Promise.all([backend.fileFacts.ensure(first.digest), backend.fileFacts.ensure(other.digest)])
+    expect(backend.fileFacts.read(first.digest)).toBeUndefined()
+    expect(metadata).toHaveBeenCalledTimes(reads)
+    presence.mockResolvedValue([{ digest: first.digest, status: 'available' }, { digest: other.digest, status: 'available' }])
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    await vi.waitFor(() => expect(backend.fileFacts.read(first.digest)?.width).toBe(13))
+    expect(metadata).toHaveBeenCalledTimes(reads)
+  })
+
   it('keeps formula reads through scan progress but retires facts when library authority changes', async () => {
     const { backend } = await nativeSetup()
     vi.spyOn(backend.connection.status, 'get').mockReturnValue('connected')
@@ -694,6 +740,13 @@ describe('workflow asset presence', () => {
       refs: [{ graphId: 'g0', nodeId: 'n0', valueKey: 'image', direction: 'input' }],
     })))
     expect(width()).toBe(-1)
+    const failedReads = metadata.mock.calls.length
+    vi.mocked(backend.connection.checkAssetAvailability).mockResolvedValue([{ digest: first.digest, status: 'missing' }])
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    backend.connection.ingest({ type: 'mounts_changed', progressOnly: true })
+    await backend.fileFacts.ensure(first.digest)
+    expect(metadata).toHaveBeenCalledTimes(failedReads)
+    expect(backend.fileFacts.reason(first.digest)).toBe('This file is no longer readable in this library.')
   })
 
   it('exports last-known paths per occurrence and displays them read-only after reopen on an empty library', async () => {

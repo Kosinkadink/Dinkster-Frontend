@@ -1,5 +1,5 @@
 import { Show, type JSX } from 'solid-js'
-import { createMessageLayout, ProductScrollbar } from '@dinkster/ui'
+import { createMessageLayout, ProductLoading, ProductScrollbar } from '@dinkster/ui'
 
 export function ProductPanelHeader(props: {
   readonly title: JSX.Element
@@ -38,6 +38,7 @@ export function ProductEmptyState(props: {
   readonly testId?: string
 }) {
   const tone = (): ProductEmptyStateTone => props.tone ?? 'empty'
+  const loadingLabel = () => tone() === 'loading' && typeof props.title === 'string' ? props.title : undefined
   let element!: HTMLDivElement
   createMessageLayout(() => element)
   return (
@@ -46,12 +47,17 @@ export function ProductEmptyState(props: {
       class={`product-empty-state${props.class ? ` ${props.class}` : ''}`}
       data-tone={tone()}
       data-testid={props.testId}
-      role={tone() === 'error' ? 'alert' : 'status'}
-      aria-live={tone() === 'loading' ? 'polite' : undefined}
+      role={loadingLabel() !== undefined ? undefined : tone() === 'error' ? 'alert' : 'status'}
+      aria-live={tone() === 'loading' && loadingLabel() === undefined ? 'polite' : undefined}
     >
+      <Show when={loadingLabel()} fallback={
       <p class="dinkster-description" data-message-copy>
         {props.title}<Show when={props.hint !== undefined}>{typeof props.title === 'string' && /[.!?]$/.test(props.title.trimEnd()) ? ' ' : '. '}{props.hint}</Show>
       </p>
+      }>{(label) => <div data-message-copy>
+        <ProductLoading label={label()} />
+        <Show when={props.hint !== undefined}><p class="dinkster-description">{props.hint}</p></Show>
+      </div>}</Show>
       <Show when={props.action}><div class="dinkster-message-actions" data-message-actions>{props.action}</div></Show>
     </div>
   )
@@ -104,18 +110,22 @@ export function ProductTable(props: {
   readonly testId?: string
   readonly ariaLabel?: string
 }) {
+  let scroll!: HTMLDivElement
   return (
-    <><div class="product-table-scroll" tabindex="0" aria-label={props.ariaLabel}>
-      <table
-        class={`product-table${props.class ? ` ${props.class}` : ''}`}
-        classList={{ 'product-table-sticky': props.stickyHeader === true }}
-        data-testid={props.testId}
-      >
-        <Show when={props.caption !== undefined}>
-          <caption>{props.caption}</caption>
-        </Show>
-        {props.children}
-      </table>
-    </div><ProductScrollbar /></>
+    <div class="product-table-scroll dinkster-scroll-frame">
+      <div ref={scroll} class="dinkster-scroll-viewport" tabindex="0" aria-label={props.ariaLabel}>
+        <table
+          class={`product-table${props.class ? ` ${props.class}` : ''}`}
+          classList={{ 'product-table-sticky': props.stickyHeader === true }}
+          data-testid={props.testId}
+        >
+          <Show when={props.caption !== undefined}>
+            <caption>{props.caption}</caption>
+          </Show>
+          {props.children}
+        </table>
+      </div>
+      <ProductScrollbar target={() => scroll} outside />
+    </div>
   )
 }

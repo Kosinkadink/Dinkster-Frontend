@@ -65,14 +65,31 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await expect.poll(() => picture.locator('img').evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true)
   const pictureHeight = () => picture.evaluate((element) => element.getBoundingClientRect().height)
   const initialHeight = await pictureHeight()
-  const handleBox = (await previewHandle.boundingBox())!
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 180)
-  await page.mouse.up()
+  const expectGripBelowPicture = async () => {
+    const bounds = (await picture.boundingBox())!
+    const handle = (await previewHandle.boundingBox())!
+    const gripHeight = await previewHandle.evaluate((element) => parseFloat(getComputedStyle(element, '::before').height))
+    expect(handle.y + (handle.height - gripHeight) / 2).toBeGreaterThanOrEqual(bounds.y + bounds.height)
+  }
+  await expectGripBelowPicture()
+  for (const [offset, delta, height] of [[-3, 80, 80], [7, 100, 180]] as const) {
+    const handleBox = (await previewHandle.boundingBox())!
+    const x = handleBox.x + handleBox.width / 2
+    const y = handleBox.y + handleBox.height / 2 + offset
+    await page.mouse.move(x, y)
+    await expect(previewHandle).toHaveCSS('cursor', 'ns-resize')
+    await page.mouse.down()
+    await page.mouse.move(x, y + delta)
+    await page.mouse.up()
+    expect(await pictureHeight()).toBeCloseTo(initialHeight + height, 0)
+  }
   expect(await pictureHeight()).toBeCloseTo(initialHeight + 180, 0)
   await expect(reset).toBeVisible()
+  await expectGripBelowPicture()
+  await expect(previewHandle).toHaveCSS('outline-style', 'none')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('none')
   await previewHandle.press('ArrowUp')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('solid')
   const rememberedHeight = await pictureHeight()
   expect(rememberedHeight).toBeCloseTo(initialHeight + 164, 0)
   const widths = () => panels.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().width))
@@ -139,6 +156,7 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await expect(reset).toHaveCount(0)
   expect(await widths()).toEqual(defaultWidths)
   expect(await pictureHeight()).toBeCloseTo(initialHeight, 0)
+  await expectGripBelowPicture()
   await capture('reset-defaults')
   const minimumHandle = (await previewHandle.boundingBox())!
   await page.mouse.move(minimumHandle.x + minimumHandle.width / 2, minimumHandle.y + minimumHandle.height / 2)
@@ -146,6 +164,9 @@ test('asset chooser gaps and preview resize and remember their sizes across wind
   await page.mouse.move(minimumHandle.x + minimumHandle.width / 2, minimumHandle.y - 1000)
   await page.mouse.up()
   expect(await pictureHeight()).toBe(40)
+  await expectGripBelowPicture()
+  await expect(previewHandle).toHaveCSS('outline-style', 'none')
+  expect(await previewHandle.evaluate((element) => getComputedStyle(element, '::before').outlineStyle)).toBe('none')
   await capture('preview-minimum')
   await page.setViewportSize({ width: 390, height: 844 })
   await expect(reset).toBeVisible()
@@ -193,6 +214,8 @@ test('node-opened asset lists keep screen size at every canvas zoom', async ({ p
     }, 'Load Image')
     app.dock.setOpen('right', false)
   })
+  await page.waitForFunction(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((node) => node.id === 'image')?.layout.rows.some((row) => row.kind === 'widget'))
   const popup = page.locator('.dinkster-canvas-row-popup')
   let normal: { width: number; height: number } | undefined
   let normalField: { width: number; height: number } | undefined
@@ -420,7 +443,7 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     entriesFail = true
     await open()
     editor = page.getByTestId('asset-editor')
-    await expect(editor.getByRole('alert')).toHaveText('Could not load files Try again')
+    await expect(editor.getByRole('alert')).toHaveText('Could not load files. Retry')
     await expect(editor.getByTestId('asset-upload-trigger')).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath(`list-only-failed-${width}.png`) })
     listedMount = false
@@ -430,12 +453,12 @@ test('file picker distinguishes empty folders, failed lists and selected-file fa
     await open(true)
     editor = page.getByTestId('asset-editor')
     const list = editor.locator('.asset-chooser-files')
-    await expect(list.getByRole('alert')).toHaveText('Could not load files Try again')
+    await expect(list.getByRole('alert')).toHaveText('Could not load files. Retry')
     await expect(editor.getByTestId('asset-error')).toHaveCount(0)
     await expect(editor.getByTestId('asset-selection-summary')).toContainText('Could not load preview')
     await page.screenshot({ path: testInfo.outputPath(`failed-files-${width}.png`) })
     mountsFail = false
-    const retry = list.getByRole('button', { name: 'Try again', exact: true })
+    const retry = list.getByRole('button', { name: 'Retry', exact: true })
     if (width === 1440) await retry.click()
     else { await retry.focus(); await page.keyboard.press('Enter') }
     await expect(list.getByRole('status')).toHaveText('No folders to browse')
@@ -514,7 +537,7 @@ test('native source choices preserve names, cancel, unavailable values and backe
   await page.keyboard.press('Escape')
   fail = true
   await open()
-  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets Try again')
+  await expect(page.getByTestId('asset-selection-editor').getByRole('alert')).toHaveText('Could not load assets. Retry')
   await expect(page.getByRole('button', { name: 'Use selection', exact: true })).toHaveCount(0)
   await page.screenshot({ path: testInfo.outputPath('source-choice-error.png') })
   await page.keyboard.press('Escape')

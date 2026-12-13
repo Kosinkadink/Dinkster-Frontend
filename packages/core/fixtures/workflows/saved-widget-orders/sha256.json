@@ -1,0 +1,98 @@
+{
+  "FeatherMask": {
+    "original": "1306bddcb4cad39aefb95c72c6bf3a73e32ddbee57d4d1a0e0a291aef2989738",
+    "positional": "8fd337940541520ac0cbaa73f86b208c5292e77afb438fd8125e3b65e853be03"
+  },
+  "GrowMask": {
+    "original": "1c216a8e44311315641aeb2fc1093cf44ce40ef86be7733052f4a62240fc6d40",
+    "positional": "b0cf92a1b2326d6938baf05b84e568b06800448291697f7ff0d77406a8993789"
+  },
+  "ImageCompositeMasked": {
+    "original": "3a07c6e3c37f0c300dfea642f95170dcc0611587358f90aca02f7116394e648c",
+    "positional": "81837aa80d998113bb90bb5732d9034b404ca443de916603740c76233a226b46"
+  },
+  "ModelMergeAuraflow": {
+    "original": "bc3158a5534d11f07ddb575dc6184c97802418d0d8211630d475b4ad4cb090ed",
+    "positional": "e6967f343f617f0d3c56d96f8b77b306f40f05c8c52f1a25b4f1d7a5840b61b1"
+  },
+  "ModelMergeBlocks": {
+    "original": "43daccf06a3d0f98e38cdca758e58de98076ee32c4834e4d285f850a70ab7980",
+    "positional": "676bbe776f970221b72983a8a156efd182f0ea7eec90fb516ce9027a306110dd"
+  },
+  "ModelMergeCosmos14B": {
+    "original": "673760ef76fe1783baf2620757ad5b1c5201ecfb2d4cc2283bffba145515da91",
+    "positional": "388d9187f5c787255a7fab5f87b1b64ff6c78ce484420cee827848b20e760755"
+  },
+  "ModelMergeCosmos7B": {
+    "original": "016fec0e208823399ed7d34e2cd606acf965d2563416aa1ae95cfaace4ffd8df",
+    "positional": "0d253f153105c6cafb8fe6b1b1674c6aa5ab6898f65b83d85fffca837209b3d2"
+  },
+  "ModelMergeCosmosPredict2_14B": {
+    "original": "56074332c1c04acc9b0e8a5d2dbcdbe6571c5e2c8c20d6a24fa119f47a343d1a",
+    "positional": "18ff8ce23a8bfdbd136a6d8692af9639ce8a33a3bf15c7a310cfbc123ebcb4bd"
+  },
+  "ModelMergeCosmosPredict2_2B": {
+    "original": "dcadbbba2040fcf735ce590518ba7e8bbcd74137f401e4b0d7393694ec62413f",
+    "positional": "06b13da01cf1a67f997532b5450d5486ad11c6a79eedc77b67cbfe7ffeebc272"
+  },
+  "ModelMergeFlux1": {
+    "original": "75f9dad0372199cf7c5e63de58f4274c030e13b918e90c5686fa4f54aa93522f",
+    "positional": "03145c9e05f98467a7b11826fd0080ef581b6bf2ece62c5b853580da1adff13e"
+  },
+  "ModelMergeKrea2": {
+    "original": "8d2b902891c5b0f8679ee40df40584b3c2daca1ccab49510afdd4b3d38e078ea",
+    "positional": "d8baf47f7c1dee9574099b90f049b6066b75cb624af736577f48b257b849418e"
+  },
+  "ModelMergeLTXV": {
+    "original": "922d521f0b539e6a6f4fad149e932edd93f2a45bdff70cae3a3d137d2104fcc9",
+    "positional": "c169118ada7bde10229eecb5954ab185f7f0fe41f811a9a101fd2a3679febabb"
+  },
+  "ModelMergeMOSSImage": {
+    "original": "44bcd578f8b573321f0b1016eb40e96263ce0a1ff1007a5fdee6b7ea1e6b96c8",
+    "positional": "a4fbe133a4c859620a4f3b9a8bcde6132edb91e544e987e5df4ea8c8446e9144"
+  },
+  "ModelMergeMiniMaxH3": {
+    "original": "55e5946c17c790c8b8718d97f3c6740bc90587621037448e300b412b3739fcf5",
+    "positional": "a317466725c7ab5e4532f109dad3e9ed3e311bec298b663baf223fc5dd7bef32"
+  },
+  "ModelMergeMochiPreview": {
+    "original": "de7813e90c7ed1cc59a4883cad6e79714c68b3815a686dce8fa3d2365d88cec3",
+    "positional": "e5a2ade964856aeed9c5a811f459376505c9d7a57ed7ea4f553c5bdfb743768f"
+  },
+  "ModelMergeQwenImage": {
+    "original": "56a8dce5008eef2509cffa357c38b48a5bee47fa0434255ecaab42d325ae3546",
+    "positional": "928b5922d81519e20850321d68dd9b20afccb2cfdc3b5a9dc77e0a0eb00dd5d7"
+  },
+  "ModelMergeSD1": {
+    "original": "8daf4d00c467ebf4ecb703438f24a7c0e487ec6b6054be13758f76d6d3bb3337",
+    "positional": "4faa73f9d6bd690aaed301f9084cd3c083993c2c9c80620b3782fc7c443e3206"
+  },
+  "ModelMergeSD2": {
+    "original": "dd8c9c12af52a96b329cdcfec53a52a408af9a41dbbf5f35bdf27cdb7ff7e67f",
+    "positional": "fa27f6884e0476c95f77ba2ffaff10f45300748383cef3e130bcfb5aa0ca4714"
+  },
+  "ModelMergeSD35_Large": {
+    "original": "247da1bd858b567b505cee03dbe1a0e0071362e05812aff2ca4fc91aaccc4634",
+    "positional": "01f4607a85ae42d46ae95184914e687bf57d74e87e58a5b384a41282fbfb426e"
+  },
+  "ModelMergeSD3_2B": {
+    "original": "2f8ab1ff785cabd98ee885d312c022ab4a62f146d7886d69d315ed6cea7d05ab",
+    "positional": "7187251577c861027cc655af02d8b7b315772b81f406a0cca76048d1b356771a"
+  },
+  "ModelMergeSDXL": {
+    "original": "ab0c0ffefea52ace47f237822283aa401e7c689b5470130e1777a46081769244",
+    "positional": "4565848158b9b34eda37fb10a098f24fc5d61599783fb255762ea71aea1a690e"
+  },
+  "ModelMergeWAN2_1": {
+    "original": "8086b71a33c8a92f4c445551f4372c2ea2765f5f2afa76088498c45cf1795d18",
+    "positional": "b19e9d3a71a8fb31db5808dc7bdacc697905a22a01cebd761fa05074ea7ab1f8"
+  },
+  "SaveWEBM": {
+    "original": "1fab57ec1733772fcd4158d94cb51bb8d7d9d4a4ea070d967799218285723d72",
+    "positional": "304d09eb396f50521bc29789e9f94ad7543e85ae88f16e23c4c12076b5670773"
+  },
+  "ImageCompositeMaskedOriginalSize": {
+    "original": "77138b73a8e146ac3d1e302b7ddcae3f8b0200ebfd5beeab5f7c41a138fd139a",
+    "positional": "f7887a6ee5cc4fdb3bbce6f102e372f4d8b5cc4c2f8065dddab3cf99a54ac46d"
+  }
+}

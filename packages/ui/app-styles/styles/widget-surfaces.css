@@ -111,96 +111,10 @@
   pointer-events: none;
 }
 
-.suggestion-surface {
-  position: fixed;
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.suggestion-surface-alert {
-  flex: none;
-  padding: var(--dinkster-space-8) var(--dinkster-space-12);
-  color: var(--dinkster-danger-foreground);
-  background: var(--dinkster-danger-background);
-  border-bottom: 1px solid var(--dinkster-danger-border);
-  font-size: var(--dinkster-type-metadata-size);
-  line-height: var(--dinkster-type-metadata-line);
-  overflow-wrap: anywhere;
-}
-
-.suggestion-surface-listbox {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: var(--dinkster-space-4);
-  padding-inline-end: calc(var(--dinkster-space-4) + var(--dinkster-scrollbar-size));
-}
-
-.suggestion-surface-option {
-  display: flex;
-  align-items: center;
-  gap: var(--dinkster-space-12);
-  min-height: var(--dinkster-input-primary-height);
-  padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  border-radius: var(--dinkster-radius-control);
-  cursor: pointer;
-}
-.suggestion-surface-option:hover { background: var(--dinkster-interaction-hover); }
-.suggestion-surface-option.active {
-  color: var(--dinkster-text-on-selected);
-  background: var(--dinkster-surface-selected);
-}
-
-.suggestion-surface-label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.suggestion-surface-detail {
-  flex: 0 1 40%;
-  min-width: 0;
-  max-width: 40%;
-  overflow: hidden;
-  color: var(--dinkster-text-muted);
-  font-size: var(--dinkster-type-metadata-size);
-  line-height: var(--dinkster-type-metadata-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.suggestion-surface-option.active .suggestion-surface-detail { color: inherit; }
-
-.suggestion-surface-status {
-  flex: none;
-  min-width: 0;
-  overflow: hidden;
-  padding: var(--dinkster-space-4) var(--dinkster-space-8);
-  color: var(--dinkster-text-muted);
-  background: var(--dinkster-surface-inset);
-  border-top: 1px solid var(--dinkster-border-subtle);
-  font-size: var(--dinkster-type-metadata-size);
-  line-height: var(--dinkster-type-metadata-line);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.suggestion-surface-announcement {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .widget-editor input,
 .widget-editor textarea,
 .widget-editor select,
-.widget-editor button:not(.product-button),
+.widget-editor button:not(.product-button, .dinkster-resize-handle),
 .widget-editor a,
 .widget-editor [data-editor-interactive] { cursor: initial; }
 
@@ -382,21 +296,30 @@
   overflow-y: auto;
 }
 
-/* The frozen line: one canvas bar centred on the row of the view and lens
-   controls, or on the next row when it would touch them (data-row, set by
-   CanvasHost). Its look comes from the canvas bar rules in the ui styles. */
-.frozen-banner {
+/* Notices share the first notice's anchor and stack without covering actions. */
+.frozen-banners {
   position: absolute;
   top: var(--dinkster-space-8);
   left: 50%;
   z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--dinkster-space-8);
+  width: max-content;
   max-width: calc(100% - 2 * var(--dinkster-space-8));
   transform: translateX(-50%);
-  white-space: nowrap;
+  pointer-events: none;
 }
 
-.frozen-banner[data-row='below'] {
-  top: calc(var(--canvas-toolbar-bottom, 0px) + var(--dinkster-space-8) + var(--canvas-breadcrumb-height, 0px) + var(--canvas-breadcrumb-gap, 0px));
+.frozen-banner {
+  max-width: 100%;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.frozen-banners[data-row='below'] {
+  top: max(calc(var(--canvas-toolbar-bottom, 0px) + var(--dinkster-space-8) + var(--canvas-breadcrumb-height, 0px) + var(--canvas-breadcrumb-gap, 0px)), calc(var(--canvas-notice-controls-bottom, 0px) + var(--dinkster-space-8)));
 }
 
 .canvas-stage:has(.breadcrumb) {
@@ -418,6 +341,10 @@
   flex: none;
   width: 16px;
   height: 16px;
+}
+
+.frozen-words[data-tone='warning'] > svg {
+  color: var(--dinkster-warning-foreground);
 }
 
 .frozen-label {

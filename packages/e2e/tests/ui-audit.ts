@@ -38,7 +38,7 @@ export function auditLayout(page: Page, rootSelector: string, numberHitWidth?: n
     const overflowCandidates = [root, ...Array.from(root.querySelectorAll('*'))]
     for (const el of overflowCandidates) {
       const style = getComputedStyle(el)
-      if (style.display === 'none') continue
+      if (!el.checkVisibility()) continue
       // Screen-reader descriptions are deliberately clipped to a 1px box and
       // have no visual layout to audit.
       if ((style.clip !== 'auto' || style.clipPath !== 'none') && el.clientWidth <= 1 && el.clientHeight <= 1) continue

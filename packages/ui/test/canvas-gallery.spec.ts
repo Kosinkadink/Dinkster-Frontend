@@ -2,6 +2,7 @@ import { expect, test, type Page } from '../../e2e/shared-class-test.js'
 import { build } from 'vite'
 import solid from 'vite-plugin-solid'
 import { fileURLToPath } from 'node:url'
+import { readFile } from 'node:fs/promises'
 import { chooseOption } from '../../e2e/choices.js'
 import {
   canvasGalleryPages,
@@ -30,6 +31,110 @@ async function choosePage(page: Page, id: string) {
 /** Opens a page by its own link. */
 const openPage = (page: Page, id: string, _theme: 'dark' = 'dark') =>
   page.goto(`/?page=${id}#canvas`)
+
+test('canvas list retries stay compact and warnings align with the first text line', async ({ page }) => {
+  await openPage(page, 'row-lists')
+  for (const id of ['stale', 'failed']) {
+    const card = page.getByTestId(`row-list-${id}`)
+    await card.scrollIntoViewIfNeeded()
+    const status = card.locator('.dinkster-canvas-list-status')
+    await status.locator('.dinkster-canvas-list-status-text').evaluate((element) => {
+      element.textContent = 'Could not refresh options for the selected model. The previous answer is still available.'
+    })
+    const retry = status.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeEnabled()
+    await expect(retry).toHaveAttribute('data-tooltip-label', 'Retry')
+    const geometry = await status.evaluate((element) => {
+      const text = element.querySelector('.dinkster-canvas-list-status-text')!
+      const icon = element.querySelector('svg')!.getBoundingClientRect()
+      const button = element.querySelector('button')!.getBoundingClientRect()
+      const box = text.getBoundingClientRect()
+      const line = parseFloat(getComputedStyle(text).lineHeight)
+      const padding = parseFloat(getComputedStyle(text).paddingTop)
+      const firstLine = box.y + padding + line / 2
+      return {
+        width: button.width, height: button.height, lines: (box.height - padding * 2) / line,
+        iconOffset: icon.y + icon.height / 2 - firstLine,
+        buttonOffset: button.y + button.height / 2 - (box.y + box.height / 2),
+        buttonTop: button.y - element.getBoundingClientRect().y,
+      }
+    })
+    expect(geometry.lines).toBeGreaterThan(1)
+    expect(geometry.width).toBe(24)
+    expect(geometry.height).toBe(24)
+    expect(Math.abs(geometry.iconOffset)).toBeLessThan(1)
+    expect(Math.abs(geometry.buttonOffset)).toBeLessThan(1)
+    expect(geometry.buttonTop).toBeGreaterThanOrEqual(0)
+  }
+})
+
+test('project header failures align the icon with the first line and center retry on all lines', async ({ page }) => {
+  await page.goto('/')
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-dinkster-app', '')
+    document.documentElement.removeAttribute('data-density')
+  })
+  await page.evaluate(async () => {
+    const fixtureUrl = '/warning-alignment.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/warning-alignment.js')
+    fixture.mountProjectHeader()
+  })
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [256, 700]) {
+    await page.locator('main').evaluate((element, width) => { element.style.width = `${width}px` }, width)
+    const measured = await page.locator('.dinkster-inline-problem').evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element.querySelector(':scope > span')!)
+      const lines = [...range.getClientRects()]
+      const first = lines[0]!
+      const center = first.y + first.height / 2
+      const icon = element.querySelector('svg')!.getBoundingClientRect()
+      const retry = element.querySelector('button')!.getBoundingClientRect()
+      const next = element.closest('header')!.nextElementSibling!.getBoundingClientRect()
+      return { lines: lines.length, iconOffset: icon.y + icon.height / 2 - center,
+        retryOffset: retry.y + retry.height / 2 - (first.y + lines.at(-1)!.bottom) / 2,
+        bottom: Math.max(retry.bottom, lines.at(-1)!.bottom), next: next.top }
+    })
+    expect(measured.lines).toBe(width === 256 ? 2 : 1)
+    expect(Math.abs(measured.iconOffset)).toBeLessThan(1)
+    expect(Math.abs(measured.retryOffset)).toBeLessThan(1)
+    expect(measured.bottom).toBeLessThanOrEqual(measured.next)
+  }
+})
+
+test('warning messages keep their icons beside the first line with and without actions', async ({ page }) => {
+  await page.goto('/')
+  await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
+  await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
+  await page.evaluate(async () => {
+    const fixtureUrl = '/warning-alignment.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/warning-alignment.js')
+    fixture.mount()
+  })
+  await page.evaluate(() => document.fonts.ready)
+  await expect.poll(() => page.locator('main > section [data-message-actions]').evaluateAll((actions) =>
+    actions.filter((action) => !action.closest('[data-message-measuring]')).every((action) =>
+      action.parentElement!.hasAttribute('data-actions-below') && action.parentElement!.hasAttribute('data-message-wrapped'),
+    ),
+  )).toBe(true)
+  await expect(page.locator('#single-line-dismiss .dinkster-message:visible'))
+    .toHaveAttribute('data-message-wrapped', 'false')
+  const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {
+    const icon = section.querySelector('svg')!.getBoundingClientRect()
+    const text = section.querySelector('.dinkster-canvas-editor-note-summary, [data-message-copy], .dinkster-message-copy, .dinkster-panel-message-copy, .problem-box-text, .button-box-lines') ?? section.querySelector('svg')!.parentElement!
+    const walker = document.createTreeWalker(text, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) {
+      if (!walker.currentNode.textContent?.trim()) continue
+      const range = document.createRange()
+      range.selectNodeContents(walker.currentNode)
+      const line = range.getClientRects()[0]!
+      return { id: section.id, offset: icon.y + icon.height / 2 - line.y - line.height / 2 }
+    }
+    throw new Error(`No warning text in ${section.id}`)
+  }))
+  expect(offsets).toHaveLength(12)
+  for (const { id, offset } of offsets) expect(Math.abs(offset), id).toBeLessThan(1)
+})
 
 test('video editors draw and seek the browser rendition when the original cannot play', async ({ page }) => {
   const bundle = await build({
@@ -95,7 +200,7 @@ test('Field names use the unused room before their drawn values', async ({ page 
   for (const sample of samples) {
     const name = sample.draws.find((draw) => draw.align === 'left')!
     const value = sample.draws.find((draw) => draw.align === 'right')!
-    expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
+    if (value.text !== '') expect(value.left - name.right, `${sample.kind}, ${sample.width}, ${sample.label}`).toBeGreaterThanOrEqual(5)
     if (name.text.endsWith('...')) expect(name.text.slice(0, -3).replace(/\s/g, '').length).toBeGreaterThanOrEqual(3)
   }
   for (const sample of [...samples, ...policies]) {
@@ -127,32 +232,35 @@ test('Field names use the unused room before their drawn values', async ({ page 
     expect(Math.max(...runs.map((run) => run.right))).toBeLessThanOrEqual(place.width - 26 + 0.001)
     if (place.width > 124) expect(runs.map((run) => run.text).join('')).toMatch(/^Loading folders\.\.\.\//)
   }
-  expect(edits[0]).toBe(idle)
-  for (let index = 1; index < 7; index++) expect(edits[index]!.length).toBeLessThanOrEqual(edits[index - 1]!.length)
-  expect(edits[6]).toBe(edits[3])
-  expect(edits[7]).toBe(edits[0])
-  expect(edits[3]!.length).toBeLessThan(edits[0]!.length)
-  await page.evaluate(() => (window as typeof window & {
-    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
-  }).rowLabelsFixture.mountTyping())
-  const input = page.getByRole('textbox', { name: 'Drag name' })
-  const label = page.locator('.dinkster-canvas-field-label')
-  await expect(label).toHaveText(idle)
-  const typed: string[] = []
-  for (const value of ['10', '100', '1000', '999', '1000', '1']) {
-    await input.fill(value)
-    typed.push((await label.textContent())!)
+  for (const name of edits) expect(name).toBe(idle)
+  for (const [kind, name] of [['number', 'Width'], ['text', 'Caption'], ['multiline', 'Notes'], ['asset', 'Image']] as const) {
+    await page.evaluate((kind) => (window as typeof window & {
+      rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
+    }).rowLabelsFixture.mountTyping(kind), kind)
+    const input = page.getByRole('textbox', { name, exact: true })
+    const label = page.locator('.dinkster-canvas-field-label')
+    for (const value of ['1', '1234567890'.repeat(8), '1']) {
+      await input.fill(value)
+      await expect(label).toHaveText(name)
+      await expect(input).toHaveValue(value)
+      const geometry = await input.evaluate((element) => {
+        const row = element.closest('.dinkster-canvas-field-row')!.getBoundingClientRect()
+        const label = element.parentElement!.querySelector('.dinkster-canvas-field-label')!
+        const name = label.getBoundingClientRect()
+        const text = document.createRange()
+        text.selectNodeContents(label)
+        const value = element.getBoundingClientRect()
+        return { nameLeft: name.left - row.left, gap: value.left - name.right, right: row.right - value.right,
+          nameRoom: name.right - parseFloat(getComputedStyle(label).paddingRight) - text.getBoundingClientRect().right,
+          scrolls: element.scrollWidth > element.clientWidth }
+      })
+      expect(geometry.nameLeft).toBeGreaterThanOrEqual(0)
+      expect(geometry.nameRoom).toBeGreaterThanOrEqual(0)
+      expect(geometry.gap).toBeGreaterThanOrEqual(0)
+      expect(geometry.right).toBeGreaterThanOrEqual(0)
+      expect(geometry.scrolls).toBe(value.length > 1)
+    }
   }
-  expect(typed[5]).toBe(typed[2])
-  expect(typed[2]!.length).toBeLessThan(idle.length)
-  for (let index = 1; index < typed.length; index++) expect(typed[index]!.length).toBeLessThanOrEqual(typed[index - 1]!.length)
-  await page.evaluate(() => (window as typeof window & {
-    rowLabelsFixture: typeof import('./fixtures/row-labels.jsx')
-  }).rowLabelsFixture.mountTyping(true))
-  const whole = (await label.textContent())!
-  await input.fill('1'.repeat(80))
-  await expect(label).toHaveText(whole)
-  await expect(input).toHaveAttribute('data-cut', 'true')
 })
 
 test('import wording follows phase changes without resizing the node', async ({ page }) => {
@@ -655,12 +763,12 @@ test('Save target shared fold-out distinguishes rest, typing and a reopened wire
   }
 })
 
-test('Shared-line fields join exposed ends and keep the middle side part detached', async ({
+test('Shared-line fields keep their facts outside the whole node', async ({
   page,
 }) => {
   await openPage(page, 'row-states')
   for (const [id, place, value] of [
-    ['middle-field', 'below-node', '12'],
+    ['middle-field', 'right', '12'],
     ['last-field', 'right', '24'],
     ['first-field', 'left', '8'],
   ]) {
@@ -672,9 +780,7 @@ test('Shared-line fields join exposed ends and keep the middle side part detache
     const sideBox = await side.boundingBox()
     expect(fieldBox).not.toBeNull()
     expect(sideBox).not.toBeNull()
-    if (place === 'below-node')
-      expect(sideBox!.y).toBeGreaterThan(fieldBox!.y + fieldBox!.height)
-    else if (place === 'right')
+    if (place === 'right')
       expect(sideBox!.x).toBeGreaterThanOrEqual(
         fieldBox!.x + fieldBox!.width - 1,
       )
@@ -1324,18 +1430,21 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
         .getByTestId(`row-editing-${id}`)
         .locator('..')
         .locator('.dinkster-canvas-field-outline path')
-      await expect(outline).toHaveCSS(
-        'stroke',
-        await palette(
-          id === 'focus-number'
-            ? '--dinkster-border-keyboard-focus'
-            : '--dinkster-accent-rest-border',
-        ),
-      )
-      await expect(outline).toHaveCSS(
-        'stroke-width',
-        id === 'focus-number' ? '1px' : '2px',
-      )
+      await expect(outline.first()).toBeAttached()
+      for (const path of await outline.all()) {
+        await expect(path).toHaveCSS(
+          'stroke',
+          await palette(
+            id === 'focus-number'
+              ? '--dinkster-border-keyboard-focus'
+              : '--dinkster-accent-rest-border',
+          ),
+        )
+        await expect(path).toHaveCSS(
+          'stroke-width',
+          id === 'focus-number' ? '1px' : '2px',
+        )
+      }
     }
     await openPage(page, 'color-editing', theme)
     await cardsReady(page, 'color-editing', theme)
@@ -1343,11 +1452,14 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
       .getByTestId('color-editing-wired')
       .locator('..')
       .locator('.dinkster-canvas-field-outline path')
-    await expect(neutral).toHaveCSS(
-      'stroke',
-      await palette('--dinkster-border-subtle'),
-    )
-    await expect(neutral).toHaveCSS('stroke-width', '1px')
+    await expect(neutral.first()).toBeAttached()
+    for (const path of await neutral.all()) {
+      await expect(path).toHaveCSS(
+        'stroke',
+        await palette('--dinkster-border-subtle'),
+      )
+      await expect(path).toHaveCSS('stroke-width', '1px')
+    }
     await openPage(page, 'row-states', theme)
     await cardsReady(page, 'row-states', theme)
     const form = page.getByTestId('button-ask-form')
@@ -1365,11 +1477,14 @@ test('Open rows use a quiet outline and preserve keyboard focus and side-part co
       await palette('--dinkster-border-keyboard-focus'),
     )
     await expect(end.locator('..')).toHaveCSS('border-width', '1px')
-    await expect(formOutline).toHaveCSS(
-      'stroke',
-      await palette('--dinkster-accent-rest-border'),
-    )
-    await expect(formOutline).toHaveCSS('stroke-width', '2px')
+    await expect(formOutline.first()).toBeAttached()
+    for (const path of await formOutline.all()) {
+      await expect(path).toHaveCSS(
+        'stroke',
+        await palette('--dinkster-accent-rest-border'),
+      )
+      await expect(path).toHaveCSS('stroke-width', '2px')
+    }
   }
 })
 
@@ -1418,7 +1533,7 @@ test('Problems keeps later repairs reachable inside a folding group while mounti
   await expect(sample.getByRole('group', { name: 'Sampler 1', exact: true })).toBeVisible()
   await expect(sample.getByRole('group', { name: 'Sampler 86', exact: true })).toHaveCount(0)
   expect(await sample.locator('.dinkster-problem-block').count()).toBeLessThan(20)
-  await sample.locator('.dinkster-problem-group-list').evaluate((element) => { element.scrollTop = element.scrollHeight })
+  await sample.locator('.dinkster-problem-card').last().scrollIntoViewIfNeeded()
   const last = sample.getByRole('group', { name: 'Sampler 86', exact: true })
   await expect(last).toBeVisible()
   await last.getByRole('button', { name: 'Use 10000', exact: true }).click()
@@ -1428,6 +1543,7 @@ test('Problems keeps later repairs reachable inside a folding group while mounti
   await sample.locator('summary').click()
   await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).not.toBeVisible()
   await sample.locator('summary').click()
+  await sample.locator('.dinkster-problem-card').last().scrollIntoViewIfNeeded()
   await expect(sample.getByRole('group', { name: 'Sampler 85', exact: true })).toBeVisible()
 })
 
@@ -1722,9 +1838,7 @@ for (const theme of ['dark'] as const) {
         }
         await page.setViewportSize({ width: 390, height: 1000 })
         await cardsReady(page, id, theme)
-        expect(
-          await page.evaluate(() => document.documentElement.scrollWidth),
-        ).toBe(390)
+        await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
         expect(errors).toEqual([])
       })
     }

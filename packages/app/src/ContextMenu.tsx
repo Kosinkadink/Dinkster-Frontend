@@ -5,10 +5,10 @@
  */
 
 import { createEffect, createMemo, createSignal, For, Index, onCleanup, onMount, Show } from 'solid-js'
-import { semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
+import { cardinalityOf, semanticDesignTokens, type MenuActionItem, type MenuItem, type MenuSubmenuItem } from '@dinkster/core'
 import { ArrowLeftRight, Ban, CirclePlay, Copy, CopyPlus, Eye, FolderOpen, Group, Icon as LucideBaseIcon, Maximize2, Minimize2, Palette, Pencil, Repeat, SlidersHorizontal, SquareDashed, Trash2, Ungroup, VolumeX, type IconNode, type LucideIcon } from 'lucide-solid'
-import { SUBGRAPH_ICON } from '@dinkster/canvas'
-import { BlueprintIcon, createProductMenuPresence, ProductScrollbar } from '@dinkster/ui'
+import { defaultTokens, presentedType, SUBGRAPH_ICON } from '@dinkster/canvas'
+import { BlueprintIcon, createProductMenuPresence, ProductScrollbar, ProductSearchTypeLabel } from '@dinkster/ui'
 import { placeFloatingSurface, type FloatingSurfacePlacement } from '@dinkster/core/floating-surface'
 import { Icon } from './Icon.js'
 import { ProductShortcut } from '@dinkster/ui'
@@ -463,7 +463,11 @@ export function ContextMenu(props: {
                           </span>
                         </Show>
                         <span class="menu-label">
-                          {entry().item.label}
+                          <Show when={entry().item.socketType} fallback={entry().item.label}>{(type) =>
+                            <ProductSearchTypeLabel label={entry().item.label} direction="takes"
+                              color={presentedType(defaultTokens, type()).color}
+                              shape={cardinalityOf(type()) === 'list' ? 'diamond' : 'circle'} />
+                          }</Show>
                           <Show when={entry().item.description}>
                             <span class="menu-description">{entry().item.description}</span>
                           </Show>

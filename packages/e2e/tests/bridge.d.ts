@@ -253,6 +253,7 @@ interface DinksterBridgeTab {
               {
                 position?: { x: number; y: number }
                 size?: { width: number; height: number }
+                previewHeight?: number
                 collapsed?: boolean
                 frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }
@@ -578,6 +579,7 @@ interface DinksterTestBridge {
     getDetailLevel(): 'overview' | 'content' | 'controls'
     getViewport(): { x: number; y: number; scale: number }
     nodePresentationForPaint(nodeId: string): { opacity: number; scale: number }
+    widgetContentWidth(node: unknown, row: unknown): number
     setViewport(viewport: { x: number; y: number; scale: number }): void
     /** Grid preference as the renderer holds it (canvas.grid.visible). */
     getGridVisible(): boolean
@@ -673,7 +675,7 @@ interface DinksterTestBridge {
     getRowMarks(): Readonly<Record<string, Readonly<Record<string, 'error' | 'warning'>>>>
     /** The row drawn stronger because its line in the problem box is pointed at. */
     getProblemRowHighlight(): { readonly nodeId: string; readonly row: string } | undefined
-    getDesignTokens(): { rowHeight: number; rowGeometry: { stepperZone: number; stepperLabelInset: number } }
+    getDesignTokens(): { padX: number; rowHeight: number; rowGeometry: { stepperZone: number; stepperLabelInset: number } }
     getScene(): {
       graphId: string
       nodes: readonly DinksterBridgeSceneNode[]

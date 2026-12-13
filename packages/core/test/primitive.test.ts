@@ -108,6 +108,16 @@ describe('a primitive works out its value widget', () => {
     expect(tablesFor(12)).toBe(tablesFor(1))
   })
 
+  it('finds the fed fields once when the catalog is asked through a new role lookup that answers the same', () => {
+    const doc = docOf({ prim: { type: 'Int' }, a: { type: 'Steps' } }, [['prim', 'INT', 'a', 'steps']])
+    const walks = (): number => {
+      const withRoles = Object.assign((type: string) => resolve(type), { forEditorRole: (_role: string) => undefined })
+      return countWork(() => documentPrimitiveResolver(doc, withRoles)('g0', doc.graphs['g0']!.nodes['prim'] as NodeData, [])).counts.fedFieldWalks
+    }
+    expect(walks()).toBe(1)
+    expect(walks()).toBe(0)
+  })
+
   it('lets its own limits win over the fed ones and draws them on the node', () => {
     const doc = docOf({ prim: { type: 'Int', values: { value: 6, minimum: 5, default: 7 } }, a: { type: 'Steps' } },
       [['prim', 'INT', 'a', 'steps']])

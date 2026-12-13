@@ -189,6 +189,13 @@ function planChain(
       status = 'cycle'
       break
     }
+    // The next hop is planned against this hop's result. With no rule for its type there is no next hop to plan.
+    if (!sameTypeMigration && registry.rulesFor(hop.plan.to).length === 0) {
+      hops.push(hop)
+      diagnostics.push(...hop.diagnostics)
+      currentType = hop.plan.to
+      break
+    }
     const linksBefore = new Set(Object.keys(scratch.graphs[graphId]!.links))
     const tx = createTransactionBuilder(scratch)
     const applyDiags = nodeReplaceCommand.run(
@@ -318,7 +325,9 @@ export function scanReplacements(
       }
       if (rules.length === 0) continue
       // Undecoded positional widgets cannot safely become replacement defaults.
-      if (node.ext?.['importer.unmarkedWidgets'] === true) continue
+      const raw = node.ext?.['importer.rawWidgetValues']
+      if (node.ext?.['importer.unmarkedWidgets'] === true ||
+        translation === undefined && resolve(node.type, 'target') === undefined && Array.isArray(raw) && raw.length > 0) continue
       const item = planChain(document, graphId, node.id, node.type, registry, resolve, available, rules)
       if (item.hops.length > 0 || item.diagnostics.length > 0 || item.status !== 'terminal') items.push(item)
     }

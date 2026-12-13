@@ -16,6 +16,7 @@ async function rowPoint(page: Page, inputId: string) {
 
 test('engine-provided choices keep the saved value through loading, refresh failure and retry', async ({ page }, testInfo) => {
   for (const multi of [false, true]) {
+    await page.setViewportSize({ width: multi ? 1440 : 700, height: 900 })
     const portrait = multi ? 'Portrait' : 'dinkster_flux_dev_transformer_fp8_e4m3fn_v2_20261201.safetensors'
     let releaseReady!: () => void
     const readyGate = new Promise<void>((resolve) => { releaseReady = resolve })
@@ -65,7 +66,8 @@ test('engine-provided choices keep the saved value through loading, refresh fail
       const node = renderer.getScene().nodes.find((item) => item.id === 'n0')!
       const row = node.layout.rows.find((item) => item.kind === 'widget' && item.inputId === 'style')!
       const canvas = document.querySelector('[data-testid=graph-canvas]')!
-      renderer.setViewport({ x: 200, y: canvas.clientHeight - 40 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
+      // Neither side fits on this narrow canvas; zoom alone does not put facts above.
+      renderer.setViewport({ x: canvas.clientWidth / 2 - (node.x + node.layout.width / 2) * 0.7, y: canvas.clientHeight * 0.65 - (node.y + row.y + row.height / 2) * 0.7, scale: 0.7 })
     })
     const point = await rowPoint(page, 'style')
     await page.mouse.click(point.x, point.y)
@@ -118,14 +120,14 @@ test('engine-provided choices keep the saved value through loading, refresh fail
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-ready.png`), animations: 'disabled' })
     await surface.getByRole('button', { name: 'Refresh', exact: true }).click()
-    await expect(surface.getByText('Refresh failed', { exact: true })).toBeVisible()
+    await expect(surface.getByText('Refresh failed.', { exact: true })).toBeVisible()
     await expect(surface.getByRole('option')).toHaveText(['a', portrait])
     if (multi) {
       await expect.poll(() => search.boundingBox()).toEqual(pendingSearch)
     }
     await page.screenshot({ path: testInfo.outputPath(`${prefix}-stale.png`), animations: 'disabled' })
     expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.canUndo)).toBe(false)
-    await surface.getByRole('button', { name: 'Try again', exact: true }).click()
+    await surface.getByRole('button', { name: 'Retry', exact: true }).click()
     await expect(surface.getByRole('option')).toHaveText([portrait, 'Line art'])
     if (multi) {
       await expect.poll(() => search.boundingBox()).toEqual(pendingSearch)

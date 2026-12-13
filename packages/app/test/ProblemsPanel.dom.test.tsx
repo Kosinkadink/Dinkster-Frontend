@@ -162,13 +162,13 @@ describe('ProblemsPanel browser interactions', () => {
     panel.unmount()
   })
 
-  it('names a node that is not installed without its stored id or type id', () => {
+  it('names an unavailable node without its stored id or type id', () => {
     const panel = mountPanel(() => [diag('error', 'compile', 'compile.schema.unknown', "unknown node type 'dev.missing.node'", {
       refs: [{ graphId: 'g0', nodeId: 'n3' }], anchor: { occurrence: { instancePath: [], node: asNodeId('n3') } },
     }), diag('warning', 'schema', 'schema.unresolvedType', 'dev.missing.node is not installed on Local', {
       data: { nodeType: 'dev.missing.node' },
     })])
-    expect(panel.root.textContent).toContain('This node is not installed.')
+    expect(panel.root.textContent).toContain('This node is not available.')
     expect(panel.root.textContent).not.toMatch(/dev\.missing\.node|\bn3\b/u)
     panel.unmount()
   })

@@ -94,6 +94,7 @@ import {
   createPreviewLoader,
   deriveNodePreviewSurface,
   validateBrowserMediaRendition,
+  watchInputPreviewAvailability,
   type NodePreviewSurface,
 } from './node-previews.js'
 import { parseAppViewText } from './app-view-text.js'
@@ -428,6 +429,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   let commitOwner = 0
   createEffect(() => { activeTabId(); commitOwner++ })
   const backendsTick = useSignal(props.app.backendsTick)
+  const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
   const tabTargets = useSignal(props.app.tabTargets)
   const extensionsTick = useSignal(props.app.extensions.changed)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -478,6 +480,18 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     validateMediaRendition: validateBrowserMediaRendition,
   })
   onCleanup(() => previewLoader.dispose?.())
+
+  const previewConnection = createMemo(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    return backend.protocol === 'dinkster' ? backend.connection : undefined
+  })
+  createEffect(() => {
+    const connection = previewConnection()
+    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
+  })
 
   const frozen = (): boolean => isReadOnlyTab(activeTab())
 
@@ -650,12 +664,13 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     executions()
     previewTick()
     backendsTick()
+    comparisonCompilesChanged()
     const tab = activeTab()
     if (tab === undefined) return []
     const boundExec = props.app.executionForTab(tab)
     const live = isReadOnlyTab(tab) || boundExec?.artifact === undefined
       ? undefined
-      : props.app.compileTabCached(tab)
+      : props.app.previewComparisonCompile(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
     const retained = !isReadOnlyTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)
@@ -2553,30 +2568,33 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             {(description) => <p class="app-view-description">{description()}</p>}
           </Show>
         </div>
-        <SharedProductButton
-          data-testid="app-view-arrange-toggle"
-          aria-pressed={arrange()}
-          disabled={frozen() || !activeTab()}
-          onClick={() => {
-            const tab = activeTab()
-            if (tab) props.app.setTabAppArrange(tab.id, !arrange())
-          }}
-        >
-          <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
-        </SharedProductButton>
-        <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
-          <SharedProductButton fill="solid"
-            data-testid="app-view-queue"
+        <div class="app-view-actions">
+          <SharedProductButton
+            data-toggle=""
+            data-testid="app-view-arrange-toggle"
+            aria-pressed={arrange()}
             disabled={frozen() || !activeTab()}
             onClick={() => {
               const tab = activeTab()
-              if (tab) void props.app.queue(tab)
+              if (tab) props.app.setTabAppArrange(tab.id, !arrange())
             }}
           >
-            <ProductIcon icon={Play} /> {message('appView.queue')}
+            <ProductIcon icon={SlidersHorizontal} /> {message('appView.arrange')}
           </SharedProductButton>
-        </Show>
-        <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+          <Show when={!documentLayout()?.desktop.items.some((item) => item.kind === 'queue')}>
+            <SharedProductButton intent="add"
+              data-testid="app-view-queue"
+              disabled={frozen() || !activeTab()}
+              onClick={() => {
+                const tab = activeTab()
+                if (tab) void props.app.queue(tab)
+              }}
+            >
+              <ProductIcon icon={Play} /> {message('appView.queue')}
+            </SharedProductButton>
+          </Show>
+          <CancelExecutionButton app={props.app} execution={(executions(), props.app.currentCancellableExecution())} />
+        </div>
       </header>
       <Show when={arrange() && gestureEdit.refusal()}>
         {(text) => <ProductNotice tone="error" testId="app-layout-gesture-error">{text()}</ProductNotice>}
@@ -2586,6 +2604,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
           <div class="app-layout-breakpoint-toggle" role="group" aria-label={message('appView.breakpoint.label')}>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-desktop"
               aria-pressed={arrangeBreakpoint() === 'desktop'}
               onPointerDown={preservePortalDraftFocus}
@@ -2593,6 +2612,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
             >{message('appView.breakpoint.desktop')}</ProductButton>
             <ProductButton size="compact"
               type="button"
+              data-toggle=""
               data-testid="app-layout-breakpoint-mobile"
               aria-pressed={arrangeBreakpoint() === 'mobile'}
               onPointerDown={preservePortalDraftFocus}

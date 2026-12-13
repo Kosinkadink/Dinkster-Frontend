@@ -16,6 +16,7 @@ import {
   tNames,
   type Diagnostic,
   type DiagnosticRef,
+  type JsonObject,
   type MessageParts,
   type NodeSchema,
   type Occurrence,
@@ -45,11 +46,7 @@ export interface NodeProblemLine {
 /** Problem lines per node, strongest first; the host orders rows top to bottom. */
 export type NodeProblemMap = Readonly<Record<string, readonly NodeProblemLine[]>>
 
-/** Occurrence compilation resolves these again as the output's source changes. */
-export function isRepeatOutputTypeProblem(diagnostic: Diagnostic): boolean {
-  return diagnostic.code === 'dinksterGraph.gatherNonConcrete' ||
-    diagnostic.code === 'dinksterGraph.flattenNonConcrete' || diagnostic.code === 'dinksterGraph.lastNonConcrete'
-}
+export { isRepeatOutputTypeProblem } from './availability-problems.js'
 
 /** An outer wire and its bound inner input can report the same mismatch. */
 function hasOuterInputProblem(diagnostic: Diagnostic, diagnostics: readonly Diagnostic[], document: WorkflowDocument): boolean {
@@ -125,6 +122,8 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
     .flatMap((d) => diagnosticNodeTargets(d, document).map(occurrenceKey).filter((key) => key !== undefined)))
   const boundTwice = diagnostics.some((d) => d.code === 'boundary.duplicateBind')
   const notInstalled = new Set(diagnostics.filter((d) => d.code === 'compile.schema.unknown').map((d) => d.data?.['nodeType']))
+  const unconverted = new Set(diagnostics.filter((d) => d.data?.['conversionDecline'] !== undefined)
+    .flatMap((d) => diagnosticNodeTargets(d, document).map((target) => JSON.stringify([target.graphId, target.nodeId]))))
   const seen = new Set<string>()
   return diagnostics.filter((diagnostic) => {
     if (isObsoleteLayoutDiagnostic(diagnostic)) return false
@@ -136,7 +135,10 @@ export function uniqueProblemDiagnostics(diagnostics: readonly Diagnostic[], doc
       document.graphs[source.graphId]?.nodes[source.nodeId] !== undefined) return false
     if (engineCheck(diagnostic) && diagnosticNodeTargets(diagnostic, document)
       .some((target) => blockedNodes.has(occurrenceKey(target) ?? ''))) return false
-    if (diagnostic.code === 'schema.unresolvedType' && notInstalled.has(diagnostic.data?.['nodeType'])) return false
+    if (diagnostic.code === 'schema.unresolvedType' && diagnostic.data?.['conversionDecline'] === undefined &&
+      notInstalled.has(diagnostic.data?.['nodeType'])) return false
+    if (['compile.schema.unknown', 'validation.unknown-node-type', 'import.schema.missing', 'import.registry.unreachable', 'import.translation.unmarkedWidgets', 'import.translation.ambiguous'].includes(diagnostic.code) &&
+      diagnosticNodeTargets(diagnostic, document).some((target) => unconverted.has(JSON.stringify([target.graphId, target.nodeId])))) return false
     // Only a subgraph row bound twice to the same place makes a route ambiguous; that row says so.
     if (diagnostic.code === 'occurrence.topology.routeAmbiguous' && boundTwice) return false
     const boundary = boundaryCause(diagnostic)
@@ -389,6 +391,22 @@ export function deriveProblemProjection(args: {
   const boundary = args.document?.graphs[args.graphId]?.boundary
   const seen = new Set<string>()
   const groups = args.document === undefined ? [] : groupNodeProblems(args.diagnostics, args.document, args.graphId, args.instancePath, false)
+  // One pass over the picture's nodes and the groups' lines, so each diagnostic finds its places without walking them again.
+  const visibleById = new Map<string, NonNullable<typeof args.visibleNodes>[number]>()
+  const visibleBySource = new Map<string, NonNullable<typeof args.visibleNodes>[number][]>()
+  for (const node of args.visibleNodes ?? []) {
+    if (!visibleById.has(node.id)) visibleById.set(node.id, node)
+    if (node.source === undefined) continue
+    const key = JSON.stringify([node.source.graphId, node.source.nodeId])
+    if (!visibleBySource.has(key)) visibleBySource.set(key, [])
+    visibleBySource.get(key)!.push(node)
+  }
+  const sourced = (args.visibleNodes ?? []).filter((node) => node.source !== undefined)
+  const groupLines = new Map<Diagnostic, { readonly group: NodeProblemGroup; readonly line: NodeProblemLine }[]>()
+  for (const group of groups) for (const line of group.lines) {
+    if (!groupLines.has(line.diagnostic)) groupLines.set(line.diagnostic, [])
+    groupLines.get(line.diagnostic)!.push({ group, line })
+  }
   for (const diagnostic of uniqueProblemDiagnostics(withoutSupersededTypeProblems(args.diagnostics), args.document)) {
     if (diagnostic.severity === 'info') continue
     const nodeIds = new Map<string, { readonly graphId: string; readonly nodeId: string }>()
@@ -413,9 +431,8 @@ export function deriveProblemProjection(args: {
         // the active graph instead of scanning graph-local node ids.
         nodeIds.set(target.nodeId, { graphId: args.graphId, nodeId: target.nodeId })
       }
-      for (const node of args.visibleNodes ?? []) {
-        const source = node.source
-        if (source === undefined || target.graphId !== source.graphId || target.nodeId !== source.nodeId) continue
+      for (const node of visibleBySource.get(JSON.stringify([target.graphId, target.nodeId])) ?? []) {
+        const source = node.source!
         if (target.instancePath === undefined ? target.source !== 'ref'
           : target.instancePath.length !== source.instancePath.length ||
             !target.instancePath.every((id, index) => id === source.instancePath[index])) continue
@@ -425,12 +442,10 @@ export function deriveProblemProjection(args: {
     const ancestorTargets: { readonly sceneId: string; readonly graphId: string; readonly nodeId: string; readonly row: string | undefined }[] = []
     if (args.document !== undefined && args.instancePath !== undefined &&
       !hasOuterInputProblem(diagnostic, args.diagnostics, args.document)) {
-      for (const group of groups) {
-        const line = group.lines.find((line) => line.diagnostic === diagnostic)
-        if (line === undefined) continue
+      for (const { group, line } of groupLines.get(diagnostic) ?? []) {
         const path = group.instancePath
         if (path === undefined) continue
-        const visible = (args.visibleNodes ?? []).filter((node) => {
+        const visible = sourced.filter((node) => {
           const source = node.source
           return source !== undefined && path.length > source.instancePath.length &&
             source.instancePath.every((id, index) => id === path[index]) &&
@@ -486,7 +501,7 @@ export function deriveProblemProjection(args: {
       ;(lines[sceneId] ??= []).push({ kind, diagnostic, ...(lineRow === undefined ? {} : { row: lineRow }) })
     }
     for (const [sceneId, target] of nodeIds) {
-      const visible = args.visibleNodes?.find((node) => node.id === sceneId)?.source
+      const visible = visibleById.get(sceneId)?.source
       if (source !== undefined && args.document !== undefined &&
         !missingBoundaryUsed(args.document, diagnostic, target.graphId, target.nodeId, visible?.instancePath ?? args.instancePath)) continue
       const row = diagnosticRow(diagnostic, target.nodeId, (_node, port) => args.portSideOf?.(sceneId, port))
@@ -625,8 +640,8 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
   'occurrence.topology.endpointMissing': 'problemBox.wireEndUnavailable',
   'occurrence.topology.endpointDirection': 'problemBox.wireEndUnavailable',
   'occurrence.topology.multipleDrivers': 'problemBox.inputManyWires',
-  'compile.schema.unknown': 'problemBox.nodeNotInstalled',
-  'schema.unresolvedType': 'problemBox.nodeNotInstalled',
+  'compile.schema.unknown': 'problemBox.nodeUnavailable',
+  'schema.unresolvedType': 'problemBox.nodeUnavailable',
   'compile.link.danglingNode': 'problemBox.wireToMissingNode',
   'compile.link.invalidTarget': 'problemBox.wireIntoFieldOutput',
   'boundary.branchInactive': 'problemBox.boundaryOptionInactive',
@@ -687,7 +702,7 @@ const OWN_SENTENCES: Readonly<Record<string, string>> = {
 const ENGINE_SENTENCES: Readonly<Record<string, string>> = {
   'validation.missing-input': 'problemBox.inputNeedsValue',
   'validation.elaboration-failed': 'problemBox.settingsUnreadable',
-  'validation.unknown-node-type': 'problemBox.nodeNotInstalled',
+  'validation.unknown-node-type': 'problemBox.nodeUnavailable',
   'validation.type-variable-conflict': 'problemBox.typesDoNotFit',
   'validation.type-mismatch': 'problemBox.wireWrongType',
   'validation.output-type-invalid': 'problemBox.outputTypeUnknown',
@@ -764,6 +779,26 @@ export function compilerProblemMessage(
   document: WorkflowDocument | undefined,
   registry: ProblemSchemaRegistry | undefined,
 ): MessageParts | undefined {
+  const declineData = diagnostic.data?.['conversionDecline']
+  if (declineData !== null && typeof declineData === 'object' && !Array.isArray(declineData)) {
+    const decline = declineData as Readonly<Record<string, unknown>>
+    const input = typeof decline['input'] === 'string' ? messageName('input', decline['input']) : undefined
+    if (input !== undefined) {
+      if (decline['kind'] === 'wired') return tNames('problemBox.importSelectorWired', { input })
+      if (decline['kind'] === 'controlled') return tNames('problemBox.importSelectorControlled', { input })
+      const value = decline['value']
+      return value === undefined ? tNames('problemBox.importNoMatchUnset', { input })
+        : tNames('problemBox.importNoMatchValue', { input,
+          value: typeof value === 'boolean' ? t(value ? 'preview.value.on' : 'preview.value.off')
+            : typeof value === 'string' ? value : JSON.stringify(value),
+        })
+    }
+    if (decline['kind'] === 'review') return tNames('problemBox.importReviewAvailable')
+    if (decline['kind'] === 'ambiguous') return tNames('problemBox.importReplacementAmbiguous')
+    if (decline['kind'] === 'unmarkedWidgets') return tNames('problemBox.importReplacementValues')
+    if (decline['kind'] === 'registryUnavailable') return tNames('problemBox.importRulesUnavailable')
+    return tNames(decline['kind'] === 'noRule' ? 'problemBox.importNodeUnavailable' : 'problemBox.importNoMatch')
+  }
   const choice = diagnostic.data?.['boundaryChoice']
   if (diagnostic.code === 'boundary.branchInactive' && choice !== null && typeof choice === 'object' && !Array.isArray(choice) &&
     'node' in choice && typeof choice.node === 'string' && 'field' in choice && typeof choice.field === 'string' &&
@@ -982,6 +1017,7 @@ export interface NodeProblemGroup {
   readonly instancePath?: readonly string[]
   readonly places?: number
   readonly lines: readonly NodeProblemLine[]
+  readonly members?: readonly NodeProblemGroup[]
 }
 
 /** Shared findings count once in Problems; canvas projection retains every occurrence. */
@@ -1077,6 +1113,17 @@ export function groupNodeProblems(diagnostics: readonly Diagnostic[], document: 
       merged.set(key, block)
     }
     result = [...merged.values()]
+    const unavailable = (line: NodeProblemLine) => line.diagnostic.code === 'schema.unresolvedType' &&
+      (line.diagnostic.data?.['conversionDecline'] as JsonObject | undefined)?.['kind'] === 'registryUnavailable'
+    const members = result.flatMap((group) => {
+      const lines = group.lines.filter(unavailable)
+      return lines.length === 0 ? [] : [{ ...group, lines }]
+    })
+    if (members.length > 1) result = [
+      { key: 'import-rules-unavailable', graphId: document.root, members, lines: [members[0]!.lines[0]!] },
+      ...result.map((group) => ({ ...group, lines: group.lines.filter((line) => !unavailable(line)) }))
+        .filter((group) => group.lines.length > 0),
+    ]
   }
   return result.map((group) => ({ ...group,
     lines: [...group.lines].sort((a, b) => Number(b.kind === 'error') - Number(a.kind === 'error')),

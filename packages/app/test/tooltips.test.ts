@@ -119,6 +119,12 @@ describe('canvas tooltip provider', () => {
     const text = 'Result: 512 x 768, 128 images\nfrom the selected batch'
     expect(resolveCanvasTooltip({ kind: 'note', row: { text } }, { detailed: false })).toEqual({ lines: [text] })
     expect(resolveCanvasTooltip({ kind: 'note', row: { text: '' } }, { detailed: false })).toBeUndefined()
+    const lookup = { tone: 'warning', text: 'Could not load note' }
+    expect(resolveCanvasTooltip({ kind: 'note', row: { text: 'Counting...', unknown: true, lookup } }, { detailed: false }))
+      .toEqual({ lines: ['Could not load note'] })
+    expect(resolveCanvasTooltip({ kind: 'note', row: { text: '17 choices', lookup } }, { detailed: false }))
+      .toEqual({ lines: ['17 choices'] })
+    expect(resolveCanvasTooltip({ kind: 'lookupRetry' }, { detailed: false })).toEqual({ lines: ['Retry'] })
   })
 
   it('shows toolbox labels and disabled reasons', () => {
@@ -540,7 +546,7 @@ describe('canvas tooltip provider', () => {
     ['FLOAT', {}, -11, 0, '-11.0', '0.0'],
     ['INT', {}, -11, 8, '-11', '8'],
     ['FLOAT', { precision: 0 }, -11, 0, '-11', '0'],
-    ['FLOAT', { precision: 4 }, -1.234567, 8, '-1.234567', '8.0'],
+    ['FLOAT', { precision: 4 }, -1.234567, 8, '-1.2346', '8.0'],
     ['FLOAT', { unit: 'ms', unitSpace: true }, -11, 0, '-11.0 ms', '0.0 ms'],
   ])('uses the %s row formatting for arriving and stored numbers (%j)', (widgetType, options, arriving, stored, arrivingText, storedText) => {
     const row = { inputId: 'amount', valueKey: 'amount', label: 'amount', spec: { widgetType, options } }

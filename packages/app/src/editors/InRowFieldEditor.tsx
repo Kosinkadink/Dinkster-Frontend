@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMo
 import { effectiveWidgetDefault, formatWidgetValue, jsonSameValue, numberWidgetUnit, numericStepConstraints, randomNumericValue, type IntegerWidgetValue, type Json } from '@dinkster/core'
 import { canvasPaintTokens } from '@dinkster/canvas'
 import { floatKind, intKind, numberFieldFacts } from '@dinkster/widgets'
-import { CanvasRowField, CanvasSeedModeIcon, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductRetryButton, ProductSpinner, type CanvasSeedMode } from '@dinkster/ui'
+import { CanvasRowField, CanvasSeedModeIcon, CanvasSideAlternatives, CanvasSideLink, CanvasSideModes, CanvasSidePart, ProductLoading, ProductRetryButton, type CanvasSeedMode } from '@dinkster/ui'
 import { placeRow, rowPlacement, visibleCanvas } from './row-placement.js'
 import type { WidgetEditorImplementationProps } from '../WidgetEditorController.js'
 import { resolveTextCommit, resolveTypedNumber, stepTypedNumber, storedNumberNote, widgetCommitError } from '../widget-commit.js'
@@ -46,8 +46,8 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   // Typing and stepping start from the stored value, or from the value in use
   // while the field is automatic.
   const base = (): IntegerWidgetValue => (unfixed ? automatic!().value : ed.initial ?? effectiveWidgetDefault(spec)) as IntegerWidgetValue
-  // The field holds the full stored value, not the row's formatted text.
-  const initialText = unfixed || ed.initial === undefined || ed.initial === null ? '' : String(ed.initial)
+  const initialText = unfixed || ed.initial === undefined || ed.initial === null ? ''
+    : String(ed.initial)
   const [draft, setDraft] = createSignal(initialText)
   // Emptied by the user: a fixed text field that stores '' is not emptied until it is edited.
   const emptied = (): boolean => (automatic !== undefined || optionalNumber) && draft().trim() === '' && (unfixed || draft() !== initialText)
@@ -288,14 +288,19 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
   const defaultLink = (text: string): JSX.Element => automatic === undefined
     ? <CanvasSideLink onClick={storeDefault}>{text}</CanvasSideLink>
     : (
+        <CanvasSideAlternatives alternatives={[
+          <CanvasSideLink onClick={storeDefault}>{message('automaticField.defaultLine', { value: '9999' })}</CanvasSideLink>,
+        ]}>
         <span class="dinkster-canvas-side-loading">
-          {automatic().state === 'loading' ? <ProductSpinner /> : null}
-          <CanvasSideLink onClick={storeDefault}>
-            {automatic().state === 'worked-out'
+          <CanvasSideLink onClick={storeDefault} label={automatic().state === 'loading' ? message('fieldSide.loading') : undefined}>
+            {automatic().state === 'loading'
+              ? <ProductLoading presentation="value" label={message('fieldSide.loading')} />
+              : automatic().state === 'worked-out'
               ? message('automaticField.defaultLine', { value: automaticText()! })
               : message('automaticField.notKnown')}
           </CanvasSideLink>
         </span>
+        </CanvasSideAlternatives>
       )
   // While the field is empty, explain a fallback or a lookup's retained answer.
   const automaticWarning = (): string | undefined => automatic?.().state === 'default' && emptied()
@@ -322,14 +327,11 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         .filter((fact) => fact.key !== 'default' || !optionalNumber || automatic !== undefined || lookups?.spec.default !== undefined)
         .map((fact) => ({
           key: message(fact.key === 'default' ? 'fieldSide.fieldDefault' : `fieldSide.${fact.key}`),
-          transient: fact.key === 'range' ? lookups?.looked.min !== undefined || lookups?.looked.max !== undefined
-            : fact.key === 'step' && lookups?.looked.step !== undefined,
           value: fact.key === 'default' && defaultValue !== undefined
             ? defaultLink(fact.text)
             : fact.busy === true || fact.note !== undefined
               ? <>
-                  {fact.busy === true ? <span class="dinkster-spinner dinkster-canvas-side-spinner" aria-hidden="true" /> : null}
-                  {fact.text}
+                  {fact.busy === true ? <ProductLoading presentation="value" label={fact.text} /> : fact.text}
                   {fact.note !== undefined ? <span class="dinkster-canvas-side-note">{fact.note}</span> : null}
                 </>
               : fact.text,
@@ -374,16 +376,14 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
           ),
         })}
         messages={noteLine === undefined ? undefined : automatic?.().kept === 'stale'
-          ? <CanvasSidePart problem={noteLine} />
+          ? <CanvasSidePart problem={<>
+              {noteLine}
+              {inRow.retryAutomatic !== undefined && automatic()?.call !== undefined
+                ? <ProductRetryButton pending={retryValue() !== undefined} onClick={retryAutomatic} />
+                : null}
+            </>} />
           : <p class="dinkster-canvas-side-note">{noteLine}</p>}
-        facts={[
-          ...facts,
-          ...(inRow.retryAutomatic === undefined ? [] : [{
-            key: '',
-            hidden: !emptied() || automatic?.().kept !== 'stale' || automatic()?.call === undefined,
-            value: <ProductRetryButton iconOnly pending={retryValue() !== undefined} onClick={retryAutomatic} />,
-          }]),
-        ]}
+        facts={facts}
         {...(result === undefined ? {} : { result })}
         {...(line === undefined ? {} : { problem: line, problemId })}
         {...(keptNote === undefined ? {} : { note: keptNote })}
@@ -448,7 +448,6 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         label={ed.label}
         subgraphMark={inRow.subgraphMark === true}
         value={draft()}
-        initialValue={formatWidgetValue(unfixed ? automatic!().value : ed.initial, spec)}
         {...(numeric ? { unit: numberWidgetUnit(inRow.lookups?.current()?.spec ?? spec) } : {})}
         onInput={(value) => {
           setDraft(value)
@@ -472,6 +471,7 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         zoomed={placement().rowScale > 1}
         place={placement().place}
         sideTop={placement().sideTop}
+        sideFullWidth={automatic !== undefined && inRow.retryAutomatic !== undefined}
         {...(placement().sideLeft === undefined ? {} : { sideLeft: placement().sideLeft! })}
         {...(placement().sideMaxWidth === undefined ? {} : { sideMaxWidth: placement().sideMaxWidth! })}
         {...(placement().sideMaxHeight === undefined ? {} : { sideMaxHeight: placement().sideMaxHeight! })}
