@@ -145,7 +145,7 @@ function BoardCardInput(props: {
         const row = props.row
         return () => live && props.backend === backend && props.row === row && props.app.backends.get().includes(backend)
       }} onCommit={commit} />}
-    combo={<ProductSelect class="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : optionId(props.row.value!)}
+    combo={<ProductSelect context="app-view-control" ariaLabelledBy={labelId} selectedId={selected() < 0 ? 'stored' : optionId(props.row.value!)}
       options={selectOptions} onOpen={(current) => { sessionCurrent = current; choices()?.load() }}
       refresh={choiceSpec()?.remote?.refreshButton === true ? {
         label: message('choiceList.refresh'), pendingLabel: message('choiceList.refreshRowPending'), errorLabel: message('choiceList.refreshRowError'),

@@ -2,7 +2,7 @@ import { For, Show, createSignal } from 'solid-js'
 import { ProductButton, ProductProblems, type ProductProblemBlock, ProductScrollbar } from '../src/index.js'
 import Check from 'lucide-solid/icons/check'
 
-function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing' }) {
+function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 'declared' | 'mixed' | 'empty' | 'many' | 'checking' | 'shared' | 'unknown' | 'storage' | 'restored' | 'missing' }) {
   const [fixed, setFixed] = createSignal<ReadonlySet<string>>(new Set())
   const [lastAction, setLastAction] = createSignal('')
   const examples = (): readonly ProductProblemBlock[] => [
@@ -48,7 +48,15 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
   }] }] : props.state === 'checking' ? [{ key: 'project', group: 'dinkster', title: 'Project', lines: [{
     key: 'project-check', kind: 'warning' as const, working: true,
     message: 'Checking which node packs this project needs', actions: [],
-  }] }] : props.state === 'empty' ? [] : (props.state === 'many' ? many() : examples())
+  }] }] : props.state === 'empty' ? [] : (props.state === 'declared' ? [{
+    key: 'resize', title: 'Resize image', lines: [{
+      key: 'width', kind: 'warning' as const, rowName: 'width', message: 'Width exceeds the supported range.',
+      actions: [{ id: 'fix', label: 'Fix', description: 'Use the project defaults.\nKeeps the field inside its range.' }],
+    }, {
+      key: 'height', kind: 'warning' as const, rowName: 'height', message: 'Height exceeds the supported range.',
+      actions: [{ id: 'fix', label: 'Use 512', description: 'Keeps the height inside its range.' }],
+    }],
+  }] : props.state === 'many' ? many() : examples())
     .map((block) => ({ ...block, group: 'stops', lines: block.lines.filter((line) => !fixed().has(line.key)) }))
     .filter((block) => block.lines.length > 0)
     .sort((a, b) => Number(b.lines.some((line) => line.kind === 'error')) - Number(a.lines.some((line) => line.kind === 'error')))
@@ -75,6 +83,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
       onAction={(_block, line) => { setFixed((current) => new Set([...current, line.key])); if (props.state === 'storage') setLastAction('Saved') }} />
     <figcaption class="dinkster-metadata">{props.width === 'compact' ? '300' : '520'} px. {props.state === 'fixable'
       ? 'All problems have a fix.'
+      : props.state === 'declared' ? 'Declared fixes keep short buttons; full labels and explanations open from the info icon.'
       : props.state === 'mixed' ? 'An error without a fix comes first; Fix all is absent.'
         : props.state === 'many' ? '86 problem lines. Scroll inside the group to reach later problems.'
         : props.state === 'checking' ? 'A working line keeps its place without offering another action.'
@@ -86,7 +95,7 @@ function ProblemsExample(props: { width: 'compact' | 'wide'; state: 'fixable' | 
 }
 
 export function ProblemsGallery() {
-  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing'] as const}>
+  return <For each={['compact', 'wide'] as const}>{(width) => <For each={['fixable', 'declared', 'mixed', 'empty', 'many', 'checking', 'shared', 'unknown', 'storage', 'restored', 'missing'] as const}>
     {(state) => <ProblemsExample width={width} state={state} />}
   </For>}</For>
 }

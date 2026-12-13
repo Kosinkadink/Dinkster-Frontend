@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test } from '../../e2e/shared-class-test.js'
 
 test('pages open once, share the workflow strip, and keep page data across selection', async ({
   page,
