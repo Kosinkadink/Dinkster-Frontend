@@ -87,6 +87,7 @@ const onlyNodeId = (page: Page) =>
 
 /** Scale 1, with the shown graph's nodes starting at canvas point (160, 120). */
 async function identityViewport(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.length)).toBeGreaterThan(0)
   await page.evaluate(() => {
     const r = window.__dinksterTest!.renderer!
     const nodes = r.getScene().nodes
