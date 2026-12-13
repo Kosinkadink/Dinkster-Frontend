@@ -207,10 +207,13 @@ test('double-clicking a link midpoint leaves the menu open until an explicit cho
   expect(await rootGraph(page)).toEqual(before)
 })
 
-test('a scene rebuild closes an open link menu before its context can stale', async ({ page }) => {
+test('an accepted move keeps the link menu open at its original position', async ({ page }, testInfo) => {
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().links.map((link) => link.id))).toEqual(['l2'])
   await page.mouse.click(...xy(await linkMidpoint(page, 'l2')))
   const menu = page.getByTestId('link-double-click-menu')
   await expect(menu).toBeVisible()
+  const position = await menu.boundingBox()
+  const before = await rootGraph(page)
 
   await page.evaluate(() => {
     const tab = window.__dinksterTest!.app.activeTab()!
@@ -219,6 +222,12 @@ test('a scene rebuild closes an open link menu before its context can stale', as
       params: { graphId: 'g0', positions: { n0: { x: 61, y: 50 } } },
     })
   })
+  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.find((node) => node.id === 'n0')?.x)).toBe(61)
+  await expect(menu).toBeVisible()
+  expect(await menu.boundingBox()).toEqual(position)
+  expect(await rootGraph(page)).toEqual(before)
+  await page.screenshot({ path: testInfo.outputPath('link-menu-after-accepted-move.png') })
+  await page.keyboard.press('Escape')
   await expect(menu).not.toBeVisible()
 })
 
