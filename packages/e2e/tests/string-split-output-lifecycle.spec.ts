@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page } from '../visual.js'
 import { waitForWorkspaceReady } from './fixtures.js'
 import { requireBackendNodes } from './required-nodes.js'
 
@@ -180,7 +180,7 @@ test('grows, executes, reloads, shrinks, and restores string split outputs', asy
     [...window.__dinksterTest!.app.store.executions.get().values()].map((execution) => execution.ref.prompt))
   const concatHeader = await headerPoint(page, 'concat')
   await page.mouse.click(concatHeader.x, concatHeader.y, { button: 'right' })
-  await page.getByTestId('context-menu-item').filter({ hasText: 'Execute up to selection' }).click()
+  await page.locator('[data-item-id="core.node.queueSelection"]').click()
   const newPrompt = (existing: readonly unknown[]) =>
     [...window.__dinksterTest!.app.store.executions.get().values()]
       .find((execution) => !existing.includes(execution.ref.prompt))?.ref.prompt

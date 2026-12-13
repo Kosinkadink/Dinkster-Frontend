@@ -149,7 +149,11 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
     await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
     if (index === 0) {
-      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+      await expect.poll(() => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => {
+        const controls = element.querySelector('.dinkster-canvas-editor-controls')!
+        return controls.getBoundingClientRect().bottom + parseFloat(getComputedStyle(element).paddingBottom)
+          === element.getBoundingClientRect().bottom
+      }))).toEqual([true, true])
       first = await heights()
     } else await expect.poll(heights).toEqual(first)
   }
@@ -962,6 +966,10 @@ catalogTest('native integer RGB color edits retain numeric values without catalo
     await page.getByRole('option', { name: next, exact: true }).click()
     await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.view.graphs.g0!.nodes.n1!.views?.color)).toBe(next.toLowerCase())
     await expect(field).toHaveCount(0)
+    await page.waitForFunction((next) => {
+      const node = window.__dinksterTest!.renderer!.getScene().nodes.find((item) => item.id === 'n1')
+      return node?.layout.rows.some((row) => row.kind === 'widget' && row.inputId === 'color' && row.viewId === (next === 'Number' ? 'core.number' : 'core.integerColor'))
+    }, next)
   }
   await expect(page.getByRole('button', { name: 'Display Color', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Display Color', exact: true }).click()

@@ -644,6 +644,8 @@ export interface NodeLayout {
   readonly resizeHeightOffset?: number
   /** The manual size stored in view state, when the user resized the node. */
   readonly sizeOverride?: { readonly width: number; readonly height: number }
+  /** The saved preview height does not depend on the surrounding rows. */
+  readonly previewHeight?: number
   readonly headerHeight: number
   readonly title: string
   /** Quieter text after the title of a subgraph's Inputs panel ("of Soften", "defaults"). */
@@ -1010,14 +1012,16 @@ export function withCompactPreviewRegion(layout: NodeLayout, tokens: DesignToken
       },
     }
   }
-  // The node's resize surplus is the preview's: its text boxes keep their
-  // own heights, and the request opens the panel at that size later.
+  // Older workflows use the node's resize surplus until the preview's
+  // independent height is saved. Text boxes keep their own heights.
   const defaultHeight = previewPanelDefaultHeight(tokens)
   const baseHeight = boxedMinHeight(layout, tokens)
   const defaultActiveHeight = baseHeight + tokens.previewGap + defaultHeight
-  const activeHeight = layout.height > layout.minHeight
-    ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
-    : defaultActiveHeight
+  const activeHeight = layout.previewHeight !== undefined
+    ? baseHeight + tokens.previewGap + Math.max(previewPanelMinHeight(tokens), layout.previewHeight)
+    : layout.height > layout.minHeight
+      ? Math.max(baseHeight + tokens.previewGap + previewPanelMinHeight(tokens), layout.height)
+      : defaultActiveHeight
   const activePanelHeight = activeHeight - baseHeight - tokens.previewGap
   const minHeight = baseHeight + tokens.previewGap + compactHeight
   const height = minHeight
@@ -1047,9 +1051,8 @@ export function withFoldedPreviewRegion(layout: NodeLayout, tokens: DesignTokens
 }
 
 /**
- * Activate the in-body preview region while preserving the persisted total
- * size as a request. The preview takes all of the node's resize surplus;
- * text boxes keep their own heights.
+ * Activate the preview at its saved height. Older workflows use the node's
+ * resize surplus until that height is saved; text boxes keep their own heights.
  */
 export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): NodeLayout {
   if (layout.minimized) {
@@ -1084,9 +1087,11 @@ export function withPreviewRegion(layout: NodeLayout, tokens: DesignTokens): Nod
   const minHeight = boxedMinHeight(layout, tokens) + tokens.previewGap + panelMinHeight
   // A layout without manual-resize surplus carries no size request for the
   // panel: open it at the default height rather than the shrink floor.
-  const height = layout.height > layout.minHeight
-    ? Math.max(minHeight, layout.height)
-    : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
+  const height = layout.previewHeight !== undefined
+    ? boxedMinHeight(layout, tokens) + tokens.previewGap + Math.max(panelMinHeight, layout.previewHeight)
+    : layout.height > layout.minHeight
+      ? Math.max(minHeight, layout.height)
+      : boxedMinHeight(layout, tokens) + tokens.previewGap + previewPanelDefaultHeight(tokens)
   const rows = ownHeightRows(layout, tokens)
   const y = rows.reduce((bottom, row) => Math.max(bottom, row.y + row.height), layout.headerHeight) + (layout.trailingButtonNoticeHeight ?? 0)
   return {
@@ -1267,6 +1272,8 @@ export interface LayoutOptions {
   readonly titleEndInset?: number
   /** Manual size override from view state (view.setNodeSize). */
   readonly size?: SizeOverride
+  /** Preview height saved separately from the total node size. */
+  readonly previewHeight?: number
   /** Persisted minimized presentation state. */
   readonly minimized?: true
   /** Per-section collapse overrides from view state (view.setSectionCollapsed). */
@@ -2760,6 +2767,7 @@ export function layoutNode(
     minWidth,
     minHeight,
     ...(sizeOverride ? { sizeOverride: { width: sizeOverride.width, height: sizeOverride.height } } : {}),
+    ...(options.previewHeight === undefined ? {} : { previewHeight: options.previewHeight }),
     headerHeight: tokens.headerHeight,
     title,
     titleRenamed,

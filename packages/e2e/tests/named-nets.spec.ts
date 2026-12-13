@@ -929,8 +929,8 @@ test('the minimap toggle shows or hides all named wires and restores mixed state
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
 
   await page.getByTestId('views-switcher').click()
-  await expect(page.locator('.view-menu')).not.toContainText('Named nets')
-  await expect(page.locator('.view-menu [data-testid^="net-display-all"]')).toHaveCount(0)
+  await expect(page.getByTestId('view-menu')).not.toContainText('Named nets')
+  await expect(page.getByTestId('view-menu').locator('[data-testid^="net-display-all"]')).toHaveCount(0)
   await page.evaluate(() => window.__dinksterTest!.app.settings.set('features.namedNets.enabled', false))
   await expect(toggle).toHaveCount(0)
 })

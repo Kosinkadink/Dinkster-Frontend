@@ -93,7 +93,7 @@ for (const survivors of ['some', 'none', 'list', 'unstable'] as const)
       await capture('refused')
       return
     }
-    await expect(page.locator('.dinkster-toast-message:not([data-leaving])').filter({ hasText: `${losses} wires removed` })).toBeVisible()
+    await expect(page.locator('.dinkster-toast-message:not([data-leaving]):not([aria-hidden="true"])').filter({ hasText: `${losses} wires removed` })).toBeVisible()
     const after = await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!)
     expect(after.links.trigger).toBeUndefined()
     expect(after.links.detailWire).toBeUndefined()
@@ -376,7 +376,7 @@ for (const [lossCount, mode] of [
     else await page.getByTestId('palette-search').press('Enter')
     await expect(page.getByTestId('node-palette')).not.toBeVisible()
     const toast = page
-      .locator('.dinkster-toast-message:not([data-leaving])')
+      .locator('.dinkster-toast-message:not([data-leaving]):not([aria-hidden="true"])')
       .filter({ hasText: `${lossCount} ${lossCount === 1 ? 'wire' : 'wires'} removed` })
     if (lossCount > 0) await expect(toast).toBeVisible()
     else await expect(page.locator('.dinkster-toast-message').filter({ hasText: /wires? removed/ })).toHaveCount(0)

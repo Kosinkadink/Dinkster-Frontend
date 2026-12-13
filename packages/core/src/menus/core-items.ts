@@ -412,8 +412,9 @@ const nodeQueueSelection: MenuContribution = {
     return [
       {
         id: 'core.node.queueSelection',
-        label: 'Execute up to selection',
+        label: 'Run up to selection',
         icon: 'circle-play',
+        keepWhenDisabled: true,
         action: { kind: 'host', action: 'queueSelection', params: { nodeIds: [...nodeIds] } },
       },
     ]

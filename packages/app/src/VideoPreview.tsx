@@ -12,7 +12,6 @@ import { ProductSlider } from './ProductSlider.js'
 import { MediaVolume, holdToRepeat } from './MediaVolume.js'
 import { useAppMessage } from './locale.js'
 import { DEFAULT_VIDEO_PREFERENCES, videoInspectionOf, type VideoInspection, type VideoPreferences } from './video-preview.js'
-import './video-preview.css'
 
 export function VideoPreview(props: {
   readonly media: NodePreview

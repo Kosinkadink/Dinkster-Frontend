@@ -191,7 +191,7 @@ test('activity model remains truthful and usable across wide, narrow, and zoom-e
   await expect(runEntries).toHaveCount(28)
   const failed = runEntries.filter({ has: page.locator('[data-job^="job-2-"]') }).first()
   await failed.click()
-  await expect(failed.locator('.run-chosen-reason')).toHaveText('The sampler failed after preserving two exact node receipts.')
+  await expect(failed.getByTestId('chosen-run').getByRole('status')).toHaveText('The sampler failed after preserving two exact node receipts.')
   await failed.scrollIntoViewIfNeeded()
   await capture(page, 'after-activity-runs-grouped-paged')
 
