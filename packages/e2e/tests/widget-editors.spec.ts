@@ -309,21 +309,33 @@ catalogTest('secret rows save and remove through the selected connection without
   expect(writes).toEqual(['save'])
   expect((await activeDoc(page)).graphs).toEqual(graph)
   await page.screenshot({ path: testInfo.outputPath('secret-set-editor.png') })
-  const rejectSecret = async () => page.evaluate(() => {
-    const app = window.__dinksterTest!.app
-    const tab = app.activeTab()!
-    type Artifact = Parameters<typeof app.store.register>[1]
-    const compiled = (app as typeof app & {
-      compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
-    }).compileTabCached(tab)
-    if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
-    const execution = { connection: app.backends.get()[0]!.id, prompt: `rejected-secret-${Date.now()}` }
-    app.store.register(execution, compiled.artifact)
-    app.store.apply({ kind: 'error', execution, runtimeNodeId: 'caption', timestamp: Date.now(),
-      detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
-        hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
-    } as never)
-  })
+  const rejectSecret = async () => {
+    await expect.poll(() => page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      return (app as typeof app & {
+        compileTabCached(candidate: typeof tab): { ok: boolean } | undefined
+      }).compileTabCached(tab)?.ok
+    })).toBe(true)
+    await page.evaluate(() => {
+      const app = window.__dinksterTest!.app
+      const tab = app.activeTab()!
+      type Artifact = Parameters<typeof app.store.register>[1]
+      const compiled = (app as typeof app & {
+        compileTabCached(candidate: typeof tab): { ok: true; artifact: Artifact } | { ok: false } | undefined
+      }).compileTabCached(tab)
+      if (compiled === undefined || !compiled.ok) throw new Error('Secret fixture did not compile')
+      const execution = { connection: app.backends.get()[0]!.id, prompt: `rejected-secret-${Date.now()}` }
+      app.store.register(execution, compiled.artifact)
+      app.store.apply({ kind: 'error', execution, runtimeNodeId: 'caption', timestamp: Date.now(),
+        detail: { exceptionType: 'execution', exceptionMessage: 'The service refused this secret.', traceback: [],
+          hints: [{ code: 'secret-rejected', message: 'The service refused this secret.', inputId: 'credential' }] },
+      } as never)
+    })
+    const group = page.getByTestId('problems-panel').locator('[data-group="run"] details')
+    await expect(group).toBeVisible()
+    if (await group.getAttribute('open') === null) await group.locator('summary').click()
+  }
   await rejectSecret()
   const rejected = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'The service refused the secret "caption-service".' })
   await expect(rejected).toBeVisible()
@@ -441,8 +453,8 @@ catalogTest('secret rows save and remove through the selected connection without
   const unnamedMissing = page.getByTestId('problems-panel').getByTestId('problem-box-line').filter({ hasText: 'No secret is chosen.' })
   await expect(unnamedMissing).toContainText('No secret is chosen.')
   await unnamedMissing.locator('.problem-box-text').click()
-  await expect(box.locator('.problem-box-row')).toHaveText('Caption service')
-  await expect(box.locator('.problem-box-message')).toHaveText('No secret is chosen.')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-row')).toHaveText('Caption service')
+  await expect(box.getByTestId('problem-box-line').locator('.problem-box-message')).toHaveText('No secret is chosen.')
   await page.screenshot({ path: testInfo.outputPath('unnamed-secret-required.png') })
   await expect.poll(() => page.evaluate(() => {
     const renderer = window.__dinksterTest!.renderer!
