@@ -7511,7 +7511,8 @@ export function summaryPartsWidth(ctx: CanvasRenderingContext2D, parts: readonly
 }
 
 /** Right-aligned value text, with a picture directly before each name that survived fitting. */
-export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly SummaryPart[], right: number, y: number, tokens: DesignTokens): void {
+export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly SummaryPart[], right: number, y: number, tokens: DesignTokens,
+  paintThumbnail?: WidgetPaintArgs['paintThumbnail']): void {
   let left = right - summaryPartsWidth(ctx, parts)
   const align = ctx.textAlign
   if (parts.every((part) => part.thumbnail === undefined)) {
@@ -7532,17 +7533,21 @@ export function paintSummaryParts(ctx: CanvasRenderingContext2D, parts: readonly
       const { size, radius, fileNameGap, entryGap } = canvasPaintTokens.widget.valueThumbnail
       if (part.separator !== undefined) left += entryGap - measureWidth(ctx, ' ')
       const top = Math.round(y - size / 2)
-      ctx.save()
-      ctx.beginPath()
-      ctx.roundRect(Math.round(left), top, size, size, radius)
-      if (part.thumbnail === null) {
-        ctx.strokeStyle = tokens.colors.nodeIdleOutline
-        ctx.stroke()
+      if (part.thumbnail !== null && paintThumbnail !== undefined) {
+        paintThumbnail(part.thumbnail, { x: Math.round(left), y: top, width: size, height: size }, radius)
       } else {
-        ctx.clip()
-        paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
+        ctx.save()
+        ctx.beginPath()
+        ctx.roundRect(Math.round(left), top, size, size, radius)
+        if (part.thumbnail === null) {
+          ctx.strokeStyle = tokens.colors.nodeIdleOutline
+          ctx.stroke()
+        } else {
+          ctx.clip()
+          paintContainedImage(ctx, part.thumbnail, { x: Math.round(left), y: top, width: size, height: size })
+        }
+        ctx.restore()
       }
-      ctx.restore()
       left += size + fileNameGap
     }
     if (part.text !== '') paintCenteredText(ctx, part.text, left, y, tokens.fontSize)
@@ -7568,7 +7573,7 @@ export interface CompanionSummary extends SummaryFit {
  * the state distinguishable without color. `summary`, when given, is the
  * text the row's own view shows for the value, used instead of its code.
  */
-export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): number | undefined {
+export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y, width, rowHeight, tokens, paintThumbnail }: WidgetPaintArgs, summary?: CompanionSummary, bounds?: { readonly left: number; readonly right: number }): number | undefined {
   if (companion === undefined) return
   const prevFont = ctx.font
   const prevAlpha = ctx.globalAlpha
@@ -7607,7 +7612,7 @@ export function paintCompanionValue({ ctx, row, companion, companionAlpha, x, y,
     : fitSummaryParts(ctx, selected, availableWidth)
   const displayWidth = summaryPartsWidth(ctx, parts)
   ctx.fillStyle = color
-  paintSummaryParts(ctx, parts, textRight, textY, tokens)
+  paintSummaryParts(ctx, parts, textRight, textY, tokens, paintThumbnail)
   if (swatch !== undefined) {
     const { size, gap } = canvasPaintTokens.widget.valueSwatch
     paintValueSwatch(ctx, swatch, textRight - displayWidth - gap - size, textY - size / 2, tokens)

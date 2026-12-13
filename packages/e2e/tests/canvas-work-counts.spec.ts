@@ -151,7 +151,20 @@ test('select, context menu and drag release do not compile availability before t
       renderer.renderNow()
       renderer.setOverlay({ selection: new Set(['n0']), dragOffsets: new Map([['n0', { dx: 180.5, dy: 160.25 }]]) })
       renderer.renderNow()
-      return { initial, initialThumbnails, unrelated: paints, picture, inactivePicture }
+      const singleUnrelated = paints
+      renderer.setOverlay({ selection: new Set() })
+      renderer.setEditorSummaries({ n1: { file: { text: 'one.png, two.png', thumbnails: [thumbnail, image] } } })
+      renderer.invalidate()
+      thumbnails = 0
+      renderer.renderNow()
+      const initialListThumbnails = thumbnails
+      paints = 0
+      const pictureList = canvas.toDataURL('image/png').split(',')[1]!
+      for (const inactive of [new Set(['n0']), new Set<string>(), undefined]) {
+        renderer.setInactiveNodes(inactive)
+        renderer.renderNow()
+      }
+      return { initial, initialThumbnails, initialListThumbnails, unrelated: singleUnrelated + paints, picture, inactivePicture, pictureList }
     } finally {
       prototype.drawImage = drawImage
       renderer.setOverlay({ selection: new Set() })
@@ -160,9 +173,11 @@ test('select, context menu and drag release do not compile availability before t
   })
   expect(picturePaints.initial).toBeGreaterThan(0)
   expect(picturePaints.initialThumbnails).toBeGreaterThan(0)
+  expect(picturePaints.initialListThumbnails).toBeGreaterThan(0)
   expect(picturePaints.unrelated).toBe(0)
   writeFileSync(info.outputPath('unchanged-pictures.png'), Buffer.from(picturePaints.picture, 'base64'))
   writeFileSync(info.outputPath('inactive-neighbor.png'), Buffer.from(picturePaints.inactivePicture, 'base64'))
+  writeFileSync(info.outputPath('unchanged-picture-list.png'), Buffer.from(picturePaints.pictureList, 'base64'))
 
   // Accepted worker scenes replace objects even when their painted content is unchanged.
   for (const scale of [0.5, 1, 1.000664494769709, 1.25]) {

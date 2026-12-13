@@ -687,7 +687,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
               if ((centered || Math.abs(textY - nameY) < tokens.fontSize) && (text.length > 0 || iconReserve > 0 || drawnWidth > 0)) {
                 labelRight = Math.min(labelRight, (alignRight ? (partsLeft ?? textX - drawnWidth) - drawnReserve : textX - before) - paint.labelValueGap)
               }
-              if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens)
+              if (parts !== undefined) paintSummaryParts(ctx, parts, textX, textY, tokens, args.paintThumbnail)
               else if (partsLeft === undefined) paintCenteredText(ctx, text, textX, textY, tokens.fontSize)
               if (centered && sketchStyle !== undefined) {
                 sketchLeft = textX - measureWidth(ctx, text) - sketchGap - sketch.size
