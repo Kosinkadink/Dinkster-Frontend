@@ -631,7 +631,7 @@ export function ProductSection(props: {
 
 export function ProductList(props: {
   label: string
-  variant?: 'plain' | 'grouped'
+  variant?: 'plain' | 'grouped' | 'cards'
   children: JSX.Element
 }) {
   return (
@@ -644,6 +644,8 @@ export function ProductList(props: {
 export function ProductListRow(props: {
   title: JSX.Element
   description?: JSX.Element
+  /** Keeps description controls outside the row's activation or fold button. */
+  descriptionOutsideAction?: boolean
   leading?: JSX.Element
   trailing?: JSX.Element
   action?: JSX.Element
@@ -668,7 +670,7 @@ export function ProductListRow(props: {
     {props.leading}
     <span class="dinkster-row-copy">
       <span>{props.title}</span>
-      <Show when={props.description}>
+      <Show when={!props.descriptionOutsideAction && props.description}>
         {(description) => <span class="dinkster-metadata">{description()}</span>}
       </Show>
     </span>
@@ -693,6 +695,9 @@ export function ProductListRow(props: {
         </Show>
         <Show when={props.action}>{(action) => <div class="dinkster-row-action">{action()}</div>}</Show>
       </div>
+      <Show when={props.descriptionOutsideAction && props.description}>
+        {(description) => <div class="dinkster-row-description dinkster-metadata">{description()}</div>}
+      </Show>
       <Show when={props.status}>{(status) => <div class="dinkster-row-status">{status()}</div>}</Show>
       <Show when={expandable()}>
         <div id={detailsId} class="dinkster-row-details" hidden={!props.expanded}>
