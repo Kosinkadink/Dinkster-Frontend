@@ -384,9 +384,6 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     const lead = labelMarkReserve(row)
     const naturalLabelWidth = args.labelHidden ? 0 : lead + (row.recordSelection !== undefined && row.recordSelection.depth > 0
       ? paint.opener.iconSize : measureWidth(ctx, row.label)) + paint.labelWidthPadding
-    const assetSummary = row.viewId === 'core.asset' && row.spec.widgetType === 'ASSET'
-      ? compactSummary(view, resolved, row.spec)
-      : undefined
     const controller = row.controllerMode !== undefined && modeIcon === undefined
       ? controllerChipRect(width, rowHeight, geometry)
       : undefined
@@ -399,11 +396,11 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
     // The mode icon always shows; the label and value share the rest of the row.
     const modeIconSize = paint.modeIconSize
     const modeIconReserve = modeIcon === undefined ? 0 : paint.modeIconLead + modeIconSize + paint.modeIconGap
-    // Empty editor rows and valueless openers keep their label whole while
-    // it fits; what they ask for takes what is left and is cut first.
-    const labelFirst = combo || (args.editorSummary?.placeholder ?? (row.viewId !== 'core.asset' && RAISED_ROW_ICONS[row.viewId] === undefined
+    // File rows, empty editors and valueless openers keep their label whole
+    // while it fits; the value takes what is left and is cut first.
+    const labelFirst = combo || row.viewId === 'core.asset' || (args.editorSummary?.placeholder ?? (RAISED_ROW_ICONS[row.viewId] === undefined
       ? undefined
-      : (assetSummary ?? compactSummary(view, resolved, row.spec))?.labelFirst)) === true
+      : compactSummary(view, resolved, row.spec)?.labelFirst)) === true
     const nameInset = numeric && !row.readOnly && openerIcon === undefined && stepperZone > 0 ? geometry.stepperLabelInset : paint.labelInset
     const labelLeft = x + lead + leftControl + nameInset
     const nameWidth = args.labelHidden ? 0 : Math.ceil(measureWidth(ctx, row.label))
@@ -642,7 +639,7 @@ export function createRegistryPainter(registry: WidgetRegistry): WidgetPainter {
             // An empty text or opener cut to fewer than three letters
             // before its ellipsis is not drawn at all.
             const text = automaticLayout !== undefined && marked && fitted !== line ? ''
-              : items === undefined && (style['placeholder'] === true || labelFirst) && fitted !== line
+              : items === undefined && (style['placeholder'] === true || (labelFirst && row.viewId !== 'core.asset')) && fitted !== line
               && fitted.slice(0, -'...'.length).replace(/\s/g, '').length < 3 ? '' : fitted
             // A folded curve's count sits beside its square, in the middle of the row.
             const centered = sketch !== undefined && style['role'] === 'widgetValue'

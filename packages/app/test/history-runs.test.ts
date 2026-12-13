@@ -87,6 +87,7 @@ afterEach(() => {
   app.dispose()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 /** A native backend with live schemas and an open tab targeted at it. */
@@ -316,17 +317,27 @@ describe('runsSource', () => {
 })
 
 describe('openRunWorkflow', () => {
-  it('fetches the exact source document and opens it targeted at the run backend', async () => {
+  it.each([
+    { sourceTitle: 'Source title', workflowName: 'Recorded name', year: 2026, expected: 'Source title' },
+    { sourceTitle: undefined, workflowName: 'Recorded name', year: 2026, expected: 'Recorded name' },
+    { sourceTitle: undefined, workflowName: undefined, year: 2026, expected: 'Run, Dec 22, 10:45 PM' },
+    { sourceTitle: '  ', workflowName: '', year: 2026, expected: 'Run, Dec 22, 10:45 PM' },
+    { sourceTitle: undefined, workflowName: undefined, year: 2025, expected: 'Run, Dec 22, 2025, 10:45 PM' },
+  ])('opens the exact source on its backend without ids in its title: $sourceTitle / $workflowName / $year', async ({ sourceTitle, workflowName, year, expected }) => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(run())
+    vi.setSystemTime(new Date(2026, 11, 25, 12))
+    const submittedAt = new Date(year, 11, 22, 22, 45).getTime() / 1000
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(run({
+      ...(workflowName === undefined ? {} : { workflowName }), submittedAt,
+    }))
     const fetchAsset = vi
       .spyOn(backend.connection, 'fetchAssetText')
-      .mockResolvedValue(JSON.stringify(CHAIN_DOC))
+      .mockResolvedValue(JSON.stringify({ ...CHAIN_DOC, meta: { title: sourceTitle } }))
 
     expect(await app.openRunWorkflow('run-1', backend.id)).toBe(true)
     expect(fetchAsset).toHaveBeenCalledWith(DIGEST)
     const tab = app.activeTab()!
-    expect(tab.title).toBe('Run job-1') // no meta.title in the document
+    expect(tab.title).toBe(expected)
     expect(app.backendForTab(tab).id).toBe(backend.id)
   })
 
@@ -357,7 +368,7 @@ describe('resubmitRunWorkflow', () => {
 
   it('reopens the producing document and queues a FRESH submission through the normal pipeline', async () => {
     const { backend } = (await nativeSetup())
-    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(interrupted())
+    vi.spyOn(backend.connection, 'getHistoryRun').mockResolvedValue(interrupted({ workflowName: 'Interrupted workflow' }))
     vi.spyOn(backend.connection, 'fetchAssetText').mockResolvedValue(JSON.stringify(CHAIN_DOC))
     vi.spyOn(backend.connection, 'uploadAsset').mockResolvedValue('blake3:' + 'c'.repeat(64))
     const submit = vi.spyOn(backend.connection, 'submit').mockResolvedValue({
@@ -366,7 +377,7 @@ describe('resubmitRunWorkflow', () => {
     })
     expect(await app.resubmitRunWorkflow('run-1', backend.id)).toBe(true)
     expect(submit).toHaveBeenCalledTimes(1)
-    expect(app.activeTab()?.title).toBe('Run job-1')
+    expect(app.activeTab()?.title).toBe('Interrupted workflow')
   })
 
   it('a compile refusal keeps the reopened tab and its problems without submitting', async () => {

@@ -2104,7 +2104,8 @@ export function App(props: {
     const list = problemDiagnostics().filter((diagnostic) => diagnostic.severity !== 'info')
     const tab = activeTab()
     const lines = tab === undefined ? list.map((diagnostic) => ({ kind: problemKindOf(diagnostic) }))
-      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab)).flatMap((group) => group.lines)
+      : groupNodeProblems(list, tab.store.doc, currentGraphId(tab), viewInstancePath(tab))
+        .flatMap((group) => group.members?.flatMap((member) => member.lines) ?? group.lines)
     const missingPackCount = new Set(importedNodes().filter((node) => node.status === 'installable').map((node) => node.pack)).size
     if (lines.length === 0 && missingPackCount === 0) return undefined
     const severity = lines.some((line) => line.kind === 'error')
@@ -4317,6 +4318,7 @@ function Outputs(props: { app: AppState; execution: ExecutionState; source?: {
       {props.chosen}
       <Show when={viewerIndex() !== undefined}>
         <ExecutedImageViewer images={viewerItems()} initialIndex={viewerIndex()!} provenance={provenance()} tabs={props.app.pages} backendUrl={props.app.backendFor(props.execution.ref.connection)?.baseUrl}
+          videoPlayback={props.app.videoPlayback}
           videoFacts={async (digest) => {
             const backend = props.app.backendFor(props.execution.ref.connection)
             await backend?.fileFacts.ensure(digest)

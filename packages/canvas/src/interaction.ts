@@ -1012,8 +1012,9 @@ export function frameShellInsertionCommand(
 }
 
 /** Grow every affected use around inserted items while retaining its body origin. */
-export function frameInsertionGrowthCommands(scene: Scene, next: Scene): CommandInvocation[] {
-  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined).map((node) => [node.id, node]))
+export function frameInsertionGrowthCommands(scene: Scene, next: Scene, movingFrames: ReadonlySet<string> = new Set()): CommandInvocation[] {
+  // A dragged frame and its contents already have their accepted position in next.
+  const frames = new Map(scene.nodes.filter((node) => node.frame !== undefined && !movingFrames.has(node.id)).map((node) => [node.id, node]))
   const translations = new Map<string, { dx: number; dy: number }>()
   for (const node of next.nodes.filter((node) => node.frame !== undefined).sort((a, b) => a.frame!.depth - b.frame!.depth)) {
     const before = frames.get(node.id)
@@ -1616,6 +1617,7 @@ export type CanvasHoverTarget =
   | { readonly kind: 'widgetTap'; readonly hit: Extract<Hit, { kind: 'widgetTap' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'widget'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'button'; readonly hit: Extract<Hit, { kind: 'button' }>; readonly x: number; readonly y: number }
+  | { readonly kind: 'lookupRetry'; readonly hit: Extract<Hit, { kind: 'lookupRetry' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'note'; readonly row: Extract<LayoutRow, { kind: 'note' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'memberRemove'; readonly hit: Extract<Hit, { kind: 'memberRemove' }>; readonly x: number; readonly y: number }
   | { readonly kind: 'controller'; readonly hit: Extract<Hit, { kind: 'widget' }>; readonly x: number; readonly y: number }
@@ -4910,7 +4912,7 @@ export class InteractionController {
         ? { kind: 'note', row: note, x: clientX, y: clientY }
       : framePin
         ? { kind: 'pin', hit: framePin, x: clientX, y: clientY }
-      : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
+      : hit && (hit.kind === 'pin' || hit.kind === 'boundary-pin' && hit.item !== BOUNDARY_ADD_SLOT || hit.kind === 'widgetTap' || hit.kind === 'widget' && !hit.row.inert || hit.kind === 'button' || hit.kind === 'lookupRetry' || hit.kind === 'memberRemove' || hit.kind === 'header' || hit.kind === 'reroute' ||
         hit.kind === 'link' || hit.kind === 'preview-caption')
         ? { kind: hit.kind, hit, x: clientX, y: clientY } as CanvasHoverTarget
         : undefined)

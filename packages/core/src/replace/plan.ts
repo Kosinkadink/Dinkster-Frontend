@@ -232,6 +232,8 @@ export interface ReplacementPlanResult {
   readonly plan?: NodeReplacePlan
   /** Errors block apply entirely; warnings force review mode. */
   readonly diagnostics: readonly Diagnostic[]
+  /** A guarded rule can decline without making an ordinary migration an error. */
+  readonly decline?: { readonly input: string; readonly kind: 'wired' | 'controlled' | 'value'; readonly value?: Json }
 }
 
 export type ReplacementSchemaResolver = ((
@@ -417,6 +419,32 @@ const comparedPredicateInputs = (predicate: ReplacementPredicate): readonly stri
     case 'inputTypeNotIn':
     case 'outputConnected':
       return []
+  }
+}
+
+/** The failed guard's current source state, shared by import planning and Problems. */
+function replacementCaseDecline(rule: ReplacementRule, state: SourceState): ReplacementPlanResult['decline'] {
+  if (rule.cases.some((candidate) => candidate.when === undefined || evaluatePredicate(candidate.when, state))) return undefined
+  const failedInputs = (predicate: ReplacementPredicate, expected = true): readonly string[] => {
+    if (evaluatePredicate(predicate, state) === expected) return []
+    switch (predicate.kind) {
+      case 'not': return failedInputs(predicate.of, !expected)
+      case 'all':
+      case 'any': return predicate.of.flatMap((part) => failedInputs(part, expected))
+      case 'valueEquals':
+      case 'valuePresent':
+      case 'inputConnected':
+      case 'inputControlled':
+      case 'inputTypeNotIn': return [predicate.input]
+      default: return []
+    }
+  }
+  const input = rule.cases.flatMap((candidate) => candidate.when === undefined ? [] : failedInputs(candidate.when))[0]
+  if (input === undefined) return undefined
+  const value = storedSourceValue(state, input)
+  return { input,
+    kind: isConnected(state, input) ? 'wired' : Object.hasOwn(state.node.controllers ?? {}, input) ? 'controlled' : 'value',
+    ...(value === undefined ? {} : { value }),
   }
 }
 
@@ -821,11 +849,14 @@ function planReplacementForCase(
       break
     }
   }
-  if (!matched) return { diagnostics: [] }
+  if (!matched) {
+    const decline = replacementCaseDecline(rule, state)
+    return { diagnostics: [], ...(decline === undefined ? {} : { decline }) }
+  }
 
   const sourceOutputSchema = rule.sourceBody === undefined
     ? sourceSchema ?? resolve(node.type, 'source')
-    : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+    : parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema
   const sourceOutputFamilies = [
     ...(sourceOutputSchema === undefined ? [] : [...constructsOf(sourceOutputSchema, node.dynamic)]
       .flatMap(([path, row]) => row.kind === 'group' && row.value?.kind === 'output' ? [path] : [])),
@@ -910,7 +941,7 @@ function planReplacementForCase(
     }
 
   if (matched.joins !== undefined && matched.joins.length > 0) {
-    const historical = rule.sourceBody === undefined ? undefined : parseDinksterSchema(rule.from, { body: rule.sourceBody }).schema
+    const historical = rule.sourceBody === undefined ? undefined : parseDinksterSchema(rule.from, { body: rule.sourceBody }, { historicalInputIds: true }).schema
     const source = historical ?? sourceSchema
     if (source === undefined) return { diagnostics: [diag('error', 'replace.join.source', 'The original node definition is needed before its wires can be joined.')] }
     const available = [...schemas, source, target, ...Object.values(document.graphs).flatMap((graph) =>
@@ -1681,6 +1712,23 @@ function planReplacementForCase(
         )
     }
   }
+
+  const selectingInputs = new Set(rule.cases.flatMap((candidate) =>
+    candidate.when === undefined ? [] : comparedPredicateInputs(candidate.when),
+  ))
+  let decline: ReplacementPlanResult['decline']
+  for (const input of selectingInputs) {
+    const wired = isConnected(state, input) && !consumedConnections.has(input)
+    const controlled = Object.hasOwn(node.controllers ?? {}, input) && !consumedControllers.has(input)
+    if (!wired && !controlled) continue
+    decline ??= { input, kind: wired ? 'wired' : 'controlled' }
+    errors.push({
+      ...diag('error', 'replace.case.runtimeInput',
+        `Not converted: ${input} is ${wired ? 'wired' : 'controlled'}, and the match depends on its value.`),
+      data: { input, wired, controlled },
+    })
+  }
+  if (decline !== undefined) return { diagnostics: errors, decline }
 
   if (rule.migration !== undefined) {
     for (const input of rule.migration.historicalInputs) {

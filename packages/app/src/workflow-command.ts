@@ -1,8 +1,9 @@
-import { buildScene, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
+import { buildScene, CanvasRenderer, defaultTokens, planNodeDrop, retainFrameSceneInput, type BuildSceneInput, type Scene, type WidgetMeasure } from '@dinkster/canvas'
 import { lookupArgsJson } from '@dinkster/client'
 import {
   applyStoredProblemFixes, asNodeId, coreCommandRegistry, createTransactionBuilder, diag, DocumentStore, documentNodeResolver, documentResolver, executeCommand,
-  occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
+  completeIncompleteImport, initializeBoundaryViews, jsonSameValue, occurrenceDynamicView, onEditParts, runSteps, schemaForEditorRole, setLocale, t,
+  type ComfyTranslation,
   type ActionHost, type ActionSession, type CommandInvocation, type CommandOutcome, type Diagnostic, type DocumentCommandEvaluator,
   type Json, type JsonObject, type NodeSchema, type PressOutcome, type SchemaResolver, type StoredNumberFix, type StoredRuleFix, type WorkflowDocument,
 } from '@dinkster/core'
@@ -10,6 +11,7 @@ import { frameEditGeometry, commandGeometry, importedHelperGeometry } from './co
 import { scanWorkflowProblems } from './workflow-problem-scan.js'
 import type { ViewRead } from './workflow-view-worker.js'
 import { shapePairEdit } from './shape-pair-edit.js'
+import { importedRepeatGeometry } from './subgraph-lifecycle.js'
 
 export interface WorkflowCommandInput {
   readonly document: WorkflowDocument
@@ -132,6 +134,33 @@ export async function workflowCommand(input: WorkflowCommandInput, read?: (query
     }
     let result = createStore().dispatch(command)
     if (result.ok) {
+      const params = command.params as JsonObject
+      if (command.command === 'import.complete' && params.layout === undefined) {
+        const repeatGeometry = importedRepeatGeometry((document, graphId) =>
+          CanvasRenderer.sceneWithBodyRegions(buildScene(sceneInput(document, graphId)), undefined, defaultTokens))
+        const completed = completeIncompleteImport(input.document, base,
+          params.translations as unknown as readonly ComfyTranslation[], input.schemas.values(), repeatGeometry.layout)
+        if (completed.document !== undefined) {
+          let placed = repeatGeometry.finish(completed.document)
+          placed = initializeBoundaryViews(placed, geometry.boundaryPositionsFor,
+            Object.keys(placed.graphs).filter((id) => input.document.graphs[id] === undefined)).doc
+          const layout: JsonObject[] = []
+          const record = (before: Json | undefined, after: Json | undefined, path: string[]): void => {
+            if (jsonSameValue(before, after)) return
+            // The store initializes a new boundary after the command runs.
+            if (path.at(-1) !== 'boundary' && before !== null && typeof before === 'object' && !Array.isArray(before) &&
+                after !== null && typeof after === 'object' && !Array.isArray(after)) {
+              for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) record((before as JsonObject)[key], (after as JsonObject)[key], [...path, key])
+            } else layout.push({ path, ...(after === undefined ? { remove: true } : { value: after }) })
+          }
+          record(result.doc.view as unknown as Json, placed.view as unknown as Json, [])
+          if (layout.length > 0) {
+            command = { ...command, params: { ...params, layout } }
+            result = createStore().dispatch(command)
+            if (!result.ok) return { command, result }
+          }
+        }
+      }
       const helpers = new Map<string, { graphId: string; nodeId: string; nodes: string[] }[]>()
       const visit = (edit: CommandInvocation): void => {
         const params = edit.params as JsonObject | undefined

@@ -6,7 +6,7 @@ import {
   syntheticWorkflow, typeAcceptanceFromDinksterWire,
   type CommandInvocation, type DinksterNodesPayload, type JsonObject, type NodeSchema, type WorkCounts, type WorkflowDocument,
 } from '@dinkster/core'
-import { scanWorkflowProblems } from '../src/workflow-problem-scan.js'
+import { scanWorkflowProblems, type ProblemScanKeep } from '../src/workflow-problem-scan.js'
 import { workflowScenes, type WorkflowSceneKeeps, type WorkflowScenesInput } from '../src/workflow-scenes.js'
 
 const fixture = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../core/${path}`, import.meta.url), 'utf8'))
@@ -22,19 +22,19 @@ const typeAcceptance = typeAcceptanceFromDinksterWire(catalog)!
  * the size of the workflow. An edit touches the node and its wired neighbours,
  * and each is asked for by the picture and the problem scan.
  * The picture reads wiring from three graphs it derives (the shown wires, the
- * wires as an occurrence sees them and the solver's) and the scan from a fourth.
+ * wires as an occurrence sees them and the solver's) and the scan from a fourth;
+ * after a wire edit the wires before and after are compared once for all of them.
  */
 const LIMITS: Readonly<WorkCounts> = { interfaceRequests: 20, interfacesFromNothing: 20, typeSolves: 2, wiringIndexes: 4, fedFieldWalks: 1, scenes: 1, nodeLayouts: 20 }
 
 /**
  * Kinds over their limit today. Each listed row must fail, so the change that fixes one removes it here.
- * The type solve and the problem scan still ask for every node's interface.
- * The generated rows build five wiring tables after an edit, one over the limit.
- * A workflow with primitive nodes still compiles every graph to find the fields they feed, which solves types and builds wiring tables for each subgraph it enters;
- * its subgraph nodes, primitives and subgraph pictures are still laid out from nothing.
+ * A workflow with primitive nodes still walks every graph to find the fields they feed, which asks for every node's interface,
+ * solves types and builds wiring tables for each subgraph it enters; nodes seen through a subgraph node are checked for
+ * problems every time.
  */
-const OVER_LIMIT: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'wiringIndexes']
-const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = [...OVER_LIMIT, 'nodeLayouts', 'typeSolves']
+const OVER_LIMIT: readonly (keyof WorkCounts)[] = []
+const OVER_LIMIT_WITH_SUBGRAPHS: readonly (keyof WorkCounts)[] = ['interfaceRequests', 'typeSolves', 'wiringIndexes']
 
 function generated(nodes: number): WorkflowDocument {
   return loadDocument(syntheticWorkflow({ chains: nodes / 10, chainLength: 10, body: 'blur' })).document!
@@ -47,7 +47,7 @@ function imported(): WorkflowDocument {
 }
 
 /** What the background works out for one accepted document: the picture, then the problem scan. */
-function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { prior: WorkflowSceneKeeps['prior'] }): { readonly counts: Readonly<WorkCounts>; readonly drawn: number; readonly unknown: number } {
+function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { prior: WorkflowSceneKeeps['prior']; scan?: ProblemScanKeep }): { readonly counts: Readonly<WorkCounts>; readonly drawn: number; readonly unknown: number } {
   const input: WorkflowScenesInput = {
     document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
     live: false, onlyCurrent: true, current: { path: [], graphId: document.root, presentation: {} },
@@ -58,7 +58,8 @@ function serve(document: WorkflowDocument, memory: ElaborationMemory, kept: { pr
     const scenes = workflowScenes(input, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined, undefined, keeps)
       .map((entry) => entry.scene)
     kept.prior = keeps.next
-    scanWorkflowProblems({ document, schemas, typeDisplayNames: undefined, typeAcceptance }, { lookupAnswers: () => undefined, fileFacts: () => undefined })
+    scanWorkflowProblems({ document, schemas, typeDisplayNames: undefined, typeAcceptance }, { lookupAnswers: () => undefined, fileFacts: () => undefined },
+      { prior: kept.scan, out: (keep) => { kept.scan = keep } })
     return scenes
   })
   const nodes = result.flatMap((scene) => scene.nodes)

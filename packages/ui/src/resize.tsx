@@ -7,6 +7,7 @@ export function ProductResizeHandle(props: {
   readonly label: string
   readonly axis?: 'vertical' | 'both'
   readonly disabled?: boolean
+  readonly onResize?: (size: { readonly width: number; readonly height: number }) => void
 }) {
   useFieldFocus()
   const [dragging, setDragging] = createSignal(false)
@@ -27,6 +28,7 @@ export function ProductResizeHandle(props: {
   const resize = (target: HTMLElement, width: number, height: number): void => {
     if (props.axis !== 'vertical') target.style.width = `${Math.max(0, width)}px`
     target.style.height = `${Math.max(0, height)}px`
+    props.onResize?.(dimensions(target))
   }
   const stopDragging = (): void => {
     drag = undefined

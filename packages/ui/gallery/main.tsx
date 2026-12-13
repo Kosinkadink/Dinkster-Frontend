@@ -132,6 +132,7 @@ import { ModelDownloadsGallery } from './model-downloads.js'
 import { EngineStatesGallery } from './engine-states.js'
 import { PageTabsGallery } from './page-tabs.js'
 import { SearchGallery } from './search.js'
+import { SuggestionsGallery } from './suggestions.js'
 import { BoardGallery } from './board.js'
 import { BoardCardsGallery } from './board-cards.js'
 import { BoardResultsGallery } from './board-results.js'
@@ -340,6 +341,8 @@ function Gallery() {
             ? 'Scrollbars'
             : route() === '#search-field'
             ? 'Search field'
+            : route() === '#suggestions'
+            ? 'Text suggestions'
             : route() === '#message-names'
             ? 'Names in messages'
             : route() === '#refusals'
@@ -786,6 +789,9 @@ function Gallery() {
             </Match>
             <Match when={route() === '#search'}>
               <SearchGallery />
+            </Match>
+            <Match when={route() === '#suggestions'}>
+              <SuggestionsGallery />
             </Match>
             <Match when={route() === '#board'}>
               <BoardGallery />
@@ -1354,7 +1360,7 @@ function Gallery() {
               </Section>
               <Section title="Plain navigation rows" components="ProductList, ProductListRow">
                 <ProductList label="Asset folders" variant="plain">
-                  <ProductListRow title="Renders" description={<code>/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
+                  <ProductListRow title="Renders" description={<code class="dinkster-mono">/home/name/Portraits/renders</code>} trailing="24 files" onActivate={() => complete('Renders opened')} />
                 </ProductList>
               </Section>
               <Section title="Rows with progress" components="ProductList, ProductListRow, ProductProgress">
@@ -1517,15 +1523,15 @@ function Gallery() {
               </Section>
               <Section title="Panel messages" components="ProductPanelMessage, ProductButton">
                 <ProductPanelMessage tone="info" message="Restart the engine to use these folder changes" action={<ProductButton density="panel" icon={RefreshCw} onClick={() => complete('Engine restart chosen')}>Restart engine</ProductButton>} />
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
-                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
+                <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 <ProductPanelMessage message="No packs installed" />
               </Section>
               <Section title="Message actions" components="ProductPanelMessage, ProductNotice, ProductButton">
                 <p class="dinkster-description">{rules.messages.layout.placement} {rules.messages.layout.width}</p>
-                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" onClick={() => complete('Connection retry chosen')}>Try again</ProductButton>} />
+                <ProductPanelMessage tone="warning" message="Engine not connected" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Connection retry chosen')}>Retry</ProductButton>} />
                 <div class="dinkster-gallery-message-host">
-                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" onClick={() => complete('Read retry chosen')}>Try again</ProductButton>} />
+                  <ProductPanelMessage tone="error" message="Could not load runs" action={<ProductButton density="panel" icon={RotateCcw} onClick={() => complete('Read retry chosen')}>Retry</ProductButton>} />
                 </div>
                 <div class="dinkster-gallery-message-host">
                   <ProductNotice tone="warning" detail="Prepare the private distribution before starting this engine." action={<ProductButton density="panel" onClick={() => complete('Preparation chosen')}>Prepare</ProductButton>} onDismiss={() => complete('Notice dismissed')}>
@@ -1765,23 +1771,27 @@ function Gallery() {
                   alt="Example QR code linking to dinkster.org, not an enrollment secret"
                 />
               </Section>
-              <Section title="Inactive history" components="ProductDisclosure">
-                <ProductDisclosure title="Revoked tokens (1)">
-                  <ProductList label="Revoked tokens">
-                    <ProductListRow
-                      title="Old publishing token"
-                      description="Revoked today"
-                    />
-                  </ProductList>
-                </ProductDisclosure>
-                <ProductDisclosure title="Expired tokens (1)" open>
-                  <ProductList label="Expired tokens">
-                    <ProductListRow
-                      title="Release token"
-                      description="Expired yesterday"
-                    />
-                  </ProductList>
-                </ProductDisclosure>
+              <Section title="Inactive history" components="ProductPanel, ProductDisclosure, ProductList">
+                <ProductPanel fill="quiet">
+                  <ProductDisclosure title="Revoked tokens (1)">
+                    <ProductList label="Revoked tokens" variant="plain">
+                      <ProductListRow
+                        title="Old publishing token"
+                        description="Revoked today"
+                      />
+                    </ProductList>
+                  </ProductDisclosure>
+                </ProductPanel>
+                <ProductPanel fill="quiet">
+                  <ProductDisclosure title="Expired tokens (1)" open>
+                    <ProductList label="Expired tokens" variant="plain">
+                      <ProductListRow
+                        title="Release token"
+                        description="Expired yesterday"
+                      />
+                    </ProductList>
+                  </ProductDisclosure>
+                </ProductPanel>
               </Section>
               <Section
                 title="Signed-out shell"
@@ -1793,6 +1803,13 @@ function Gallery() {
               </Section>
             </Match>
             <Match when={route() === '#confirmations'}>
+              <Section title="Popup" components="ProductConfirmation">
+                <div class="dinkster-gallery-message-host">
+                  <ProductConfirmation surface="popup" consequence="Everyone keeps their own copy."
+                    actionLabel="Stop" intent="remove" onConfirm={() => complete('Sharing stopped')}
+                    onCancel={() => complete('Sharing kept')} />
+                </div>
+              </Section>
               <Section
                 title="In place"
                 components="ProductConfirmation"

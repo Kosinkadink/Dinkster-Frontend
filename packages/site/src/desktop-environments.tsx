@@ -145,7 +145,7 @@ function Environments() {
         tone: 'error',
         persistent: true,
         action: {
-          label: 'Try again',
+          label: 'Retry',
           icon: RotateCcw,
           get pending() { return page.pending() },
           retain: true,

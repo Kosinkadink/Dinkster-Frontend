@@ -438,7 +438,7 @@ describe('UniversalSearch', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(calls).toBe(1)
     await vi.advanceTimersByTimeAsync(80)
-    expect(root.querySelector('[data-group="searching"] .dinkster-search-note')?.textContent).toBe('Searching higher, async')
+    expect(root.querySelector('[data-group="searching"] .dinkster-search-note')?.textContent).toBe('Searching higher, async...')
     expect(root.querySelector('.dinkster-search-empty')).toBeNull()
     const known = options(root, 'sync')[1]
     const tabs = () => [...root.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent)

@@ -370,7 +370,9 @@ export function planNodeDrop(
   } })) return
   const growth = frameBoundaryGrowthCommands(scene, current.document, changedFrames, current.scene)
   if (growth.length > 0 && !append({ command: 'batch', params: { invocations: growth as unknown as Json[] } })) return
-  commands.push(...frameInsertionGrowthCommands(scene, current.scene))
+  const movingFrames = new Set(scene.nodes.filter((node) => node.frame !== undefined &&
+    (positions[node.id] !== undefined || carried(node.source?.frameId))).map((node) => node.id))
+  commands.push(...frameInsertionGrowthCommands(scene, current.scene, movingFrames))
   return { invocation: batch(), nodeIds: nodes.map((node) => replacements.get(node.id) ?? node.id),
     rerouteIds: items.filter((item) => item.kind === 'reroutes').map((item) => replacements.get(item.id) ?? item.id),
     groupIds: items.filter((item) => item.kind === 'groups').map((item) => replacements.get(item.id) ?? item.id),
