@@ -111,8 +111,10 @@ describe('exact asset location actions', () => {
     } finally { dispose() }
   })
 
-  it('offers native folder choice with only the file bridge', async () => {
-    const chooseDirectory = vi.fn(async () => '/native/models')
+  it('offers native folder choice and a copyable full path with only the file bridge', async () => {
+    const path = '/native/selected-models/retained/checkpoints'
+    const chooseDirectory = vi.fn(async () => path)
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
     window.dinksterDesktop = { fileCapabilities: async () => ({ nativeFolderChoice: true, reveal: false }), chooseDirectory }
     const root = document.createElement('div')
     document.body.append(root)
@@ -120,7 +122,11 @@ describe('exact asset location actions', () => {
     try {
       await vi.waitFor(() => expect(root.textContent).toContain('Choose folder'))
       ;[...root.querySelectorAll('button')].find((button) => button.textContent === 'Choose folder')!.click()
-      await vi.waitFor(() => expect(root.textContent).toContain('/native/models'))
+      await vi.waitFor(() => expect(root.textContent).toContain(path))
+      ;[...root.querySelectorAll('button')].find((button) => button.getAttribute('aria-haspopup') === 'dialog' && button.textContent?.includes(path))!.click()
+      await vi.waitFor(() => expect(document.querySelector('[role="dialog"][aria-label]')?.getAttribute('aria-label')).toBe(path))
+      ;[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent === 'Copy')!.click()
+      await vi.waitFor(() => expect(copy).toHaveBeenCalledWith(path))
       expect(chooseDirectory).toHaveBeenCalledWith(`${window.location.origin}/`)
       expect(desktopBridge()).toBeUndefined()
     } finally { dispose() }
