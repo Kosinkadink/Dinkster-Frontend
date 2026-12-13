@@ -96,6 +96,7 @@ import {
   type OccurrenceLinkEndpoint,
   type OccurrenceRef,
   type OccurrenceSolveOptions,
+  oncePerGraph,
   type OuterSource,
   type SolveKeep,
   wireTouchedNodes,
@@ -436,6 +437,8 @@ export interface SceneNode {
   readonly previewCapable?: true
   /** Resolved output kind, including a Preview node's connected type. */
   readonly previewType?: TypeExpr
+  /** The declared preview output can take more than one kind. */
+  readonly previewKindInTitle?: true
   /** A declared body editor is the open node's preview. */
   readonly previewInBody?: true
   /** False forbids a separate Preview region, including minimized result strips. */
@@ -1933,6 +1936,9 @@ function buildSceneWithPrimitives(
         ? { previewCapable: true as const }
         : {}),
       ...(previewType === undefined ? {} : { previewType }),
+      ...(previewOutput !== undefined && canonicalTypeIdOf(previewOutput.type) === undefined
+        ? { previewKindInTitle: true as const }
+        : {}),
       ...(schema?.previewSection === false ? { previewSection: false as const } : {}),
       ...(elaborated?.items.some((item) => item.kind === 'editor' && item.widget.options['preview'] === true)
         ? { previewInBody: true as const }
@@ -3698,38 +3704,49 @@ export function frameBoundaryGrowthCommands(
  * (or widget tap) so the unresolved node keeps its pins and every visible
  * noodle stays attached. Keyed/deduped by flattened port id, document order.
  */
-function missingConnections(
-  def: GraphDef,
-  nodeId: string,
-): { inputs: PortRef[]; outputs: PortRef[]; taps: string[] } {
-  const ins = new Map<string, PortRef>()
-  const outs = new Map<string, PortRef>()
-  const taps = new Set<string>()
-  const mark = (map: Map<string, PortRef>, ref: PortRef): void => {
-    if (ref.node === nodeId && !map.has(ref.port)) map.set(ref.port, ref)
+type MissingConnections = { inputs: PortRef[]; outputs: PortRef[]; taps: string[] }
+
+function allMissingConnections(def: GraphDef): Map<string, MissingConnections> {
+  const found = new Map<string, { readonly ins: Map<string, PortRef>; readonly outs: Map<string, PortRef>; readonly taps: Set<string> }>()
+  const of = (nodeId: string) => {
+    let entry = found.get(nodeId)
+    if (entry === undefined) found.set(nodeId, entry = { ins: new Map(), outs: new Map(), taps: new Set() })
+    return entry
+  }
+  const mark = (side: 'ins' | 'outs', ref: PortRef): void => {
+    const map = of(ref.node)[side]
+    if (!map.has(ref.port)) map.set(ref.port, ref)
   }
   for (const link of Object.values(def.links)) {
-    if (isPortEndpoint(link.from)) mark(outs, link.from)
-    else if (isWidgetTapRef(link.from) && link.from.node === nodeId) taps.add(link.from.tap)
-    if (isPortEndpoint(link.to)) mark(ins, link.to)
+    if (isPortEndpoint(link.from)) mark('outs', link.from)
+    else if (isWidgetTapRef(link.from)) of(link.from.node).taps.add(link.from.tap)
+    if (isPortEndpoint(link.to)) mark('ins', link.to)
   }
   for (const net of Object.values(def.nets)) {
-    mark(outs, net.source)
-    for (const sink of net.sinks) mark(ins, sink)
+    mark('outs', net.source)
+    for (const sink of net.sinks) mark('ins', sink)
   }
   if (def.boundary) {
     for (const item of boundaryItems(def.boundary, 'inputs')) {
       for (const b of [item.binds, ...(item.alsoBinds ?? [])]) {
-        if (b.kind === 'port') mark(ins, { node: b.node, port: b.port })
+        if (b.kind === 'port') mark('ins', { node: b.node, port: b.port })
       }
     }
     for (const item of boundaryItems(def.boundary, 'outputs')) {
       const b = item.binds
-      if (b.kind === 'port') mark(outs, { node: b.node, port: b.port })
-      else if (b.kind === 'widgetTap' && b.node === nodeId) taps.add(b.tap)
+      if (b.kind === 'port') mark('outs', { node: b.node, port: b.port })
+      else if (b.kind === 'widgetTap') of(b.node).taps.add(b.tap)
     }
   }
-  return { inputs: [...ins.values()], outputs: [...outs.values()], taps: [...taps] }
+  return new Map([...found].map(([nodeId, entry]) => [nodeId, { inputs: [...entry.ins.values()], outputs: [...entry.outs.values()], taps: [...entry.taps] }]))
+}
+
+// One pass over a graph's wires serves every node drawn without a declaration.
+const missingConnectionsOf = oncePerGraph(allMissingConnections,
+  (table) => (nodeId: string): MissingConnections => table.get(nodeId) ?? { inputs: [], outputs: [], taps: [] })
+
+function missingConnections(def: GraphDef, nodeId: string): MissingConnections {
+  return missingConnectionsOf(def)(nodeId)
 }
 
 /** Bounded read-only text for stored values whose schema is missing. */

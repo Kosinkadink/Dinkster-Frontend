@@ -2138,7 +2138,7 @@ export class CanvasRenderer {
   }
 
   private static previewTitleSuffix(node: SceneNode, preview: NodePreview | undefined, tokens: DesignTokens): string {
-    const typeId = node.previewType === undefined ? undefined : canonicalTypeIdOf(node.previewType)
+    const typeId = node.previewKindInTitle !== true || node.previewType === undefined ? undefined : canonicalTypeIdOf(node.previewType)
     const kind = typeId === undefined ? undefined : previewKindLabel(typeId, tokens.typeDisplayNames)
     return [node.layout.titleSuffix, preview?.value?.kind === 'message' && preview.value.empty === true ? preview.caption : kind]
       .filter((part) => part !== undefined && part !== '').join(' ')

@@ -186,9 +186,16 @@ describe('Dinkster schema wire', () => {
     expect(labeled.diagnostics).toEqual([])
     expect(labeled.schema!.validate![0]!.fixLabel).toBe('  Use 512!  ')
     expect(labeled.schema!.validate![0]!.message).toBe('  Width must be positive.  ')
-    const automatic = decode({ fix, fixLabel: 'Use 512', automaticFix: 'itemOutsideList' })
-    expect(automatic.diagnostics).toEqual([])
-    expect(automatic.schema!.validate![0]!.automaticFix).toBe('itemOutsideList')
+    for (const description of [undefined, 'Keep the width inside the supported range.']) {
+      const automatic = decode({ fix, fixLabel: 'Use 512', automaticFix: 'itemOutsideList',
+        ...(description === undefined ? {} : { fixDescription: description }) })
+      expect(automatic.diagnostics).toEqual([])
+      expect(automatic.schema!.validate![0]!.automaticFix).toBe('itemOutsideList')
+      expect(automatic.schema!.validate![0]!.fixDescription).toBe(description)
+    }
+    for (const description of [null, 512, { formula: '"Explain"' }]) {
+      expect(decode({ fix, fixLabel: 'Use 512', fixDescription: description }).schema).toBeUndefined()
+    }
     for (const extension of [{ automaticFix: 'futurePolicy' }, { automaticFix: null },
       { automaticFix: 'itemOutsideList', futurePolicy: true }]) {
       const retained = decode({ fix, fixLabel: 'Use 512', ...extension })

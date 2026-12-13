@@ -3,7 +3,7 @@ import { Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NodePreview } from '@dinkster/canvas'
 import type { NodePreviewSurface, PreviewLoader } from './node-previews.js'
 import { VideoPreview } from './VideoPreview.js'
-import type { VideoPreferences } from './video-preview.js'
+import type { VideoPlaybackState, VideoPreferences } from './video-preview.js'
 import { AudioTransport } from './AudioTransport.js'
 import { PreviewDownload } from './PreviewDownload.js'
 
@@ -13,6 +13,7 @@ export function AppPreviewSurface(props: {
   readonly surface: NodePreviewSurface
   readonly loader: PreviewLoader
   readonly ariaLabelledBy: string
+  readonly videoPlayback?: VideoPlaybackState | undefined
   readonly videoPreferences?: VideoPreferences | undefined
   readonly onVideoPreferences?: ((preferences: VideoPreferences) => void) | undefined
   /** The card's heading row shows the picture's count and download. */
@@ -132,7 +133,7 @@ export function AppPreviewSurface(props: {
         {(preview) => (
           <>
             <Show when={preview().src !== undefined && videoPlayer()}>
-              <VideoPreview media={preview()} appView preferences={props.videoPreferences} autoplay={props.autoplay}
+              <VideoPreview media={preview()} playback={props.videoPlayback} appView preferences={props.videoPreferences} autoplay={props.autoplay}
                 onPreferences={props.onVideoPreferences} onFacts={setVideoFacts}
                 onDownload={(download) => props.onMediaDownload?.(download)} />
             </Show>
@@ -153,7 +154,7 @@ export function AppPreviewSurface(props: {
             <Show when={dimensionsLabel() !== undefined || countLabel() !== undefined || preview().colorTransform !== undefined}>
               <div class="app-preview-caption" data-testid="app-preview-caption">
                 <Show when={dimensionsLabel()}>
-                  {(label) => <span class="app-preview-dimensions" data-testid="app-preview-dimensions">{label()}</span>}
+                  {(label) => <span data-testid="app-preview-dimensions">{label()}</span>}
                 </Show>
                 <Show when={countLabel()}>
                   {(label) => <span class="app-preview-count">{label()}</span>}

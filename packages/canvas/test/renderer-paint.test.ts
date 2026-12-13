@@ -4612,6 +4612,55 @@ describe('badge and toolbox paint on the live renderer', () => {
     expect(normal?.font).toBe(`600 ${defaultTokens.titleFontSize}px ${defaultTokens.fontFamily}`)
   })
 
+  it('adds a resolved kind to changeable preview titles but not fixed-kind titles', () => {
+    const variable = { kind: 'variable' as const, templateId: 'T' }
+    const schemas = new Map<string, NodeSchema>([
+      ['LoadVideo', {
+        type: 'LoadVideo', displayName: 'Load Video', category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'file', type: { kind: 'union', names: ['ASSET', 'VIDEO'] }, optional: true },
+          { kind: 'output', id: 'out', type: typed('VIDEO'), preview: true },
+        ],
+      }],
+      ...['Crop', 'Preview'].map((type): [string, NodeSchema] => [type, {
+        type, displayName: type, category: 'test', source: 'v3', isOutputNode: false,
+        body: [
+          { kind: 'input', id: 'in', type: variable, optional: false },
+          { kind: 'output', id: 'out', type: variable, preview: true },
+          { kind: 'output', id: 'drawn', type: typed('IMAGE'), preview: true, hidden: true },
+        ],
+      }]),
+    ])
+    const loaded = loadDocument({
+      format: 'dinkster-workflow', formatVersion: 1, lineage: 'title-kinds', root: 'root',
+      graphs: { root: {
+        id: 'root', name: 'Root', nextOrdinal: 4, nets: {}, reroutes: {},
+        nodes: {
+          load: { id: 'load', type: 'LoadVideo', values: {} },
+          crop: { id: 'crop', type: 'Crop', values: {} },
+          preview: { id: 'preview', type: 'Preview', values: {} },
+          unresolved: { id: 'unresolved', type: 'Preview', values: {} },
+        },
+        links: Object.fromEntries(['crop', 'preview'].map((id) => [`link-${id}`, {
+          id: `link-${id}`, from: { node: 'load', port: 'out' }, to: { node: id, port: 'in' },
+        }])),
+      } }, view: { graphs: { root: { nodes: {} } } },
+    })
+    expect(loaded.document, JSON.stringify(loaded)).toBeDefined()
+    const document = loaded.document!
+    const scene = buildScene({ document, graphId: 'root', resolve: documentResolver(document, (type) => schemas.get(type)),
+      tokens: defaultTokens, measure, widgetMeasure })
+    for (const [id, title, suffix] of [
+      ['load', 'Load Video', undefined], ['crop', 'Crop', 'video'],
+      ['preview', 'Preview', 'video'], ['unresolved', 'Preview', undefined],
+    ] as const) {
+      const calls = paint(emptyScene({ nodes: [nodeOf(scene, id)] })).filter((call) => call.method === 'fillText')
+      expect(calls.some((call) => call.args[0] === title), id).toBe(true)
+      expect(calls.filter((call) => call.args[0] === 'video' || call.args[0] === 'image').map((call) => call.args[0]), id)
+        .toEqual(suffix === undefined ? [] : [suffix])
+    }
+  })
+
   it('paints host-owned node decoration color, title suffix, and status', () => {
     const base = fixtureScene('clean')
     const target = nodeOf(base, 'c1')
