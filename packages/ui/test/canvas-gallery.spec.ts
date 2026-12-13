@@ -68,6 +68,50 @@ test('canvas list retries stay compact and warnings align with the first text li
   }
 })
 
+test('project header failures align the icon and retry with the first line at narrow and wide widths', async ({ page }) => {
+  const result = await build({
+    configFile: false, logLevel: 'error', plugins: [solid()],
+    build: { write: false, lib: {
+      entry: fileURLToPath(new URL('./fixtures/warning-alignment.tsx', import.meta.url)),
+      name: 'warningFixture', formats: ['iife'],
+    } },
+  })
+  const output = Array.isArray(result) ? result[0] : result
+  if (!output || !('output' in output)) throw new Error('Missing warning fixture bundle')
+  const script = output.output.find((item) => item.type === 'chunk')
+  if (!script) throw new Error('Missing warning fixture script')
+  await page.goto('/')
+  await page.evaluate(() => {
+    document.documentElement.setAttribute('data-dinkster-app', '')
+    document.documentElement.removeAttribute('data-density')
+  })
+  await page.addScriptTag({ content: script.code })
+  await page.evaluate(() => {
+    (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mountProjectHeader()
+  })
+  await page.evaluate(() => document.fonts.ready)
+  for (const width of [256, 700]) {
+    await page.locator('main').evaluate((element, width) => { element.style.width = `${width}px` }, width)
+    const measured = await page.locator('.dinkster-inline-problem').evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element.querySelector(':scope > span')!)
+      const lines = [...range.getClientRects()]
+      const first = lines[0]!
+      const center = first.y + first.height / 2
+      const icon = element.querySelector('svg')!.getBoundingClientRect()
+      const retry = element.querySelector('button')!.getBoundingClientRect()
+      const next = element.closest('header')!.nextElementSibling!.getBoundingClientRect()
+      return { lines: lines.length, iconOffset: icon.y + icon.height / 2 - center,
+        retryOffset: retry.y + retry.height / 2 - center,
+        bottom: Math.max(retry.bottom, lines.at(-1)!.bottom), next: next.top }
+    })
+    expect(measured.lines).toBe(width === 256 ? 2 : 1)
+    expect(Math.abs(measured.iconOffset)).toBeLessThan(1)
+    expect(Math.abs(measured.retryOffset)).toBeLessThan(1)
+    expect(measured.bottom).toBeLessThanOrEqual(measured.next)
+  }
+})
+
 test('warning messages keep their icons beside the first line with and without actions', async ({ page }) => {
   const result = await build({
     configFile: false, logLevel: 'error', plugins: [solid()],
@@ -88,6 +132,11 @@ test('warning messages keep their icons beside the first line with and without a
   await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
   await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
   await page.evaluate(() => document.fonts.ready)
+  await expect.poll(() => page.locator('main > section [data-message-actions]').evaluateAll((actions) =>
+    actions.filter((action) => !action.closest('[data-message-measuring]')).every((action) =>
+      action.parentElement!.hasAttribute('data-actions-below') && action.parentElement!.hasAttribute('data-message-wrapped'),
+    ),
+  )).toBe(true)
   await expect(page.locator('#single-line-dismiss .dinkster-message:visible'))
     .toHaveAttribute('data-message-wrapped', 'false')
   const offsets = await page.locator('main > section').evaluateAll((sections) => sections.map((section) => {

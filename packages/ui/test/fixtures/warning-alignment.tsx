@@ -5,12 +5,24 @@ import { ButtonBoxView } from '../../../app/src/ButtonOverlays.js'
 import { CanvasEditorNote } from '../../src/canvas-editor.js'
 import { ProductFieldError, ProductIcon } from '../../src/controls.js'
 import {
+  ProductInlineProblem,
   ProductNotice,
   ProductPanelMessage,
   ProductToast,
 } from '../../src/messages.js'
+import { ProductProjectHeader } from '../../src/projects.js'
 import { ProblemLines } from '../../src/problem-box.js'
 import TriangleAlert from 'lucide-solid/icons/triangle-alert'
+
+export function mountProjectHeader() {
+  const container = document.createElement('main')
+  document.body.replaceChildren(container)
+  return render(() => <>
+    <ProductProjectHeader title="Portrait project" subtitle="Opened yesterday"
+      problem={<ProductInlineProblem message="Could not read unsaved workflows" onRetry={() => {}} />} />
+    <p>Project files</p>
+  </>, container)
+}
 
 export function mount() {
   const container = document.createElement('main')
