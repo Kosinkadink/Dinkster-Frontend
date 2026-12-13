@@ -252,6 +252,7 @@ interface DinksterBridgeTab {
               {
                 position?: { x: number; y: number }
                 size?: { width: number; height: number }
+                previewHeight?: number
                 collapsed?: boolean
                 frame?: { readonly open: boolean }
                 video?: { loop: boolean; muted: boolean; autoplay: boolean }

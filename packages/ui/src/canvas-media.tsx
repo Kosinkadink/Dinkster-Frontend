@@ -20,6 +20,12 @@ export function CanvasMediaSummary(props: { incoming: string; kept: string; stac
 
 export interface CanvasCropBox { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 
+/** Fit the editor's drawn box without changing the caller's stored numbers. */
+export function fitCanvasEditorBox(box: CanvasCropBox, frame: { readonly width: number; readonly height: number }): CanvasCropBox {
+  const width = Math.max(1, Math.min(frame.width, box.width)), height = Math.max(1, Math.min(frame.height, box.height))
+  return { x: Math.max(0, Math.min(frame.width - width, box.x)), y: Math.max(0, Math.min(frame.height - height, box.y)), width, height }
+}
+
 /** A crop in fractions of the picture. Edges and corners resize; the inside moves. */
 export function CanvasCropOverlay(props: {
   box: CanvasCropBox
@@ -110,8 +116,8 @@ export function CanvasCropOverlay(props: {
   </svg>
 }
 
-/** How far the crop box's handles reach past the picture, in layout px. */
-export const CANVAS_CROP_REACH = 3
+/** Clear space for the handles and the picture's resize bar, in layout px. */
+export const CANVAS_EDITOR_INSET = 12
 
 /** The full incoming timeline; the ruler seeks and the kept interval moves as a unit. */
 export function CanvasTrimStrip(props: {
@@ -235,10 +241,44 @@ export function CanvasTrimStrip(props: {
   </div>
 }
 
+/** Fits an owned image to an editor, leaving overlays in the same pixel space. */
+export function CanvasMediaSurface(props: {
+  image: CanvasImageSource | undefined
+  sourceBox: CanvasCropBox
+  frame?: number | undefined
+  checker?: boolean | undefined
+  inset?: number | undefined
+  children?: JSX.Element
+}) {
+  let frame!: HTMLDivElement
+  const resize = () => {
+    const parent = frame.parentElement
+    if (!parent) return
+    const ratio = props.sourceBox.width / props.sourceBox.height, inset = props.inset ?? 0
+    const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
+    frame.style.width = `${width}px`
+    frame.style.height = `${width / ratio}px`
+    frame.style.top = `${inset}px`
+  }
+  onMount(() => {
+    const observer = new ResizeObserver(resize)
+    if (frame.parentElement) observer.observe(frame.parentElement)
+    resize()
+    onCleanup(() => observer.disconnect())
+  })
+  createEffect(() => { props.sourceBox; props.inset; resize() })
+  return <div ref={frame} class="dinkster-media-picture">
+    <ProductImage place="editor" src={undefined} image={props.image} sourceBox={props.sourceBox}
+      frame={props.frame} checker={props.checker} alt="" fallback={null} />{props.children}
+  </div>
+}
+
 /** Draws only the upstream kept pixels and frames, without creating a new file. */
 export function CanvasMediaPicture(props: {
   src: string; video: boolean; sourceBox: CanvasCropBox
   fallbackSrc?: string | undefined
+  /** Use the player's pixels instead of creating a second playback element. */
+  picture?: (() => { readonly image: HTMLVideoElement | HTMLImageElement; readonly sourceBox: CanvasCropBox; readonly revision: number } | undefined) | undefined
   frames?: readonly number[] | undefined; sourceFps?: number | undefined; fps?: number | undefined
   playing?: boolean; start?: number; end?: number; seek?: number | undefined; children?: JSX.Element
   checker?: boolean
@@ -247,7 +287,6 @@ export function CanvasMediaPicture(props: {
   onThumbnails?: (frames: readonly string[]) => void
   onError?: () => void; onFrame?: (index: number) => void
 }) {
-  let frame!: HTMLDivElement
   let currentFrame = 0
   const [media, setMedia] = createSignal<HTMLVideoElement | HTMLImageElement>()
   const [pictureFrame, setPictureFrame] = createSignal(0)
@@ -273,21 +312,6 @@ export function CanvasMediaPicture(props: {
     }
     onCleanup(() => { controller.abort(); if (url) URL.revokeObjectURL(url) })
   })
-  const resize = () => {
-    const parent = frame.parentElement
-    if (!parent) return
-    const ratio = props.sourceBox.width / props.sourceBox.height, inset = props.inset ?? 0
-    const width = Math.max(0, Math.min(parent.clientWidth - 2 * inset, (parent.clientHeight - 2 * inset) * ratio))
-    frame.style.width = `${width}px`
-    frame.style.height = `${width / ratio}px`
-    if (inset) frame.style.top = `${inset}px`
-  }
-  onMount(() => {
-    const observer = new ResizeObserver(resize)
-    if (frame.parentElement) observer.observe(frame.parentElement)
-    resize()
-    onCleanup(() => observer.disconnect())
-  })
   const draw = () => {
     const element = media()
     if (!element) return
@@ -295,6 +319,7 @@ export function CanvasMediaPicture(props: {
     setPictureFrame((revision) => revision + 1)
   }
   createEffect(() => {
+    if (props.picture !== undefined) return
     const source = playbackSrc(), video = props.video
     const element = video ? document.createElement('video') : new Image()
     setMedia(element)
@@ -361,7 +386,7 @@ export function CanvasMediaPicture(props: {
     const element = media()
     if (element instanceof HTMLVideoElement && element.readyState >= 2)
       element.currentTime = (props.frames?.[Math.floor(currentFrame)] ?? currentFrame) / (props.sourceFps ?? 1)
-    resize(); draw()
+    draw()
   })
   createEffect(() => {
     const at = props.seek, element = media()
@@ -392,8 +417,7 @@ export function CanvasMediaPicture(props: {
     animation = requestAnimationFrame(tick)
     onCleanup(() => cancelAnimationFrame(animation))
   })
-  return <div ref={frame} class="dinkster-media-picture">
-    <ProductImage place="editor" src={undefined} image={media()} sourceBox={props.sourceBox}
-      frame={pictureFrame()} checker={props.checker} alt="" fallback={null} />{props.children}
-  </div>
+  return <CanvasMediaSurface image={props.picture?.()?.image ?? media()} sourceBox={props.picture?.()?.sourceBox ?? props.sourceBox}
+    frame={props.picture?.()?.revision ?? pictureFrame()}
+    checker={props.checker} inset={props.inset}>{props.children}</CanvasMediaSurface>
 }

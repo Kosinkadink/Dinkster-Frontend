@@ -6,6 +6,7 @@
  */
 
 import {
+  atomNamesOf,
   asLinkId,
   asNodeId,
   asPortId,
@@ -298,6 +299,15 @@ const matchVariableOf = (type: TypeExpr): string | undefined => {
   let element = type
   while (element.kind === 'list' || element.kind === 'asset' || element.kind === 'stream') element = element.element
   return element.kind === 'variable' ? element.templateId : undefined
+}
+
+const displayWithBindings = (type: TypeExpr, bindings: ReadonlyMap<string, TypeExpr>): TypeExpr => {
+  if (type.kind === 'variable') return bindings.get(type.templateId) ?? type
+  if (type.kind === 'list' || type.kind === 'asset' || type.kind === 'stream') {
+    const element = displayWithBindings(type.element, bindings)
+    return element === type.element ? type : { ...type, element }
+  }
+  return type
 }
 
 const matchConstraintOf = (type: TypeExpr): TypeExpr | undefined => {
@@ -1665,9 +1675,28 @@ function buildSceneWithPrimitives(
     const pos = view?.position ?? { x: canvasPaintTokens.scene.nodeFallbackX, y: (fallbackY += canvasPaintTokens.scene.nodeFallbackStepY) }
     ownDiagnostics = []
     /** A laid-out pin with the type and list count the solve gives it. */
-    const solvedPin = (elaborated: ElaboratedInterface | undefined, definitionId: string | undefined) => (pin: NodeLayout['pins'][number]) => {
+    const solvedPin = (elaborated: ElaboratedInterface | undefined, definitionId: string | undefined) => {
+      const unwiredBindings = new Map<string, TypeExpr>()
+      for (const item of elaborated === undefined ? [] : elabInputsOf(elaborated)) {
+        const origin = item.origin
+        if (origin.kind !== 'slot' || origin.typeTemplateId === undefined ||
+            connectedByNode.get(node.id)?.has(connectedPortKey('in', item.address.port))) continue
+        const names = [...new Set(origin.variants?.flatMap(variant => atomNamesOf(variant.type) ?? []))]
+        if (names.length > 1) unwiredBindings.set(origin.typeTemplateId, { kind: 'union', names })
+      }
+      return (pin: NodeLayout['pins'][number]) => {
             const fileRow = elaborated && elabInputsOf(elaborated).find((item) => item.spec.fileReader !== undefined && item.address.port === pin.address.port)
-            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ? pin.type : solvedTypes.portTypeOf(
+            const disconnected = pin.direction === 'in' &&
+              !connectedByNode.get(node.id)?.has(connectedPortKey('in', pin.portId))
+            const accepted = disconnected && pin.dynamicSlot !== undefined
+              ? [...new Set(pin.dynamicSlot.variants.flatMap(variant => atomNamesOf(variant.type) ?? []))] : []
+            const declared = accepted.length > 1 ? { kind: 'union' as const, names: accepted } : pin.type
+            const outputType = pin.direction === 'out' && pin.widgetTap !== true &&
+              !connectedByNode.get(node.id)?.has(connectedPortKey('out', pin.portId))
+              ? displayWithBindings(pin.type, unwiredBindings) : pin.type
+            let type = pin.widgetTap === true || (pin.direction === 'in' && fileRow !== undefined) ||
+              (disconnected && (atomNamesOf(declared)?.length ?? 0) > 1)
+              ? declared : outputType !== pin.type ? outputType : solvedTypes.portTypeOf(
               asNodeId(node.id),
               pin.direction === 'in' ? 'input' : 'output',
               pin.portId,
@@ -1722,6 +1751,7 @@ function buildSceneWithPrimitives(
                 : {}),
               ...(!sameTypeExpr(type, pin.type) ? { inferred: true as const } : {}),
             }
+      }
     }
     const kept = rewiredAll ? undefined : prior?.nodes.get(node.id)
     if (kept !== undefined && kept.node === node && !kept.asked.far && !rewired.has(node.id) &&

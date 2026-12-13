@@ -557,6 +557,7 @@ export function Shell(props: {
       const installation = await readProjectInstallation(current.projectId)
       if (run !== attempt || view() !== current) return
       if (installation === undefined || !sameInstallation(openInstallation, installation)) {
+        facts = undefined
         void open(current.projectId, installation)
       }
     } catch {

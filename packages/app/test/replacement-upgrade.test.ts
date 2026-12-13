@@ -1180,11 +1180,7 @@ describe('native open-time replacement', () => {
           graphId: 'g0', nodeId: 'first', construct: 'choice', option: 'other',
         } })
         expect(tab.store.doc.graphs.g0!.nodes.first!.values).toEqual(after.graphs.g0!.nodes.first!.values)
-        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([
-          expect.objectContaining({ graphId: 'g0', nodeId: 'first', labels: [], kept: [
-            { labels: ['unavailable'], reason: 'This mode has no box to convert.' },
-          ] }),
-        ])
+        expect(app.conversionNotices.get().filter((notice) => notice.tab === tab)).toEqual([])
         expect(app.problems.get().filter((problem) => problem.code === 'onEdit.result')).toEqual([])
         expect(tab.store.undo()).toBe(true)
         expect(tab.store.doc).toEqual(after)

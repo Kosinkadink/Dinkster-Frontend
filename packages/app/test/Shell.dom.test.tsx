@@ -107,6 +107,28 @@ describe('the one app shell', () => {
     document.body.replaceChildren()
   })
 
+  it('returns to the editor when a replacement installation becomes compatible', async () => {
+    let replacementReady = false
+    const reads = new Map([
+      ['/supervisor/installations', async () => Response.json({ installations: [
+        { root: '/same', frontend: { wire: here, selected: null, available: false } },
+        { root: '/replacement', frontend: { wire: replacementReady ? here : null, selected: null, available: false } },
+      ] })],
+    ])
+    const view = mount({ role: 'home', state: 'ready', open: { root: '/same', engine: 'main' } }, reads, 403)
+    view.shell.openProject('film', { root: '/same', engine: 'main' })
+    await vi.waitFor(() => expect(view.shell.view().kind).toBe('editor'))
+    expect(view.editors).toEqual(['film'])
+
+    replacementReady = true
+    view.become({ state: 'ready', open: { root: '/replacement', engine: 'main' } })
+    window.dispatchEvent(new Event('focus'))
+    await vi.waitFor(() => expect(view.editors).toEqual(['film', 'film']))
+    await vi.waitFor(() => expect(view.shell.opening()).toBeUndefined())
+    expect(view.shell.view()).toEqual({ kind: 'editor', projectId: 'film' })
+    expect(view.text('failed')).toBe('')
+  })
+
   it.each([403, 404])('watches status after registration is denied with %s without posting again', async (status) => {
     const view = mount(undefined, undefined, status)
     try {
