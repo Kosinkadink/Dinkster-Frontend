@@ -156,6 +156,35 @@ it('works out only the graphs the page does not already show', () => {
   expect(counts.scenes).toBe(Object.keys(document.graphs).length - 1)
 })
 
+it('builds again only the pictures seen through a subgraph node that an edit can have changed', () => {
+  const others = (document: WorkflowDocument, keeps?: WorkflowSceneKeeps) => {
+    new ElaborationMemory(false).activate(document, schemas)
+    return countWork(() => workflowScenes({
+      document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
+      live: false, current: { path: [], graphId: document.root },
+    }, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined, undefined, keeps))
+  }
+  const store = new DocumentStore(imported(), coreCommandRegistry())
+  const root = store.doc.graphs[store.doc.root]!
+  const opened = { prior: new Map(), next: new Map() }
+  others(store.doc, opened)
+
+  // A new node is wired to nothing, so no picture seen through a subgraph node can show anything of it.
+  store.dispatch({ command: 'node.add', params: { graphId: root.id, type: 'dinkster.image.image_blur', position: { x: 0, y: -400 }, values: { blur_radius: 1, sigma: 1 } } })
+  const afterAdd = { prior: opened.next, next: new Map(opened.next) }
+  const kept = others(store.doc, afterAdd)
+  expect(kept.counts.scenes).toBe(0)
+  // A kept picture is the copy the page would be sent.
+  expect(kept.result).toEqual(structuredClone(others(store.doc).result))
+
+  const used = Object.values(root.nodes).find((node) => node.type.startsWith('#'))!
+  const inside = store.doc.graphs[used.type.slice(1)]!
+  store.dispatch({ command: 'node.setTitle', params: { graphId: inside.id, nodeId: Object.keys(inside.nodes)[0]!, title: 'Renamed inside' } })
+  const rebuilt = others(store.doc, { prior: afterAdd.next, next: new Map(afterAdd.next) })
+  expect(rebuilt.counts.scenes).toBeGreaterThan(0)
+  expect(rebuilt.result).toEqual(structuredClone(others(store.doc).result))
+})
+
 it('solves the graph around a subgraph once, however many times the subgraph is used', () => {
   const solvesWith = (copies: number): number => {
     const document = imported()
