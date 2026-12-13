@@ -81,6 +81,10 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
   const all: (readonly [string, CommandInvocation])[] = [
     ['set a value', { command: 'node.setValue', params: { graphId, nodeId: valued.id, inputId, value: (value as number) + 1 } }],
     ['disconnect a wire', { command: 'link.disconnect', params: { graphId, linkId: link.id } }],
+    ['connect a wire', { command: 'link.connect', params: { graphId, from: link.from, to: link.to } }],
+    ['set values', { command: 'node.setValues', params: { graphId, nodeId: valued.id, values: { [inputId]: (value as number) + 2 } } }],
+    ['previews off', { command: 'node.setPreviews', params: { graphId, nodeIds: [nodeId], previews: 'off' } }],
+    ['group', { command: 'view.createGroup', params: { graphId, title: 'Group', bounds: { x: -900, y: -900, width: 300, height: 300 } } }],
     ['rename', { command: 'node.setTitle', params: { graphId, nodeId, title: 'Renamed' } }],
     ['minimize', { command: 'view.setNodeCollapsed', params: { graphId, nodeIds: [nodeId], collapsed: true } }],
     ['resize', { command: 'view.setNodeSize', params: { graphId, nodeId, size: { width: 420, height: 300 } } }],
@@ -91,6 +95,40 @@ function edits(document: WorkflowDocument, few: boolean): readonly (readonly [st
   ]
   return few ? all.slice(0, 2) : all
 }
+
+/**
+ * Registered commands with no sample edit above, so nothing counts the work they cause.
+ * A new command must get a sample or be listed here; a listed command that gets a sample is removed.
+ */
+const NO_SAMPLE: readonly string[] = [
+  'app.layout.add', 'app.layout.move', 'app.layout.moveMobile', 'app.layout.remove', 'app.layout.resetMobile', 'app.layout.setGrid',
+  'app.layout.setGroupTitle', 'app.layout.setQueue', 'app.layout.setText', 'batch', 'boundary.addBinding', 'boundary.addItem', 'boundary.arrange',
+  'boundary.hideButton', 'boundary.insertReroute', 'boundary.removeBinding', 'boundary.removeDisconnected', 'boundary.renameItem',
+  'boundary.setBinding', 'boundary.setKeepUnusedPins', 'boundary.setLimits', 'boundary.setTooltip', 'boundary.setVisible', 'boundary.setWireHidden',
+  'boundary.showButton', 'boundary.showOnAncestor', 'boundary.showOnSubgraphNode', 'boundary.unbind', 'clipboard.paste', 'dynamic.compact',
+  'dynamic.labelMember', 'dynamic.labelMembers', 'dynamic.materialize', 'dynamic.moveMember', 'dynamic.removeMember', 'dynamic.selectOption',
+  'dynamic.setOptions', 'dynamic.specializeSlot', 'dynamic.storeStartState', 'graph.deleteItems', 'image.applyAsset', 'image.compositorApply',
+  'link.rewire', 'link.rewireSource', 'net.connectInput', 'net.create', 'net.disconnectInput', 'net.remove', 'net.rename',
+  'net.resetView', 'net.setSource', 'node.joinOutputs', 'node.move', 'node.replace', 'node.setController', 'node.setNumberChain', 
+  'occurrence.link.connect', 'occurrence.link.disconnect', 'occurrence.link.restore', 'occurrence.link.rewire',
+  'occurrence.link.rewireSource', 'occurrence.localize', 'occurrence.reroute.insert', 'occurrence.reroute.move', 'occurrence.reroute.remove',
+  'occurrence.setListCount', 'params.expose', 'params.move', 'params.setLabel', 'params.unexpose', 'previews.expose', 'previews.move',
+  'previews.setLabel', 'previews.unexpose', 'region.setBinding', 'region.setCarriedPair', 'region.setContinueOutput', 'region.setMaxIterations',
+  'region.setOutputRole', 'region.setPortRole', 'region.setRepeat', 'reroute.add', 'reroute.insert', 'reroute.move', 'reroute.remove',
+  'selection.move', 'subgraph.deleteDefinition', 'subgraph.extract', 'subgraph.flatten', 'subgraph.import', 'subgraph.removeUnusedDefinitions',
+  'text.splice', 'view.answerListCountEstimate', 'view.clearBookmark', 'view.initializePreviewSize', 'view.moveBoundaryNode',
+  'view.moveGroup', 'view.navigate', 'view.removeGroup', 'view.setAllNetsDisplay', 'view.setBookmark', 'view.setEditorUnfolded',
+  'view.setGroupBounds', 'view.setGroupColor', 'view.setGroupTitle', 'view.setHistogramVisible', 'view.setLineFolded', 'view.setNetCollapsed',
+  'view.setNetDisplay', 'view.setNodeVideo', 'view.setPictureHeight', 'view.setPreviewFolded', 'view.setSectionCollapsed', 'view.setSubgraphFrame',
+  'view.setTextBoxLines', 'view.setWidgetRepresentation', 'workflow.setPreviews',
+]
+
+it('has a sample edit, or a listing, for every registered command', () => {
+  const sampled = new Set(edits(generated(100), false).map(([, invocation]) => invocation.command))
+  const registered = [...coreCommandRegistry().keys()]
+  expect(registered.filter((command) => !sampled.has(command) && !NO_SAMPLE.includes(command))).toEqual([])
+  expect(NO_SAMPLE.filter((command) => sampled.has(command) || !registered.includes(command))).toEqual([])
+})
 
 // Each picture of the 2,000-node workflow takes seconds, so it gets the two edits that change what nodes accept.
 // The imported workflow has ten nodes this catalog does not declare: four notes, which the app
