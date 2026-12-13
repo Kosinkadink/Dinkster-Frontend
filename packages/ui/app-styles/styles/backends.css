@@ -130,6 +130,7 @@
 .agent-permissions-controls label:has(.product-checkbox:disabled) { cursor: not-allowed; opacity: var(--dinkster-interaction-disabled-opacity); }
 
 @container (max-width: 440px) {
+  .backends-panel .dinkster-row-details { padding-left: 0; }
   .backends-panel .dinkster-facts { grid-template-columns: minmax(0, 1fr); }
   .backends-panel .dinkster-fact { row-gap: var(--dinkster-space-4); }
   .backend-facts,

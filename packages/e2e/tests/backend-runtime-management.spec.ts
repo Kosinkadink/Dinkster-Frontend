@@ -352,6 +352,7 @@ test('backend and runtime management remains truthful and usable across wide, na
   await expect(panel.getByTestId('model-settings')).toHaveCount(0)
   await expect(panel.getByTestId('output-mount-settings')).toHaveCount(0)
   expect(await auditLayout(page, BACKENDS_SURFACE)).toEqual([])
+  await saved.scrollIntoViewIfNeeded()
   await page.screenshot({ path: evidencePath('issue-37', 'after-backends-wide.png'), fullPage: true })
 
   const local = page.getByTestId('backend-row').filter({ hasText: 'Local' })
