@@ -288,6 +288,32 @@ it('builds again only the pictures seen through a subgraph node that an edit can
   expect(rebuilt.result).toEqual(structuredClone(others(store.doc).result))
 })
 
+it('keeps the picture seen through one use of a subgraph when the edit is beside another use', () => {
+  const others = (document: WorkflowDocument, keeps?: WorkflowSceneKeeps) => {
+    new ElaborationMemory(false).activate(document, schemas)
+    return workflowScenes({
+      document, schemas, typeDisplayNames: undefined, typeAcceptance, locale: 'en-US', seedControllerEnabled: true, schemasPending: false,
+      live: false, current: { path: [], graphId: document.root },
+    }, (query) => query.method === 'measure' ? String(query.args[0]).length * 7 : undefined, undefined, keeps)
+  }
+  const document = imported()
+  const root = document.graphs[document.root]!
+  const used = Object.values(root.nodes).find((node) => node.type.startsWith('#'))!
+  // A second use of the same graph, wired to nothing.
+  const twice = { ...document, graphs: { ...document.graphs, [root.id]: { ...root, nodes: { ...root.nodes, second: { ...used, id: 'second' } } } } } as WorkflowDocument
+  const store = new DocumentStore(twice, coreCommandRegistry())
+  const opened = { prior: new Map(), next: new Map() }
+  const before = others(store.doc, opened)
+  const through = (scenes: ReturnType<typeof others>, use: string) => scenes.find((entry) => entry.path.length === 1 && entry.path[0] === use)!
+
+  // A rename would rename the graph both uses show; bypassing changes this use alone.
+  expect(store.dispatch({ command: 'node.setMode', params: { graphId: root.id, nodeIds: [used.id], mode: 'bypassed' } }).ok).toBe(true)
+  const after = others(store.doc, { prior: opened.next, next: new Map(opened.next) })
+  expect(through(after, 'second')).toBe(through(before, 'second'))
+  expect(through(after, used.id)).not.toBe(through(before, used.id))
+  expect(after).toEqual(structuredClone(others(store.doc)))
+})
+
 it('solves the graph around a subgraph once, however many times the subgraph is used', () => {
   const solvesWith = (copies: number): number => {
     const document = imported()
