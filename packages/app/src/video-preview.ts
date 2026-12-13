@@ -32,6 +32,7 @@ export class VideoPlaybackMemory {
 
 type PeekMedia = Awaited<ReturnType<typeof fetchPeekRendition>>
 export interface VideoInspection {
+  readonly container?: string
   readonly duration?: number
   readonly fps?: number
   /** The original video's size, before any preview rendition scaled it. */
@@ -154,6 +155,7 @@ export async function videoInspectionFor(
       ? Math.min(defaultCount, limit) : undefined
     return {
       ...videoTiming(result.video?.descriptor.meta),
+      ...(typeof result.video?.descriptor.meta?.container === 'string' ? { container: result.video.descriptor.meta.container } : {}),
       index, count,
       download: (selected) => {
         const place = placeOf(selected)

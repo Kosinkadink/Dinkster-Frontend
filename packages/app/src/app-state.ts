@@ -7208,11 +7208,17 @@ export class AppState {
    * so an undone migration stays undone within a session.
    */
   private readonly legacyBooleanPending = new Set<string>()
+  private readonly pendingStartStateProcessing = new Map<string, Promise<void>>()
 
   /** Normalize pending tabs whose target backend has schemas (see above). */
   private async drainLegacyBooleans(): Promise<void> {
     const completions: Promise<unknown>[] = []
     for (const tab of this.tabs.get()) {
+      const pending = this.pendingStartStateProcessing.get(tab.id)
+      if (pending !== undefined) {
+        completions.push(pending)
+        continue
+      }
       if (!this.legacyBooleanPending.has(tab.id)) continue
       if (isReadOnlyTab(tab)) {
         this.legacyBooleanPending.delete(tab.id) // frozen snapshots never migrate
@@ -7221,20 +7227,27 @@ export class AppState {
       if (!this.registryForTab(tab)) continue // still waiting for schemas
       this.legacyBooleanPending.delete(tab.id)
       const store = tab.store
-      completions.push(this.normalizeLegacyBooleans(tab).then(async () => {
+      const completion = this.normalizeLegacyBooleans(tab).then(async () => {
         // A required choice saved with nothing stored gets its start key.
         const invocation = { command: 'dynamic.storeStartState', params: {} }
-        while (!this.disposed && this.tabs.get().includes(tab) && tab.store === store) {
-          const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')
+        while (!this.disposed) {
+          const current = this.liveTabContinuing(store)
+          if (current === undefined) break
+          const prepared = await this.prepareEditInBackground(current, invocation, 'automatic')
           const outcome = prepared.ok ? prepared.commit() : prepared
           if (!outcome.ok && outcome.diagnostics.length > 0 &&
             outcome.diagnostics.every((diagnostic) => diagnostic.code === 'command.candidate.stale')) continue
-          if (!outcome.ok) this.reportProblems(tab.id, outcome.diagnostics.map((diagnostic) =>
+          if (!outcome.ok) this.reportProblems(current.id, outcome.diagnostics.map((diagnostic) =>
             diagnostic.code === 'command.threw' ? { ...diagnostic, message: 'This workflow could not be updated. Please try again.' } : diagnostic))
-          return this.acceptPendingRedoBranch(tab, invocation, outcome)
+          this.acceptPendingRedoBranch(current, invocation, outcome)
+          return
         }
-        return undefined
-      }).catch(() => undefined)) // A tab whose schemas vanish keeps its document as saved.
+      }).catch(() => undefined).finally(() => { // A tab whose schemas vanish keeps its document as saved.
+        if (this.pendingStartStateProcessing.get(tab.id) === completion) this.pendingStartStateProcessing.delete(tab.id)
+        if (!this.disposed) void this.drainLegacyBooleans()
+      })
+      this.pendingStartStateProcessing.set(tab.id, completion)
+      completions.push(completion)
     }
     await Promise.all(completions)
   }
@@ -13543,13 +13556,13 @@ export class AppState {
 
   private hasPendingQueueSettle(tab: Tab): boolean {
     return this.workspacePromotions.get(tab.id)?.tab === tab || this.backgroundEdits.has(tab.store) ||
-      this.pendingSchemaProcessing.has(tab.id)
+      this.pendingSchemaProcessing.has(tab.id) || this.pendingStartStateProcessing.has(tab.id)
   }
 
   /** Wait for schema processing, promotion and edit corrections before consuming the completed workflow. */
   async settleWorkflow(tab: Tab): Promise<Tab | undefined> {
     while (true) {
-      const schemas = this.pendingSchemaProcessing.get(tab.id)
+      const schemas = this.pendingStartStateProcessing.get(tab.id) ?? this.pendingSchemaProcessing.get(tab.id)
       if (schemas !== undefined) {
         await schemas
         if (this.disposed) return undefined

@@ -1669,10 +1669,11 @@ export function NodeOutputPager(props: {
   })
   let root!: HTMLDivElement
   const [playing, setPlaying] = createSolidSignal(false)
+  const frameRate = createMemo(() => props.play?.frameRate)
   createEffect(() => {
-    const play = props.play
-    if (!playing() || play === undefined) return
-    const timer = setInterval(() => props.onNext(), 1000 / play.frameRate)
+    const rate = frameRate()
+    if (!playing() || rate === undefined) return
+    const timer = setInterval(() => props.onNext(), 1000 / rate)
     onCleanup(() => clearInterval(timer))
   })
   // Stepping by hand stops playback.

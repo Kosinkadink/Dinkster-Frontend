@@ -1249,6 +1249,7 @@ export function createPreviewLoader(deps: {
         return {
           src: deps.assetUrlForExecution(exec.ref, file.digest),
           name: safeDownloadName(file.name, downloadNameForRendition(nodeId, file.mediaType)),
+          mediaType: file.mediaType,
           load: async (signal) => new Blob([await recordedAssetBytes(exec.ref, file.digest, signal)], { type: file.mediaType }),
         }
       }
