@@ -102,7 +102,7 @@ test('icons, shortcut pills, localize, linked counts, and region tooltips compos
 
   await expect.poll(() => page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.doc.graphs.root!.nodes.first!.type))
     .not.toBe('#shared')
-  await expect.poll(() => page.evaluate(() => window.__dinksterTest!.renderer!.getBadges().first?.[0]?.count))
+  await expect.poll(() => page.evaluate(() => (window.__dinksterTest!.renderer!.getBadges().first?.[0] as any)?.count))
     .toBeUndefined()
   const unlinked = await page.evaluate(() => (window.__dinksterTest!.renderer!.getBadges().first?.[0] as any))
   expect(unlinked).toMatchObject({ id: 'core.subgraph', icon: 'subgraph', placement: 'title' })
