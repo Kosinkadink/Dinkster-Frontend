@@ -7834,16 +7834,39 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       return out
     }
 
+    // What the last refresh of the diagnostics and of the overlays read from the comparison compile and the would-run
+    // projection. Both answer more than once after an edit; a refresh for an answer that changed none of these is skipped.
+    const NOT_READ = Symbol('not read')
+    let availabilityRead: unknown = NOT_READ
+    let closureRead: unknown = NOT_READ
+    let liveRead: unknown = NOT_READ
+    let compileReadsTab: Tab | undefined
+    let residentMetadata: { readonly scenes: typeof workflowScenes; readonly registry: unknown; readonly has: boolean } | undefined
+    const noAvailabilityDiagnostics: readonly Diagnostic[] = []
+    const availabilityDiagnosticsFor = (tab: Tab): readonly Diagnostic[] | undefined => {
+      if (isReadOnlyTab(tab)) return noAvailabilityDiagnostics
+      const reg = props.app.registryForTab(tab)
+      if (residentMetadata?.scenes !== workflowScenes || residentMetadata.registry !== reg) {
+        residentMetadata = { scenes: workflowScenes, registry: reg, has: workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
+          const schema = reg?.resolve(node.type)
+          return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
+        })) }
+      }
+      return residentMetadata.has ? props.app.previewAvailabilityDiagnostics(tab) : noAvailabilityDiagnostics
+    }
+    const wouldRunFor = (tab: Tab): ReturnType<AppState['scopeClosureCached']> =>
+      isReadOnlyTab(tab) ? undefined : props.app.scopeClosureCached(tab)
+    const liveCompileFor = (tab: Tab): ReturnType<AppState['previewComparisonCompile']> =>
+      isReadOnlyTab(tab) || props.app.executionForTab(tab)?.artifact === undefined ? undefined : props.app.previewComparisonCompile(tab)
+    const compileReadsUnchanged = (tab: Tab): boolean => compileReadsTab === tab && availabilityRead === availabilityDiagnosticsFor(tab) &&
+      closureRead === wouldRunFor(tab) && liveRead === liveCompileFor(tab)
+
     function refreshSceneDiagnostics(tab: Tab): boolean {
+      availabilityRead = NOT_READ
       if (workflowSceneOwner !== tab.id || displayedScenePending || workflowSceneNonCurrent?.ready === false ||
           props.app.workflowCatalogPending(tab)) return false
-      const reg = props.app.registryForTab(tab)
-      const hasResidentMetadata = workflowScenes.some(({ scene }) => scene.nodes.some(({ node }) => {
-        const schema = reg?.resolve(node.type)
-        return node.type.startsWith('#') || schema?.residentAffinity !== undefined || schema?.unavailableReason !== undefined
-      }))
-      const availabilityDiags = isReadOnlyTab(tab) || !hasResidentMetadata
-        ? [] : props.app.previewAvailabilityDiagnostics(tab)
+      const availabilityDiags = availabilityDiagnosticsFor(tab)
+      availabilityRead = availabilityDiags
       if (availabilityDiags === undefined) return false
       const managed = isReadOnlyTab(tab) ? [] : props.app.problemFixes.diagnostics(tab)
       const diagnostics = [...workflowScenes.flatMap(({ scene, path }) => diagnosticsForScene(tab, scene, path, managed)), ...availabilityDiags, ...lastRunAutomatic]
@@ -7943,7 +7966,11 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       })
     }
 
-    createEffect(on(() => [comparisonCompilesChanged(), backendsTick()], () => {
+    createEffect(on(comparisonCompilesChanged, () => {
+      const tab = activeTab()
+      if (tab) untrack(() => { if (!compileReadsUnchanged(tab) && !refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
+    }, { defer: true }))
+    createEffect(on(backendsTick, () => {
       const tab = activeTab()
       if (tab) untrack(() => { if (!refreshSceneDiagnostics(tab)) refreshSceneOverlays(tab) })
     }, { defer: true }))
@@ -7975,6 +8002,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       () => untrack(() => refreshSceneOverlays(activeTab())), { executionOnly: true })
     onCleanup(() => displayCompanionWorker.dispose())
     function refreshSceneOverlays(tab: Tab | undefined): void {
+      closureRead = liveRead = NOT_READ
+      compileReadsTab = tab
       if (tab !== undefined && displayedScenePending && sceneBuildContext?.key === `${tab.id}:${currentGraphId(tab)}`) return
       if (!tab) {
         displayCompanionWorker.dispose()
@@ -8028,7 +8057,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       // gates + prompt-space comparison).
       const frozen = isReadOnlyTab(tab)
       const viewedPath = viewInstancePath(tab)
-      const wouldRun = frozen ? undefined : props.app.scopeClosureCached(tab)
+      const wouldRun = wouldRunFor(tab)
+      closureRead = wouldRun
       if (frozen && boundExec?.artifact && viewedPath) {
         const included = occurrencesForView({
           instancePath: viewedPath,
@@ -8043,7 +8073,8 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       }
       let exactProducer: ((rid: string) => boolean) | undefined
       const reg = props.app.registryForTab(tab)
-      const live = frozen || boundExec?.artifact === undefined ? undefined : props.app.previewComparisonCompile(tab)
+      const live = liveCompileFor(tab)
+      liveRead = live
       const liveArtifact = live?.ok ? live.artifact : undefined
       const retained = !frozen && boundExec && props.app.overlayModeForTab(tab) === 'latest'
         ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, viewedPath, reg?.resolve)

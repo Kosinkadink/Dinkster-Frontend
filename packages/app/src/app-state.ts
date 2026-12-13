@@ -12155,6 +12155,7 @@ export class AppState {
     }
   >()
 
+  private readonly scopeClosuresGiven = new WeakMap<Tab, { readonly result: ScopeClosure; readonly closure: ScopeClosure }>()
   scopeClosureCached(tab: Tab): ScopeClosure | undefined {
     const input = this.compileInputForTab(tab, { kind: 'full' })
     if (!input || this.disposed) return undefined
@@ -12175,7 +12176,13 @@ export class AppState {
           projection.locale, backend.lookupGeneration.get(), backend.fileFacts.generation.get(),
           projection.path, projection.graphStack, tab.execution, held.generation]), this.selectionScopesReads(tab))
       // A previous document's inactive branches must not paint while this one is pending.
-      return snapshot.pending || snapshot.result == null ? undefined : { ...snapshot.result, revision: tab.store.revision }
+      if (snapshot.pending || snapshot.result == null) return undefined
+      // The same object while the answer and the revision are the same, so a reader can tell that nothing changed.
+      const given = this.scopeClosuresGiven.get(tab)
+      if (given !== undefined && given.result === snapshot.result && given.closure.revision === tab.store.revision) return given.closure
+      const closure = { ...snapshot.result, revision: tab.store.revision }
+      this.scopeClosuresGiven.set(tab, { result: snapshot.result, closure })
+      return closure
     }
     const graphFeatures = JSON.stringify(input.graphFeatures ?? [])
     const facts = this.backendForTab(tab).lookupGeneration.get()
