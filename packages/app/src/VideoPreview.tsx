@@ -408,8 +408,19 @@ export function VideoPreview(props: {
       setShownFrame(undefined)
       setColor(result.colorTransform)
       setPlaybackColor(result.colorTransform)
-    } catch {
-      if (request === selection) setError(index + 1)
+    } catch (error) {
+      if (request !== selection) return
+      if (error instanceof Error && 'videoNotice' in error && typeof error.videoNotice === 'string') {
+        if (selectedUrl) URL.revokeObjectURL(selectedUrl)
+        selectedUrl = undefined
+        setSrc(undefined)
+        setMime(undefined)
+        setInspection({ index, count: source.count, canSelectFrame: false, notice: error.videoNotice,
+          request: source.request, select: source.select, ...(source.poster === undefined ? {} : { poster: source.poster }) })
+        setPosition(0)
+        setInspecting(false)
+        setShownFrame(undefined)
+      } else setError(index + 1)
     } finally {
       if (request === selection) setBusy(false)
       if (selectionRequest === controller) selectionRequest = undefined
@@ -451,7 +462,9 @@ export function VideoPreview(props: {
         <Show when={mime()?.startsWith('image/') === true && src()}>{(poster) =>
           <div class="video-preview-picture"><ProductImage place="viewer" src={poster()} alt={props.ariaLabel ?? message('videoPreview.preview')} /></div>
         }</Show>
-        <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{inspection()?.notice ?? message('videoPreview.cannotPlay')}</ProductNotice>
+        <ProductNotice tone={inspection()?.notice === undefined ? 'error' : 'info'}>{message(inspection()?.notice === undefined
+          ? 'videoPreview.cannotPlay'
+          : mime()?.startsWith('image/') === true && src() ? 'videoPreview.stillFrame' : 'videoPreview.cannotPreview')}</ProductNotice>
       </>}>
       <div class="video-preview-picture">
           <ProductImage place="viewer" src={src()} alt={props.ariaLabel ?? message('videoPreview.preview')} fallback={null}

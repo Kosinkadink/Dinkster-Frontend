@@ -450,7 +450,6 @@ export const InRowFieldImplementation: Component<WidgetEditorImplementationProps
         label={ed.label}
         subgraphMark={inRow.subgraphMark === true}
         value={draft()}
-        initialValue={formatWidgetValue(unfixed ? automatic!().value : ed.initial, spec)}
         {...(numeric ? { unit: numberWidgetUnit(inRow.lookups?.current()?.spec ?? spec) } : {})}
         onInput={(value) => {
           setDraft(value)
