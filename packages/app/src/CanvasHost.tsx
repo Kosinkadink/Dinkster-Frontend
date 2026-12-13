@@ -7002,7 +7002,17 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       untrack(() => refreshButtonPaint(tab))
     })
     let pressedWithBoxes: readonly ButtonState[] = []
-    const rememberButtonBoxes = (): void => { pressedWithBoxes = [...buttonPresses.states().values()] }
+    const rememberButtonBoxes = (event: PointerEvent): void => {
+      pressedWithBoxes = [...buttonPresses.states().values()]
+      const notices = (event.target as Element)?.closest?.('[data-testid="edit-conversion-note"]') ? []
+        : props.app.conversionNotices.get().filter((notice) => {
+          if (!notice.refused || notice.tab.id !== activeTab()?.id) return false
+          const rect = buttonScreenRect({ ...notice, button: '', menu: true })
+          return rect === undefined || event.clientX < rect.x || event.clientX > rect.x + rect.width ||
+            event.clientY < rect.y || event.clientY > rect.y + rect.height
+        })
+      props.app.dismissConversionNotices(notices)
+    }
     const dismissButtonBoxes = (): void => {
       // Keep the pressed rows still until the gesture has used its hit, and keep its new result.
       buttonPresses.dismissBoxes(pressedWithBoxes)
@@ -12297,7 +12307,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
       <For each={conversionNotices().filter((notice) => shownOnThisGraph({ ...notice, button: '', menu: true }))}>
         {(notice) => <Show when={buttonScreenRect({ ...notice, button: '', menu: true })}>
           {(rect) => <ButtonBoxView box={{ tone: 'info', message: [
-            ...(notice.labels.length === 0 ? [] : [message(notice.labels.length === 1
+            ...(notice.labels.length === 0 ? [] : [message(notice.refused ? 'canvas.conversion.refused' : notice.labels.length === 1
             ? 'canvas.conversion.unavailable.one' : 'canvas.conversion.unavailable.many', {
               fields: new Intl.ListFormat(locale().tag, { style: 'long', type: 'conjunction' }).format(notice.labels),
             })]),

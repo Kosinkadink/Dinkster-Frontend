@@ -12,6 +12,8 @@ export interface WorkCounts {
   typeSolves: number
   /** Whole-graph wiring tables built (reroute index, connection table or the sources feeding every input). */
   wiringIndexes: number
+  /** Whole-workflow walks that find the fields primitive nodes feed. */
+  fedFieldWalks: number
   /** Scenes built for one graph. */
   scenes: number
   /** Nodes laid out. */
@@ -27,7 +29,7 @@ export function noteWork(kind: keyof WorkCounts): void {
 /** Run `work` and return what it counted. Nested calls count separately. */
 export function countWork<T>(work: () => T): { readonly result: T; readonly counts: Readonly<WorkCounts> } {
   const previous = active
-  const counts = active = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, scenes: 0, nodeLayouts: 0 }
+  const counts = active = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
   try {
     return { result: work(), counts }
   } finally {
