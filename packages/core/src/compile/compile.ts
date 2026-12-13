@@ -208,7 +208,9 @@ interface FedFieldsAsked {
   readonly occurrenceListCounts: WorkflowDocument['occurrenceListCounts']
   readonly locale: string
   readonly types: ReadonlyMap<string, NodeSchema | undefined>
-  readonly forEditorRole: SchemaResolver['forEditorRole']
+  /** Whether the catalog names declarations by role, and the declaration it gave for each role asked. */
+  readonly hasRoles: boolean
+  readonly roles: ReadonlyMap<string, NodeSchema | undefined>
   readonly typeDisplayNames: SchemaResolver['typeDisplayNames']
   readonly typeAcceptance: unknown
 }
@@ -285,8 +287,9 @@ export function documentPrimitiveResolver(
       if (known === undefined) {
         standing.set(asked, known = asked.root === doc.root && asked.occurrenceTopologies === doc.occurrenceTopologies &&
           asked.occurrenceListCounts === doc.occurrenceListCounts && asked.locale === locale &&
-          asked.forEditorRole === base.forEditorRole && asked.typeDisplayNames === base.typeDisplayNames &&
-          asked.typeAcceptance === typeAcceptance && [...asked.types].every(([type, schema]) => base(type) === schema))
+          asked.hasRoles === (base.forEditorRole !== undefined) && asked.typeDisplayNames === base.typeDisplayNames &&
+          asked.typeAcceptance === typeAcceptance && [...asked.types].every(([type, schema]) => base(type) === schema) &&
+          [...asked.roles].every(([role, schema]) => base.forEditorRole?.(role) === schema))
       }
       return known
     }
@@ -305,12 +308,17 @@ export function documentPrimitiveResolver(
       for (const graph of Object.values(within.graphs)) {
         for (const node of Object.values(graph.nodes)) if (subgraphDefIdOf(node.type) === undefined) types.set(node.type, base(node.type))
       }
+      const roles = new Map<string, NodeSchema | undefined>()
       const recording: SchemaResolver = Object.assign((type: string) => {
         const schema = base(type)
         if (subgraphDefIdOf(type) === undefined) types.set(type, schema)
         return schema
       }, {
-        ...(base.forEditorRole === undefined ? {} : { forEditorRole: base.forEditorRole }),
+        ...(base.forEditorRole === undefined ? {} : { forEditorRole: (role: string) => {
+          const schema = base.forEditorRole!(role)
+          roles.set(role, schema)
+          return schema
+        } }),
         ...(base.typeDisplayNames === undefined ? {} : { typeDisplayNames: base.typeDisplayNames }),
         ...(base.typeAcceptance === undefined ? {} : { typeAcceptance: base.typeAcceptance }),
       })
@@ -318,7 +326,7 @@ export function documentPrimitiveResolver(
       if (resolverDocuments.get(base) === doc) resolverDocuments.set(recording, within)
       const walked = query(within, recording)
       const asked: FedFieldsAsked = { root: doc.root, occurrenceTopologies: doc.occurrenceTopologies, occurrenceListCounts: doc.occurrenceListCounts,
-        locale, types, forEditorRole: base.forEditorRole, typeDisplayNames: base.typeDisplayNames, typeAcceptance }
+        locale, types, hasRoles: base.forEditorRole !== undefined, roles, typeDisplayNames: base.typeDisplayNames, typeAcceptance }
       // Each consumer belongs to the part its node is in.
       const partOf = new Map<string, number>()
       changed.forEach((part, index) => {
