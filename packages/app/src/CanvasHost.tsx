@@ -3280,6 +3280,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
   /** Current graph's document problem content, keyed independently of runtime errors. */
   let nodeProblems: NodeProblemMap = {}
+  let problemProjection: { readonly key: readonly unknown[]; readonly diagnostics: readonly Diagnostic[]; readonly result: ReturnType<typeof deriveProblemProjection> } | undefined
   /** Nodes whose run problems lost their color (scene-overlays lastRunNodes), and each node's last answer. */
   let lastRunNodes: ReadonlySet<string> = new Set()
   const runStanding = new RunStandingMemory()
@@ -8056,7 +8057,13 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(tab.execution && exec?.artifact !== undefined ? { artifact: exec.artifact.diagnostics } : {}),
         ...(exec === undefined ? {} : { execution: executionProblemDiagnostics(exec) }),
       })
-      const projectedProblems = deriveProblemProjection({
+      // Several background answers refresh these overlays after one edit. The markers are worked out over every node,
+      // so they are worked out again only when a problem, the workflow, the view or the picture's nodes differ.
+      const projectionKey = [tab.store.doc, gid, JSON.stringify(viewInstancePath(tab) ?? null), scene.nodes, activeLocale.get().tag]
+      const sameProjection = problemProjection !== undefined && problemProjection.key.every((value, index) => value === projectionKey[index]) &&
+        problemProjection.diagnostics.length === currentDiagnostics.length &&
+        problemProjection.diagnostics.every((diagnostic, index) => diagnostic === currentDiagnostics[index])
+      const projectedProblems = sameProjection ? problemProjection!.result : deriveProblemProjection({
         diagnostics: currentDiagnostics,
         document: tab.store.doc,
         graphId: gid,
@@ -8068,6 +8075,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return pins.some((pin) => pin.direction === 'out' && pin.address.port === port) ? 'output' : undefined
         },
       })
+      problemProjection = { key: projectionKey, diagnostics: currentDiagnostics, result: projectedProblems }
       nodeProblems = projectedProblems.nodes
 
       let previewDef = occurrenceValuesDef(tab.store.doc.graphs[gid], scene)
