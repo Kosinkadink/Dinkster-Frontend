@@ -7,6 +7,7 @@ import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppState } from '../src/app-state.js'
 import { NodeHelpPanel } from '../src/help/NodeHelpPanel.js'
+import { VideoPlaybackMemory } from '../src/video-preview.js'
 import '../src/locale.js'
 
 const digest = (character: string): string => `sha256:${character.repeat(64)}`
@@ -42,6 +43,14 @@ afterEach(() => {
 describe('NodeHelpPanel', () => {
 
   it('loads and renders the exact descriptor page and digest assets', async () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: false })
+      this.dispatchEvent(new Event('play'))
+    })
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(function (this: HTMLMediaElement) {
+      Object.defineProperty(this, 'paused', { configurable: true, value: true })
+      this.dispatchEvent(new Event('pause'))
+    })
     const videos: HTMLVideoElement[] = []
     const createElement = document.createElement.bind(document)
     vi.spyOn(document, 'createElement').mockImplementation((name, options) => {
@@ -67,6 +76,7 @@ describe('NodeHelpPanel', () => {
     const registry = createSignal({ resolve: () => ({ ext: { dinkster: { version: 2 } } }) })
     const app = {
       nodeHelpRequest: request,
+      videoPlayback: new VideoPlaybackMemory(),
       backendFor: () => ({ protocol: 'dinkster', connection, registry }),
     } as unknown as AppState
     const host = document.createElement('div')
@@ -106,12 +116,42 @@ describe('NodeHelpPanel', () => {
     expect(host.querySelector('video')?.getAttribute('src')).toBe(mediaUrl)
     expect(host.textContent).toContain('Known trailing instructions.')
 
+    const playingVideo = host.querySelector('video')!
+    Object.defineProperty(playingVideo, 'duration', { configurable: true, value: 40 })
+    playingVideo.dispatchEvent(new Event('loadedmetadata'))
+    playingVideo.currentTime = 18.5
+    playingVideo.dispatchEvent(new Event('timeupdate'))
+    const click = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click()
+    click('Play video')
+    click('Loop video')
+    click('Volume')
+    const volume = host.querySelector<HTMLElement>('[role="slider"][aria-label="Volume"]')!
+    volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    for (let index = 0; index < 37; index++) volume.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    click('Mute')
     setLocale('zh-Hans-CN')
     await vi.waitFor(() => expect(host.querySelector('h1')?.textContent).toBe('Add values zh'))
     expect(fetchDocsPage).toHaveBeenLastCalledWith('demo-pack', digest('3'))
     expect(resolveObjectURL(mediaUrl!)).toBeUndefined()
 
+    const videoCount = videos.length
     setLocale('fr-CA')
     await vi.waitFor(() => expect(host.querySelector('.node-help-fallback')?.textContent).toBe('Shown in English (no fr-CA translation).'))
+    await vi.waitFor(() => expect(videos.length).toBeGreaterThan(videoCount))
+    const dimensionsVideo = videos.at(-1)!
+    Object.defineProperties(dimensionsVideo, { videoWidth: { value: 640 }, videoHeight: { value: 360 } })
+    dimensionsVideo.dispatchEvent(new Event('loadeddata'))
+    await vi.waitFor(() => expect(host.querySelector('video')).not.toBeNull())
+    const returnedVideo = host.querySelector('video')!
+    expect(returnedVideo.getAttribute('src')).not.toBe(mediaUrl)
+    Object.defineProperty(returnedVideo, 'duration', { configurable: true, value: 40 })
+    returnedVideo.dispatchEvent(new Event('loadedmetadata'))
+    expect(returnedVideo.currentTime).toBe(18.5)
+    expect(returnedVideo.paused).toBe(false)
+    expect(returnedVideo.loop).toBe(true)
+    expect(returnedVideo.muted).toBe(true)
+    click('Volume')
+    click('Unmute')
+    expect(returnedVideo.volume).toBeCloseTo(0.37)
   })
 })
