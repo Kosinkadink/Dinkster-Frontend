@@ -379,12 +379,19 @@ interface KeptPartSolve {
   readonly result: SolveResult
 }
 
+/** One answer a provider outside the node gave while its interface was worked out. */
+interface PreparedProviderRead {
+  readonly key: string
+  readonly args: readonly unknown[]
+  readonly answer: unknown
+}
+
 /** One node's port tables, read from its worked-out interface. */
 interface PreparedNode {
   readonly node: NodeData
   readonly schema: NodeSchema
-  /** Set when the interface asked a provider outside the node, then or later. Such a node is prepared again every solve. */
-  readonly mark: { asked: boolean }
+  /** Provider answers read outside the node, or `asked` when a late formula read ran after preparation. */
+  readonly mark: { asked: boolean; readonly reads: PreparedProviderRead[] }
   readonly elaborated: ElaboratedInterface
   readonly inputs: ReadonlyMap<string, TypeExpr>
   readonly outputs: ReadonlyMap<string, TypeExpr>
@@ -468,14 +475,24 @@ const SOLVE_ONLY_OPTIONS = new Set(['kept', 'projectedInputs', 'boundaryTypes'])
 const plainOptionsOf = (options: SolveOptions): Map<string, unknown> =>
   new Map(Object.entries(options).filter(([key, value]) => !SOLVE_ONLY_OPTIONS.has(key)).map(([key, value]) => [key, typeof value === 'function' ? 'provider' : value]))
 
-/** The options as a node's interface gets them: each provider asks the solve then running and marks the node as having asked. */
-function optionsThrough(live: SolveLive, mark: { asked: boolean }): SolveOptions {
+/** The options as a node's interface gets them: each provider asks the solve then running and records the answer read during preparation. */
+function optionsThrough(live: SolveLive, mark: { asked: boolean; reads: PreparedProviderRead[]; preparing: boolean }): SolveOptions {
   const through: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(live.options)) {
     if (SOLVE_ONLY_OPTIONS.has(key)) continue
     through[key] = typeof value !== 'function' ? value : (...args: unknown[]): unknown => {
-      mark.asked = true
-      return (live.options as unknown as Record<string, ((...all: unknown[]) => unknown) | undefined>)[key]?.(...args)
+      const answer = (live.options as unknown as Record<string, ((...all: unknown[]) => unknown) | undefined>)[key]?.(...args)
+      if (key !== 'connectivityOf' && key !== 'resolveNode' && key !== 'onWork') {
+        if (mark.preparing) {
+          if (!mark.reads.some((read) => read.key === key && read.args.length === args.length &&
+              read.args.every((arg, index) => Object.is(arg, args[index])))) {
+            mark.reads.push({ key, args, answer })
+          }
+        } else {
+          mark.asked = true
+        }
+      }
+      return answer
     }
   }
   return through as SolveOptions
@@ -496,7 +513,7 @@ function connectivityThrough(live: SolveLive, nodeId: NodeId): Connectivity {
   }
 }
 
-function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectivity, options: SolveOptions, mark: { asked: boolean }, onWork: SolveOptions['onWork']): PreparedNode {
+function prepareNode(schema: NodeSchema, node: NodeData, connectivity: Connectivity, options: SolveOptions, mark: { asked: boolean; readonly reads: PreparedProviderRead[] }, onWork: SolveOptions['onWork']): PreparedNode {
   const e = elaborateInterface(schema, node, connectivity, options)
   const inputs = new Map<string, TypeExpr>()
   const outputs = new Map<string, TypeExpr>()
@@ -746,17 +763,23 @@ function prepareNodes(def: GraphDef, resolve: SchemaResolver, options: SolveOpti
     if (!schema) continue // structural validators own "unresolvable type"
     const before = prior?.nodes.get(node.id)
     let entry: PreparedNode
-    if (before !== undefined && before.node === node && before.schema === schema && !before.mark.asked && !keeping!.touched(node.id)) {
+    const readsStand = before !== undefined && !before.mark.asked && before.mark.reads.every((read) =>
+      Object.is((options as unknown as Record<string, ((...all: unknown[]) => unknown) | undefined>)[read.key]?.(...read.args), read.answer))
+    if (before !== undefined && before.node === node && before.schema === schema && readsStand && !keeping!.touched(node.id)) {
       entry = before
-      if (comparingPrepared && uncounted(() => preparedText(prepareNode(schema, node, connectivityOf(node.id), options, { asked: false }, undefined))) !== preparedText(before)) {
+      if (comparingPrepared && uncounted(() => preparedText(prepareNode(schema, node, connectivityOf(node.id), options, { asked: false, reads: [] }, undefined))) !== preparedText(before)) {
         throw new Error(`Kept port tables of node '${node.id}' differ from fresh ones`)
       }
     } else if (live === undefined) {
-      entry = prepareNode(schema, node, connectivityOf(node.id), options, { asked: false }, options.onWork)
+      entry = prepareNode(schema, node, connectivityOf(node.id), options, { asked: false, reads: [] }, options.onWork)
     } else {
-      const mark = { asked: false }
-      entry = prepareNode(schema, node, connectivityThrough(live, node.id), optionsThrough(live, mark), mark, options.onWork)
-      // A node that asks a provider is read again every solve; while it reads the same, its group's solve can stand.
+      const mark = { asked: false, reads: [] as PreparedProviderRead[], preparing: true }
+      try {
+        entry = prepareNode(schema, node, connectivityThrough(live, node.id), optionsThrough(live, mark), mark, options.onWork)
+      } finally {
+        mark.preparing = false
+      }
+      // A node whose provider answer is a new but equal value still leaves its group's solve standing when its port tables match.
       if (before !== undefined && before.node === node && before.schema === schema && !keeping!.touched(node.id) && preparedText(entry) === preparedText(before)) entry = before
     }
     keptNodes?.set(node.id, entry)
