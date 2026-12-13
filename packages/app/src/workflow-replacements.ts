@@ -1,5 +1,5 @@
 import {
-  coreCommandRegistry, createReplacementRegistry, createTransactionBuilder, registerSchemaRules, replacementInvocation, scanReplacements,
+  coreCommandRegistry, createReplacementRegistry, createTransactionBuilder, documentNeedsReplacementRules, registerSchemaRules, replacementInvocation, scanReplacements,
   type CommandInvocation, type Diagnostic, type Json, type NodeReplacePlan, type NodeSchema, type ReplacementRule,
   type SchemaResolver, type WorkflowDocument,
 } from '@dinkster/core'
@@ -7,6 +7,7 @@ import {
 export interface WorkflowReplacementsInput {
   readonly document: WorkflowDocument
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  readonly sources?: ReadonlySet<string>
   readonly onlyNodes?: ReadonlySet<string>
   readonly actor?: string | undefined
   readonly extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
@@ -28,11 +29,16 @@ export interface WorkflowReplacements {
 
 /** Planning and guarded command recomposition share one captured registry. */
 export function workflowReplacements(input: WorkflowReplacementsInput): WorkflowReplacements {
+  const needsSchemaRules = input.sources === undefined ||
+    documentNeedsReplacementRules(input.document, input.sources, input.schemas)
+  if (!needsSchemaRules && input.extraRules.length === 0) {
+    return { items: [], diagnostics: [], invocation: undefined }
+  }
   const resolve = Object.assign((type: string) => input.schemas.get(type), {
     typeDisplayNames: input.typeDisplayNames, typeAcceptance: () => input.typeAcceptance,
   })
   const registry = createReplacementRegistry()
-  const diagnostics = [...registerSchemaRules(registry, input.schemas.values())]
+  const diagnostics = needsSchemaRules ? [...registerSchemaRules(registry, input.schemas.values())] : []
   for (const { layer, rule } of input.extraRules) diagnostics.push(...registry.register(layer, rule))
   const pending = new Set(Object.values(input.document.graphs).flatMap((graph) =>
     Object.values(graph.nodes).map((node) => JSON.stringify([graph.id, node.id])))

@@ -128,6 +128,9 @@ import {
   projectWorkspaceCompileArtifact,
   randomNumericValue,
   registerSchemaRules,
+  attachReplacementRules,
+  documentNeedsReplacementRules,
+  litegraphNeedsReplacementRules,
   isImportRule,
   isSameTypeMigration,
   planReplacement,
@@ -6538,12 +6541,55 @@ export class AppState {
 
   private readonly extraRules: { layer: 'pack' | 'core'; rule: ReplacementRule }[] = []
   private extraRulesVersion = 0
+  private readonly loadedReplacementRules = new WeakMap<SchemaRegistry, {
+    readonly schemas: ReadonlyMap<string, NodeSchema>
+    readonly resolve: SchemaResolver
+  }>()
+  private readonly pendingReplacementRules = new WeakMap<SchemaRegistry, Promise<ReadonlyMap<string, NodeSchema>>>()
   private readonly replacementRegistries = new WeakMap<SchemaRegistry, {
     registry: ReplacementRegistry
     version: number
+    hasSchemaRules: boolean
     translations: readonly ComfyTranslation[]
     extraRules: readonly { readonly layer: 'pack' | 'core'; readonly rule: ReplacementRule }[]
   }>()
+
+  private schemasWithReplacements(registry: SchemaRegistry): ReadonlyMap<string, NodeSchema> {
+    return this.loadedReplacementRules.get(registry)?.schemas ?? registry.schemas
+  }
+
+  private resolverWithReplacements(registry: SchemaRegistry): SchemaResolver {
+    return this.loadedReplacementRules.get(registry)?.resolve ?? registry.resolve
+  }
+
+  private ensureRegistryReplacements(backend: Backend, registry: SchemaRegistry): Promise<ReadonlyMap<string, NodeSchema>> {
+    const loaded = this.loadedReplacementRules.get(registry)
+    if (loaded !== undefined || registry.replacements === undefined) return Promise.resolve(loaded?.schemas ?? registry.schemas)
+    const inflight = this.pendingReplacementRules.get(registry)
+    if (inflight !== undefined) return inflight
+    const request = (typeof backend.connection.fetchReplacementRules === 'function'
+      ? backend.connection.fetchReplacementRules(registry.replacements.hash)
+      : Promise.resolve({ byTarget: new Map(), diagnostics: [] }))
+      .then((decoded) => {
+        if (decoded.diagnostics.length > 0) this.reportProblems(GLOBAL_PROBLEMS_OWNER, decoded.diagnostics)
+        const schemas = attachReplacementRules(registry.schemas, decoded)
+        const resolve: SchemaResolver = Object.assign((type: string) => schemas.get(type), {
+          forEditorRole: (role: string) => schemaForEditorRole(schemas.values(), role),
+          typeDisplayNames: registry.resolve.typeDisplayNames,
+          ...(registry.resolve.typeAcceptance === undefined ? {} : { typeAcceptance: registry.resolve.typeAcceptance }),
+        })
+        this.loadedReplacementRules.set(registry, { schemas, resolve })
+        this.replacementRegistries.delete(registry)
+        this.extraRulesVersion++
+        this.backendsTick.update((v) => v + 1)
+        return schemas
+      })
+      .finally(() => {
+        if (this.pendingReplacementRules.get(registry) === request) this.pendingReplacementRules.delete(registry)
+      })
+    this.pendingReplacementRules.set(registry, request)
+    return request
+  }
 
   registerReplacementRule(layer: 'pack' | 'core', rule: ReplacementRule): readonly Diagnostic[] {
     const diagnostics = createReplacementRegistry().register(layer, rule)
@@ -6558,32 +6604,45 @@ export class AppState {
 
   private replacementRegistryFor(reg: SchemaRegistry, tab: Tab) {
     const translations = this.backendForTab(tab).comfyTranslations.get()
+    const needsSchemaRules = reg.replacements === undefined ||
+      this.loadedReplacementRules.has(reg) ||
+      documentNeedsReplacementRules(tab.store.doc, reg.replacements.sources, reg.schemas)
     const cached = this.replacementRegistries.get(reg)
-    if (cached?.version === this.extraRulesVersion && cached.translations === translations) return cached
+    if (cached?.version === this.extraRulesVersion && cached.translations === translations && (cached.hasSchemaRules || !needsSchemaRules)) return cached
+    const schemas = this.schemasWithReplacements(reg)
     const registry = createReplacementRegistry()
-    const diagnostics = [...registerSchemaRules(registry, reg.schemas.values())]
-    const installed = new Set([...reg.schemas.values()].flatMap((schema) =>
-      [...(schema.replacements ?? []), ...(schema.importRules ?? [])].map((rule) => rule.from)))
+    const diagnostics = needsSchemaRules ? [...registerSchemaRules(registry, schemas.values())] : []
+    const installed = new Set([
+      ...(reg.replacements?.sources ?? []),
+      ...[...schemas.values()].flatMap((schema) =>
+        [...(schema.replacements ?? []), ...(schema.importRules ?? [])].map((rule) => rule.from)),
+    ])
     const extraRules = [...this.extraRules, ...translations.flatMap((record) =>
       isImportRule(record.rule) || installed.has(record.source ?? record.rule.from) ? []
         : [{ layer: 'pack' as const, rule: { ...record.rule, from: record.source ?? record.rule.from } }])]
     for (const { layer, rule } of extraRules) diagnostics.push(...registry.register(layer, rule))
     this.reportProblems(GLOBAL_PROBLEMS_OWNER, diagnostics)
-    const result = { registry, version: this.extraRulesVersion, translations, extraRules }
+    const result = { registry, version: this.extraRulesVersion, hasSchemaRules: needsSchemaRules, translations, extraRules }
     this.replacementRegistries.set(reg, result)
     return result
   }
 
   scanTabReplacements(tab: Tab): readonly ReplacementScanItem[] {
     const registry = this.registryForTab(tab)
-    return isReadOnlyTab(tab) || registry === undefined ? []
-      : scanReplacements(tab.store.doc, this.replacementRegistryFor(registry, tab).registry, registry.resolve, registry.schemas.values())
+    if (isReadOnlyTab(tab) || registry === undefined) return []
+    if (registry.replacements !== undefined && !this.loadedReplacementRules.has(registry) &&
+        documentNeedsReplacementRules(tab.store.doc, registry.replacements.sources, registry.schemas)) {
+      void this.ensureRegistryReplacements(this.backendForTab(tab), registry)
+    }
+    const schemas = this.schemasWithReplacements(registry)
+    return scanReplacements(tab.store.doc, this.replacementRegistryFor(registry, tab).registry, this.resolverWithReplacements(registry), schemas.values())
   }
 
   async applyReplacements(tab: Tab, items: readonly ReplacementScanItem[]): Promise<boolean> {
     const registry = this.registryForTab(tab)
     if (registry === undefined) return false
-    const invocation = replacementInvocation(items, tab.store.doc, registry.resolve, registry.schemas.values(), tab.store.allocationActor)
+    const schemas = this.schemasWithReplacements(registry)
+    const invocation = replacementInvocation(items, tab.store.doc, this.resolverWithReplacements(registry), schemas.values(), tab.store.allocationActor)
     return invocation !== undefined && (await this.dispatchEditInBackground(tab, invocation)).ok
   }
 
@@ -7128,6 +7187,20 @@ export class AppState {
     if (registry === undefined) return
     const store = tab.store
     const document = store.doc
+    const needsBackendRules = registry.replacements === undefined ||
+      documentNeedsReplacementRules(document, registry.replacements.sources, registry.schemas)
+    if (needsBackendRules && registry.replacements !== undefined && !this.loadedReplacementRules.has(registry)) {
+      return this.ensureRegistryReplacements(this.backendForTab(tab), registry).then(() => {
+        const current = this.liveTabContinuing(store)
+        return current !== undefined ? this.upgradeOnOpen(current, yieldControl, onlyNodes) : undefined
+      })
+    }
+    const extraRules = this.replacementRegistryFor(registry, tab).extraRules
+    if (!needsBackendRules && extraRules.length === 0) return
+    if (!needsBackendRules) {
+      const extraSources = new Set(extraRules.map(({ rule }) => rule.from))
+      if (!documentNeedsReplacementRules(document, extraSources, registry.schemas)) return
+    }
     const rulesVersion = this.extraRulesVersion
     const translations = this.backendForTab(tab).comfyTranslations.get()
     let deferred = this.deferredImportedRecoveries.get(store)
@@ -7146,15 +7219,17 @@ export class AppState {
       if (node === undefined || registry.resolve(node.type) !== undefined ||
         node.ext?.['importer.comfyTranslation'] === undefined && node.ext?.['importer.inputs'] === undefined) deferred.nodes.delete(key)
     }
-    const types = new Set([...registry.schemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
+    const activeSchemas = this.schemasWithReplacements(registry)
+    const types = new Set([...activeSchemas.keys(), ...Object.values(document.graphs).flatMap((graph) =>
       Object.values(graph.nodes).map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
     const schemas = new Map([...types].flatMap((type) => {
-      const schema = registry.resolve(type)
+      const schema = activeSchemas.get(type)
       return schema === undefined ? [] : [[type, schema] as const]
     }))
     const input: WorkflowReplacementsInput = { document, schemas,
+      ...(registry.replacements === undefined ? {} : { sources: registry.replacements.sources }),
       ...(onlyNodes === undefined ? {} : { onlyNodes: new Set([...onlyNodes].filter((key) => deferred.nodes.has(key))) }),
-      extraRules: this.replacementRegistryFor(registry, tab).extraRules, actor: store.allocationActor,
+      extraRules, actor: store.allocationActor,
       typeDisplayNames: registry.resolve.typeDisplayNames, typeAcceptance: registry.resolve.typeAcceptance?.() }
     const key = `replacement-${++this.nextReplacementScan}`
     const pending = this.replacementWorker.snapshot(key, input, '')
@@ -7338,10 +7413,14 @@ export class AppState {
       this.reportEnvironmentDrift(tab)
       const store = tab.store
       const onlyNodes = initial ? undefined : new Set(deferred!.nodes)
+      const rulesLoad = registry.replacements !== undefined && !this.loadedReplacementRules.has(registry) &&
+        documentNeedsReplacementRules(store.doc, registry.replacements.sources, registry.schemas)
+        ? this.ensureRegistryReplacements(this.backendForTab(tab), registry)
+        : undefined
       const adjustment = initial ? this.adjustRemovedPartsOnOpen(tab, yieldControl) : undefined
-      const upgrade = adjustment === undefined && yieldControl === undefined
+      const upgrade = rulesLoad === undefined && adjustment === undefined && yieldControl === undefined
         ? this.upgradeOnOpen(tab, undefined, onlyNodes)
-        : Promise.resolve(adjustment).then(async () => {
+        : Promise.all([rulesLoad, adjustment]).then(async () => {
           if (yieldControl !== undefined) await yieldControl()
           const current = this.liveTabContinuing(store)
           if (current !== undefined) return this.upgradeOnOpen(current, yieldControl, onlyNodes)
@@ -7392,9 +7471,14 @@ export class AppState {
     const unconverted: Diagnostic[] = []
     const converted = new Set<string>()
     const unambiguous = new Set<string>()
-    const importSources = new Set(this.importTranslations(registry, this.backendForTab(tab).comfyTranslations.get())
-      .flatMap((record) => [record.source ?? record.rule.from,
-        ...(isImportRule(record.rule) && record.rule.kind === 'repeat' ? [record.rule.open] : [])]))
+    const activeSchemas = this.schemasWithReplacements(registry)
+    const activeResolve = this.resolverWithReplacements(registry)
+    const importSources = new Set([
+      ...(registry.replacements?.sources ?? []),
+      ...this.importTranslations(registry, this.backendForTab(tab).comfyTranslations.get())
+        .flatMap((record) => [record.source ?? record.rule.from,
+          ...(isImportRule(record.rule) && record.rule.kind === 'repeat' ? [record.rule.open] : [])]),
+    ])
     for (const problem of this.problems.get()) if (problem.owner === tab.id) for (const ref of problem.refs ?? []) {
       if (ref.graphId !== undefined && ref.nodeId !== undefined && tab.store.doc.graphs[ref.graphId]?.nodes[ref.nodeId] === undefined)
         converted.add(JSON.stringify([ref.graphId, ref.nodeId]))
@@ -7423,7 +7507,7 @@ export class AppState {
         continue
       if (imported !== undefined) {
         const rules = this.replacementRegistryFor(registry, tab).registry.rulesFor(node.type)
-        const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, registry.resolve, registry.schemas.values()))
+        const results = rules.map((rule) => planReplacement(tab.store.doc, graph.id, node.id, rule, activeResolve, activeSchemas.values()))
         const available = results.filter((result) => result.plan !== undefined).length
         if (available < 2)
           unambiguous.add(JSON.stringify([graph.id, node.id]))
@@ -8589,8 +8673,9 @@ export class AppState {
       if (!current()) throw new Error('Command context changed')
       lookupAnswers = lookupAnswersOf({ entry: backend.lookups.snapshot() })
       fileFacts = backend.fileFacts.snapshot()
-      const resolve: SchemaResolver = registry?.resolve ?? (() => undefined)
-      const types = new Set([...(registry?.schemas.keys() ?? []),
+      const resolve: SchemaResolver = registry !== undefined ? this.resolverWithReplacements(registry) : (() => undefined)
+      const activeSchemas = registry !== undefined ? this.schemasWithReplacements(registry) : undefined
+      const types = new Set([...(activeSchemas?.keys() ?? []),
         ...Object.values(document.graphs).flatMap((graph) => Object.values(graph.nodes)
           .map((node) => node.type).filter((type) => subgraphDefIdOf(type) === undefined))])
       const schemas = new Map([...types].flatMap((type) => {
@@ -9786,7 +9871,7 @@ export class AppState {
       return { ok: false, diagnostics: [] }
     }
     const importRegistry = importBackend?.registry.get()
-    const legacyLoaded = legacy ? await this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get()) : undefined
+    const legacyLoaded = legacy ? await this.importLegacy(json, importRegistry, importBackend?.comfyTranslations.get(), importBackend?.comfyTranslationsUnavailable.get(), importBackend) : undefined
     const loaded = legacyLoaded ?? loadDocument(json)
     if (!loaded.document) {
       // No tab exists to own a failed load; the errors are app-scoped
@@ -11359,7 +11444,8 @@ export class AppState {
   private nextImportGeometry = 0
 
   private importTranslations(registry: SchemaRegistry, translations: readonly ComfyTranslation[]): readonly ComfyTranslation[] {
-    const installed = [...registry.schemas.values()].flatMap((schema): ComfyTranslation[] => {
+    const schemas = this.schemasWithReplacements(registry)
+    const installed = [...schemas.values()].flatMap((schema): ComfyTranslation[] => {
       const version = schema.pack === undefined ? undefined : registry.packs?.get(schema.pack)?.version
       return [...(schema.replacements ?? []).filter((rule) => !isSameTypeMigration(rule)),
         ...(schema.importRules ?? [])].map((rule) => ({
@@ -11368,11 +11454,14 @@ export class AppState {
         ...(version !== undefined ? { version } : {}),
       }))
     })
-    const installedSources = new Set(installed.map((record) => record.rule.from))
+    const installedSources = new Set([
+      ...(registry.replacements?.sources ?? []),
+      ...installed.map((record) => record.rule.from),
+    ])
     return [...translations.filter((record) => !installedSources.has(record.source ?? record.rule.from)), ...installed]
   }
 
-  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false): Promise<ImportLitegraphResult> {
+  private async importLegacy(json: unknown, registry: SchemaRegistry | undefined, translations: readonly ComfyTranslation[] = [], unavailable = false, backend?: Backend): Promise<ImportLitegraphResult> {
     if (!registry) {
       return {
         diagnostics: [
@@ -11380,13 +11469,19 @@ export class AppState {
         ],
       }
     }
+    if (backend !== undefined && registry.replacements !== undefined && !this.loadedReplacementRules.has(registry) &&
+        litegraphNeedsReplacementRules(json, registry.replacements.sources)) {
+      await this.ensureRegistryReplacements(backend, registry)
+    }
+    const activeSchemas = this.schemasWithReplacements(registry)
+    const activeResolve = this.resolverWithReplacements(registry)
     const widgets = this.widgetRegistryForTab(undefined)
     const measures = canvasMeasures(() => widgets)
     const seedControllerEnabled = this.settings.get<boolean>('features.seedController.enabled')
     const mirrorPreviews = this.settings.get<boolean>('execution.mirrorPreviews')
     let canvas: HTMLCanvasElement | undefined
     const sceneOf = (document: WorkflowDocument, graphId: string) => {
-      const resolve = documentResolver(document, registry.resolve)
+      const resolve = documentResolver(document, activeResolve)
       const scene = buildScene({
         document, graphId, resolve, tokens: defaultTokens, ...measures,
         seedControllerEnabled,
@@ -11405,7 +11500,7 @@ export class AppState {
       if (performance.now() < deadline) return
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
       deadline = performance.now() + 8
-    }, json as JsonObject, registry.resolve, undefined, this.importTranslations(registry, translations), registry.schemas.values(), repeatGeometry.layout)
+    }, json as JsonObject, activeResolve, undefined, this.importTranslations(registry, translations), activeSchemas.values(), repeatGeometry.layout)
     let importedDocument = result.document
     if (importedDocument !== undefined) {
       await new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -11854,8 +11949,13 @@ export class AppState {
           if (registry === undefined || this.workflowCatalogPending(tab)) break
           const store = tab.store
           const before = store.doc
+          if (registry.replacements !== undefined && !this.loadedReplacementRules.has(registry) &&
+              documentNeedsReplacementRules(before, registry.replacements.sources, registry.schemas)) {
+            await this.ensureRegistryReplacements(backend, registry)
+            if (!current()) return
+          }
           const invocation: CommandInvocation = { command: 'import.complete', params: JSON.parse(JSON.stringify({
-            translations: this.importTranslations(registry, translations), schemas: [...registry.schemas.values()],
+            translations: this.importTranslations(registry, translations), schemas: [...this.schemasWithReplacements(registry).values()],
             typeAcceptance: registry.resolve.typeAcceptance?.(),
           })) as Json }
           const prepared = await this.prepareEditInBackground(tab, invocation, 'automatic')

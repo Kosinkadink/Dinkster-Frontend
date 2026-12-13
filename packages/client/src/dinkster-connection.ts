@@ -38,6 +38,7 @@ import {
   createSignal,
   canonicalJson,
   decodeEffectiveExtensionSnapshot,
+  decodeReplacementRulesPayload,
   diag,
   DINKSTER_SCHEMA_WIRE_VERSION,
   DINKSTER_GRAPH_FEATURE_REGIONS,
@@ -59,6 +60,7 @@ import {
   typeDisplayNamesForCatalog,
   typeAcceptanceFromDinksterWire,
   serverInfoFromDinksterWire,
+  replacementsHeaderFromDinksterWire,
   uploadLimitsFromDinksterWire,
   parseOccurrenceKey,
   schemaForEditorRole,
@@ -68,6 +70,7 @@ import {
   type CallAnswer,
   type CallRequest,
   type ConnectionId,
+  type DecodedReplacementRules,
   type Diagnostic,
   type ExecutionArm,
   type DinksterGraphWire,
@@ -2774,6 +2777,24 @@ export class DinksterConnection {
     } catch {
       return undefined
     }
+  }
+
+  private readonly replacementRulesByHash = new Map<string, Promise<DecodedReplacementRules>>()
+
+  /** Fetch `/api/nodes/replacements/{hash}` at most once per hash and keep the decoded rules in memory. */
+  fetchReplacementRules(hash: string): Promise<DecodedReplacementRules> {
+    const cached = this.replacementRulesByHash.get(hash)
+    if (cached !== undefined) return cached
+    const request = (async (): Promise<DecodedReplacementRules> => {
+      const res = await this.fetchFn(`${this.baseUrl}/api/nodes/replacements/${encodeURIComponent(hash)}`)
+      if (!res.ok) throw await requestFailure(res)
+      return decodeReplacementRulesPayload(await res.json())
+    })().catch((error: unknown) => {
+      if (this.replacementRulesByHash.get(hash) === request) this.replacementRulesByHash.delete(hash)
+      throw error
+    })
+    this.replacementRulesByHash.set(hash, request)
+    return request
   }
 
   /** The registry the connection currently submits against (last committed
@@ -5748,6 +5769,7 @@ export function buildDinksterRegistry(
     }
   }
   const server = serverInfoFromDinksterWire(raw)
+  const replacementsHeader = replacementsHeaderFromDinksterWire(raw)
   const graphFeatures = graphFeaturesFromDinksterWire(raw)
   const mergeableTypes = mergeableTypesFromDinksterWire(raw)
   const uploadLimits = uploadLimitsFromDinksterWire(raw)
@@ -5779,6 +5801,9 @@ export function buildDinksterRegistry(
     ...(extensionSnapshotPair !== undefined ? { extensionSnapshotPair } : {}),
     ...(epoch !== undefined ? { epoch } : {}),
     ...(raw.composing === true ? { composing: true as const } : {}),
+    ...(replacementsHeader !== undefined
+      ? { replacements: { hash: replacementsHeader.hash, sources: new Set(replacementsHeader.sources) } }
+      : {}),
   }
 }
 
