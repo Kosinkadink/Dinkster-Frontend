@@ -185,7 +185,7 @@ interface RangeExample {
 }
 
 const rangeExamples: readonly RangeExample[] = [
-  { id: 'range-loading', title: 'Loading', caption: 'The range line has the spinner and says loading. Any number is accepted meanwhile.', row: 'strength', held: {} },
+  { id: 'range-loading', title: 'Loading', caption: 'The range line says loading... in quiet text. Any number is accepted meanwhile.', row: 'strength', held: {} },
   { id: 'range-ready', title: 'Ready', caption: 'The range line shows the numbers, as for any number.', row: 'strength', held: readyFor('sd') },
   {
     id: 'range-stale',
