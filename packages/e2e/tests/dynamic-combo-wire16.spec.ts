@@ -236,6 +236,8 @@ test('fresh ResizeImageMaskNode selects, round-trips, and submits effective wire
   await search.fill('bicubic')
   await search.press('ArrowDown')
   await search.press('Enter')
+  await expect.poll(() => page.evaluate((id) =>
+    window.__dinksterTest!.app.activeTab()!.store.doc.graphs.g0!.nodes[id]!.values['scale_method'], resizeId)).toBe('bicubic')
 
   // Export and reopen through the public app paths without synthesizing state.
   await page.evaluate(async () => {
