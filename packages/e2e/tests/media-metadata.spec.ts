@@ -97,10 +97,20 @@ test(`shows transparent pixels without changing source bytes, server conversion 
   }
   await page.getByTestId('views-switcher').click()
   await page.getByRole('menuitemradio', { name: 'App', exact: true }).click()
-  const preview = page.getByTestId('app-preview-image')
+  const preview = video
+    ? page.getByTestId('app-preview-row').locator('.video-preview-picture img')
+    : page.getByTestId('app-preview-image')
   await expect(preview).toBeVisible()
   await expect(preview).toHaveCSS('background-image', /conic-gradient/)
-  const alpha = await preview.evaluate((element) => (element as HTMLCanvasElement).getContext('2d')!.getImageData(0, 0, 1, 1).data[3])
+  const alpha = await preview.evaluate((element) => {
+    const canvas = element instanceof HTMLCanvasElement ? element : document.createElement('canvas')
+    if (element instanceof HTMLImageElement) {
+      canvas.width = element.naturalWidth
+      canvas.height = element.naturalHeight
+      canvas.getContext('2d')!.drawImage(element, 0, 0)
+    }
+    return canvas.getContext('2d')!.getImageData(0, 0, 1, 1).data[3]
+  })
   expect(alpha).toBe(0)
   if (colorTransform !== undefined) await expect(page.getByTestId('app-preview-color-transform')).toHaveText(`Preview color: ${colorTransform}`)
   if (colorTransform !== undefined || video) {
@@ -115,6 +125,10 @@ test(`shows transparent pixels without changing source bytes, server conversion 
     expect(requests.every((kind) => kind === 'preview' || kind === 'poster')).toBe(true)
   }
   await page.getByTestId('app-preview-row').screenshot({ path: testInfo.outputPath('transparent-app-view.png') })
+  if (video) {
+    await expect(page.getByTestId('app-preview-row').getByText('The preview cannot play this video. Showing a still frame.', { exact: true })).toBeVisible()
+    await expect(page.getByTestId('app-preview-row').locator('.video-preview-picture')).toHaveCSS('background-image', 'none')
+  }
   expect(await page.evaluate(() => window.__dinksterTest!.app.activeTab()!.store.revision)).toBe(revision)
   expect(await page.evaluate(() => [...window.__dinksterTest!.app.store.executions.get().values()].find((entry) => entry.ref.prompt === 'transparent-media-run')!.outputs)).toEqual(outputs)
   expect(errors).toEqual([])
