@@ -157,12 +157,6 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ProductSlider.tsx",
-      "count": 2,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/ProductTabs.tsx",
       "count": 1,

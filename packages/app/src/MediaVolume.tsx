@@ -3,7 +3,7 @@ import { ProductIconButton } from '@dinkster/ui'
 import Volume1 from 'lucide-solid/icons/volume-1'
 import Volume2 from 'lucide-solid/icons/volume-2'
 import VolumeX from 'lucide-solid/icons/volume-x'
-import { ProductSlider } from './ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 import { useAppMessage } from './locale.js'
 
 /**

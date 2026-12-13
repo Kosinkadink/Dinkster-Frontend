@@ -1,7 +1,7 @@
 
 import { render } from 'solid-js/web'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ProductSlider } from '../src/ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 
 const key = (target: Element, value: string): void => {
   target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true }))

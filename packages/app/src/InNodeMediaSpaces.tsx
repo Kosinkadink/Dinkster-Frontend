@@ -3,7 +3,7 @@ import { CANVAS_EDITOR_INSET, CanvasCropOverlay, CanvasEditorControls, CanvasEdi
 import { Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { cropBox, roundHalfUp, type EditedMedia, type MediaEdit } from './media-before-run.js'
 import { useAppMessage } from './locale.js'
-import { ProductSlider } from './ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 import { VideoControls } from './VideoControls.js'
 import { createVideoTransport, type VideoInspection, type VideoPlaybackState, type VideoPlayableSource, type VideoTransport, type VideoTransportSource } from './video-preview.js'
 

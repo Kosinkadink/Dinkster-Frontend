@@ -97,6 +97,7 @@ import {
   ProductSegmented,
   ProductScrollbar,
   ProductSelect,
+  ProductSlider,
   ProductShell,
   ProductSpinner,
   ProductStringsProvider,
@@ -269,6 +270,7 @@ function Gallery() {
   const [formMount, setFormMount] = createSignal('input')
   const [formFolder, setFormFolder] = createSignal('reference/')
   const [formRemember, setFormRemember] = createSignal(false)
+  const [sliderValue, setSliderValue] = createSignal(0.35)
   const [serverOpen, setServerOpen] = createSignal(false)
   const [progressOpen, setProgressOpen] = createSignal(false)
   const [storageOpen, setStorageOpen] = createSignal(false)
@@ -1197,6 +1199,16 @@ function Gallery() {
                   disabled
                   checked
                 />
+              </Section>
+              <Section title="Sliders" components="ProductSlider">
+                <ProductField label="Amount" description="The arrow keys move one step; Home and End select the ends.">
+                  {(attributes) => <ProductSlider id={attributes.id} ariaLabel="Amount" ariaDescribedBy={attributes['aria-describedby']}
+                    value={sliderValue()} min={0} max={1} step={0.01} onInput={setSliderValue} />}
+                </ProductField>
+                <ProductField label="Unavailable amount">
+                  {(attributes) => <ProductSlider id={attributes.id} ariaLabel="Unavailable amount"
+                    value={0.65} min={0} max={1} step={0.01} disabled onInput={() => {}} />}
+                </ProductField>
               </Section>
             </Match>
             <Match when={route() === '#secrets'}><SecretsGallery /></Match>
