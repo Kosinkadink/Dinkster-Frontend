@@ -656,7 +656,7 @@
   "projectAccount.notice": "Runs that go through your account use it.",
   "projectAccount.files": "Your files stay on this computer.",
   "projectAccount.unlinked": "Not linked",
-  "projectAccount.current": "Current account project",
+  "projectAccount.current": "Linked project",
   "projectAccount.choice": "Account project",
   "projectAccount.signIn": "Sign in to choose",
   "projectAccount.empty": "Your account has no projects yet.",

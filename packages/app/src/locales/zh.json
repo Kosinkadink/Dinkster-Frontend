@@ -674,7 +674,7 @@
   "projectAccount.notice": "通过账户进行的运行使用此项目。",
   "projectAccount.files": "文件仍保存在此计算机上。",
   "projectAccount.unlinked": "未关联",
-  "projectAccount.current": "当前账户项目",
+  "projectAccount.current": "已关联项目",
   "projectAccount.choice": "账户项目",
   "projectAccount.signIn": "登录以选择",
   "projectAccount.empty": "账户中还没有项目。",

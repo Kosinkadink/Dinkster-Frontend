@@ -117,14 +117,19 @@ export function ProjectAccountLink(props: {
       <Show when={project()}>{(record) => <>
         <p class="dinkster-description">{record().name}</p>
         <ProductPanel fill="quiet">
-          <ProductField label={message('projectAccount.choice')} layout={signedIn() || record().accountProject ? 'inline' : 'responsive'}>{(attributes) =>
+          <ProductField label={message('projectAccount.choice')} layout={signedIn() ? 'inline' : 'responsive'}>{(attributes) =>
             <Show when={signedIn() || record().accountProject} fallback={
               <div class="dinkster-actions">
                 <span>{message('projectAccount.signIn')}</span>
                 <ProductButton icon={LogIn} disabled={!props.onSignIn || !status()?.canStartSignIn} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
               </div>
             }>
-              <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={(value) => { setSelection(value); setError(false) }} options={options()} />
+              <div class="dinkster-actions" data-layout="input">
+                <ProductSelect {...attributes} value={selection()} disabled={saving()} onChange={(value) => { setSelection(value); setError(false) }} options={options()} />
+                <Show when={!signedIn()}>
+                  <ProductButton icon={LogIn} disabled={saving() || !props.onSignIn || !status()?.canStartSignIn} onClick={() => props.onSignIn?.()}>{message('shell.account.signIn')}</ProductButton>
+                </Show>
+              </div>
             </Show>
           }</ProductField>
           <Show when={signedIn()}>
