@@ -186,7 +186,7 @@ test('folder choices keep names closed, show whole paths open and copy through a
   }
 })
 
-test('path fitting keeps whole folders in destination, root, tail, head order', async ({ page }) => {
+test('path fitting keeps whole trailing folders before adding the leading folders', async ({ page }) => {
   await page.goto('/#tooltips')
   await page.evaluate(() => document.fonts.ready)
   const input = page.getByRole('textbox', { name: 'Editable folder', exact: true })
@@ -198,20 +198,20 @@ test('path fitting keeps whole folders in destination, root, tail, head order', 
     [linux, 200, linux],
     [linux, 40, '/home/kosin/.../home/project'],
     [linux, 22, '/home/.../home/project'],
-    [linux, 20, '/home/.../project'],
-    [linux, 17, '/home/.../project'],
+    [linux, 20, '.../home/project'],
+    [linux, 17, '.../home/project'],
     [linux, 16, '.../home/project'],
     [linux, 11, '.../project'],
     [linux, 9, 'project'],
     [linux, 6, '...ect'],
     [windows, 33, 'C:\\Users\\...\\installations\\models'],
-    [windows, 30, 'C:\\Users\\kosin\\...\\models'],
+    [windows, 30, '...\\installations\\models'],
     [windows, 20, 'C:\\Users\\...\\models'],
     [windows, 12, '...\\models'],
-    ['alpha/beta/gamma/delta/end', 19, 'alpha/.../delta/end'],
-    ['alpha/beta/gamma/delta/end', 24, 'alpha/beta/.../delta/end'],
+    ['alpha/beta/gamma/delta/end', 19, '.../gamma/delta/end'],
+    ['alpha/beta/gamma/delta/end', 24, '.../beta/gamma/delta/end'],
     ['/unusually-long-first/a/end', 14, '.../a/end'],
-    ['/home/kosin/project/', 18, '/home/.../project/'],
+    ['/home/kosin/project/', 18, '.../kosin/project/'],
     ['/a/b/c/d/e', 10, '/a/b/c/d/e'],
     ['/home/very-long-destination', 12, '...stination'],
   ]
