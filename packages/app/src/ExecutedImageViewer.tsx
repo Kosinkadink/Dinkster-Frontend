@@ -214,7 +214,21 @@ const TILE = 72
 type Kind = 'picture' | 'video' | 'sound'
 const kindOf = (mediaType: string): Kind => mediaType.startsWith('video/') ? 'video' : mediaType.startsWith('audio/') ? 'sound' : 'picture'
 const kindIcon = (kind: Kind): LucideIcon => kind === 'video' ? Film : kind === 'sound' ? AudioLines : ImageIcon
-const format = (mediaType: string): string => mediaType.split('/').at(-1)?.toUpperCase() ?? ''
+const format = (image: ExecutedImage): string => {
+  if (!image.mediaType.startsWith('video/')) return image.mediaType.split('/').at(-1)?.toUpperCase() ?? ''
+  const inspection = (image.media as VideoNodePreview | undefined)?.videoInspection
+  const original = inspection?.download?.(inspection.index) ??
+    (image.media?.download?.previewOnly === true ? undefined : image.media?.download)
+  const container = image.media === undefined ? image.mediaType : original !== undefined
+    ? original.mediaType : inspection?.container
+  switch (container?.toLowerCase()) {
+    case 'mkv': case 'matroska': case 'video/x-matroska': return 'MKV'
+    case 'mp4': case 'video/mp4': return 'MP4'
+    case 'webm': case 'video/webm': return 'WebM'
+    case 'mov': case 'video/quicktime': return 'MOV'
+    default: return ''
+  }
+}
 
 /** What a viewer shows: the results it was opened with and where they came from. */
 export interface ViewerResults {
@@ -748,7 +762,7 @@ export function ViewerBody(props: ViewerResults & {
     const rate = rates().get(image.key)
     return [
       kind() === 'sound' || size === undefined ? undefined : `${size.width} x ${size.height}`,
-      format(image.mediaType),
+      format(image),
       kind() !== 'picture' && (length ?? 0) > 0 ? clock(length!) : undefined,
       kind() === 'video' && rate !== undefined ? message('videoPreview.fps', { rate: Number(rate.toFixed(3)) }) : undefined,
       count() > 1 && compare() === undefined ? message('outputs.image.position', { index: index() + 1, count: count() }) : undefined,
@@ -918,7 +932,7 @@ export function ViewerBody(props: ViewerResults & {
           <aside class="viewer-details" aria-label={message('viewer.details')}>
             <dl class="output-facts">
               <div><dt>{message('viewer.fact.name')}</dt><dd>{title(image())}</dd></div>
-              <div><dt>{message('viewer.fact.kind')}</dt><dd>{message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image().mediaType) })}</dd></div>
+              <div><dt>{message('viewer.fact.kind')}</dt><dd>{message(`viewer.kind.${kindOf(image().mediaType)}`, { format: format(image()) }).trim()}</dd></div>
               <Show when={kindOf(image().mediaType) === 'sound' ? undefined : sizes().get(image().key)}>{(size) => <div><dt>{message('assets.fact.size')}</dt><dd>{size().width} x {size().height}</dd></div>}</Show>
               <Show when={kindOf(image().mediaType) !== 'picture' && (lengths().get(image().key) ?? 0) > 0}><div><dt>{message('outputs.media.length')}</dt><dd>{clock(lengths().get(image().key)!)}</dd></div></Show>
               <Show when={image().virtualPath ? savedIn(image().virtualPath!, message) : ''}>{(place) => <div><dt>{message('viewer.fact.savedIn')}</dt><dd>{place()}</dd></div>}</Show>
