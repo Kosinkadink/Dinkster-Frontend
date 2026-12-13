@@ -5710,7 +5710,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         const pathKey = JSON.stringify(viewInstancePath(tab))
         const targetGraphId = link.source?.graphId ?? graphId
         const targetId = link.source?.id ?? link.id
-        const target = tab.store.doc.graphs[targetGraphId]?.links[targetId]
+        const target = sceneBuildContext?.sourceDocument.graphs[targetGraphId]?.links[targetId]
         const valid = (): boolean => {
           const currentTab = activeTab()
           if (currentTab?.id !== tab.id || currentGraphId(currentTab) !== graphId || JSON.stringify(viewInstancePath(currentTab)) !== pathKey) return false
@@ -5722,6 +5722,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           return current !== undefined && jsonSameValue(current.from as unknown as Json, link.from as unknown as Json) &&
             jsonSameValue(current.to as unknown as Json, link.to as unknown as Json)
         }
+        if (!valid()) return
         hideCanvasTooltips()
         closePalette()
         setMenu(undefined)
