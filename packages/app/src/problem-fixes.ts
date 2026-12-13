@@ -44,16 +44,22 @@ export function problemFixLabel(fix: ProblemFix, message: typeof t = t): string 
     : fix.state === 'stale' ? message('problemFix.checkAgain')
     : fix.offered.kind === 'save-targets' ? message(fix.offered.defaultReady ? 'problemFix.useProjectDefaultForAll' : 'problems.action.modelStorage')
     : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
-    : fix.offered.kind === 'rule' ? fix.offered.label
+    : fix.offered.kind === 'rule' ? [...fix.offered.label].length <= 24 ? fix.offered.label : message('problemFix.fix')
     : message('problemFix.useNumber', { value: String(fix.offered.after) })
 }
 
 export function problemFixLabels(fix: ProblemFix, message: typeof t = t): readonly string[] {
+  if (fix.offered.kind === 'rule') return []
   return [fix.offered.kind === 'save-targets' ? message('problemFix.useProjectDefaultForAll')
     : fix.offered.kind === 'import-join' ? message('problemFix.removeAndJoin')
-    : fix.offered.kind === 'rule' ? fix.offered.label : message('problemFix.useNumber', { value: String(fix.offered.after) }),
+    : message('problemFix.useNumber', { value: String(fix.offered.after) }),
     message('problemFix.storing'), message('problemFix.checkAgain'),
     ...(fix.offered.kind === 'save-targets' ? [message('problems.action.modelStorage')] : [])]
+}
+
+export function problemFixDescription(fix: ProblemFix): string | undefined {
+  if (fix.offered.kind !== 'rule') return undefined
+  return [[...fix.offered.label].length > 24 ? fix.offered.label : '', fix.offered.description].filter(Boolean).join('\n') || undefined
 }
 
 export const problemFixIcon = (fix: ProblemFix) => fix.state === 'stale' ? RotateCw
@@ -279,7 +285,8 @@ export class ProblemFixes {
 
   diagnostics(tab: Tab): readonly Diagnostic[] {
     const registry = this.app.registryForTab(tab)
-    return this.scan(tab).flatMap((fix): readonly Diagnostic[] => {
+    const defaults = typeof Worker === 'undefined' ? this.app.scanTabDefaultNumberProblems(tab) : this.backgroundScan(tab).defaultNumbers ?? []
+    return [...defaults, ...this.scan(tab).flatMap((fix): readonly Diagnostic[] => {
       const { offered } = fix
       if (offered.kind === 'import-join') return []
       if (offered.kind === 'save-targets') {
@@ -310,7 +317,7 @@ export class ProblemFixes {
         })
       return [offered.kind === 'rule'
         ? { ...diagnostic, refs: ruleProblemRefs(diagnostic, offered.part.graphId, offered.part.nodeId) } : diagnostic]
-    })
+    })]
   }
 
   recheck(tab: Tab, key: string): void {

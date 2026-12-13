@@ -275,7 +275,7 @@ export const paintTypedPin = (
   optional = false,
   direction: 'in' | 'out' = 'out',
   radius = tokens.pinRadius,
-  acceptsList = false,
+  acceptsList: boolean | string = false,
 ): void => {
   // Shape carries cardinality; fill pattern, wildcard ring, and color come
   // from the ELEMENT type, so list<union<...>> segments the diamond and
@@ -283,9 +283,11 @@ export const paintTypedPin = (
   // 'list<...>'/'asset<...>' ids, so color always says what data flows.
   let element: TypeExpr = type
   while (element.kind === 'list' || element.kind === 'asset') element = element.element
-  const slices = pinSlices(tokens, element, direction)
+  const slices = pinSlices(tokens, typeof acceptsList === 'string'
+    ? { kind: 'union', names: [...new Set([...(atomNamesOf(element) ?? []), acceptsList])] }
+    : element, direction)
   paintPin(ctx, {
-    shape: pinShapeOf(type, direction, acceptsList),
+    shape: pinShapeOf(type, direction, Boolean(acceptsList)),
     colors: slices.length === 0 ? [pinColorOf(tokens, type)] : slices.map((slice) => slice.color),
     optional,
     x,
@@ -2272,7 +2274,7 @@ export class CanvasRenderer {
   /** Measure body regions before a renderer exists, including in command workers. */
   static sceneWithBodyRegions(scene: Scene, canvas: HTMLCanvasElement | undefined, baseTokens: DesignTokens, previews: PreviewMap = {}, outputTexts: OutputTextMap = {}, previousScene?: Scene): Scene {
     if (Object.keys(previews).length === 0 && Object.keys(outputTexts).length === 0 &&
-        !scene.nodes.some((node) => node.previewCapable === true || node.textResultRow === true)) return scene
+        !scene.nodes.some((node) => node.frame !== undefined || node.previewCapable === true || node.textResultRow === true)) return scene
     const previousLayouts = new Map(previousScene?.nodes.map((node) => [node.id, node.layout]))
     const context = canvas?.getContext('2d')
     let nodes = scene.nodes.map((node) => {
@@ -6193,7 +6195,7 @@ export class CanvasRenderer {
               (pin.collapsedSection !== undefined && !connected))),
           pin.direction,
           radius,
-          acceptsList,
+          acceptsList && !connected ? pin.acceptsList : acceptsList,
         )
         ctx.globalAlpha = pinAlpha
       }
@@ -6317,12 +6319,6 @@ export class CanvasRenderer {
     }
     const display = this.widgetPaintState(node, row, driven)
     const { companion, connected } = display
-    if (connected && (row.fileReader !== undefined || typeof row.acceptsList === 'string')) {
-      ctx.fillStyle = t.colors.label
-      ctx.textAlign = 'left'
-      paintCenteredText(ctx, row.label, node.x + row.inset + t.padX, rowY + t.rowHeight / 2, t.fontSize)
-      return
-    }
     const widgetWidth = this.widgetContentWidth(sceneNode, row)
     const rowAlpha = ctx.globalAlpha
     if (row.disabled) ctx.globalAlpha = rowAlpha * canvasPaintTokens.widget.inactiveOpacity
