@@ -444,7 +444,7 @@ test('queue-selection menu action submits a real partial prompt', async ({ page 
   await expect(item).toBeVisible()
   await expect(item).toHaveText('Run up to selection')
   await expect(item).toHaveAttribute('aria-disabled', 'true')
-  await expect(item).toHaveAttribute('data-tooltip-label', 'Checking executable selection...')
+  await expect(item).toHaveAttribute('data-tooltip-label', 'Checking what can run...')
   const menuLayout = () => page.getByTestId('context-menu').evaluate((menu) =>
     Array.from(menu.querySelectorAll<HTMLElement>('[data-item-id]')).map((row) => ({
       id: row.dataset['itemId'], x: row.offsetLeft, y: row.offsetTop, width: row.offsetWidth, height: row.offsetHeight,

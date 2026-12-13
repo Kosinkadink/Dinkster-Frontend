@@ -4576,7 +4576,7 @@ describe('workflow library wire', () => {
     await expect(conn.accountProjects()).rejects.toThrow('Malformed account project choices')
   })
 
-  it.each([undefined, null, { issuer: 'https://identity.test', id: '48bb018e-5b17-4e68-bd81-c6412c4bcd72' }])('preserves explicit account links and older missing fields in project reads (%j)', async (accountProject) => {
+  it.each([undefined, null, { issuer: 'https://identity.test', id: '48bb018e-5b17-4e68-bd81-c6412c4bcd72' }, { issuer: 'https://identity.test', id: '48bb018e-5b17-4e68-bd81-c6412c4bcd72', displayName: 'Remembered studio' }])('preserves explicit account links and older missing fields in project reads (%j)', async (accountProject) => {
     const project = { id: 'p-film', name: 'Film', created: '2026-11-18T12:34:56Z', revision: 7, deleted: false, ...(accountProject === undefined ? {} : { accountProject }) }
     const { conn } = submitHarness(() => jsonResponse(200, { project }))
     expect(await conn.getProject('p-film')).toEqual(project)
