@@ -543,6 +543,8 @@ test('editor setup stays actionable above canvas controls while short windows sc
     expect(box.y + box.height).toBeLessThanOrEqual(controls.y)
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await page.mouse.wheel(0, 1000)
+    // Observe asynchronous wheel delivery before positioning the action.
+    await expect.poll(() => page.locator('.editor-first-run-setup').evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     await form.getByRole('button', { name: 'Set up', exact: true }).evaluate((button) => button.scrollIntoView({ block: 'center' }))
     await expect(form.getByRole('button', { name: 'Set up', exact: true })).toBeInViewport()
     await form.getByRole('button', { name: 'Set up', exact: true }).click({ trial: true })

@@ -94,6 +94,7 @@ import {
   createPreviewLoader,
   deriveNodePreviewSurface,
   validateBrowserMediaRendition,
+  watchInputPreviewAvailability,
   type NodePreviewSurface,
 } from './node-previews.js'
 import { parseAppViewText } from './app-view-text.js'
@@ -428,6 +429,7 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
   let commitOwner = 0
   createEffect(() => { activeTabId(); commitOwner++ })
   const backendsTick = useSignal(props.app.backendsTick)
+  const comparisonCompilesChanged = useSignal(props.app.comparisonCompilesChanged)
   const tabTargets = useSignal(props.app.tabTargets)
   const extensionsTick = useSignal(props.app.extensions.changed)
   const settingsTick = useSignal(props.app.settings.changed)
@@ -478,6 +480,18 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     validateMediaRendition: validateBrowserMediaRendition,
   })
   onCleanup(() => previewLoader.dispose?.())
+
+  const previewConnection = createMemo(() => {
+    backendsTick(); tabTargets()
+    const tab = activeTab()
+    if (tab === undefined) return
+    const backend = props.app.backendForTab(tab)
+    return backend.protocol === 'dinkster' ? backend.connection : undefined
+  })
+  createEffect(() => {
+    const connection = previewConnection()
+    if (connection !== undefined) onCleanup(watchInputPreviewAvailability(previewLoader, connection))
+  })
 
   const frozen = (): boolean => isReadOnlyTab(activeTab())
 
@@ -650,12 +664,13 @@ export function AppView(props: { app: AppState; host?: EditorHostContext }) {
     executions()
     previewTick()
     backendsTick()
+    comparisonCompilesChanged()
     const tab = activeTab()
     if (tab === undefined) return []
     const boundExec = props.app.executionForTab(tab)
     const live = isReadOnlyTab(tab) || boundExec?.artifact === undefined
       ? undefined
-      : props.app.compileTabCached(tab)
+      : props.app.previewComparisonCompile(tab)
     const liveArtifact = live?.ok ? live.artifact : undefined
     const retained = !isReadOnlyTab(tab) && boundExec !== undefined && props.app.overlayModeForTab(tab) === 'latest'
       ? retainProvenExecution(boundExec, props.app.executionList(), liveArtifact, [], registry()?.resolve)

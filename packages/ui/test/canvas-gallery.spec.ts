@@ -69,25 +69,15 @@ test('canvas list retries stay compact and warnings align with the first text li
 })
 
 test('project header failures align the icon with the first line and center retry on all lines', async ({ page }) => {
-  const result = await build({
-    configFile: false, logLevel: 'error', plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/warning-alignment.tsx', import.meta.url)),
-      name: 'warningFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(result) ? result[0] : result
-  if (!output || !('output' in output)) throw new Error('Missing warning fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing warning fixture script')
   await page.goto('/')
   await page.evaluate(() => {
     document.documentElement.setAttribute('data-dinkster-app', '')
     document.documentElement.removeAttribute('data-density')
   })
-  await page.addScriptTag({ content: script.code })
-  await page.evaluate(() => {
-    (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mountProjectHeader()
+  await page.evaluate(async () => {
+    const fixtureUrl = '/warning-alignment.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/warning-alignment.js')
+    fixture.mountProjectHeader()
   })
   await page.evaluate(() => document.fonts.ready)
   for (const width of [256, 700]) {
@@ -113,23 +103,13 @@ test('project header failures align the icon with the first line and center retr
 })
 
 test('warning messages keep their icons beside the first line with and without actions', async ({ page }) => {
-  const result = await build({
-    configFile: false, logLevel: 'error', plugins: [solid()],
-    build: { write: false, lib: {
-      entry: fileURLToPath(new URL('./fixtures/warning-alignment.tsx', import.meta.url)),
-      name: 'warningFixture', formats: ['iife'],
-    } },
-  })
-  const output = Array.isArray(result) ? result[0] : result
-  if (!output || !('output' in output)) throw new Error('Missing warning fixture bundle')
-  const script = output.output.find((item) => item.type === 'chunk')
-  if (!script) throw new Error('Missing warning fixture script')
   await page.goto('/')
-  await page.addScriptTag({ content: script.code })
   await page.addStyleTag({ content: await readFile(new URL('../app-styles/styles/activity.css', import.meta.url), 'utf8') })
   await page.addStyleTag({ content: 'main > section { width: 320px; } .problem-box, .button-box { position: static; } .dinkster-toast { position: static; width: 320px; }' })
-  await page.evaluate(() => {
-    (window as typeof window & { warningFixture: typeof import('./fixtures/warning-alignment.js') }).warningFixture.mount()
+  await page.evaluate(async () => {
+    const fixtureUrl = '/warning-alignment.js'
+    const fixture = await import(fixtureUrl) as typeof import('./fixtures/warning-alignment.js')
+    fixture.mount()
   })
   await page.evaluate(() => document.fonts.ready)
   await expect.poll(() => page.locator('main > section [data-message-actions]').evaluateAll((actions) =>

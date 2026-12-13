@@ -174,7 +174,7 @@ function ViewerMedia(props: {
     setMedia(undefined)
     const controller = new AbortController()
     let ownedUrl: string | undefined
-    // A saved video's frame rate from the engine lets the player step its frames.
+    // Facts describe the file; frame pictures carry its exact decoded positions.
     const facts = kind() === 'video' && item.digest !== undefined && props.videoFacts !== undefined
       ? props.videoFacts(item.digest).catch(() => undefined)
       : Promise.resolve(undefined)
@@ -182,7 +182,8 @@ function ViewerMedia(props: {
       if (!response.ok) throw new Error(`Media unavailable: ${response.status}`)
       const blob = new Blob([await response.arrayBuffer()], { type: item.mediaType })
       const known = await facts
-      const videoInspection = fileVideoInspection(known)
+      const videoInspection = fileVideoInspection(known,
+        kind() === 'video' && item.digest !== undefined ? { url: `${item.url}/video` } : undefined)
       if (controller.signal.aborted) return
       if (known?.fps !== undefined) props.onFrameRate(known.fps)
       ownedUrl = URL.createObjectURL(blob)
@@ -872,8 +873,7 @@ export function ViewerBody(props: ViewerResults & {
             ]} />
           </Show>
           <Show when={current() !== undefined && kind() === 'picture' && canCopyPictures() ? current() : undefined}>{(image) => (
-            <ProductCopyButton fill="outline" iconOnly checkOnSuccess
-              label={message('viewer.copy')} copiedLabel={message('viewer.copied')}
+            <ProductCopyButton fill="outline" iconOnly label={message('viewer.copy')}
               copy={() => copy(image())} />
           )}</Show>
           <Show when={current() === undefined ? undefined : download(current()!)} keyed>{(file) => (

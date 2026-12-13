@@ -317,7 +317,7 @@ catalogTest('empty Crop and Trim picture spaces keep their height across populat
       return app.activeTab()!.id
     }, index))
     await expect(page.locator('.dinkster-canvas-editor')).toHaveCount(2)
-    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['Not known before a run', ''])
+    await expect(page.locator('.dinkster-canvas-editor-controls')).toHaveText(['', ''])
     if (index === 0) {
       await expect.poll(() => page.locator('.dinkster-canvas-editor').evaluateAll((elements) => elements.map((element) => {
         const controls = element.querySelector('.dinkster-canvas-editor-controls')!
@@ -1665,6 +1665,7 @@ catalogTest('numeric union uses FLOAT editing in canvas and exposed AppView with
   const field = editor.locator('input')
   await expect(editor).toHaveAttribute('data-editor-mode', 'FLOAT')
   await expect(field).toHaveValue('25')
+  await page.screenshot({ path: testInfo.outputPath('numeric-union-exact-open.png'), animations: 'disabled' })
   await field.fill('23.976')
   await page.screenshot({ path: testInfo.outputPath('numeric-union-canvas.png'), animations: 'disabled' })
   await field.press('Enter')

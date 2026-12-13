@@ -11,7 +11,7 @@ async function openProjects(page: Page): Promise<void> {
   await page.waitForFunction(() => window.__dinksterTest?.app.backends.get().length)
   await page.evaluate(async () => {
     const componentPath = '/src/projects-page/ProjectsPage.tsx'
-    const rendererPath = '/node_modules/.vite/deps/solid-js_web.js'
+    const rendererPath = '/@id/solid-js/web'
     const { ProjectsView, processSource } = await import(componentPath)
     const { render } = await import(rendererPath)
     const connection = window.__dinksterTest!.app.backends.get()[0]!.connection

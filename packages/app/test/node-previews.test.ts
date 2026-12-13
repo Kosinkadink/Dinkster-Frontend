@@ -53,6 +53,177 @@ const outputImage = (name: string) => ({
   meta: { digest: `blake3:${'d'.repeat(64)}`, mediaType: 'image/png', name },
 })
 
+describe('input preview recovery', () => {
+  it.each([
+    ['network', false], ['server', false], ['network', true], ['server', true],
+  ])('retries a temporary %s failure on the next availability event (edited: %s)', async (failure, edited) => {
+    let reads = 0
+    if (edited) vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/temporary', onDecoded: () => {},
+      inputFileFacts: async () => ({ width: 8, height: 6 }),
+      fetchRecordedOutput: async () => {
+        reads += 1
+        if (reads < 3) {
+          if (failure === 'network') throw new TypeError('Failed to fetch')
+          return new Response('', { status: 503 })
+        }
+        return new Response(new Uint8Array([1]))
+      },
+    })
+    const source = edited
+      ? l.inputAssetSource!('temporary', 'image/png', 'image', [{ kind: 'trim', unit: 'time', start: 0, length: 0 }])!
+      : l.inputAssetSource!('temporary', 'audio/wav', 'audio')!
+    const signal = new AbortController().signal
+    try {
+      l.resolve(source)
+      await flush()
+      await l.retryAvailableInputs(async () => ['temporary'], signal)
+      l.resolve(source)
+      await flush()
+      expect(reads).toBe(2)
+      await l.retryAvailableInputs(async () => ['temporary'], signal)
+      l.resolve(source)
+      await flush()
+      expect(edited ? l.resolve(source)?.image : l.resolve(source)?.src).toBeDefined()
+      expect(reads).toBe(3)
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
+  it('does not cache an edited preview failure while picture facts are unanswered', async () => {
+    let facts: { width: number; height: number } | undefined
+    vi.stubGlobal('createImageBitmap', async () => ({ width: 8, height: 6, close() {} }))
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '', assetUrlForInput: () => 'http://backend/edited', onDecoded: () => {},
+      inputFileFacts: async () => facts,
+      fetchRecordedOutput: async () => new Response(new Uint8Array([1])),
+    })
+    const source = l.inputAssetSource!('edited', 'image/png', 'image', [{ kind: 'trim', unit: 'time', start: 0, length: 0 }])!
+    try {
+      l.resolve(source)
+      await flush()
+      facts = { width: 8, height: 6 }
+      await vi.waitFor(() => expect(l.resolve(source)?.image).toBeDefined())
+    } finally { l.dispose(); vi.unstubAllGlobals() }
+  })
+
+  it('retries confirmed available failures without rereading decoded or still-missing inputs', async () => {
+    const held = new Set(['ready'])
+    let broken = true
+    const reads: string[] = []
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '',
+      assetUrlForInput: (digest) => `http://backend/${digest}`,
+      fetchRecordedOutput: async (url) => {
+        const digest = url.split('/').at(-1)!
+        reads.push(digest)
+        return held.has(digest) && !(digest === 'broken' && broken)
+          ? new Response(new Uint8Array([1])) : new Response('', { status: 404 })
+      },
+      onDecoded: () => {},
+    })
+    const sources = ['ready', 'later', 'missing', 'broken'].map((digest) => l.inputAssetSource!(digest, 'audio/wav', 'audio')!)
+    try {
+      sources.forEach((source) => l.resolve(source))
+      await flush()
+      const ready = l.resolve(sources[0]!)
+      expect(ready?.src).toBeDefined()
+      const signal = new AbortController().signal
+      await l.retryAvailableInputs(async () => { throw new Error('Engine restarting') }, signal)
+      sources.forEach((source) => l.resolve(source))
+      expect(reads).toEqual(['ready', 'later', 'missing', 'broken'])
+      held.add('later')
+      held.add('broken')
+      let answer!: (digests: string[]) => void
+      const check = vi.fn(async (digests: readonly string[]) => digests.filter((digest) => held.has(digest)))
+        .mockImplementationOnce(() => new Promise((resolve) => { answer = resolve }))
+      const pending = l.retryAvailableInputs(check, signal)
+      await flush()
+      await l.retryAvailableInputs(check, signal)
+      answer([])
+      await pending
+      await vi.waitFor(() => expect(l.unavailable!(sources[1]!)).toBe(false))
+      expect(check.mock.calls[0]?.[0]).toEqual(['later', 'missing', 'broken'])
+      sources.forEach((source) => l.resolve(source))
+      await flush()
+      expect(l.resolve(sources[0]!)).toBe(ready)
+      expect(l.resolve(sources[1]!)?.src).toBeDefined()
+      expect(l.unavailable!(sources[2]!)).toBe(true)
+      expect(l.unavailable!(sources[3]!)).toBe(true)
+      await l.retryAvailableInputs(check, signal)
+      sources.forEach((source) => l.resolve(source))
+      await flush()
+      expect(reads).toEqual(['ready', 'later', 'missing', 'broken', 'later', 'broken'])
+      broken = false
+      await l.retryAvailableInputs(check, new AbortController().signal)
+      sources.forEach((source) => l.resolve(source))
+      await flush()
+      expect(l.resolve(sources[3]!)?.src).toBeDefined()
+      expect(l.resolve(sources[0]!)).toBe(ready)
+      expect(reads).toEqual(['ready', 'later', 'missing', 'broken', 'later', 'broken', 'broken'])
+    } finally { l.dispose() }
+  })
+
+  it('recovers when the final scan event arrives before an earlier missing-byte response', async () => {
+    let answer!: (response: Response) => void
+    let reads = 0
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '',
+      assetUrlForInput: (digest) => `http://backend/${digest}`,
+      fetchRecordedOutput: async () => {
+        reads += 1
+        if (reads === 1) return new Promise((resolve) => { answer = resolve })
+        return new Response(new Uint8Array([1]))
+      },
+      onDecoded: () => {},
+    })
+    const source = l.inputAssetSource!('late', 'audio/wav', 'audio')!
+    try {
+      l.resolve(source)
+      await flush()
+      await l.retryAvailableInputs(async () => ['late'], new AbortController().signal)
+      answer(new Response('', { status: 404 }))
+      await vi.waitFor(() => expect(l.resolve(source)?.src).toBeDefined())
+      expect(reads).toBe(2)
+    } finally { l.dispose() }
+  })
+
+  it('retires a cached unavailable video only after a current availability answer', async () => {
+    let available = false
+    const presence = vi.fn(async () => available)
+    const bytes = vi.fn(async () => new Response('', { status: 404 }))
+    const l = createPreviewLoader({
+      assetUrlForExecution: () => '',
+      assetUrlForInput: (digest) => `http://backend/${digest}`,
+      inputVideoAvailable: presence,
+      fetchRecordedOutput: bytes,
+      onDecoded: () => {},
+    })
+    const source = l.inputAssetSource!('video', 'video/mp4', 'video')!
+    try {
+      l.resolve(source)
+      await flush()
+      const unavailable = l.resolve(source)
+      expect(unavailable).toMatchObject({ status: 'unavailable' })
+      let answer!: (digests: readonly string[]) => void
+      const controller = new AbortController()
+      const pending = l.retryAvailableInputs(() => new Promise((resolve) => { answer = resolve }), controller.signal)
+      await flush()
+      controller.abort()
+      answer(['video'])
+      await pending
+      expect(l.resolve(source)).toBe(unavailable)
+      expect(presence).toHaveBeenCalledTimes(1)
+      available = true
+      await l.retryAvailableInputs(async () => ['video'], new AbortController().signal)
+      l.resolve(source)
+      await flush()
+      expect(presence).toHaveBeenCalledTimes(2)
+      expect(bytes).toHaveBeenCalledTimes(1)
+    } finally { l.dispose() }
+  })
+})
+
 it('leaves an uncomputable before-run trim empty instead of marking its source unavailable', async () => {
   const l = createPreviewLoader({
     assetUrlForExecution: () => '/asset',

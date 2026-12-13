@@ -3,7 +3,40 @@ import { FileFacts } from '../src/file-facts.js'
 
 const digest = `blake3:${'a'.repeat(64)}`
 
-it('shares held decoded answers, remains unknown while loading and discards retired authority', async () => {
+it('keeps display facts through unanswered checks without restoring superseded execution permission', async () => {
+  let reads = 0
+  const provider = new FileFacts(async (digest) => {
+    reads += 1
+    return { digest, metadata: { facts: { width: 37 } } }
+  })
+  provider.setActive(true)
+  await provider.ensure(digest)
+  let finish!: (digests: readonly string[]) => void
+  const old = provider.recheckAvailability(() => new Promise((resolve) => { finish = resolve }))
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.snapshot()(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.width).toBe(37)
+  await provider.recheckAvailability(async () => [])
+  finish([digest])
+  await old
+  expect(provider.read(digest)).toBeUndefined()
+  await provider.retryAvailable(async () => { throw new Error('Engine is starting') })
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.width).toBe(37)
+  await provider.ensure(digest)
+  expect(reads).toBe(1)
+  await provider.retryAvailable(async () => [digest])
+  expect(provider.read(digest)?.width).toBe(37)
+  expect(reads).toBe(1)
+  const revoked = provider.recheckAvailability(() => new Promise((resolve) => { finish = resolve }))
+  provider.reset(false)
+  finish([digest])
+  await revoked
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)).toBeUndefined()
+})
+
+it.each(['connection', 'authority'])('shares held answers and discards pending reads after a %s change', async (change) => {
   let complete!: (answer: unknown) => void
   let started!: () => void
   let admitted = new Promise<void>((resolve) => { started = resolve })
@@ -22,7 +55,10 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   expect(provider.read(digest)).toBeUndefined()
   expect(provider.isReading(digest)).toBe(true)
   expect(provider.retryUnknown()).toBe(false)
-  provider.reset()
+  if (change === 'connection') {
+    provider.setActive(false)
+    provider.setActive(true)
+  } else provider.reset()
   complete({ digest, metadata: { facts: { width: 99 } } })
   await Promise.all([first, second])
   expect(provider.read(digest)).toBeUndefined()
@@ -40,6 +76,15 @@ it('shares held decoded answers, remains unknown while loading and discards reti
   expect(provider.reason(digest)).toContain('45 degrees')
   expect(provider.retryUnknown()).toBe(false)
   await provider.ensure(digest)
+  expect(reads).toBe(2)
+  provider.setActive(false)
+  expect(provider.read(digest)).toBeUndefined()
+  expect(provider.snapshot()(digest)).toBeUndefined()
+  expect(provider.displayRead(digest)?.frames).toBe(7)
+  await provider.ensure(digest)
+  provider.setActive(true)
+  await provider.ensure(digest)
+  expect(provider.read(digest)).toEqual({ frames: 7, fps: 25, duration: 0.28 })
   expect(reads).toBe(2)
   provider.reset(false, true)
   expect(provider.read(digest)).toBeUndefined()
@@ -127,4 +172,61 @@ it('retries one failed file without losing other facts or duplicating an in-flig
   await provider.retry(digest)
   expect(provider.isReading(digest)).toBe(false)
   expect(provider.read(digest)).toBeUndefined()
+})
+
+it('keeps missing metadata answers through progress and retries only newly available files in the same scope', async () => {
+  const other = `blake3:${'b'.repeat(64)}`
+  const known = `blake3:${'c'.repeat(64)}`
+  const available = new Set([known])
+  const reads = new Map<string, number>()
+  const provider = new FileFacts(async (key) => {
+    reads.set(key, (reads.get(key) ?? 0) + 1)
+    if (!available.has(key)) throw new Error('asset not held here')
+    return { digest: key, metadata: { facts: { width: key === known ? 91 : 127 } } }
+  })
+  provider.reset(true)
+  const ensureAll = () => Promise.all([digest, other, known].map((key) => provider.ensure(key)))
+  await ensureAll()
+  const generation = provider.generation.get()
+  await provider.retryAvailable(async () => [])
+  await provider.retryAvailable(async () => { throw new Error('Engine restarting') })
+  await ensureAll()
+  expect(provider.generation.get()).toBe(generation)
+  expect(provider.reason(digest)).toBe('asset not held here')
+  expect([...reads.values()]).toEqual([1, 1, 1])
+  available.add(digest)
+  let firstAnswer!: (digests: readonly string[]) => void
+  let checks = 0
+  const check = async (): Promise<readonly string[]> => {
+    checks += 1
+    if (checks === 1) return new Promise((resolve) => { firstAnswer = resolve })
+    return [digest, known]
+  }
+  const overlapping = provider.retryAvailable(check)
+  await provider.retryAvailable(check)
+  firstAnswer([])
+  await overlapping
+  await ensureAll()
+  expect(provider.read(digest)).toEqual({ width: 127 })
+  expect(provider.read(known)).toEqual({ width: 91 })
+  expect(provider.reason(other)).toBe('asset not held here')
+  expect([...reads.values()]).toEqual([2, 1, 1])
+
+  let finish!: (digests: readonly string[]) => void
+  let requestSignal!: AbortSignal
+  const pending = provider.retryAvailable(async (_, signal) => {
+    requestSignal = signal
+    return new Promise((resolve) => { finish = resolve })
+  })
+  let redundantChecks = 0
+  await provider.retryAvailable(async () => { redundantChecks += 1; return [other] })
+  expect(redundantChecks).toBe(0)
+  provider.reset(true)
+  await provider.ensure(other)
+  expect(requestSignal.aborted).toBe(true)
+  finish([other])
+  await pending
+  await provider.ensure(other)
+  expect(reads.get(other)).toBe(2)
+  expect(provider.reason(other)).toBe('asset not held here')
 })

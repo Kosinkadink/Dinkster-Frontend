@@ -37,6 +37,17 @@ export function countWork<T>(work: () => T): { readonly result: T; readonly coun
   }
 }
 
+/** As `countWork`, for work that finishes later. Nothing else may be counted until it has. */
+export async function countWorkUntilDone<T>(work: () => Promise<T>): Promise<{ readonly result: T; readonly counts: Readonly<WorkCounts> }> {
+  const previous = active
+  const counts = active = { interfaceRequests: 0, interfacesFromNothing: 0, typeSolves: 0, wiringIndexes: 0, fedFieldWalks: 0, scenes: 0, nodeLayouts: 0 }
+  try {
+    return { result: await work(), counts }
+  } finally {
+    active = previous
+  }
+}
+
 /** Run a test build's own re-check of a reused result without counting it as work. */
 export function uncounted<T>(check: () => T): T {
   const previous = active

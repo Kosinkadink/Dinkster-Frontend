@@ -12,14 +12,14 @@
  */
 
 import type { CompileArtifact, CompileResult, ControllerInputProvenance } from '@dinkster/core'
-import { recipeStandingFor, type RecipeStanding } from './companion-display.js'
+import { recipeStandingFor, type LiveRecipeResult, type RecipeStanding } from './companion-display.js'
 
 /**
  * Prompt inputs the next queue draws anew, per runtime id: the controlled
  * fields of the queue's advancement plan, named as the prompt names them.
  */
 export function drawnAnewInputs(
-  live: CompileArtifact,
+  live: Pick<CompileArtifact, 'provenance'>,
   steps: readonly { readonly controllers: readonly ControllerInputProvenance[] }[],
 ): ReadonlyMap<string, ReadonlySet<string>> {
   const drawn = new Map<string, Set<string>>()
@@ -44,7 +44,7 @@ export function drawnAnewInputs(
  * compared, and changed only when every one of them has changed.
  */
 export function runStandingFor(args: {
-  readonly live: CompileResult | undefined
+  readonly live: LiveRecipeResult | undefined
   readonly ran: CompileArtifact | undefined
   readonly drawnAnew: ReadonlyMap<string, ReadonlySet<string>>
 }): (runtimeIds: readonly string[]) => RecipeStanding {

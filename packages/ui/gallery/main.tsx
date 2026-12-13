@@ -155,6 +155,7 @@ import { TooltipsGallery } from './tooltips.js'
 import { ToastGallery } from './toasts.js'
 import { ResizeGallery } from './resize.js'
 import { ScrollbarsGallery } from './scrollbars.js'
+import { DockTabsGallery } from './dock-tabs.js'
 import { attachDomTooltips, ProductTooltip, TooltipController, type DomTooltipTarget } from '../src/index.js'
 import Boxes from 'lucide-solid/icons/boxes'
 import Copy from 'lucide-solid/icons/copy'
@@ -172,6 +173,7 @@ const navigation = [
   { label: 'Forms', href: '#forms', icon: User },
   { label: 'Choose folder', href: '#choose-folder', icon: LayoutList },
   { label: 'Lists and tables', href: '#lists', icon: LayoutList },
+  { label: 'Side or bottom panel tabs', href: '#dock-tabs', icon: LayoutList },
   { label: 'Menus and messages', href: '#messages', icon: Bell },
   { label: 'Confirmations', href: '#confirmations', icon: CircleAlert },
   { label: 'Account data', href: '#account-data', icon: User },
@@ -305,7 +307,7 @@ function Gallery() {
         route() === '#canvas' ? canvasPageHref(canvasPage()) : route()
       }
       onNavigate={navigate}
-      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-lines', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment'].includes(route()) ? undefined : 'site'}
+      contentDensity={['#canvas', '#canvas-chrome', '#run-controls', '#board', '#board-cards', '#board-results', '#board-lines', '#board-continuation', '#board-presence', '#engine-states', '#settings', '#storage', '#models', '#settings-section', '#setup-components', '#field-alignment', '#dock-tabs'].includes(route()) ? undefined : 'site'}
       account={
         <Show when={route() !== '#signed-out'}>
           <ProductAccountMenu
@@ -340,6 +342,8 @@ function Gallery() {
             ? 'Resize surfaces'
             : route() === '#scrollbars'
             ? 'Scrollbars'
+            : route() === '#dock-tabs'
+            ? 'Side or bottom panel tabs'
             : route() === '#search-field'
             ? 'Search field'
             : route() === '#suggestions'
@@ -850,10 +854,25 @@ function Gallery() {
             <Match when={route() === '#scrollbars'}>
               <ScrollbarsGallery />
             </Match>
+            <Match when={route() === '#dock-tabs'}>
+              <DockTabsGallery />
+            </Match>
             <Match when={route() === '#search-field'}>
               <Section title="Search field" components="ProductSearchInput, ProductField, ProductIconButton">
                 <ProductField label="Search pictures" description={searchQuery() ? `Matching: ${searchQuery()}` : 'All pictures'}>
                   {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear picture search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+                <ProductField label="Toolbar search">
+                  {(attributes) => <ProductSearchInput {...attributes} density="panel" clearLabel="Clear toolbar search" placeholder="Search pictures" value={searchQuery()} onInput={(event) => setSearchQuery(event.currentTarget.value)} />}
+                </ProductField>
+                <ProductField label="Empty search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear empty search" placeholder="Search pictures" />}
+                </ProductField>
+                <ProductField label="Unavailable search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear unavailable search" value="Portrait" disabled />}
+                </ProductField>
+                <ProductField label="Read-only search">
+                  {(attributes) => <ProductSearchInput {...attributes} clearLabel="Clear read-only search" value="Portrait" readOnly />}
                 </ProductField>
               </Section>
             </Match>
@@ -1760,11 +1779,11 @@ function Gallery() {
                 </div>
               </Section>
               <Section title="Copy feedback" components="ProductCopyButton">
-                <p>A refused copy changes only its own label for two seconds. Icon-only controls keep the copy icon and show their label without hover.</p>
+                <p>Copy keeps its word and ordinary width. For two seconds, its icon shows a check on success or an error mark on refusal, with a Could not copy tooltip.</p>
                 <div class="dinkster-actions">
                   <ProductCopyButton fill="outline" label="Copy path" copy={() => Promise.reject(new Error('Clipboard refused'))} />
-                  <ProductCopyButton fill="outline" label="Copy image" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.reject(new Error('Clipboard refused'))} />
-                  <ProductCopyButton fill="outline" label="Copy value" iconOnly checkOnSuccess copiedLabel="Copied" copy={() => Promise.resolve()} />
+                  <ProductCopyButton fill="outline" label="Copy image" iconOnly copy={() => Promise.reject(new Error('Clipboard refused'))} />
+                  <ProductCopyButton fill="outline" label="Copy value" iconOnly copy={() => Promise.resolve()} />
                 </div>
               </Section>
               <Section title="Recovery codes" components="ProductCodeBlock">

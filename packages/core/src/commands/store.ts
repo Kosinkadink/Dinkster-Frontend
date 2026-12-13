@@ -30,7 +30,7 @@ import {
   type DocumentStoreContract,
   type TransactionRecord,
 } from './contract.js'
-import { applyOwnedOps, getAtPath, invertOps, patchRun, type PatchOp } from './patch.js'
+import { applyOps, applyOwnedOps, getAtPath, invertOps, patchRun, type PatchOp } from './patch.js'
 import { pruneDetachedBoundaryReroutes } from './occurrence-cleanup.js'
 import { nodesChangedBy, pruneOccurrenceListCounts, storeKnownListCounts, storeStartState } from './start-state.js'
 import { pruneUnusedBoundaryPins } from './unused-boundary-pins.js'
@@ -489,6 +489,30 @@ function occurrenceTopologyShapePosition(
   return 'outside'
 }
 
+
+// Documents known to be valid JSON, deep-frozen and reachable by no one who could change them.
+const ownedDocuments = new WeakSet<WorkflowDocument>()
+
+/**
+ * The document as a store holds it: validated as JSON, copied and
+ * deep-frozen. One already owned is returned as it is.
+ */
+export function ownedDocument(document: WorkflowDocument): WorkflowDocument {
+  if (ownedDocuments.has(document)) return document
+  const owned = ownJson(document as unknown as Json)
+  if (!owned.ok) throw new Error(`DocumentStore: initial document is not JSON: ${owned.reason}`)
+  const copy = owned.value as unknown as WorkflowDocument
+  ownedDocuments.add(copy)
+  return copy
+}
+
+/** Apply foreign ops to a document. The result of patching an owned document is owned: its new parts are owned copies, the rest is shared. */
+export function applyOpsToDocument(document: WorkflowDocument, ops: unknown): WorkflowDocument {
+  const next = applyOps(document as unknown as Json, ops) as unknown as WorkflowDocument
+  if (ownedDocuments.has(document)) ownedDocuments.add(next)
+  return next
+}
+
 /**
  * One committed change to the store, however it happened. `patch` is the
  * ops actually APPLIED to the document by this commit: the record's forward
@@ -544,9 +568,9 @@ export class DocumentStore implements DocumentStoreContract {
     // mutable data. The initial document is validated, deep-copied, and
     // deep-frozen once here; every later commit preserves frozenness by
     // construction (frozen op values + frozen path copies in applyOps).
-    const owned = ownJson(initial as unknown as Json)
-    if (!owned.ok) throw new Error(`DocumentStore: initial document is not JSON: ${owned.reason}`)
-    this.currentDoc = owned.value as unknown as WorkflowDocument
+    // A document already validated, copied and frozen that way is taken as it is: copying it again for every store
+    // would cost time in step with its size, and would give its unchanged nodes new identities.
+    this.currentDoc = ownedDocument(initial)
     this.docSignal = createSignal<WorkflowDocument>(
       this.currentDoc,
       Object.is,
@@ -591,6 +615,7 @@ export class DocumentStore implements DocumentStoreContract {
    */
   private commit(doc: WorkflowDocument, event: TransactionEvent): void {
     this.currentDoc = doc
+    ownedDocuments.add(doc)
     this.notifyQueue.push({ doc, event })
     if (this.notifying) return
     this.notifying = true

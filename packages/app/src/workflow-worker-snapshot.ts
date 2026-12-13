@@ -1,13 +1,16 @@
-import { applyOps, ElaborationMemory, type Json, type JsonObject, type NodeSchema, type WirePatchOp, type WorkflowDocument } from '@dinkster/core'
+import { applyOpsToDocument, ElaborationMemory, ownedDocument, type Json, type JsonObject, type NodeSchema, type WirePatchOp, type WorkflowDocument } from '@dinkster/core'
 
 export interface WorkflowWorkerInput {
   readonly document: WorkflowDocument | undefined
   readonly schemas: ReadonlyMap<string, NodeSchema>
+  /** The document before the edit that made `document`. It crosses as its difference from `document`, so the worker's copy shares every unchanged node with it. */
+  readonly beforeEdit?: WorkflowDocument
 }
 
 export interface WorkflowWorkerSnapshot<Input extends WorkflowWorkerInput> {
   readonly releaseLineage?: string
-  readonly input: Partial<Omit<Input, 'document' | 'schemas'>>
+  readonly input: Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit'>>
+  readonly beforeEdit?: readonly WirePatchOp[]
   readonly removedInputKeys?: readonly string[]
   readonly lineage?: string
   readonly document: { readonly value: WorkflowDocument | undefined } | { readonly patch: readonly WirePatchOp[] }
@@ -86,7 +89,7 @@ export class WorkflowWorkerSender {
 
   send<Input extends WorkflowWorkerInput>(port: Pick<Worker, 'postMessage'>, id: number, source: Input,
     answers?: ReadonlyMap<string, unknown>): void {
-    const { document, schemas, ...rawInput } = source
+    const { document, schemas, beforeEdit, ...rawInput } = source
     const lineage = document?.lineage
     const previous = lineage !== undefined ? this.documents.get(lineage) : undefined
     const replace = !this.initialized || document === undefined || previous === undefined
@@ -114,7 +117,8 @@ export class WorkflowWorkerSender {
     }
 
     const snapshot: WorkflowWorkerSnapshot<Input> = {
-      input: input as Partial<Omit<Input, 'document' | 'schemas'>>,
+      input: input as Partial<Omit<Input, 'document' | 'schemas' | 'beforeEdit'>>,
+      ...(beforeEdit === undefined || document === undefined ? {} : { beforeEdit: documentPatch(document, beforeEdit) }),
       ...(removedInputKeys.length > 0 ? { removedInputKeys } : {}),
       ...(lineage !== undefined ? { lineage } : {}),
       document: replace || replaceRoot ? { value: document } : { patch: patch! },
@@ -131,6 +135,12 @@ export class WorkflowWorkerSender {
 }
 
 export class WorkflowWorkerReceiver {
+  /**
+   * With `ownDocuments`, each document received is one a document store takes without copying it: a whole document is
+   * copied and frozen once on arrival, and a patched one shares its unchanged nodes with the one before.
+   */
+  constructor(private readonly ownDocuments = false) {}
+
   private readonly documents = new Map<string, WorkflowDocument>()
   private readonly retainedInput = new Map<string, unknown>()
   private lastDocument: WorkflowDocument | undefined
@@ -154,11 +164,19 @@ export class WorkflowWorkerReceiver {
     return cancelled
   }
 
+  /** A document that shares nothing with the one it is sent against crosses whole, as one replacement of the root. */
+  private patched(base: WorkflowDocument, patch: readonly WirePatchOp[]): WorkflowDocument {
+    const whole = patch.length === 1 && patch[0]!.op === 'replace' && patch[0]!.path.length === 0 ? patch[0]!.value as unknown as WorkflowDocument : undefined
+    if (whole === undefined) return applyOpsToDocument(base, patch)
+    return this.ownDocuments ? ownedDocument(whole) : whole
+  }
+
   receive<Input extends WorkflowWorkerInput>(snapshot: WorkflowWorkerSnapshot<Input>): Input {
     const lineage = snapshot.lineage
     const base = (lineage !== undefined ? this.documents.get(lineage) : undefined) ?? this.lastDocument
-    const document = 'value' in snapshot.document ? snapshot.document.value
-      : applyOps(base as unknown as Json, snapshot.document.patch) as unknown as WorkflowDocument
+    const document = 'value' in snapshot.document
+      ? snapshot.document.value === undefined || !this.ownDocuments ? snapshot.document.value : ownedDocument(snapshot.document.value)
+      : applyOpsToDocument(base!, snapshot.document.patch)
     if (document !== undefined && lineage !== undefined) {
       const removed = retainLineageDocument(this.documents, lineage, document)
       if (removed !== undefined) this.interfaces.release(removed)
@@ -180,6 +198,8 @@ export class WorkflowWorkerReceiver {
       schemas = updated
     }
     this.schemas = schemas
-    return { ...Object.fromEntries(this.retainedInput), document, schemas } as unknown as Input
+    return { ...Object.fromEntries(this.retainedInput), document, schemas,
+      ...(snapshot.beforeEdit === undefined || document === undefined ? {} : { beforeEdit: this.patched(document, snapshot.beforeEdit) }),
+    } as unknown as Input
   }
 }

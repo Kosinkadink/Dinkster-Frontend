@@ -115,7 +115,7 @@ test('wired number rows and open editor facts keep the declared step without cha
     return text
   })
   await expect.poll(paintedNumbers).toContain('2.0')
-  for (const [incoming, shown] of [[0.5019607843137255, '0.5019607843137255'], [1.23456789, '1.23456789'], [-0.0000102, '-0.0000102'], [2, '2.0']] as const) {
+  for (const [incoming, shown] of [[0.5019607843137255, '0.501961'], [1.23456789, '1.234568'], [-0.0000102, '-0.00001'], [2, '2.0']] as const) {
     await page.evaluate(async (incoming) => {
       const app = window.__dinksterTest!.app
       await app.dispatchTo(app.activeTab()!, { command: 'node.setValue', params: {
@@ -1462,7 +1462,9 @@ test('an automatic field retries its retained lookup without fixing the value or
   await expect(field(page)).toHaveAttribute('placeholder', '26')
   fail = false
   const answer = page.waitForResponse((response) => response.url().endsWith('/api/lookups') && response.request().method() === 'POST' && response.ok())
-  await page.locator('.dinkster-canvas-field-side').getByRole('button', { name: 'Retry', exact: true }).click()
+  const retry = warning.getByRole('button', { name: 'Retry', exact: true })
+  await expect(retry).toHaveText('Retry')
+  await retry.click()
   await answer
   await expect(warning).toHaveCount(0)
   await expect(field(page)).toBeVisible()
