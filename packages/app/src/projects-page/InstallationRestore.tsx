@@ -11,6 +11,7 @@ import { setupJobActive } from '../setup-job.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { useAppMessage } from '../locale.js'
 import { useSignal } from '../solid-adapter.js'
+import { installationReference, type InstallationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -101,13 +102,13 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
     }
   })
   const blocked = () => changing() || unresolved() || page.pending() || Boolean(page.error()) || setupJobActive(page.value())
-  async function start(target: { readonly operation: 'restore' | 'remove' | 'update'; readonly planId: string } | {
-    readonly operation: 'update' | 'check' | 'cleanup'; readonly root: string
+  async function start(target: { readonly operation: 'restore' | 'remove' | 'update'; readonly planId: string } | InstallationReference & ({
+    readonly operation: 'update' | 'check' | 'cleanup'
   } | {
-    readonly operation: 'move'; readonly root: string; readonly destination: string
+    readonly operation: 'move'; readonly destination: string
   } | DevelopmentSources & {
-    readonly operation: 'development'; readonly root: string
-  }): Promise<boolean> {
+    readonly operation: 'development'
+  })): Promise<boolean> {
     if (blocked()) return false
     setChanging(true)
     setError(undefined)
@@ -119,10 +120,12 @@ export function createInstallationJobs(onTerminal: (job: SetupJob) => void) {
       if ('planId' in target) planId = target.planId
       else {
         const postedPlan = target.operation === 'move' || target.operation === 'development'
-        const { operation, ...inputs } = target
+        const reference = installationReference(target)
+        const inputs = target.operation === 'move' ? { ...reference, destination: target.destination }
+          : target.operation === 'development' ? { ...reference, engine: target.engine, packs: target.packs, editor: target.editor } : reference
         const review = await request<{ plan: { id: string } & PlanRefusals; activeJob: SetupJob | null }>(
-          postedPlan ? `installations/${operation}/plan`
-            : `installations/${target.operation}?${new URLSearchParams({ root: target.root })}`,
+          postedPlan ? `installations/${target.operation}/plan`
+            : `installations/${target.operation}?${new URLSearchParams(reference)}`,
           postedPlan ? {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(inputs),
@@ -263,6 +266,7 @@ interface Change {
 
 export function InstallationRestore(props: {
   readonly root: string
+  readonly locator?: string | undefined
   readonly name: string
   readonly entry: number
   readonly time: string
@@ -275,11 +279,11 @@ export function InstallationRestore(props: {
   const [choice, setChoice] = createSignal('')
   const [outcome, setOutcome] = createSignal<'refused' | 'changed' | 'unconfirmed'>()
   const read = async (): Promise<RestoreCheck> => {
-    const root = new URLSearchParams({ root: props.root })
+    const reference = new URLSearchParams(installationReference(props))
     try {
       const [{ plan }, record] = await Promise.all([
-        request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ root: props.root, entry: String(props.entry) })}`),
-        request<{ current: number | null; history: readonly { id: number; kind?: string; generation: number; snapshot: Snapshot }[] }>(`installations/history?${root}`),
+        request<{ plan: RestorePlan }>(`installations/restore?${new URLSearchParams({ ...installationReference(props), entry: String(props.entry) })}`),
+        request<{ current: number | null; history: readonly { id: number; kind?: string; generation: number; snapshot: Snapshot }[] }>(`installations/history?${reference}`),
       ])
       return {
         plan,
@@ -359,7 +363,7 @@ export function InstallationRestore(props: {
   }
   void page.load(read)
   const [projects, setProjects] = createSignal<number | null>(null)
-  void request<{ projects: number | null }>(`installations/usage?${new URLSearchParams({ root: props.root })}`)
+  void request<{ projects: number | null }>(`installations/usage?${new URLSearchParams(installationReference(props))}`)
     .then((usage) => setProjects(usage.projects), () => undefined)
   const time = () => new Date(props.time).toLocaleString(locale().tag, { dateStyle: 'medium', timeStyle: 'short' })
   const button = () => <ProductButton icon={ArchiveRestore} fill="solid" disabled={disabled()} onClick={() => { void restore() }}>{message('installations.restore.apply')}</ProductButton>

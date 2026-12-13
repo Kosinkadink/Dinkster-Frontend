@@ -9,11 +9,13 @@ import {
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs } from './InstallationRestore.js'
+import { installationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
 export function InstallationMove(props: {
   readonly root: string
+  readonly locator?: string | undefined
   readonly name: string
   readonly jobs: ReturnType<typeof createInstallationJobs>
   readonly onDismiss: () => void
@@ -38,7 +40,7 @@ export function InstallationMove(props: {
   const readSize = async () => {
     setSizeStatus('pending')
     try {
-      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams(installationReference(props))}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
       const result = await response.json()
       if (!disposed) {
@@ -102,7 +104,7 @@ export function InstallationMove(props: {
     setInvalid(undefined)
     setError(undefined)
     if (!destination().trim()) { setInvalid(message('installations.move.empty-destination')); input.focus(); return }
-    const started = await props.jobs.start({ operation: 'move', root: props.root, destination: destination().trim() })
+    const started = await props.jobs.start({ operation: 'move', ...installationReference(props), destination: destination().trim() })
     if (disposed) return
     if (started) {
       props.onDismiss()

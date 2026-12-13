@@ -35,11 +35,15 @@ export interface ProjectInstallation {
   readonly name?: string
 }
 
-export const installationKey = (installation: Pick<ProjectInstallation, 'root' | 'locator'>): string =>
-  installation.locator ?? installation.root
+export type InstallationReference =
+  | { readonly root: string; readonly locator?: string | undefined }
+  | { readonly root?: undefined; readonly locator: string }
 
-export const installationReference = (installation: Pick<ProjectInstallation, 'root' | 'locator'>): { locator: string } | { root: string } =>
-  installation.locator !== undefined ? { locator: installation.locator } : { root: installation.root }
+export const installationKey = (installation: InstallationReference): string =>
+  installation.locator ?? installation.root!
+
+export const installationReference = (installation: InstallationReference): { locator: string } | { root: string } =>
+  installation.locator !== undefined ? { locator: installation.locator } : { root: installation.root! }
 
 /** The always-on process's status fields the shell reads. */
 export interface HomeStatus {

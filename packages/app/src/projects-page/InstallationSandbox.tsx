@@ -11,6 +11,7 @@ import { requestFailure, requestFetch } from '@dinkster/client'
 import { useAppMessage } from '../locale.js'
 import { failureMessage, pageLoadFailure } from '../request-failure.js'
 import { SandboxRemediation, sandboxRemediationCommands } from '../SandboxRemediation.js'
+import { installationKey, installationReference } from '../shell-route.js'
 import Globe from 'lucide-solid/icons/globe'
 import Trash2 from 'lucide-solid/icons/trash-2'
 
@@ -41,7 +42,7 @@ const windowsSandbox = (status: Readiness | undefined): boolean => status?.statu
 
 /** Mount separately for each selected root so an old read cannot update another installation. */
 export function InstallationSandbox(props: {
-  readonly root: string; readonly engine: string
+  readonly root: string; readonly locator?: string | undefined; readonly engine: string
   readonly onRestart?: (() => Promise<void>) | undefined; readonly restartDisabled?: boolean
   readonly onSetupWsl?: (() => void) | undefined
 }) {
@@ -56,22 +57,22 @@ export function InstallationSandbox(props: {
   const addressButtons = new Map<string, HTMLButtonElement>()
   let retired = false
   onCleanup(() => { retired = true })
-  const query = () => new URLSearchParams({ root: props.root, engine: props.engine })
+  const query = () => new URLSearchParams({ ...installationReference(props), engine: props.engine })
 
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const response = await fetchRequest(`/supervisor/installations/${path}`, { ...init, cache: 'no-store' })
     if (!response.ok) throw await requestFailure(response)
     return response.json()
   }
-  const readReadiness = retainedPageRead(fetch, JSON.stringify(['installation-sandbox', props.root, props.engine, Boolean(props.onRestart)]), async () => {
-    return request<Readiness>(`sandbox/readiness?${new URLSearchParams({ root: props.root })}`)
+  const readReadiness = retainedPageRead(fetch, JSON.stringify(['installation-sandbox', installationKey(props), props.engine, Boolean(props.onRestart)]), async () => {
+    return request<Readiness>(`sandbox/readiness?${new URLSearchParams(installationReference(props))}`)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.readFailed')) })
   })
-  const readRunning = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-running', props.root, props.engine]), async () => {
-    return request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams({ root: props.root })}`)
+  const readRunning = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-running', installationKey(props), props.engine]), async () => {
+    return request<{ engines: readonly { name: string; state: string; sandboxPacks?: boolean }[] }>(`facts?${new URLSearchParams(installationReference(props))}`)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.factsReadFailed')) })
   })
-  const readPacks = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-packs', props.root, props.engine]), async () => {
+  const readPacks = retainedPageRead(fetch, JSON.stringify(['installation-sandbox-packs', installationKey(props), props.engine]), async () => {
     const result = await request<{ available: boolean; packs: readonly Pack[] | null; message?: string }>(`packs?${query()}`)
       .catch((failure) => { throw pageLoadFailure(failure, message('installations.sandbox.packsUnavailable')) })
     if (!result.available || result.packs === null) throw new Error(message('installations.sandbox.packsUnavailable'))
@@ -101,7 +102,7 @@ export function InstallationSandbox(props: {
     try {
       await request('sandbox', {
         method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: props.root, sandboxPacks: enabled }),
+        body: JSON.stringify({ ...installationReference(props), sandboxPacks: enabled }),
       })
       setNotification({ message: message('installations.sandbox.saved') })
     } catch (failure) {
@@ -214,7 +215,7 @@ export function InstallationSandbox(props: {
         </ProductPageLoad>
       </ProductPanel>
     </div>
-    <Show when={opened()} keyed>{(pack) => <InternetAddresses root={props.root} engine={props.engine} pack={pack}
+    <Show when={opened()} keyed>{(pack) => <InternetAddresses root={props.root} locator={props.locator} engine={props.engine} pack={pack}
       onDismiss={() => { void dismissAddresses(pack) }}
       onSaved={() => setNotification({ message: message('installations.sandbox.addressSaved') })} />}</Show>
     <ProductToast notification={notification()} onDismiss={() => setNotification(undefined)} />
@@ -222,7 +223,7 @@ export function InstallationSandbox(props: {
 }
 
 function InternetAddresses(props: {
-  readonly root: string; readonly engine: string; readonly pack: string
+  readonly root: string; readonly locator?: string | undefined; readonly engine: string; readonly pack: string
   readonly onDismiss: () => void; readonly onSaved: () => void
 }) {
   const message = useAppMessage()
@@ -232,7 +233,7 @@ function InternetAddresses(props: {
   const [error, setError] = createSignal<string>()
   const [fieldError, setFieldError] = createSignal<string>()
   let addressInput!: HTMLInputElement
-  const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ root: props.root, engine: props.engine, pack: props.pack })}`
+  const path = `/supervisor/installations/packs/internet?${new URLSearchParams({ ...installationReference(props), engine: props.engine, pack: props.pack })}`
   const read = retainedPageRead(fetch, path, async () => {
     try {
       const response = await fetchRequest(path, { cache: 'no-store' })
@@ -252,7 +253,7 @@ function InternetAddresses(props: {
     try {
       const response = await fetchRequest('/supervisor/installations/packs/internet', {
         method, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: props.root, engine: props.engine, pack: props.pack, address: value }),
+        body: JSON.stringify({ ...installationReference(props), engine: props.engine, pack: props.pack, address: value }),
       })
       if (!response.ok) {
         const failure = await requestFailure(response)

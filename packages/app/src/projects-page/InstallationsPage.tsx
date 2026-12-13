@@ -44,6 +44,7 @@ import { setupJobActive, type SetupJob } from '../setup-job.js'
 import { isLibraryPauseErrorText } from '../home-recovery.js'
 import { desktopBridge } from '../desktop-bridge.js'
 import { windowBarPlatform } from '../ShellChrome.js'
+import { installationKey, installationReference } from '../shell-route.js'
 import { WslModelCopy } from '../wsl-job.js'
 import ArchiveRestore from 'lucide-solid/icons/archive-restore'
 import CircleArrowUp from 'lucide-solid/icons/circle-arrow-up'
@@ -62,14 +63,13 @@ interface InstallationSpace {
   readonly space: { readonly allocatedBytes: number | null }
 }
 
-function SelectedInstallationHeader(props: { readonly root: string; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
+function SelectedInstallationHeader(props: { readonly root: string; readonly locator?: string | undefined; readonly name: string; readonly status: string; readonly revision?: number | undefined; readonly actions?: JSX.Element }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const usage = createPageLoad<{ readonly projects: number | null }>()
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-usage', props.root]), async () => {
-    const root = props.root
+  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-usage', installationKey(props)]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/usage?${new URLSearchParams({ root })}`, { cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/installations/usage?${new URLSearchParams(installationReference(props))}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       return await response.json() as { readonly projects: number | null }
     } catch (failure) {
@@ -105,13 +105,13 @@ interface InstallationHistory {
   }[]
 }
 
-function SelectedInstallationHistory(props: { readonly root: string; readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean }) {
+function SelectedInstallationHistory(props: { readonly root: string; readonly locator?: string | undefined; readonly revision?: number | undefined; readonly onRestore: (entry: number, time: string) => void; readonly disabled: boolean }) {
   const message = useAppMessage()
   const locale = useSignal(activeLocale)
   const page = createPageLoad<InstallationHistory>()
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-history', props.root]), async () => {
+  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-history', installationKey(props)]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/history?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/installations/history?${new URLSearchParams(installationReference(props))}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
       return await response.json() as InstallationHistory
     } catch (failure) {
@@ -149,7 +149,7 @@ function SelectedInstallationHistory(props: { readonly root: string; readonly re
   </ProductPageLoad>
 }
 
-function SelectedInstallationFacts(props: { readonly root: string; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
+function SelectedInstallationFacts(props: { readonly root: string; readonly locator?: string | undefined; readonly revision?: number | undefined; readonly openFolder: boolean; readonly disabled: boolean; readonly onUpdate: (planId: string) => void }) {
   const message = useAppMessage()
   const strings = useProductStrings()
   const bridge = desktopBridge()
@@ -165,7 +165,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
     setOpeningFolder(true)
     try {
       const response = await fetchRequest('/supervisor/installations/folder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: props.root }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(installationReference(props)),
       })
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       setFolderError(undefined)
@@ -175,18 +175,18 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
       setOpeningFolder(false)
     }
   }
-  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-facts', props.root]), async () => {
+  const read = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-facts', installationKey(props)]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/facts?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/installations/facts?${new URLSearchParams(installationReference(props))}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
       return await response.json() as InstallationFacts
     } catch (failure) {
       throw pageLoadFailure(failure, message('installations.factsReadFailed'))
     }
   }))
-  const readSpace = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-space', props.root]), async () => {
+  const readSpace = createMemo(() => retainedPageRead(fetch, JSON.stringify(['installation-space', installationKey(props)]), async () => {
     try {
-      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/installations/space?${new URLSearchParams(installationReference(props))}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       return await response.json() as InstallationSpace
     } catch (failure) {
@@ -198,7 +198,7 @@ function SelectedInstallationFacts(props: { readonly root: string; readonly revi
   createEffect(on(() => page.value(), (facts) => {
     if (facts?.build?.source !== 'published') return
     void update.load(async () => {
-      const response = await fetchRequest(`/supervisor/installations/update?${new URLSearchParams({ root: props.root })}`, { cache: 'no-store' })
+      const response = await fetchRequest(`/supervisor/installations/update?${new URLSearchParams(installationReference(props))}`, { cache: 'no-store' })
       if (!response.ok) throw await requestFailure(response)
       return await response.json()
     })
@@ -278,10 +278,10 @@ export function InstallationsView(props: {
   const platform = windowBarPlatform(() => document.documentElement)
   const canSetupWsl = () => platform() === 'win32' && Boolean(bridge?.wslStatus && bridge.prepareWsl && bridge.wslProjectRoot && bridge.wslJob && bridge.cancelWslJob)
   const [narrowDetail, setNarrowDetail] = createSignal(false)
-  const [restoring, setRestoring] = createSignal<{ root: string; name: string; entry: number; time: string }>()
-  const [moving, setMoving] = createSignal<{ root: string; name: string }>()
-  const [developing, setDeveloping] = createSignal<{ root: string; name: string }>()
-  const [removing, setRemoving] = createSignal<{ root: string; name: string; running: boolean }>()
+  const [restoring, setRestoring] = createSignal<PageInstallation & { entry: number; time: string }>()
+  const [moving, setMoving] = createSignal<PageInstallation>()
+  const [developing, setDeveloping] = createSignal<PageInstallation>()
+  const [removing, setRemoving] = createSignal<PageInstallation & { running: boolean }>()
   const [renaming, setRenaming] = createSignal<PageInstallation>()
   const [dismissedJob, setDismissedJob] = createSignal<string>()
   const [notification, setNotification] = createSignal<{ message: string }>()
@@ -427,54 +427,54 @@ export function InstallationsView(props: {
           <Show when={developing()} keyed fallback={<Show when={selected()}>
             {(installation) => <div class="projects-page-detail installations-page-detail">
               <Show when={installation().root} keyed>{(root) => <>
-                <SelectedInstallationHeader root={root} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
+                <SelectedInstallationHeader root={root} locator={installation().locator} name={installation().name} status={stateLabel(installation())} revision={revisions().get(root)}
                   actions={<Show when={actionsAvailable()}>
                     <ProductMenu label={message('installations.menu')} icon={Ellipsis} iconOnly items={[{
                       label: message('projects.menu.rename'),
                       onSelect: () => setRenaming(installation()),
                     }, 'separator', ...(['update', 'check', 'cleanup'] as const).map((operation) => ({
                       label: message(`installations.${operation}.action`),
-                      onSelect: () => { void jobs.start({ operation, root }) },
+                      onSelect: () => { void jobs.start({ operation, ...installationReference(installation()) }) },
                     })), {
                       label: message('installations.move.action'),
-                      onSelect: () => setMoving({ root, name: installation().name }),
+                      onSelect: () => setMoving(installation()),
                     }, {
                       label: message('installations.development.title'),
-                      onSelect: () => { setDeveloping({ root, name: installation().name }); setNarrowDetail(true) },
+                      onSelect: () => { setDeveloping(installation()); setNarrowDetail(true) },
                     }, {
                       label: message('installations.remove.action'), intent: 'remove',
-                      onSelect: () => setRemoving({ root, name: installation().name, running: canStop(installation()) }),
+                      onSelect: () => setRemoving({ ...installation(), running: canStop(installation()) }),
                     }]} />
                     <Show when={canStop(installation())}><ProductButton
                       icon={Square}
                       onClick={() => { void changeEngine(installation(), 'stop') }}>{message('installations.stop.action')}</ProductButton></Show>
                   </Show>} />
                 <JobsReadFailure />
-                <SelectedInstallationFacts root={root} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
+                <SelectedInstallationFacts root={root} locator={installation().locator} revision={revisions().get(root)} openFolder={page.value()?.openFolder === true}
                   disabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onUpdate={(planId) => { void jobs.start({ operation: 'update', planId }) }} />
-                <InstallationSandbox root={root} engine={installation().engine}
+                <InstallationSandbox root={root} locator={installation().locator} engine={installation().engine}
                   onSetupWsl={canSetupWsl() && actionsAvailable() ? () => { setSetupHost('wsl'); setSettingUp(true); setNarrowDetail(true) } : undefined}
                   restartDisabled={engineChanging() || page.pending() || Boolean(page.error()) || jobs.blocked()}
                   onRestart={canStop(installation()) ? () => changeEngine(installation(), 'restart') : undefined} />
-                <SelectedInstallationHistory root={root} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
-                  onRestore={(entry, time) => setRestoring({ root, name: installation().name, entry, time })} />
+                <SelectedInstallationHistory root={root} locator={installation().locator} revision={revisions().get(root)} disabled={engineChanging() || jobs.blocked()}
+                  onRestore={(entry, time) => setRestoring({ ...installation(), entry, time })} />
               </>}</Show>
             </div>}
-          </Show>}>{(target) => <InstallationDevelopment root={target.root} name={target.name} jobs={jobs}
+          </Show>}>{(target) => <InstallationDevelopment root={target.root} locator={target.locator} name={target.name} jobs={jobs}
             onDismiss={() => setDeveloping(undefined)} />}</Show>
         </Show>
       </ProductPageLoad>
-      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
+      <Show when={restoring()} keyed>{(target) => <InstallationRestore root={target.root} locator={target.locator} name={target.name} entry={target.entry} time={target.time} jobs={jobs}
         onDismiss={() => setRestoring(undefined)} />}</Show>
-      <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} name={target.name} jobs={jobs}
+      <Show when={moving()} keyed>{(target) => <InstallationMove root={target.root} locator={target.locator} name={target.name} jobs={jobs}
         onDismiss={() => setMoving(undefined)} />}</Show>
-      <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} name={target.name} running={target.running} jobs={jobs}
+      <Show when={removing()} keyed>{(target) => <InstallationRemove root={target.root} locator={target.locator} name={target.name} running={target.running} jobs={jobs}
         onDismiss={() => setRemoving(undefined)} />}</Show>
       <Show when={renaming()} keyed>{(target) => <RenameDialog title={message('installations.rename.title')} name={target.name}
         onDismiss={() => setRenaming(undefined)} onSave={async (name) => {
           const response = await fetchRequest('/supervisor/installations/name', {
-            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: target.root, name }),
+            method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...installationReference(target), name }),
           })
           if (!response.ok) throw await requestFailure(response)
           invalidatePageReads(source().readIdentity?.().owner ?? source())

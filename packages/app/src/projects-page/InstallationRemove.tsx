@@ -10,6 +10,7 @@ import {
 } from '@dinkster/ui'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, InstallationRefusal } from './InstallationRestore.js'
+import { installationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 
@@ -24,6 +25,7 @@ interface RemovalPlan {
 
 export function InstallationRemove(props: {
   readonly root: string
+  readonly locator?: string | undefined
   readonly name: string
   readonly running: boolean
   readonly jobs: ReturnType<typeof createInstallationJobs>
@@ -39,7 +41,7 @@ export function InstallationRemove(props: {
     try {
       const response = await fetchRequest('/supervisor/installations/remove/plan', {
         method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ root: props.root }),
+        body: JSON.stringify(installationReference(props)),
       })
       if (!response.ok) throw await requestFailure(response, true, { logDetail: true })
       const result = await response.json() as { plan: RemovalPlan }

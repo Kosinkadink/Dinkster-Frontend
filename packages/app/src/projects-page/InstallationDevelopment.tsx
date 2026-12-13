@@ -13,6 +13,7 @@ import { requestFailure, requestFetch } from '@dinkster/client'
 import { createFolderChooser } from '../ChooseFolder.js'
 import { useAppMessage } from '../locale.js'
 import type { createInstallationJobs, DevelopmentSource, InstallationRefusal } from './InstallationRestore.js'
+import { installationReference } from '../shell-route.js'
 
 const fetchRequest = requestFetch((url, init) => fetch(url, init))
 interface SourceChoice { readonly location: string; readonly version: string; readonly live: boolean }
@@ -121,6 +122,7 @@ function SourceFields(props: {
 
 export function InstallationDevelopment(props: {
   readonly root: string
+  readonly locator?: string | undefined
   readonly name: string
   readonly jobs: ReturnType<typeof createInstallationJobs>
   readonly onDismiss: () => void
@@ -162,7 +164,7 @@ export function InstallationDevelopment(props: {
       return
     }
     const editorValue = editor()
-    const started = await props.jobs.start({ operation: 'development', root: props.root,
+    const started = await props.jobs.start({ operation: 'development', ...installationReference(props),
       engine: sourceInput(engine()), packs: packs().map(sourceInput),
       editor: editorKind() === 'released' ? { kind: 'released' } : { kind: editorKind(), location: editorValue.location.trim(),
         ...(editorKind() === 'git' && editorValue.version.trim() ? { version: editorValue.version.trim() } : {}) },

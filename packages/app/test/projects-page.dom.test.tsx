@@ -80,10 +80,12 @@ it.each([
   let binding = { root: stable.root, ...stableLocator }
   const changes: unknown[] = []
   const requestedRoots: string[] = []
+  const requestedLocators: string[] = []
   vi.stubGlobal('fetch', vi.fn(async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input), 'http://localhost')
     const path = url.pathname
     if (url.searchParams.has('root')) requestedRoots.push(url.searchParams.get('root')!)
+    if (url.searchParams.has('locator')) requestedLocators.push(url.searchParams.get('locator')!)
     if (path === '/supervisor/status') return Response.json({ state: 'ready', open: {
       root: retainedRoot, engine: 'main', name: 'Feature branch', ...stableLocator, ...(located ? {} : { installationId }),
     } })
@@ -122,7 +124,10 @@ it.each([
       expect(document.querySelector('.dinkster-projects-list')?.textContent).toContain('Nightly')
       expect(document.querySelectorAll('[data-project-selection]')).toHaveLength(3)
       expect(document.querySelector('[data-project-selection]')?.textContent).toContain('Running')
-      expect(requestedRoots).toContain(stable.root)
+      if (located) {
+        expect(requestedLocators).toContain('a'.repeat(32))
+        expect(requestedRoots).toEqual([])
+      } else expect(requestedRoots).toContain(stable.root)
       expect(requestedRoots).not.toContain(retainedRoot)
     }
     expect(button('Stable')).toBeUndefined()
@@ -2566,6 +2571,7 @@ it.each([
 
 it('checks Move destinations before starting and follows the original row through cancellation and completed relocation', async () => {
   vi.useFakeTimers()
+  const installation = { ...stable, locator: 'c'.repeat(32) }
   let plans = 0
   let starts = 0
   let deletes = 0
@@ -2578,7 +2584,7 @@ it('checks Move destinations before starting and follows the original row throug
     const url = new URL(String(input), 'http://localhost')
     if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
     if (url.pathname.endsWith('/move/plan')) {
-      expect(JSON.parse(String(init?.body))).toEqual({ root: stable.root, destination })
+      expect(JSON.parse(String(init?.body))).toEqual({ locator: installation.locator, destination })
       plans++
       return Response.json({ plan: { id: `move-${plans}`, root: stable.root, destination,
         refusal: plans === 1 ? { code: 'destination-exists', detail: 'PRIVATE_MOVE_PATH' } : null }, activeJob: null })
@@ -2598,7 +2604,7 @@ it('checks Move destinations before starting and follows the original row throug
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
-    all: relocated ? [nightly, { ...stable, root: destination }] : [stable, nightly], engine: 'stopped',
+    all: relocated ? [nightly, { ...installation, root: destination }] : [installation, nightly], engine: 'stopped',
   }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
@@ -2651,6 +2657,7 @@ it('checks Move destinations before starting and follows the original row throug
 
 it('reviews removal without deleting, requires fresh approval after refusal, and follows the removal job', async () => {
   vi.useFakeTimers()
+  const installation = { ...stable, locator: 'd'.repeat(32) }
   let plans = 0
   let starts = 0
   let cancels = 0
@@ -2662,7 +2669,7 @@ it('reviews removal without deleting, requires fresh approval after refusal, and
     if (url.pathname.endsWith('/active')) return Response.json({ activeJob: job })
     if (url.pathname.endsWith('/remove/plan')) {
       plans++
-      expect(JSON.parse(String(init?.body))).toEqual({ root: stable.root })
+      expect(JSON.parse(String(init?.body))).toEqual({ locator: installation.locator })
       return Response.json({ plan: { id: `remove-${plans}`, root: stable.root, sizeBytes: unsafe ? 3072 : null,
         deletedManagedSoftware: [{ path: `${stable.root}/current1`, sizeBytes: 3072 }],
         retainedUserFiles: [{ path: `${stable.root}/outputs`, reason: 'user-files' }],
@@ -2684,7 +2691,7 @@ it('reviews removal without deleting, requires fresh approval after refusal, and
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
   const dispose = render(() => <InstallationsView source={{ installations: async () => ({
-    all: removed ? [nightly] : [stable, nightly], open: stable, engine: 'ready',
+    all: removed ? [nightly] : [installation, nightly], open: installation, engine: 'ready',
   }) }} />, document.body)
   const openRemoval = async () => {
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
@@ -2744,6 +2751,7 @@ it('reviews removal without deleting, requires fresh approval after refusal, and
 
 it('builds development sources from structured inputs and keeps plan and start refusals under their fields', async () => {
   vi.useFakeTimers()
+  const installation = { ...stable, locator: 'e'.repeat(32) }
   const plans: unknown[] = []
   const starts: unknown[] = []
   let finishStart: (response: Response) => void = () => {}
@@ -2767,7 +2775,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     if (url.pathname.endsWith('/folders/places')) return Response.json({ places: [] })
     return installationFactsReply(input) ?? Response.json({ sandboxPacks: false, available: true, detail: '' })
   })
-  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [stable, nightly], engine: 'stopped' }) }} />, document.body)
+  const dispose = render(() => <InstallationsView source={{ installations: async () => ({ all: [installation, nightly], engine: 'stopped' }) }} />, document.body)
   try {
     await vi.advanceTimersByTimeAsync(0)
     document.querySelector<HTMLButtonElement>('button[aria-label="Installation actions"]')!.click()
@@ -2815,7 +2823,7 @@ it('builds development sources from structured inputs and keeps plan and start r
     submit(); await vi.advanceTimersByTimeAsync(0)
     submit()
     expect(plans).toHaveLength(4)
-    expect(plans[3]).toEqual({ root: stable.root, engine: { kind: 'folder', location: '/work/engine', live: true },
+    expect(plans[3]).toEqual({ locator: installation.locator, engine: { kind: 'folder', location: '/work/engine', live: true },
       packs: [{ kind: 'folder', location: '/work/pack-fixed', live: true }], editor: { kind: 'dev', location: 'http://127.0.0.1:5173' } })
     expect(starts).toEqual([{ planId: 'dev-3' }, { planId: 'dev-4' }])
     expect(inputs()[0]!.readOnly).toBe(true)
