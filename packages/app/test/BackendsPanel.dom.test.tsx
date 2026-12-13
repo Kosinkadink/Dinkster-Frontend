@@ -270,7 +270,7 @@ describe('BackendsPanel', () => {
     expect(toggle.textContent).toContain('Reconnecting')
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     toggle.click()
-    expect(card.querySelector('code.backend-address')?.textContent).toBe(extra.baseUrl)
+    expect(card.querySelector('.dinkster-facts code')?.textContent).toBe(extra.baseUrl)
     expect(root.querySelector('[data-testid="model-settings"]')).toBeNull()
     expect(root.querySelector('[data-testid="output-mount-settings"]')).toBeNull()
     expect(button(card, 'Storage')).toBeDefined()

@@ -345,6 +345,10 @@ nativeTest('entered panel wire drops search, bind and undo the inserted node tog
     .map(([id, { actorCursors: _cursors, ...graph }]) => [id, graph])))
   for (const [side, item] of [['inputs', 'bound'], ['inputs', 'unbound'], ['outputs', 'result'], ['outputs', 'empty']] as const) {
     const before = await graphs()
+    await expect.poll(() => page.evaluate(({ side, item }) =>
+      window.__dinksterTest!.renderer!.getScene().boundaryNodes
+        .find((node) => node.side === side)?.layout.pins.some((pin) => pin.portId === item) ?? false,
+    { side, item })).toBe(true)
     const point = await page.evaluate(({ side, item }) => {
       const renderer = window.__dinksterTest!.renderer!
       const node = renderer.getScene().boundaryNodes.find((node) => node.side === side)!
@@ -903,8 +907,8 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
   const outside = await nodePoint(page, await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes.findIndex((node) => node.id === 'a')))
   await page.mouse.click(outside.x, outside.y, { button: 'right' })
   await page.locator('[data-item-id="core.node.mode"]').hover()
-  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveClass(/checked/)
-  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.active"]')).not.toHaveAttribute('data-checked')
+  await expect(page.locator('[data-item-id="core.node.mode.bypassed"]')).not.toHaveAttribute('data-checked')
   await page.locator('[data-item-id="core.node.mode.muted"]').click()
   await expect.poll(modes).toEqual(['muted', 'muted', 'active', 'active'])
   const modeButton = await page.evaluate(() => {
@@ -916,7 +920,7 @@ nativeTest('keyboard and menu mode changes across frames edit selected definitio
       y: rect.top + (button.y + button.size / 2) * viewport.scale + viewport.y }
   })
   await page.mouse.click(modeButton.x, modeButton.y)
-  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveClass(/checked/)
+  await expect(page.locator('[data-item-id="core.node.mode.muted"]')).toHaveAttribute('data-checked', '')
   await page.locator('[data-item-id="core.node.mode.active"]').click()
   await expect.poll(modes).toEqual(['active', 'active', 'active', 'active'])
   await page.keyboard.press('Control+z')

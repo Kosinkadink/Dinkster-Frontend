@@ -221,7 +221,7 @@ import { createGlslMirrorRunner } from './mirror-glsl-runner.js'
 import { createMirrorImageEstimator } from './mirror-image-previews.js'
 import { assetRowThumbnails, createPreviewLoader, validateBrowserMediaRendition, watchInputPreviewAvailability, type NodePreviewStripItem, type PreviewSource } from './node-previews.js'
 import { anyKindPreviewOutput, copyTextOf, regionMaskPicture } from './value-preview.js'
-import { ProductSlider } from './ProductSlider.js'
+import { ProductSlider } from '@dinkster/ui'
 import { inRowValueKept, tabDocumentUnchanged, widgetEditorAnchorAlive, widgetEditorTarget } from './widget-editor-anchor.js'
 import { createAssetFieldImports } from './asset-field-imports.js'
 import { RowFocusOverlay, type RowFocusState, type RowRepresentation } from './editors/RowFocusOverlay.js'
@@ -253,7 +253,7 @@ import { NodePalette, type PaletteAnchor, type PaletteEntry } from './NodePalett
 import { replacementSearchRequirements, replacementSelectionInvocation, replacementSlotMappings } from './replacement-selection.js'
 import { fileRowLiteralType } from '@dinkster/core'
 import { NodeCatalogRecovery } from './NodeCatalogRecovery.js'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
 import { ancestorPromotionMenuGroup, canvasMenuContext, carriedPairMenuGroup, curveHistogramMenuGroup, memberRemovalInvocation, menuFlat, menuTargetOf, previewCapabilityOf, regionControlMenuGroup, resolveNodeMenuGroups, selectionGroupInvocation, selectionLifecycleMenuGroups, selectionOnSurface, selectionSurfaces, widgetMenuTarget, widgetRepresentationAddress, widgetRepresentationMenuGroup, type MenuAnchor } from './menu-target.js'
 import { BadgePopover, type BadgeAnchor } from './BadgePopover.js'
 import { NamePrompt } from './NamePrompt.js'
@@ -5689,6 +5689,10 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         } else if (badgeId === 'core.result') {
           const runs = target.hit.badge.count
           tooltip = { summary: target.hit.badge.glyph, detail: runs === undefined ? [] : [message('canvas.results.runs', { count: runs, amount: String(runs) })] }
+        } else if (badgeId === 'core.conversionReview') {
+          const info = deprecationInfoFor(nodeId)
+          if (info?.targetName) tooltip = { title: info.name,
+            summary: message('conversion.target', { name: info.targetName }), detail: [] }
         } else if (badgeId === 'core.deprecated') {
           const info = deprecationInfoFor(nodeId)
           if (info) tooltip = {
@@ -7801,15 +7805,33 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
               }, focusRequest?.missingAssetDigest)
             })
           }
-          camera.animateTo(viewportCenteredOnNode(
+          const focusedViewport = viewportCenteredOnNode(
             renderer.getViewport(),
             { x: node.x, y: node.y, width: node.layout.width, height: node.layout.height },
             { width: canvasEl.clientWidth, height: canvasEl.clientHeight },
-          ))
+          )
+          if (focusRequest?.openConversionReview) {
+            camera.cancel()
+            renderer.setViewport(focusedViewport)
+            const snapshot = tab.store.doc
+            queueMicrotask(() => {
+              if (!canvasEl.isConnected || activeTab() !== tab || tab.store.doc !== snapshot || currentGraphId(tab) !== graphId ||
+                  props.app.diagnosticFocus.get() !== undefined) return
+              const painted = paintedNodeFor(node.id)
+              const rect = painted && renderer.getNodeBadgeLayout(painted).find((entry) => entry.badge.id === 'core.conversionReview')
+              if (rect === undefined) return
+              closeProblemBox()
+              const vp = renderer.getViewport()
+              setBadgePopover({ lifetime: {},
+                owner: JSON.stringify([tab.id, tab.store.doc.lineage, graphId, viewInstancePath(tab)]),
+                x: rect.x * vp.scale + vp.x, y: (rect.y + rect.height) * vp.scale + vp.y + 6,
+                nodeId: node.id, badge: rect.badge })
+            })
+          } else camera.animateTo(focusedViewport)
           // Show on canvas opens the node's box with the picked problem's
           // line highlighted, once this rebuild has projected its problems.
           const picked = focusRequest?.diagnostic
-          if (picked !== undefined && input === undefined && field === undefined) {
+          if (picked !== undefined && input === undefined && field === undefined && !focusRequest?.openConversionReview) {
             queueMicrotask(() => {
               if (activeTab() !== tab || currentGraphId(tab) !== graphId) return
               openProblemBox(node.id, (line) => line.problem?.diagnostic === picked ||
@@ -8262,7 +8284,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
         ...(runChanged === undefined ? {} : { runChanged }),
         reviewReplacements: !frozen && reviewReplacements(),
         replacementNodes: reviewReplacements()
-          ? new Set(props.app.scanTabReplacements(tab).filter((item) => item.graphId === gid).map((item) => item.nodeId))
+          ? new Set(props.app.scanTabReplacements(tab).filter((item) => item.graphId === gid && item.hops.length > 0).map((item) => item.nodeId))
           : undefined,
         retainedRuntimeIds: retained?.retainedRuntimeIds,
         nodeProblems,
@@ -10770,27 +10792,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
     })
   }
 
-  const missingModels = createMemo(() => {
-    backendsTick()
-    tabTargets()
-    const tab = activeTab()
-    if (!tab || isReadOnlyTab(tab)) return []
-    const backend = props.app.backendForTab(tab)
-    if (backend.protocol !== 'dinkster' || !backend.templatesEnabled.get()) return []
-    problems()
-    return props.app.missingWorkflowModels(tab)?.models ?? []
-  })
-  const missingModelAmount = (): string => {
-    const assets = [...(registry()?.packs?.values() ?? [])].flatMap((pack) => pack.assets ?? [])
-    const sizes = missingModels().map((model) => {
-      if (model.asset) return model.asset.size
-      const matches = assets.filter((asset) => asset.name === model.name && asset.kind === model.kind)
-      return matches.every((asset) => asset.size === matches[0]?.size) ? matches[0]?.size : undefined
-    })
-    return sizes.every((size) => size !== undefined)
-      ? formatByteSize(sizes.reduce<number>((total, size) => total + size!, 0)) : ''
-  }
-
   /** Frozen-tab banner data: execution identity, status, live-sync verdict. */
   const frozenInfo = () => {
     executions()
@@ -11014,7 +11015,7 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           </ProductRefusal>
         )}
       </Show>
-      <Show when={readerMenu()} keyed>{(menu) => <ContextMenu menu={menu}
+      <Show when={readerMenu()} keyed>{(menu) => <ProductCascadingMenu anchor={menu} entries={menuFlat(menu.groups)}
         onClose={closeReaderMenu}
         onInvoke={(item) => {
           const read = gestureRefusal()?.read
@@ -12081,27 +12082,6 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
           >{message('frozen.openCopy')}</ProductButton>
         </div>
       }</Show>
-      <Show when={missingModels().length > 0}>
-        <div class="frozen-banner" data-testid="missing-models-banner" role="status">
-          <span class="frozen-words">
-            <Icon icon={TriangleAlert} />
-            <span class="frozen-label">{message('modelPresence.missingSummary', { count: missingModels().length })}</span>
-            <Show when={missingModelAmount()}>{(amount) => <span class="frozen-sync">{amount()}</span>}</Show>
-          </span>
-          <span class="canvas-chrome-divider" aria-hidden="true" />
-          <ProductButton icon={Download} variant="ghost" type="button" class="canvas-chrome-button frozen-action"
-            onClick={() => {
-              const tab = activeTab()
-              if (!tab) return
-              const backend = props.app.backendForTab(tab)
-              props.app.openModelDownloads(backend, missingModels(), { tab, workflowTitle: tab.title,
-                missing: missingModels(),
-                stillCurrent: () => backend.protocol === 'dinkster' && backend.templatesEnabled.get(),
-              })
-            }}
-          >{message('modelDownloads.title')}</ProductButton>
-        </div>
-      </Show>
       <Show when={activeTab()?.readOnlyDocument && activeTab()}>
         {(tab) => (
           <div class="frozen-banner" data-testid="blueprint-readonly-banner">
@@ -12222,8 +12202,9 @@ export function CanvasHost(props: { app: AppState; host?: EditorHostContext; too
 
       <Show when={menuPresence.value()} keyed>
         {(m) => (
-          <ContextMenu
-            menu={m}
+          <ProductCascadingMenu
+            anchor={m}
+            entries={menuFlat(m.groups)}
             closing={menuPresence.closing()}
             onInvoke={(item) => menuInvoke(item)}
             onClose={(reason) => {

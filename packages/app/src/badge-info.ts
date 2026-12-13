@@ -42,6 +42,9 @@ export function subgraphBadgeInfo(
 
 export interface DeprecationBadgeInfo {
   readonly type: string
+  readonly name: string
+  readonly targetName?: string
+  readonly pointerName?: string
   readonly item?: ReplacementScanItem
   readonly deprecation: NodeSchema['deprecation']
   /** Name-only successor pointer, resolved transitively (display guidance). */
@@ -59,15 +62,20 @@ export function deprecationBadgeInfo(args: {
   readonly item?: ReplacementScanItem
 }): DeprecationBadgeInfo | undefined {
   const { doc, graphId, nodeId, resolve } = args
-  const type = doc.graphs[graphId]?.nodes[nodeId]?.type
-  if (type === undefined) return undefined
+  const node = doc.graphs[graphId]?.nodes[nodeId]
+  if (node === undefined) return undefined
+  const type = node.type
   const schema = resolve?.(type)
+  const pointer = schema && resolve ? resolveDeprecationPointer(schema, resolve) : undefined
   return {
     type,
+    name: node.title || schema?.displayName || type,
+    ...(args.item === undefined ? {} : { targetName: resolve?.(args.item.terminalType)?.displayName ?? args.item.terminalType }),
+    ...(pointer === undefined ? {} : { pointerName: resolve?.(pointer.terminal)?.displayName ?? pointer.terminal }),
     ...(args.item === undefined ? {} : { item: args.item }),
     deprecation: schema?.deprecation,
     // Name-only successor pointer, resolved transitively (A -> B -> C
     // shows C). Display guidance only, never an executable mapping.
-    pointer: schema && resolve ? resolveDeprecationPointer(schema, resolve) : undefined,
+    pointer,
   }
 }

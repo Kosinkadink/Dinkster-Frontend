@@ -110,9 +110,9 @@ test('a field shown on the subgraph node has no wire inside, carries the mark, a
   // Outside, the subgraph node has the field, with no mark.
   await page.getByTestId('graph-breadcrumb').locator('.crumb').first().click()
   await page.evaluate(() => window.__dinksterTest!.renderer!.setViewport({ x: 0, y: 0, scale: 1 }))
-  const outside = await page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
-    .find((candidate) => candidate.id === 'soften')!.layout.rows
-    .flatMap((row) => row.kind === 'widget' ? [{ port: row.address?.port, marked: row.subgraphMark !== undefined }] : []))
-  expect(outside).toContainEqual({ port: 'strength', marked: false })
+  const outside = () => page.evaluate(() => window.__dinksterTest!.renderer!.getScene().nodes
+    .find((candidate) => candidate.id === 'soften')?.layout.rows
+    .flatMap((row) => row.kind === 'widget' ? [{ port: row.address?.port, marked: row.subgraphMark !== undefined }] : []) ?? [])
+  await expect.poll(outside).toContainEqual({ port: 'strength', marked: false })
   await capture(page, 'outside-subgraph-node')
 })

@@ -329,6 +329,9 @@ test('binding noodles click-select and Shift-toggle exactly like ordinary noodle
   await page.mouse.click(inBind.x, inBind.y)
   await expect(canvas).toHaveAttribute('data-link-selection', '1')
   await expect(canvas).toHaveAttribute('data-selection', '0')
+  await expect(page.getByTestId('link-double-click-menu')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('link-double-click-menu')).toBeHidden()
 
   // Shift-click ADDS the other binding noodle to the selection...
   const outBind = await linkMidpoint(page, 'boundary:outputs:image')

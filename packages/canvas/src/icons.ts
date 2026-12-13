@@ -105,6 +105,8 @@ import Forward from 'lucide/dist/esm/icons/forward.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Archive from 'lucide/dist/esm/icons/archive.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
+import ArrowLeftRight from 'lucide/dist/esm/icons/arrow-left-right.mjs'
+// @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Unplug from 'lucide/dist/esm/icons/unplug.mjs'
 // @ts-expect-error Lucide ships per-icon ESM data without per-file declarations.
 import Repeat from 'lucide/dist/esm/icons/repeat.mjs'
@@ -264,6 +266,7 @@ const ICONS: Record<NonNullable<ToolboxButton['icon']>, IconNode> = {
   forward: Forward,
   'arrow-right': ArrowRight,
   archive: Archive,
+  'arrow-left-right': ArrowLeftRight,
   unplug: Unplug,
   repeat: Repeat,
   lock: Lock,

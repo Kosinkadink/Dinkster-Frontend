@@ -7,7 +7,7 @@ vi.mock('lucide-solid', () => ({
   FolderOpen: {}, Group: {}, Lock: {}, Maximize2: {}, Minimize2: {}, Palette: {}, Pencil: {}, Play: {}, Repeat: {}, RotateCcw: {}, SlidersHorizontal: {}, Square: {}, SquareDashed: {}, Trash2: {}, Ungroup: {}, VolumeX: {}, X: {},
 }))
 
-import { menuStep, rootPanelPosition, submenuPanelPosition } from '../src/ContextMenu.js'
+import { menuStep, rootPanelPosition, submenuPanelPosition } from '@dinkster/ui'
 import { buildCategoryTree, paletteEntryMatchesLinkDrop, recentFirst } from '../src/NodePalette.js'
 import { linkDropInvocations, linkSpliceInvocations, occurrenceDeleteDecision, recordFieldInsertions, rerouteDropInvocations, selectionDeleteInvocation } from '../src/CanvasHost.js'
 import { parseNumericCommit } from '../src/WidgetEditor.js'

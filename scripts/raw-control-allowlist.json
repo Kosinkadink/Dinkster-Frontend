@@ -79,12 +79,6 @@
       "issue": 382
     },
     {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ContextMenu.tsx",
-      "count": 1,
-      "issue": 382
-    },
-    {
       "kind": "rawControl",
       "path": "packages/app/src/ContextPanel.tsx",
       "count": 1,
@@ -160,12 +154,6 @@
       "kind": "inlineStyle",
       "path": "packages/app/src/ProductSelect.tsx",
       "count": 1,
-      "issue": 382
-    },
-    {
-      "kind": "inlineStyle",
-      "path": "packages/app/src/ProductSlider.tsx",
-      "count": 2,
       "issue": 382
     },
     {

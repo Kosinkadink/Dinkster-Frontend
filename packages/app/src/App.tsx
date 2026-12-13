@@ -39,7 +39,7 @@ import { BoundaryPanel } from './BoundaryPanel.js'
 import { CanvasHost, coreOccurrencePlanner } from './CanvasHost.js'
 import { tabPicture } from './tab-picture.js'
 import { CanvasViewControls } from './CanvasChrome.js'
-import { ContextMenu } from './ContextMenu.js'
+import { ProductCascadingMenu } from '@dinkster/ui'
 import { menuFlat } from './menu-target.js'
 import { blueprintsSource, boardsSource, formatCollectionDate, historyRunOfEntry, historySource, packsSource, runIdOfEntry, runsSource, workflowsSource, type TemplateCollectionRef } from './collections.js'
 import { ExecutionOpenButton, executionProgress, executionStatusLabel } from './ExecutionActivityCard.js'
@@ -358,8 +358,9 @@ export function DinksterAppMenu(props: {
         }}
       />
       <Show when={menuPresence.value()} keyed>{(position) => (
-        <ContextMenu
-          menu={{ ...position, worldX: 0, worldY: 0, groups: groups() }}
+        <ProductCascadingMenu
+          anchor={position}
+          entries={menuFlat(groups())}
           closing={menuPresence.closing()}
           onInvoke={invoke}
           onClose={(reason) => close(reason === 'escape')}
@@ -3489,6 +3490,11 @@ export function App(props: {
             onSetPreviews={(tab, mode) => {
               if (isPageTab(tab) || isReadOnlyTab(tab)) return
               app.dispatchTo(tab, { command: 'workflow.setPreviews', params: { previews: mode } })
+            }}
+            imageStorageFloat16={(tab) => !isPageTab(tab) && tab.store.doc.imageStorageFloat16 === true}
+            onSetImageStorageFloat16={(tab, enabled) => {
+              if (isPageTab(tab) || isReadOnlyTab(tab)) return
+              app.dispatchTo(tab, { command: 'workflow.setImageStorageFloat16', params: { enabled } })
             }}
           />
           <Show when={multiBackend() && paneTarget()}>

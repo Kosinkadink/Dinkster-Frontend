@@ -444,6 +444,37 @@ it.each([false, true])('paints and hits overlapping frames and nodes in sibling 
         ? { ...node, x: badgeX - 30, y: badgeY - 10 } : node) }
       expect(hitTestBadge(badgeScene, badges, badgeX, badgeY, layout)?.node.id).toBe(last ? undefined : 'frame')
       expect(hitTestPin(original, frame.x, frame.y + pin.y)?.node.id).toBe('frame')
+      const inner = scene.nodes.find((node) => node.source?.frameId === frame.id)!
+      for (const held of [outer, frame, inner]) {
+        const moving = held === frame ? [frame, inner] : [held]
+        renderer.setOverlay({ selection: new Set([held.id]),
+          dragOffsets: new Map(moving.map((node) => [node.id, { dx: 37, dy: 19 }])) })
+        calls.length = 0
+        renderer.renderNow()
+        const bodyAt = (id: string) => {
+          const node = renderer.nodeForPaint(scene.nodes.find((node) => node.id === id)!)
+          const index = calls.findIndex((call) => call.method === 'roundRect' &&
+            call.args[0] === node.x && call.args[1] === node.y &&
+            call.args[2] === node.layout.width && call.args[3] === node.layout.height)
+          expect(index).toBeGreaterThanOrEqual(0)
+          return index
+        }
+        if (held === outer) expect(bodyAt(outer.id)).toBeGreaterThan(bodyAt(inner.id))
+        else if (held === frame) {
+          expect(bodyAt(frame.id)).toBeGreaterThan(bodyAt(outer.id))
+          expect(bodyAt(inner.id)).toBeGreaterThan(bodyAt(frame.id))
+        } else {
+          expect(bodyAt(inner.id)).toBeGreaterThan(bodyAt(outer.id))
+          expect(bodyAt(inner.id)).toBeGreaterThan(bodyAt(frame.id))
+        }
+      }
+      renderer.setOverlay({ selection: new Set([selected]) })
+      calls.length = 0
+      renderer.renderNow()
+      const restoredLabel = calls.findIndex((call) => call.method === 'fillText' && call.args[0] === 'Entering')
+      const restoredOuter = calls.findIndex((call) => call.method === 'roundRect' &&
+        call.args[0] === placed.x && call.args[1] === placed.y && call.args[2] === placed.layout.width)
+      expect(restoredOuter > restoredLabel).toBe(last)
     } finally { renderer.dispose() }
   }
 })
@@ -3177,6 +3208,25 @@ describe('node chrome paint on the live renderer', () => {
     const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
     expect(labels).toContain('no value yet')
     expect(labels).not.toContain('empty')
+    renderer.dispose()
+  })
+
+  it('shows a text result when its pending preview is cleared', () => {
+    const scene = fixtureScene('withMismatch')
+    const node = nodeOf(scene, 'img')
+    const { ctx, calls } = recordingCtx()
+    const renderer = new CanvasRenderer(fakeCanvas(ctx), defaultTokens)
+    renderer.setScene({ ...scene, nodes: scene.nodes.map((item) => item.id === node.id
+      ? { ...item, previewCapable: true, textPreview: true } : item) })
+    renderer.setNodePreviews({ [node.id]: { statusMessage: 'nothing yet' } })
+    renderer.setNodeOutputTexts({ [node.id]: { text: 'first line\nsecond line' } })
+    expect(nodeOf(renderer.getScene(), node.id).layout.textOutput).toBeUndefined()
+    renderer.setNodePreviews({})
+    expect(nodeOf(renderer.getScene(), node.id).layout.textOutput).toBeDefined()
+    renderer.renderNow()
+    const labels = calls.filter((call) => call.method === 'fillText').map((call) => call.args[0])
+    expect(labels).toContain('first line')
+    expect(labels).toContain('second line')
     renderer.dispose()
   })
 
