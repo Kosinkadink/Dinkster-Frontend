@@ -474,7 +474,7 @@ ul.dinkster-list[data-variant='grouped'] { background: var(--dinkster-surface-ra
 .dinkster-list[data-variant='grouped'] > .dinkster-row + .dinkster-row { position: relative; border-top: 0; }
 .dinkster-list[data-variant='grouped'] > .dinkster-row + .dinkster-row::before { position: absolute; top: 0; left: var(--dinkster-space-12); right: var(--dinkster-space-12); height: var(--dinkster-border-width); background: var(--dinkster-border-subtle); content: ''; }
 .dinkster-list[data-variant='cards'] { display: grid; gap: var(--dinkster-space-8); overflow: visible; }
-.dinkster-list[data-variant='cards'] > .dinkster-row { padding: var(--dinkster-space-8); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-raised); }
+.dinkster-list[data-variant='cards'] > .dinkster-row { padding: var(--dinkster-space-12); border: var(--dinkster-border-width) solid var(--dinkster-border-subtle); border-radius: var(--dinkster-radius-card); background: var(--dinkster-surface-raised); }
 .dinkster-row-heading { display: flex; align-items: center; gap: var(--dinkster-space-16); min-width: 0; }
 .dinkster-list[data-variant] .dinkster-row-heading { gap: var(--dinkster-space-8); }
 .dinkster-row-main { display: flex; flex: 1; align-items: center; gap: var(--dinkster-space-8); min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; }
@@ -1397,6 +1397,7 @@ button.dinkster-row-main { cursor: pointer; }
 .dinkster-path-field > .dinkster-button { justify-content: space-between; width: 100%; min-width: 0; min-height: var(--dinkster-space-24); padding: 0 var(--dinkster-space-8); border-color: var(--dinkster-border-subtle); background: var(--dinkster-surface-field); color: var(--dinkster-text-secondary); }
 .dinkster-path-field > .dinkster-button[aria-expanded='true'] { border-color: var(--dinkster-accent-border); color: var(--dinkster-text-primary); }
 .dinkster-path-field > .dinkster-button > .dinkster-path { flex: 1; text-align: start; }
+.dinkster-list[data-variant='cards'] .dinkster-path-field > .dinkster-button { padding-inline: 0; border: 0; background: transparent; }
 .dinkster-path-input { display: grid; min-width: 0; }
 .dinkster-path-input > .dinkster-input { grid-area: 1 / 1; font-family: var(--dinkster-font-mono); }
 .dinkster-path-input-display { grid-area: 1 / 1; align-self: center; min-width: 0; margin-inline: calc(var(--dinkster-field-value-padding-start) + var(--dinkster-border-width)) calc(var(--dinkster-space-12) + var(--dinkster-border-width)); pointer-events: none; }

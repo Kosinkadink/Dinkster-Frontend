@@ -811,6 +811,10 @@ for (const width of [1280, 390]) {
           expect(paint.background).not.toBe('rgba(0, 0, 0, 0)')
           expect(paint.radius).toBe('8px')
           expect(paint.border).toBe('1px')
+          await expect(card).toHaveCSS('padding', '12px')
+          const path = card.getByRole('button', { name: /^\// })
+          await expect(path).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+          await expect(path).toHaveCSS('border-width', '0px')
         }
         const heading = page.getByRole('list', { name: 'Places', exact: true }).locator('.dinkster-row-heading').first()
         const name = await heading.locator('strong').boundingBox()
